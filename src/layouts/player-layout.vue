@@ -41,6 +41,7 @@ import { createSystemMediaSession } from '@/services/player/system-media-session
 import {
   recordListeningSeconds,
   recordPlayStart,
+  syncPlayStats,
 } from '@/services/player/play-stats'
 import {
   openDesktop,
@@ -81,6 +82,8 @@ function syncFavorites(): void {
   void refreshFavorites()
 }
 watch([() => playbackAccount.value?.userId, () => playbackAccount.value?.favorites, playbackRevision, () => state.linkedProfiles.netease?.userId], syncFavorites, { immediate: true })
+// 播放授权就绪后与服务端对账听歌统计：换电脑时从服务端恢复，本地积累随之上存。
+watch([() => playbackAccount.value?.userId, playbackRevision], () => void syncPlayStats(), { immediate: true })
 useEventListener(window, 'focus', syncFavorites)
 // 登录态、平台快照与本机曲库变化后，同步已挂载的底栏、全屏和桌面小窗。
 watch([
