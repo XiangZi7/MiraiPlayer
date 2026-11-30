@@ -458,11 +458,23 @@ export function useTrackFavorites(
   async function refreshFavorites(): Promise<void> {
     await Promise.all(Object.values(accounts).map(account => account.refresh()))
   }
+  // 心动模式复用当前授权账号的红心快照，切换账号后不返回旧曲目。
+  async function neteaseFavoriteIds(): Promise<string[] | null> {
+    const owner = authorizedOwner('netease')
+    if (!owner) return []
+    const revision = playbackRevision.value
+    const account = accounts.netease
+    await account.refresh()
+    if (revision !== playbackRevision.value || owner !== authorizedOwner('netease')) return []
+    if (!account.state.ids) return null
+    return [...account.state.ids].filter(id => account.state.pending.get(id) ?? account.state.writes.get(id) ?? true)
+  }
   return {
     liked,
     localKeys,
     legacyIndices,
     refreshFavorites,
+    neteaseFavoriteIds,
     refreshPlaylistFavorites,
     observeFavoritePlaylist,
     toggleFavorite,

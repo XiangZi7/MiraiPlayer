@@ -10,19 +10,23 @@ import ChartTile from '@/pages/index/components/chart-tile.vue'
 import ArtistTile from '@/pages/index/components/artist-tile.vue'
 import RadioTile from '@/pages/index/components/radio-tile.vue'
 import ListeningShelves from '@/pages/index/components/listening-shelves.vue'
+import NeteaseHome from '@/pages/index/components/netease-home.vue'
 import RecommendedAlbums from '@/pages/index/components/recommended-albums.vue'
 import TrackRow from '@/components/player/TrackRow.vue'
 import { usePlayer } from '@/composables/usePlayer'
 import { useActiveMusicPlatform } from '@/composables/useActiveMusicPlatform'
 import { usePlayerStore } from '@/stores/player'
 import { getAccountDailyTracks, getPopularPlaylists, type CatalogPlaylist, type CatalogTrack, type MusicPlatform, type PublicPlaylistSummary } from '@/api'
+import { getNeteaseRecommendedPlaylists } from '@/api/netease-home'
 import { catalogKey, platformNames, toSourceTrack } from '@/services/player/catalog'
 import { playbackAccount } from '@/services/player/playback-session'
+import { HttpError } from '@/utils/http'
 import { loadPublicPlaylists, neteaseRecommendationDate, pickDailyTracks, pickProfileTracks } from '@/pages/index/public-playlists'
 const props = defineProps<{ detail?: boolean }>()
 const { state, tracks, controller } = usePlayer()
 const { registerCatalogTracks, profileTracks } = usePlayerStore()
 const activePlatform = useActiveMusicPlatform()
+const neteaseHome = computed(() => activePlatform.value === 'netease')
 const route = useRoute()
 const discovery = reactive({
   // 榜单和发现卡片逐个显示，已展示的日推选曲保留到本轮全部完成。
@@ -47,6 +51,8 @@ const discovery = reactive({
 const popular = reactive({
   // 当前热门歌单的所属平台，切换后立即隐藏旧列表。
   platform: null as MusicPlatform | null,
+  // 网易云优先采用官方公开推荐，旧服务保留热门精选。
+  feed: 'popular' as 'popular' | 'recommended',
   // 只预览平台推荐顺序的前八份公开热门歌单。
   playlists: [] as PublicPlaylistSummary[],
   // 发现区首次读取或重试中的状态。
@@ -74,16 +80,35 @@ watch([day, () => discovery.retry], async ([today], _, onCleanup) => {
   discovery.loading = false
 }, { immediate: true })
 
-// 发现区按当前平台读取真正的热门歌单，离开首页或切换身份时取消旧请求。
+// 网易云读取平台推荐，其它分站和旧版服务沿用公开热门歌单。
 watch([activePlatform, () => route.name, () => popular.retry], async ([platform, page], _, onCleanup) => {
   if (page !== 'home') return
   const request = new AbortController()
   onCleanup(() => request.abort())
-  if (popular.platform !== platform) popular.playlists = []
+  if (popular.platform !== platform) {
+    popular.playlists = []
+    popular.feed = platform === 'netease' ? 'recommended' : 'popular'
+  }
   popular.platform = platform
   popular.loading = true
   popular.failed = false
   try {
+    if (platform === 'netease') {
+      try {
+        const playlists = await getNeteaseRecommendedPlaylists(request.signal)
+        if (request.signal.aborted) return
+        if (!Array.isArray(playlists) || playlists.some(list => !/^\d+$/.test(list?.id) || !list.title?.trim()))
+          throw new Error('音乐服务返回的推荐歌单无效。')
+        popular.feed = 'recommended'
+        popular.playlists = playlists
+        return
+      } catch (error) {
+        if (request.signal.aborted) return
+        // 旧服务会把 recommended 当作歌单编号，因编号校验返回 422。
+        if (!(error instanceof HttpError) || (error.name !== 'route_not_found' && error.status !== 422)) throw error
+        popular.feed = 'popular'
+      }
+    }
     const result = await getPopularPlaylists(platform, 1, 8, request.signal)
     if (request.signal.aborted) return
     if (result.platform !== platform || result.pageNum !== 1 || result.pageSize !== 8)
@@ -201,10 +226,17 @@ function focusDailyView(element: Element): void {
         @play-track="playDaily" @open="controller()?.navigate('daily')" />
       <ChartTile class="bento-chart" :playlists="discovery.previews" :loading="discovery.loading" @play="playPublic" />
       <RadioTile class="bento-radio" />
+      <div v-if="neteaseHome" class="home-netease">
+        <NeteaseHome />
+        <RecommendedAlbums platform="netease" heading="推荐歌单" featured :feed-label="popular.feed === 'popular' ? '热门歌单' : '推荐歌单'"
+          :source-label="popular.feed === 'popular' ? '网易云热门精选' : undefined"
+          :playlists="popular.platform === 'netease' ? popular.playlists : []" :loading="popular.loading" :failed="popular.failed"
+          @retry="popular.retry++" @play-public="playPublic" />
+      </div>
       <ArtistTile class="bento-artists" :playlists="discovery.playlists" :preview="publicPreview"
         :loading="discovery.loading" @play="playPublic" />
       <!-- 发现歌单横滑区：只展示当前平台，更多入口进入音乐库歌单。 -->
-      <div class="tile bento-rail">
+      <div v-if="!neteaseHome" class="tile bento-rail">
         <RecommendedAlbums :platform="activePlatform" :playlists="popular.platform === activePlatform ? popular.playlists : []" :loading="popular.loading"
           :failed="popular.failed" @retry="popular.retry++" @play-public="playPublic" />
       </div>
@@ -243,6 +275,11 @@ function focusDailyView(element: Element): void {
 /* 首页底部补足留白，滚到底时最后一块与底栏之间留出呼吸距离。 */
 .home-content {
   padding-bottom: 28px;
+}
+.home-netease {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
 }
 /* bento 主区：12 列不对称网格，主打占左列两行，榜单与电台叠在右列，歌手与 rail 整行。 */
 .home-bento {

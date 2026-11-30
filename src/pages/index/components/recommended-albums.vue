@@ -11,7 +11,16 @@ import { catalogKey, defaultCover, platformNames } from '@/services/player/catal
 import { loadDiscoveryPlaylist } from '@/pages/index/public-playlists'
 import { notify } from '@/services/notification'
 
-const props = defineProps<{ platform: MusicPlatform; playlists: PublicPlaylistSummary[]; loading: boolean; failed: boolean }>()
+const props = withDefaults(defineProps<{
+  platform: MusicPlatform
+  playlists: PublicPlaylistSummary[]
+  loading: boolean
+  failed: boolean
+  heading?: string
+  feedLabel?: string
+  sourceLabel?: string
+  featured?: boolean
+}>(), { heading: '发现歌单', feedLabel: '热门歌单' })
 type PlaylistRef = { platform: MusicPlatform; id: string }
 const emit = defineEmits<{ retry: []; playPublic: [songs: CatalogTrack[]] }>()
 const { state, controller } = usePlayer()
@@ -117,18 +126,21 @@ watch(
 // 箭头按一屏宽度横滑轨道，到达两端后保持禁用态，不改变已有焦点。
 function turnPage(direction: number): void {
   const element = rail.value
-  if (!element) return
+  if (!element || !(direction < 0 ? railState.canPrev : railState.canNext)) return
   element.scrollBy({ left: direction * element.clientWidth * 0.85, behavior: animated.value ? 'smooth' : 'auto' })
 }
 </script>
 
 <template>
   <!-- 首页发现歌单：进入音乐库查看更多，也可横滑当前平台的歌单。 -->
-  <section ref="root" aria-labelledby="home-recommend-title">
+  <section ref="root" :class="{ 'recommend-section-featured': featured }" aria-labelledby="home-recommend-title">
     <div
       class="feat-head relative z-[1] m-[22px_2px_12px] flex flex-wrap items-center justify-between gap-x-3 gap-y-2"
     >
-      <h5 id="home-recommend-title">发现歌单</h5>
+      <div class="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+        <h5 id="home-recommend-title">{{ heading }}</h5>
+        <span v-if="sourceLabel && cards.length" class="text-xs font-medium text-white/60">{{ sourceLabel }}</span>
+      </div>
       <div class="flex flex-wrap items-center gap-2">
         <!-- 更多歌单沿用公共次操作按钮，直接打开音乐库歌单页。 -->
         <BaseButton
@@ -138,7 +150,7 @@ function turnPage(direction: number): void {
           >更多歌单</BaseButton
         >
         <!-- 当前平台有失败来源时提供重试，已成功的卡片留在原位。 -->
-        <BaseButton v-if="failed" class="recommend-link" :loading="loading" @click="emit('retry')">重试热门歌单</BaseButton>
+        <BaseButton v-if="failed" class="recommend-link" :loading="loading" @click="emit('retry')">重试{{ feedLabel }}</BaseButton>
         <!-- 推荐横滑按钮：边界状态保持可见，使用原有左右箭头。 -->
         <BaseButton
           v-for="direction in cards.length > 1 ? [-1, 1] : []"
@@ -183,7 +195,8 @@ function turnPage(direction: number): void {
             v-if="cards.length"
             ref="rail"
             class="album-rail"
-            :class="{ 'rail-motion': animated }"
+            :class="{ 'featured-rail': featured, 'rail-motion': animated }"
+            :data-netease-recommended-rail="featured || undefined"
             @scroll="updateRailState"
           >
             <div
@@ -233,7 +246,7 @@ function turnPage(direction: number): void {
             role="status"
             class="grid min-h-40 place-content-center text-sm text-white/70"
           >
-            正在加载热门歌单…
+            正在加载{{ feedLabel }}…
           </div>
           <!-- 推荐空态：保留搜索和分享导入入口。 -->
           <div
@@ -241,7 +254,7 @@ function turnPage(direction: number): void {
             class="grid min-h-40 place-content-center justify-items-center gap-2 rounded-[18px] border border-white/10 bg-white/[.035] py-5"
           >
             <EmptyState icon="playlist" aria-hidden="true" />
-            <p class="m-0 text-[13px] text-white/70">{{ failed ? '暂时无法获取热门歌单' : '暂无热门歌单' }}</p>
+            <p class="m-0 text-[13px] text-white/70">{{ failed ? '暂时无法获取' : '暂无' }}{{ feedLabel }}</p>
             <div class="flex flex-wrap justify-center gap-2">
               <BaseButton class="recommend-link" @click="controller()?.navigate('search')">搜索歌曲</BaseButton>
               <BaseButton class="recommend-link" @click="controller()?.navigate('connect')">导入歌单</BaseButton>
@@ -307,21 +320,21 @@ button:focus-visible {
   min-height: calc(13px * 1.4 * 2);
 }
 /* hover 时卡片上浮、封面轻放大，只动 transform/opacity 并受动效设置约束。 */
-.album-rail.rail-motion .feat {
+.album-rail:not(.featured-rail).rail-motion .feat {
   transition:
     transform 220ms ease,
     background-color 220ms ease,
     border-color 220ms ease;
 }
-.album-rail.rail-motion .feat img {
+.album-rail:not(.featured-rail).rail-motion .feat img {
   transition: transform 220ms ease;
 }
-.album-rail.rail-motion .feat:hover,
-.album-rail.rail-motion .feat:focus-visible {
+.album-rail:not(.featured-rail).rail-motion .feat:hover,
+.album-rail:not(.featured-rail).rail-motion .feat:focus-visible {
   transform: translateY(-2px);
 }
-.album-rail.rail-motion .feat:hover img,
-.album-rail.rail-motion .feat:focus-visible img {
+.album-rail:not(.featured-rail).rail-motion .feat:hover img,
+.album-rail:not(.featured-rail).rail-motion .feat:focus-visible img {
   transform: scale(1.04);
 }
 
@@ -340,6 +353,109 @@ button:focus-visible {
 .album-rail .discover-card {
   flex: 0 0 clamp(132px, 15.5cqw, 168px);
   scroll-snap-align: start;
+}
+
+.recommend-section-featured {
+  container-type: inline-size;
+}
+.recommend-section-featured .feat-head {
+  margin: 4px 1px 12px;
+}
+.recommend-section-featured .feat-head h5 {
+  font-size: clamp(16px, 2.5cqi, 19px);
+  letter-spacing: 0;
+}
+.recommend-section-featured .feat-head span {
+  letter-spacing: 0;
+  opacity: 1;
+}
+.liquid-win .recommend-section-featured .recommend-arrow {
+  border-color: rgb(255 255 255 / 24%);
+  background-image: linear-gradient(155deg, rgb(255 255 255 / 14%), transparent);
+  box-shadow: inset 0 1px rgb(255 255 255 / 20%);
+}
+.featured-rail {
+  gap: clamp(8px, 1.6cqi, 14px);
+  overscroll-behavior-x: contain;
+  scroll-padding-inline: 2px;
+}
+/* 封面沿横轴保持统一尺寸，窄窗可露出下一张供继续滑动。 */
+.featured-rail .discover-card {
+  flex-basis: clamp(152px, 22cqi, 216px);
+  container-type: inline-size;
+  border: 1px solid rgb(255 255 255 / 11%);
+  border-radius: 16px;
+  background: linear-gradient(165deg, rgb(255 255 255 / 6%), rgb(255 255 255 / 2%));
+}
+.liquid-win .featured-rail .discover-card {
+  border-color: rgb(255 255 255 / 23%);
+  background: linear-gradient(150deg, rgb(255 255 255 / 13%), rgb(255 255 255 / 3%));
+  box-shadow: inset 0 1px rgb(255 255 255 / 15%);
+}
+.featured-rail .feat {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-height: 100%;
+  padding: 8px 8px 11px;
+  border: 0;
+  border-radius: 15px;
+  background: transparent;
+  box-shadow: none;
+}
+.featured-rail.rail-motion .feat {
+  transition: background-color 160ms ease;
+}
+.featured-rail .feat:hover,
+.featured-rail .feat:focus-visible {
+  background: rgb(255 255 255 / 6%);
+}
+.featured-rail .feat:focus-visible {
+  outline-offset: -2px;
+}
+.featured-rail .feat img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  margin: 0 0 9px;
+  border-radius: 10px;
+  object-fit: cover;
+}
+.featured-rail .feat b {
+  margin: 0;
+  color: rgb(255 255 255 / 95%);
+  font-size: 13px;
+}
+.featured-rail .feat span {
+  margin-top: 4px;
+  color: rgb(255 255 255 / 65%);
+  font-size: 11px;
+  opacity: 1;
+}
+.featured-rail .discover-play {
+  top: calc(100cqi - 52px);
+  right: 15px;
+  bottom: auto;
+  border-color: rgb(255 255 255 / 45%);
+  background: rgb(12 16 24 / 78%);
+  color: white;
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+}
+.liquid-win .featured-rail .discover-play {
+  background: linear-gradient(155deg, rgb(12 16 24 / 66%), rgb(12 16 24 / 90%));
+}
+.featured-rail .discover-play:is(:hover, :focus-visible) {
+  background: white;
+  color: #17171e;
+}
+@media (hover: hover) {
+  .featured-rail .discover-card:not(:hover):not(:focus-within) .discover-play:not([aria-busy=true]) {
+    opacity: 1;
+    pointer-events: auto;
+    transform: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

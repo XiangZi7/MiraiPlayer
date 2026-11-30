@@ -602,6 +602,7 @@ export const usePlayerStore = defineStore('player', () => {
     tracks,
     registerCatalogTracks,
     refreshFavorites: favorites.refreshFavorites,
+    neteaseFavoriteIds: favorites.neteaseFavoriteIds,
     refreshImportedPlaylist,
     toggleFavorite: favorites.toggleFavorite,
     observeFavoritePlaylist: favorites.observeFavoritePlaylist,
