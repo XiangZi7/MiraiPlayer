@@ -2,6 +2,7 @@ import type { AxiosRequestConfig, AxiosInstance } from 'axios'
 
 const errorMessages: Readonly<Record<string, string>> = {
   invalid_playlist_url: '无法识别该歌单链接，请粘贴公开歌单详情页地址。',
+  mv_capability_unsupported: '该平台暂未提供这项 MV 功能。',
   not_found: '平台未找到该公开资源。',
   account_authorization_required: '读取该平台的个人歌单需要平台授权。',
   auth_unsupported: '该平台的扫码登录暂未接通，请使用公开主页或歌单分享链接。',

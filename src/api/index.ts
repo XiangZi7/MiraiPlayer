@@ -6,6 +6,8 @@ import {
   clearPlaybackGrant,
 } from '@/services/player/playback-session'
 
+export * from '@/api/mv'
+
 export type MusicPlatform = 'netease' | 'kugou' | 'kuwo'
 export type PublicProfilePlatform = Exclude<MusicPlatform, 'kugou'>
 export type CatalogCollectionKind = 'artist' | 'album'
@@ -20,6 +22,10 @@ export interface CatalogTrack {
   id: string
   /** 酷狗公开曲目记录里与文件 hash 对应的专辑曲目编号。 */
   kugouAlbumAudioId?: string | null
+  /** 同平台目录已确认的 MV 编号。 */
+  mvId?: string | null
+  /** 原平台列表和旧缓存可能直接保留的小写 MV 字段。 */
+  mvid?: number | string | null
   title: string
   artists: string[]
   /** 来自这首歌所属平台的歌手与专辑编号，旧版曲目可能缺少。 */

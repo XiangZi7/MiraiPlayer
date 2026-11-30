@@ -8,5 +8,7 @@ pub(crate) mod settings;
 #[cfg(target_os = "windows")]
 pub(crate) mod shadow_hit_test;
 pub(crate) mod tray;
+#[cfg(target_os = "windows")]
+mod tray_backdrop;
 pub(crate) mod tray_menu;
 pub(crate) mod windows;

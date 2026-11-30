@@ -1,7 +1,14 @@
 export type TrayMenuAction =
   'main' | 'mini' | 'lyrics' | 'media' | 'settings' | 'exit'
 
-export type TrayAction = TrayMenuAction | 'toggle'
+export type TrayPlaybackAction = 'prev' | 'toggle' | 'next'
+
+export type TrayAction = TrayMenuAction | TrayPlaybackAction
+
+export interface TrayOpened {
+  miniEnabled: boolean
+  nativeBackdrop: boolean
+}
 
 export interface TrayMenuEntry {
   id: TrayMenuAction
@@ -50,6 +57,7 @@ export function trayErrorMessage(error: unknown): string {
   return message.trim().slice(0, 180) || '托盘操作失败，请重试。'
 }
 
+// 无可播曲目时禁用播放和切歌，其他快捷入口仍可用。
 export function canRunTrayAction(
   action: TrayAction,
   busy: TrayAction | null,
@@ -59,6 +67,7 @@ export function canRunTrayAction(
   return (
     busy === null &&
     (action !== 'mini' || miniEnabled) &&
-    (action !== 'toggle' || hasTrack)
+    (hasTrack ||
+      (action !== 'prev' && action !== 'toggle' && action !== 'next'))
   )
 }

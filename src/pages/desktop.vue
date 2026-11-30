@@ -17,7 +17,10 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { LogicalPosition } from '@tauri-apps/api/dpi'
 import { Menu, MenuItem, type MenuOptions } from '@tauri-apps/api/menu'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseContextMenu, { type ContextMenuEntry } from '@/components/ui/BaseContextMenu.vue'
+import NotificationHost from '@/components/ui/NotificationHost.vue'
 import CoverThumbnail from '@/components/player/CoverThumbnail.vue'
+import { notify } from '@/services/notification'
 import { formatTime } from '@/utils/format'
 import {
   animateSourceDesktop,
@@ -28,6 +31,7 @@ import type { SourceAction, SourceSnapshot } from '@/types/prototype'
 const route = useRoute()
 const root = useTemplateRef<HTMLElement>('root')
 const surface = useTemplateRef<HTMLElement>('surface')
+const styledMenu = useTemplateRef<InstanceType<typeof BaseContextMenu>>('styledMenu')
 const mode = computed(() => String(route.params.mode))
 // 响应式状态：小窗只接收原稿快照，不创建另一套播放器或改写原稿卡片。
 const state = reactive({
@@ -89,11 +93,43 @@ let contextMenu: Menu | undefined
 let lockMenuItem: MenuItem | undefined
 let contextOpening = false
 
-// 菜单只作用于当前桌面卡片，不使用会退出整个应用的全局 Quit 项。
-async function openContextMenu(event: MouseEvent): Promise<void> {
-  if (!isTauri() || contextOpening) return
+// 修改歌词穿透锁定并同步主播放器，失败时回到最近的真实状态。
+async function toggleLyricLock(): Promise<void> {
+  const locked = !state.snapshot.locked
+  state.snapshot = { ...state.snapshot, locked }
+  try {
+    await emitTo('main', 'desktop-lock', locked)
+  } catch {
+    if (state.snapshot.locked === locked)
+      state.snapshot = { ...state.snapshot, locked: !locked }
+    notify('无法更改桌面歌词锁定，请重试。', 'error')
+  }
+}
+
+// 在可点击卡片区域展示玻璃菜单，过矮的小窗交给系统菜单完整显示。
+async function openContextMenu(event: MouseEvent | KeyboardEvent): Promise<void> {
+  const menu = styledMenu.value
+  if (!isTauri() || contextOpening || !menu?.handles(event) || !root.value || !surface.value) return
   const window = getCurrentWindow()
   if (!['lyrics', 'mini', 'media'].includes(window.label)) return
+  const trigger = event.target instanceof HTMLButtonElement ? event.target : root.value
+  const primary: ContextMenuEntry[] = [{
+    id: 'open-main', label: '打开主播放器', action: () => emitTo<SourceAction>('main', 'player-action', { type: 'focus' }),
+    icon: 'M4 5h16v14H4zm0 4h16',
+  }]
+  if (mode.value === 'lyrics') {
+    primary.push({
+      id: 'lock', label: '锁定桌面歌词', checked: state.snapshot.locked,
+      icon: 'M6 11h12v9H6zm3 0V7a3 3 0 0 1 6 0v4', action: toggleLyricLock,
+    })
+  }
+  if (menu.open(event, {
+    label: '桌面小窗操作', trigger, boundary: surface.value, requireRoom: true,
+    sections: [primary, [{ id: 'close', label: '关闭小窗', icon: 'm6 6 12 12M6 18 18 6', danger: true, action: () => window.close() }]],
+  })) return
+
+  event.preventDefault()
+  event.stopPropagation()
   contextOpening = true
   try {
     if (!contextMenu) {
@@ -108,11 +144,7 @@ async function openContextMenu(event: MouseEvent): Promise<void> {
         lockMenuItem = await MenuItem.new({
           id: 'lyrics-lock',
           text: '锁定桌面歌词',
-          action: () => {
-            const locked = !state.snapshot.locked
-            state.snapshot = { ...state.snapshot, locked }
-            void emitTo('main', 'desktop-lock', locked)
-          },
+          action: () => void toggleLyricLock(),
         })
         items.push(lockMenuItem)
       }
@@ -132,12 +164,14 @@ async function openContextMenu(event: MouseEvent): Promise<void> {
       await lockMenuItem.setText(
         state.snapshot.locked ? '解除歌词锁定' : '锁定桌面歌词'
       )
-    await contextMenu.popup(
-      new LogicalPosition(event.clientX, event.clientY),
-      window
-    )
-  } catch (error) {
-    console.warn('打开桌面卡片菜单失败', error)
+    const rect = surface.value?.getBoundingClientRect()
+    if (disposed || !rect) return
+    const position = event instanceof MouseEvent
+      ? new LogicalPosition(event.clientX, event.clientY)
+      : new LogicalPosition(rect.left + 16, rect.bottom - 10)
+    await contextMenu.popup(position, window)
+  } catch {
+    notify('无法打开桌面小窗菜单，请重试。', 'error')
   } finally {
     contextOpening = false
   }
@@ -261,7 +295,10 @@ onUnmounted(() => {
     ref="root"
     id="desk"
     class="desk native-desktop border-line relative h-[400px] overflow-hidden rounded-[20px] border text-left"
-    @contextmenu.prevent="openContextMenu"
+    data-context-menu-root
+    tabindex="-1"
+    @contextmenu="openContextMenu"
+    @keydown="openContextMenu"
   >
     <div
       v-if="mode === 'lyrics'"
@@ -543,6 +580,10 @@ onUnmounted(() => {
         ></BaseButton>
       </div>
     </div>
+    <!-- 桌面小窗使用与主播放器一致的玻璃菜单，边界限制在原生可点击区域。 -->
+    <BaseContextMenu ref="styledMenu" :motion="snapshot.motion" :glass-style="snapshot.glassStyle" />
+    <!-- 桌面卡片的操作错误使用共享通知。 -->
+    <NotificationHost class="desktop-notification" />
   </div>
 </template>
 <style scoped>
@@ -565,6 +606,9 @@ onUnmounted(() => {
 }
 .native-desktop::before {
   display: none;
+}
+.desktop-notification {
+  inset: 34px 32px auto;
 }
 .native-desktop .desk-lyr,
 .native-desktop .tray-pop,

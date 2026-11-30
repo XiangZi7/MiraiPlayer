@@ -8,6 +8,7 @@ import { LogicalPosition, LogicalSize, PhysicalPosition } from '@tauri-apps/api/
 import { Menu } from '@tauri-apps/api/menu'
 import IslandCover from '@/components/player/IslandCover.vue'
 import IslandPlayer from '@/components/player/IslandPlayer.vue'
+import BaseContextMenu from '@/components/ui/BaseContextMenu.vue'
 import { useIslandKeyboardFocus } from '@/composables/useIslandKeyboardFocus'
 import NotificationHost from '@/components/ui/NotificationHost.vue'
 import { notify } from '@/services/notification'
@@ -23,6 +24,7 @@ let contextMenu: Menu | undefined
 let contextOpening = false
 const trigger = useTemplateRef<HTMLButtonElement>('trigger')
 const surface = useTemplateRef<HTMLElement>('surface')
+const styledMenu = useTemplateRef<InstanceType<typeof BaseContextMenu>>('styledMenu')
 const reducedMotion = usePreferredReducedMotion()
 const keyboardFocus = useIslandKeyboardFocus()
 const panel = reactive({
@@ -176,11 +178,24 @@ function controlPlayer(action: SourceAction): void {
   void emitTo('main', 'player-action', action).catch(() => notify('无法控制主播放器，请重试', 'error'))
 }
 
-// 独立灵动岛和三张桌面卡片一样，可右键收起自身，不退出主播放器。
-async function openContextMenu(event: MouseEvent): Promise<void> {
-  if (!isTauri() || contextOpening) return
+// 展开后的灵动岛显示玻璃菜单，收起的胶囊使用能越出自身边界的系统菜单。
+async function openContextMenu(event: MouseEvent | KeyboardEvent): Promise<void> {
+  const menu = styledMenu.value
+  if (!isTauri() || contextOpening || !menu?.handles(event) || !surface.value) return
   const window = getCurrentWindow()
   if (window.label !== 'island') return
+  const target = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('button:enabled') : null
+  const anchor = target ?? (panel.expanded ? surface.value : trigger.value)
+  if (anchor && menu.open(event, {
+    label: '灵动岛操作', trigger: anchor, boundary: surface.value, requireRoom: true,
+    sections: [
+      [{ id: 'open-main', label: '打开主播放器', icon: 'M4 5h16v14H4zm0 4h16', action: focusPlayer }],
+      [{ id: 'close', label: '关闭小窗', icon: 'm6 6 12 12M6 18 18 6', danger: true, action: () => window.close() }],
+    ],
+  })) return
+
+  event.preventDefault()
+  event.stopPropagation()
   contextOpening = true
   try {
     contextMenu ??= await Menu.new({
@@ -196,12 +211,14 @@ async function openContextMenu(event: MouseEvent): Promise<void> {
         },
       ],
     })
-    await contextMenu.popup(
-      new LogicalPosition(event.clientX, event.clientY),
-      window
-    )
-  } catch (error) {
-    console.warn('打开灵动岛菜单失败', error)
+    const rect = surface.value?.getBoundingClientRect()
+    if (!rect || disposed) return
+    const position = event instanceof MouseEvent
+      ? new LogicalPosition(event.clientX, event.clientY)
+      : new LogicalPosition(rect.left + 16, rect.bottom - 10)
+    await contextMenu.popup(position, window)
+  } catch {
+    notify('无法打开灵动岛菜单，请重试。', 'error')
   } finally {
     contextOpening = false
   }
@@ -243,9 +260,11 @@ function focusPlayer(): void {
   <div
     class="island-frame"
     :class="{ 'liquid-win': snapshot?.glassStyle === 'liquid' }"
-    @contextmenu.prevent="openContextMenu"
+    data-context-menu-root
+    @contextmenu="openContextMenu"
+    @keydown="openContextMenu"
   >
-    <div v-if="snapshot" ref="surface" class="island-surface"
+    <div v-if="snapshot" ref="surface" class="island-surface" tabindex="-1"
       :class="{ expanded: panel.expanded, animated: snapshot.motion && reducedMotion !== 'reduce', 'keyboard-focus': keyboardFocus }"
       :style="{ '--anchor-x': panel.anchorX + 'px', '--anchor-y': panel.anchorY + 'px' }"
     >
@@ -292,6 +311,9 @@ function focusPlayer(): void {
         @action="controlPlayer" @close="closePanel()" @open="closePanel(false); focusPlayer()"
       />
     </div>
+    <!-- 展开时显示玻璃快捷菜单，独立于播放器内容层。 -->
+    <BaseContextMenu ref="styledMenu" :motion="snapshot?.motion" :glass-style="snapshot?.glassStyle" />
+    <!-- 灵动岛操作失败时显示应用通知。 -->
     <NotificationHost class="island-notification" />
   </div>
 </template>

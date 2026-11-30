@@ -14,7 +14,9 @@ const icons = {
   play: 'M8 5.5v13L19 12Z',
   pause: 'M6 5h4v14H6ZM14 5h4v14h-4Z',
   arrow: 'M7 17 17 7M7 7h10v10',
-  chevron: 'm9 5 7 7-7 7',
+  prev: 'M7 5h2.5v14H7zM19 5v14L9.5 12z',
+  next: 'M14.5 5H17v14h-2.5zM5 5v14l9.5-7z',
+  loading: 'M12 3a9 9 0 0 1 9 9',
 } as const
 
 const props = defineProps<{ name: keyof typeof icons }>()
@@ -25,9 +27,11 @@ const props = defineProps<{ name: keyof typeof icons }>()
   <svg
     viewBox="0 0 24 24"
     :fill="
-      props.name === 'play' || props.name === 'pause' ? 'currentColor' : 'none'
+      ['play', 'pause', 'prev', 'next'].includes(props.name)
+        ? 'currentColor'
+        : 'none'
     "
-    stroke="currentColor"
+    :stroke="['prev', 'next'].includes(props.name) ? 'none' : 'currentColor'"
     stroke-width="1.65"
     stroke-linecap="round"
     stroke-linejoin="round"

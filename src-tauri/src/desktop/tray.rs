@@ -94,7 +94,7 @@ pub(crate) fn focus_main(app: &AppHandle) -> Result<(), String> {
     window.set_focus().map_err(|error| error.to_string())
 }
 
-/// Windows 的 WebView 就绪后换成同主题菜单；其他平台及失败时保留原生入口。
+/// Windows 启动时预热自定义菜单，其他平台沿用原生菜单。
 #[cfg(desktop)]
 pub(crate) fn create(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     // 通知区使用头像近景，缩到小尺寸时仍能辨认眼镜和脸部。
@@ -115,11 +115,14 @@ pub(crate) fn create(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>>
         .mini_item
         .lock()
         .map_err(|_| std::io::Error::other("托盘菜单状态不可用"))? = Some(mini_item);
+    #[cfg(target_os = "windows")]
     super::tray_menu::remember_native_menu(app.handle(), &menu)?;
-    TrayIconBuilder::with_id(TRAY_ICON_ID)
+    let builder = TrayIconBuilder::with_id(TRAY_ICON_ID)
         .icon(image)
-        .tooltip("MiraiPlayer · 右键打开桌面菜单")
-        .menu(&menu)
+        .tooltip("MiraiPlayer · 右键打开桌面菜单");
+    #[cfg(not(target_os = "windows"))]
+    let builder = builder.menu(&menu);
+    builder
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| {
             let id = event.id().as_ref();
@@ -164,6 +167,7 @@ pub(crate) fn create(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>>
                 button,
                 button_state,
                 position,
+                #[cfg(target_os = "windows")]
                 rect,
                 ..
             } = event
@@ -178,33 +182,8 @@ pub(crate) fn create(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>>
                 if let Ok(mut anchor) = app.state::<TrayPreferences>().anchor.lock() {
                     *anchor = Some(position);
                 }
-                if super::tray_menu::is_ready(app) {
-                    // 在 UI 回调里捕获开合代号，不能等 async 任务启动后才记录打开意图。
-                    match super::tray_menu::request_open(app, position, rect) {
-                        Ok(Some(request)) => {
-                            let app = app.clone();
-                            tauri::async_runtime::spawn(async move {
-                                if let Err(error) = super::tray_menu::show(&app, request).await {
-                                    eprintln!("打开自定义托盘菜单失败：{error}");
-                                    let _ = super::tray_menu::restore_native_menu_async(&app).await;
-                                }
-                            });
-                        }
-                        Ok(None) => {}
-                        Err(error) => {
-                            eprintln!("记录托盘菜单位置失败：{error}");
-                            let app = app.clone();
-                            tauri::async_runtime::spawn(async move {
-                                let _ = super::tray_menu::restore_native_menu_async(&app).await;
-                            });
-                        }
-                    }
-                } else {
-                    // 首次右键由已连接的原生菜单承接，自定义菜单就绪后供下次打开。
-                    #[cfg(target_os = "windows")]
-                    super::tray_menu::prepare_window(app);
-                }
-                // ready 前原生菜单保持可用，ready 后只弹缓存的自定义菜单，不打开 mini。
+                #[cfg(target_os = "windows")]
+                super::tray_menu::open_at(app, position, rect);
             } else if button == MouseButton::Left {
                 super::tray_menu::cancel_pending(app);
                 if let Err(error) = focus_main(app) {
@@ -213,5 +192,7 @@ pub(crate) fn create(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>>
             }
         })
         .build(app)?;
+    #[cfg(target_os = "windows")]
+    super::tray_menu::prepare_window(app.handle());
     Ok(())
 }

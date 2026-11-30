@@ -37,7 +37,7 @@ pub(crate) fn create_main_window(app: &AppHandle) -> Result<WebviewWindow, Box<d
     create_window(app, config, None)
 }
 
-/// 所有 Windows 小窗共享 WebView2 数据目录和启动参数，由主窗口的原生会话接管系统媒体键。
+/// 共用 WebView 启动策略，打包后由应用提供菜单，Windows 由原生会话接管系统媒体键。
 pub(crate) fn configure_webview<'a, R: Runtime, M: Manager<R>>(
     builder: WebviewWindowBuilder<'a, R, M>,
 ) -> WebviewWindowBuilder<'a, R, M> {
@@ -46,7 +46,14 @@ pub(crate) fn configure_webview<'a, R: Runtime, M: Manager<R>>(
         "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,HardwareMediaKeyHandling",
         " --autoplay-policy=no-user-gesture-required",
     ));
-    builder
+    if tauri::is_dev() {
+        builder
+    } else {
+        // 在窗口冒泡阶段取消默认菜单，让页面和桌面小窗先处理自己的右键事件。
+        builder.initialization_script(
+            "window.addEventListener('contextmenu', event => event.preventDefault())",
+        )
+    }
 }
 
 /// 主窗口和设置弹窗共用系统外观策略，独立桌面卡片保留各自的配置。

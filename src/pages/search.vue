@@ -2,6 +2,8 @@
 import BaseButton from '@/components/ui/BaseButton.vue'
 import PlayerSearchBox from '@/components/player/PlayerSearchBox.vue'
 import { computed } from 'vue'
+import { useRouter } from 'vue-router'
+import type { MvSummary } from '@/api'
 import TrackList from '@/components/player/TrackList.vue'
 import TrackRow from '@/components/player/TrackRow.vue'
 import PaginationBar from '@/components/ui/PaginationBar.vue'
@@ -19,6 +21,9 @@ import {
 } from '@/services/player/catalog'
 import { usePlayerStore } from '@/stores/player'
 import { firstTrackIndices } from '@/services/player/library'
+import { formatTime } from '@/utils/format'
+
+const router = useRouter()
 const { state, tracks, controller } = usePlayer()
 const { registerCatalogTracks } = usePlayerStore()
 const {
@@ -32,20 +37,43 @@ const {
   kind,
   activeKind,
   supportsPlaylists,
+  supportsMvs,
 } = useCatalogSearch(state)
 const sources = { ...platformNames, local: '本地曲库' } as const
-const kinds = [
+const kinds = computed(() => [
   { label: '歌曲', value: 'tracks' },
-  { label: '歌单', value: 'playlists' },
-]
+  ...(supportsPlaylists.value ? [{ label: '歌单', value: 'playlists' }] : []),
+  ...(supportsMvs.value ? [{ label: 'MV', value: 'mvs' }] : []),
+])
+const searchInputLabel = computed(() =>
+  activeKind.value === 'mvs'
+    ? '搜索 MV、歌手'
+    : activeKind.value === 'playlists'
+      ? '搜索歌单'
+      : '搜索歌曲、歌手'
+)
 const songPage = computed(() =>
   result.value && 'tracks' in result.value ? result.value : null
 )
 const playlistPage = computed(() =>
   result.value && 'playlists' in result.value ? result.value : null
 )
+const mvPage = computed(() =>
+  result.value && 'videos' in result.value ? result.value : null
+)
+const unit = computed(() =>
+  activeKind.value === 'mvs'
+    ? '个 MV'
+    : activeKind.value === 'playlists'
+      ? '个歌单'
+      : '首'
+)
 const emptyMessage = computed(() =>
-  activeKind.value === 'playlists' ? '没有找到匹配的歌单' : '没有找到匹配的歌曲'
+  activeKind.value === 'mvs'
+    ? '没有找到匹配的 MV'
+    : activeKind.value === 'playlists'
+      ? '没有找到匹配的歌单'
+      : '没有找到匹配的歌曲'
 )
 const onlineRows = computed(() =>
   (songPage.value?.tracks || []).map(toSourceTrack)
@@ -86,6 +114,40 @@ function openPlaylist(id: string): void {
     `/discovery/${playlistPage.value.platform}/${encodeURIComponent(id)}`
   )
 }
+
+// 只接受当前平台提供的搜索类型，并将分页交给搜索状态处理。
+function selectKind(value: string): void {
+  if (
+    value === 'tracks' ||
+    (value === 'playlists' && supportsPlaylists.value) ||
+    (value === 'mvs' && supportsMvs.value)
+  )
+    kind.value = value
+}
+
+// MV 链接携带视频自己的平台和编号，可独立打开或复制。
+function mvRoute(item: MvSummary) {
+  return router.resolve({
+    name: 'mv',
+    params: { platform: item.platform, id: item.id },
+  })
+}
+
+// 普通点击保留播放器标题栏历史，修饰键继续使用链接的默认行为。
+function openMv(event: MouseEvent, item: MvSummary): void {
+  if (
+    event.button ||
+    event.ctrlKey ||
+    event.altKey ||
+    event.shiftKey ||
+    event.metaKey
+  )
+    return
+  const player = controller()
+  if (!player) return
+  event.preventDefault()
+  player.navigate('mv', undefined, false, mvRoute(item).fullPath)
+}
 const searchLabel = computed(() =>
   state.query.trim()
     ? `搜索结果 · ${searchIndices.value.length} 首`
@@ -105,7 +167,7 @@ const searchLabel = computed(() =>
     </div>
     <PlayerSearchBox
       variant="page"
-      :label="activeKind === 'playlists' ? '搜索歌单' : '搜索歌曲、歌手'"
+      :label="searchInputLabel"
     />
     <div class="mt-3 flex flex-wrap items-center justify-between gap-3">
       <!-- 曲库选择区：三个在线平台共用关键词，保留本地曲库筛选。 -->
@@ -131,22 +193,20 @@ const searchLabel = computed(() =>
           ></BaseButton
         >
       </div>
-      <!-- 搜索类型切换复用双材质滑动胶囊，仅在当前曲库有歌单接口时出现。 -->
+      <!-- 搜索类型切换复用双材质滑动胶囊，按当前平台能力显示入口。 -->
       <Transition
         name="search-fade"
         :css="state.settings.motion"
       >
         <SlidingTabs
-          v-if="supportsPlaylists"
+          v-if="kinds.length > 1"
           class="set-seg inline-flex"
           role="group"
           aria-label="搜索类型"
           kind="segment"
           :model-value="activeKind"
           :options="kinds"
-          @update:model-value="
-            kind = $event === 'playlists' ? 'playlists' : 'tracks'
-          "
+          @update:model-value="selectKind"
         />
       </Transition>
     </div>
@@ -197,7 +257,11 @@ const searchLabel = computed(() =>
         </div>
         <!-- 无结果状态：沿用同一张贴纸插画，文案区分未命中。 -->
         <div
-          v-else-if="!onlineRows.length && !playlistPage?.playlists.length"
+          v-else-if="
+            !onlineRows.length &&
+            !playlistPage?.playlists.length &&
+            !mvPage?.videos.length
+          "
           class="pop-search-empty"
           role="img"
           :aria-label="emptyMessage"
@@ -210,6 +274,65 @@ const searchLabel = computed(() =>
             decoding="async"
           />
           <span>{{ emptyMessage }}</span>
+        </div>
+        <!-- MV 摘要卡保留视频比例和来源身份，点击后进入独立播放页。 -->
+        <div
+          v-else-if="mvPage"
+          class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,205px),1fr))] gap-3"
+          aria-label="MV 搜索结果"
+        >
+          <a
+            v-for="item in mvPage.videos"
+            :key="item.platform + ':' + item.id"
+            class="mv-hit"
+            :href="mvRoute(item).href"
+            @click="openMv($event, item)"
+          >
+            <div class="mv-hit-media">
+              <img
+                v-if="item.coverUrl"
+                :src="item.coverUrl"
+                alt=""
+                loading="lazy"
+                decoding="async"
+              />
+              <svg
+                v-else
+                class="size-6 opacity-60"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.6"
+                aria-hidden="true"
+              >
+                <rect
+                  x="3"
+                  y="5"
+                  width="18"
+                  height="14"
+                  rx="3"
+                />
+                <path d="m10 9 5 3-5 3Z" />
+              </svg>
+              <span
+                v-if="item.durationMs != null"
+                class="mv-hit-duration"
+                >{{ formatTime(item.durationMs / 1000) }}</span
+              >
+            </div>
+            <div class="grid min-w-0 gap-0.5 px-3 py-2.5">
+              <strong
+                class="truncate text-[13px]"
+                :title="item.title"
+                >{{ item.title }}</strong
+              >
+              <span
+                v-if="item.artists.length"
+                class="truncate text-xs text-white/70"
+                >{{ item.artists.join(' / ') }}</span
+              >
+            </div>
+          </a>
         </div>
         <!-- 歌单摘要只展示当前页，点击歌单后才读取曲目。 -->
         <div
@@ -261,8 +384,27 @@ const searchLabel = computed(() =>
           v-model:current="pageNum"
           page-key="catalog-search"
           :total="Math.min(result.total, searchPageSize * 1000)"
-          :unit="activeKind === 'playlists' ? '个歌单' : '首'"
+          :unit="unit"
         />
+        <nav
+          v-else-if="mvPage && (pageNum > 1 || mvPage.hasMore)"
+          class="mt-4 flex items-center justify-center gap-3 text-xs"
+          aria-label="MV 分页"
+        >
+          <BaseButton
+            class="mv-page-button"
+            :disabled="pageNum <= 1"
+            @click="pageNum--"
+            >上一页</BaseButton
+          >
+          <span>第 {{ pageNum }} 页</span>
+          <BaseButton
+            class="mv-page-button"
+            :disabled="!mvPage.hasMore"
+            @click="pageNum++"
+            >下一页</BaseButton
+          >
+        </nav>
       </div>
       <div
         v-else
@@ -343,9 +485,58 @@ const searchLabel = computed(() =>
   border-color: rgb(255 255 255 / 0.45);
 }
 .playlist-hit:focus-visible,
-.src-chip:focus-visible {
+.src-chip:focus-visible,
+.mv-hit:focus-visible,
+.mv-page-button:focus-visible {
   outline: 2px solid white;
   outline-offset: 2px;
+}
+.mv-hit {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid rgb(255 255 255 / 12%);
+  border-radius: 12px;
+  background: rgb(255 255 255 / 5%);
+  color: inherit;
+}
+.mv-hit:hover {
+  background: rgb(255 255 255 / 12%);
+  border-color: rgb(255 255 255 / 30%);
+}
+:global(.liquid-win) .mv-hit {
+  border-color: rgb(255 255 255 / 24%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 14%);
+}
+.mv-hit-media {
+  position: relative;
+  display: grid;
+  aspect-ratio: 16 / 9;
+  place-items: center;
+  overflow: hidden;
+  background: rgb(12 14 22 / 52%);
+}
+.mv-hit-media img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.mv-hit-duration {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  border-radius: 4px;
+  background: rgb(0 0 0 / 72%);
+  padding: 2px 5px;
+  font-size: 11px;
+}
+.mv-page-button {
+  border: 1px solid rgb(255 255 255 / 20%);
+  border-radius: 6px;
+  padding: 5px 8px;
+}
+.mv-page-button:disabled {
+  opacity: 0.45;
 }
 @media (prefers-reduced-motion: no-preference) {
   .search-fade-enter-active,

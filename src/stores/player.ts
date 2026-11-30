@@ -20,6 +20,7 @@ import type {
 } from '@/api'
 import {
   catalogKey,
+  catalogMvId,
   fetchLinkedPlaylist,
   platformNames,
   toSourceTrack,
@@ -119,6 +120,7 @@ export type PlayerPage =
   | 'daily'
   | 'discovery'
   | 'search'
+  | 'mv'
   | 'library'
   | 'playlists'
   | 'albums'
@@ -240,7 +242,7 @@ export const usePlayerStore = defineStore('player', () => {
     /** 搜索页当前曲库，快捷搜索歌名时跟随歌曲来源。 */
     searchPlatform: 'netease' as MusicPlatform | 'local',
     /** 当前搜索类别，手动提交关键词时保留用户的选择。 */
-    searchKind: 'tracks' as 'tracks' | 'playlists',
+    searchKind: 'tracks' as 'tracks' | 'playlists' | 'mvs',
     /** 输入草稿与提交次数，编辑不触发搜索。 */
     queryDraft: '',
     queryRevision: 0,
@@ -327,6 +329,8 @@ export const usePlayerStore = defineStore('player', () => {
         if ((!track.album || track.album === '—') && item.album) track.album = item.album
         if (track.catalog && item.artistRefs?.length) track.catalog.artistRefs = item.artistRefs
         if (track.catalog && item.albumRef?.name === track.album) track.catalog.albumRef = item.albumRef
+        if (track.catalog && (item.mvId !== undefined || item.mvid !== undefined))
+          track.catalog.mvId = catalogMvId(item)
         if ((!track.cover || track.cover === defaultCover) && item.coverUrl) track.cover = item.coverUrl
         return existing
       }

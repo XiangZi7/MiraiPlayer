@@ -19,6 +19,13 @@ export function catalogKey(item: {
   return `${item.platform}:${item.id}`
 }
 
+// 从列表或旧缓存的字段读取有效 MV 编号，零值和空值均表示无关联。
+export function catalogMvId(track: Pick<CatalogTrack, 'mvid' | 'mvId'>): string | undefined {
+  const id = track.mvid === undefined ? track.mvId : track.mvid
+  const value = typeof id === 'number' && Number.isSafeInteger(id) ? String(id) : id
+  return typeof value === 'string' && /^[1-9]\d{0,19}$/.test(value) ? value : undefined
+}
+
 // 将 API 曲目转换为公用列表与播放队列的曲目类型。
 export function toSourceTrack(track: CatalogTrack): SourceTrack {
   return {
@@ -35,6 +42,7 @@ export function toSourceTrack(track: CatalogTrack): SourceTrack {
       platform: track.platform,
       id: track.id,
       sourceUrl: track.sourceUrl,
+      mvId: catalogMvId(track),
       artistRefs: track.artistRefs,
       albumRef: track.albumRef,
       kugouAlbumAudioId: track.platform === 'kugou' ? track.kugouAlbumAudioId ?? undefined : undefined,

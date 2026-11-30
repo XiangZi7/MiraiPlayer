@@ -23,21 +23,24 @@ import {
   trayUtilityEntries,
   type TrayAction,
   type TrayMenuAction,
+  type TrayPlaybackAction,
 } from '@/types/tray'
 
 const props = defineProps<{
   snapshot: SourceSnapshot | null
   glassStyle: string
+  nativeBackdrop: boolean
   motion: boolean
   miniEnabled: boolean
   busy: TrayAction | null
-  error: string
+  volume: number | null
   cycle: number
   opened: boolean
 }>()
 const emit = defineEmits<{
   action: [action: TrayMenuAction]
-  toggle: []
+  playback: [action: TrayPlaybackAction]
+  volume: [value: number]
   dismiss: []
   resize: [height: number]
 }>()
@@ -69,26 +72,29 @@ useResizeObserver(surface, reportSize, { box: 'border-box' })
 useEventListener(window, 'resize', reportSize)
 onClickOutside(surface, () => emit('dismiss'))
 
+// 方向键跳过禁用的菜单项，音量滑杆保留自己的方向键和 Home/End 行为。
 function keydown(event: KeyboardEvent): void {
   if (!['ArrowDown', 'ArrowUp', 'Home', 'End', 'Tab'].includes(event.key))
     return
+  if (event.key !== 'Tab' && event.target instanceof HTMLInputElement) return
   const selector =
     event.key === 'Tab'
-      ? 'button:not(:disabled)'
+      ? 'button:not(:disabled), input:not(:disabled)'
       : '[role="menuitem"]:not(:disabled)'
   const buttons = Array.from(
-    surface.value?.querySelectorAll<HTMLButtonElement>(selector) ?? []
+    surface.value?.querySelectorAll<HTMLElement>(selector) ?? []
   )
   if (!buttons.length) return
   event.preventDefault()
   event.stopPropagation()
-  const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
+  const index = buttons.indexOf(document.activeElement as HTMLElement)
   const button =
     buttons[nextTrayFocus(event.key, index, buttons.length, event.shiftKey)]
   button?.focus({ preventScroll: true })
   button?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }
 useEventListener(surface, 'keydown', keydown)
+// 缓存窗口每次打开时重置滚动和焦点，并取消上一次入场动画。
 watch(
   () => props.cycle,
   async () => {
@@ -101,10 +107,13 @@ watch(
     entrance?.cancel()
     if (animate.value)
       entrance = surface.value.animate(
-        [
-          { opacity: 0, transform: 'translateY(6px)' },
-          { opacity: 1, transform: 'translateY(0)' },
-        ],
+        // 贴合原生磨砂层时仅淡入，防止位移露出背后的独立圆角。
+        props.nativeBackdrop
+          ? [{ opacity: 0.84 }, { opacity: 1 }]
+          : [
+              { opacity: 0, transform: 'translateY(4px)' },
+              { opacity: 1, transform: 'translateY(0)' },
+            ],
         { duration: 160, easing: 'cubic-bezier(.2,.8,.2,1)' }
       )
   }
@@ -146,10 +155,6 @@ watch(
     button?.focus({ preventScroll: true })
   }
 )
-watch(
-  () => props.error,
-  () => void nextTick(reportSize)
-)
 onMounted(async () => {
   await document.fonts.ready
   await nextTick()
@@ -164,30 +169,24 @@ onUnmounted(() => {
 <template>
   <section
     ref="surface"
-    class="tray-menu"
+    class="tray-menu panel-scroll"
     :data-material="liquid ? 'liquid' : 'frosted'"
-    :data-tray-motion="animate ? 'on' : 'off'"
+    :data-native-backdrop="nativeBackdrop || undefined"
+    :data-tray-motion="animate && opened ? 'on' : 'off'"
     :style="{ '--tray-glow': snapshot?.track.glow || 'rgba(140,160,255,.35)' }"
     aria-label="MiraiPlayer 托盘快捷菜单"
   >
-    <div class="tray-menu-heading">
-      <img class="tray-brand-icon" src="@/assets/miraiplayer.png" width="29" height="29" alt="" />
-      <div class="tray-brand-text">
-        <b>Mirai Player</b>
-        <span>音乐与桌面，随手可达</span>
-      </div>
-      <span class="tray-material">{{ liquid ? 'LIQUID' : 'FROSTED' }}</span>
-    </div>
     <TrayNowPlaying
       :snapshot="snapshot"
-      :pending="busy !== null"
-      :animate="animate && opened"
-      @toggle="emit('toggle')"
+      :busy="busy"
+      :volume="volume"
+      @playback="emit('playback', $event)"
+      @volume="emit('volume', $event)"
     />
+    <div class="tray-menu-divider" />
     <div
       role="menu"
       aria-label="播放器和桌面组件"
-      class="tray-menu-entries"
     >
       <TrayMenuItem
         :entry="trayMainEntry"
@@ -195,7 +194,10 @@ onUnmounted(() => {
         :loading="busy === 'main'"
         @select="emit('action', $event)"
       />
-      <div class="tray-section-label">桌面组件</div>
+      <div
+        role="separator"
+        class="tray-menu-divider"
+      />
       <TrayMenuItem
         v-for="entry in trayDesktopEntries"
         :key="entry.id"
@@ -218,161 +220,68 @@ onUnmounted(() => {
         @select="emit('action', $event)"
       />
     </div>
-    <p
-      v-if="error"
-      class="tray-menu-error"
-      role="alert"
-    >
-      {{ error }}
-    </p>
-    <div class="tray-menu-footer">
-      <span>左键图标 · 打开主窗口</span>
-      <span><kbd>Esc</kbd> 收起</span>
-    </div>
   </section>
 </template>
 
 <style scoped>
 .tray-menu {
+  --tray-glass-opacity: 95%;
   position: relative;
   isolation: isolate;
-  width: 288px;
+  /* 与托盘原生窗口的 CONTENT_WIDTH 和 CORNER_RADIUS 保持一致。 */
+  width: 208px;
   max-width: 100%;
-  max-height: calc(100dvh - 64px);
+  max-height: calc(100dvh - 2 * var(--tray-inset));
   overflow-x: hidden;
   overflow-y: auto;
   border: 1px solid rgb(255 255 255 / 0.18);
-  border-radius: 18px;
-  padding: 10px;
-  background: linear-gradient(
-    135deg,
-    rgba(32, 35, 46, 0.985),
-    rgba(14, 16, 24, 0.98)
-  );
+  border-radius: 12px;
+  padding: 6px;
+  background:
+    radial-gradient(ellipse at 18% 0%, rgb(215 229 250 / 15%), transparent 68%),
+    rgb(21 24 33 / var(--tray-glass-opacity));
   color: #fff;
-  -webkit-backdrop-filter: blur(22px) saturate(1.25);
-  backdrop-filter: blur(22px) saturate(1.25);
+  backdrop-filter: blur(30px) saturate(0.9);
   box-shadow:
-    0 6px 14px rgba(0, 0, 0, 0.28),
-    inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  scrollbar-width: thin;
-  scrollbar-color: rgb(255 255 255 / 0.22) transparent;
+    0 4px 12px rgb(0 0 0 / 28%),
+    inset 0 1px 0 rgb(255 255 255 / 8%);
 }
 .tray-menu::before {
   position: absolute;
   inset: 0;
   z-index: -1;
   border-radius: inherit;
-  background: radial-gradient(
-    220px 120px at 100% 0,
-    var(--tray-glow),
-    transparent 75%
-  );
+  background:
+    linear-gradient(160deg, rgb(255 255 255 / 10%), transparent 60%),
+    radial-gradient(185px 120px at 100% 0, var(--tray-glow), transparent 75%);
   content: '';
-  opacity: 0.15;
+  opacity: 0;
   pointer-events: none;
+  transition: opacity 180ms ease;
 }
 .tray-menu[data-material='liquid'] {
-  border-color: rgb(255 255 255 / 0.3);
+  --tray-glass-opacity: 91%;
+  border-color: rgb(255 255 255 / 28%);
+  backdrop-filter: blur(26px) saturate(1.3);
   box-shadow:
-    0 6px 14px rgba(0, 0, 0, 0.28),
-    inset 0 1px 0 rgba(255, 255, 255, 0.3);
+    0 4px 12px rgb(0 0 0 / 28%),
+    inset 0 1px 0 rgb(255 255 255 / 23%);
+}
+.tray-menu[data-native-backdrop='true'] {
+  --tray-glass-opacity: 69%;
+}
+.tray-menu[data-native-backdrop='true'][data-material='liquid'] {
+  --tray-glass-opacity: 63%;
 }
 .tray-menu[data-material='liquid']::before {
-  background:
-    linear-gradient(160deg, rgb(255 255 255 / 0.12), transparent 48%),
-    radial-gradient(220px 120px at 100% 0, var(--tray-glow), transparent 75%);
-  opacity: 0.5;
+  opacity: 0.65;
 }
-.tray-menu-heading {
-  display: flex;
-  min-height: 44px;
-  align-items: center;
-  gap: 9px;
-  padding: 0 3px 7px;
-}
-.tray-brand-icon {
-  display: block;
-  width: 29px;
-  height: 29px;
-  flex: none;
-  object-fit: contain;
-}
-.tray-brand-text {
-  display: flex;
-  min-width: 0;
-  flex: 1;
-  flex-direction: column;
-  gap: 3px;
-}
-.tray-brand-text b {
-  font-size: 12.5px;
-  font-weight: 800;
-  line-height: 1.3;
-  letter-spacing: -0.025em;
-}
-.tray-brand-text span {
-  color: rgb(255 255 255 / 0.62);
-  font-size: 9px;
-  line-height: 1.4;
-}
-.tray-material {
-  flex: none;
-  border: 1px solid rgb(255 255 255 / 0.14);
-  border-radius: 5px;
-  padding: 3px 5px;
-  color: rgb(255 255 255 / 0.68);
-  font-family: var(--font-mono);
-  font-size: 8px;
-  line-height: 1.3;
-  letter-spacing: 0.055em;
-}
-.tray-menu-entries {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.tray-section-label {
-  padding: 10px 11px 3px;
-  color: rgb(255 255 255 / 0.62);
-  font-size: 10px;
-  font-weight: 600;
-  line-height: 1.4;
-  letter-spacing: 0.045em;
+.tray-menu[data-tray-motion='off']::before {
+  transition: none;
 }
 .tray-menu-divider {
   height: 1px;
-  margin: 6px 10px;
-  background: rgb(255 255 255 / 0.1);
-}
-.tray-menu-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin: 8px 3px 1px;
-  border-top: 1px solid rgb(255 255 255 / 0.08);
-  padding-top: 9px;
-  color: rgb(255 255 255 / 0.62);
-  font-size: 9px;
-  line-height: 1.5;
-}
-.tray-menu-footer kbd {
-  border: 1px solid rgb(255 255 255 / 0.14);
-  border-radius: 4px;
-  padding: 1px 4px;
-  font-family: var(--font-mono);
-  font-size: 8px;
-}
-.tray-menu-error {
-  margin: 8px 3px 0;
-  border: 1px solid rgb(248 113 113 / 0.16);
-  border-radius: 8px;
-  padding: 8px;
-  background: rgb(248 113 113 / 0.08);
-  color: #ffc4c4;
-  font-size: 11px;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
+  margin: 4px 6px;
+  background: rgb(255 255 255 / 12%);
 }
 </style>

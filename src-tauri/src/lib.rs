@@ -1,5 +1,6 @@
 mod app;
 mod desktop;
+mod netease_mv;
 mod playback_credential;
 mod storage;
 mod tuneweave;

@@ -1,14 +1,26 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, toRefs, watch } from 'vue'
+import {
+  computed,
+  nextTick,
+  onMounted,
+  reactive,
+  toRefs,
+  useTemplateRef,
+  watch,
+} from 'vue'
 import { useVirtualList } from '@vueuse/core'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseContextMenu from '@/components/ui/BaseContextMenu.vue'
 import TrackPlaybackBars from '@/components/player/TrackPlaybackBars.vue'
 import CoverThumbnail from '@/components/player/CoverThumbnail.vue'
+import { useTrackContext } from '@/components/player/track-context'
 import { usePlayer } from '@/composables/usePlayer'
 import { formatTime } from '@/utils/format'
 
 const props = defineProps<{ compact?: boolean; showCurrent?: boolean }>()
 const { state, tracks, controller } = usePlayer()
+const menu = useTemplateRef<InstanceType<typeof BaseContextMenu>>('menu')
+const { sections } = useTrackContext()
 const rowHeight = 53
 const indices = computed(() => [...(state.queue ?? [])])
 const { list, wrapperProps, containerProps, scrollTo } = useVirtualList(
@@ -66,10 +78,15 @@ watch(
   () => props.showCurrent,
   visible => {
     if (visible) void reveal(indices.value.indexOf(state.idx))
+    else menu.value?.close()
   },
   { flush: 'post' }
 )
-defineExpose({ browse })
+// 底栏队列识别移到玻璃根层的子菜单，点击操作时保持队列展开。
+function containsMenu(target: EventTarget | null): boolean {
+  return menu.value?.contains(target) ?? false
+}
+defineExpose({ browse, containsMenu })
 const drag = reactive({
   /** 正在拖拽的队列位置。 */ from: null as number | null,
   /** 放置位置。 */ over: null as number | null,
@@ -116,6 +133,29 @@ async function drop(event: DragEvent, position: number): Promise<void> {
     void reveal(indices.value.indexOf(Number(focused)), true)
 }
 const { idx } = toRefs(state)
+
+// 每个队列共用一个浮层，打开时记录真实曲目索引，虚拟位置变化后仍操作原曲目。
+function openMenu(event: MouseEvent | KeyboardEvent, index: number): void {
+  if (!menu.value?.handles(event)) return
+  const track = tracks[index]
+  const trigger =
+    event.target instanceof HTMLButtonElement
+      ? event.target
+      : event.currentTarget instanceof HTMLElement
+        ? event.currentTarget
+        : null
+  if (!trigger || !track) return
+  menu.value.open(event, {
+    label: `《${track.title}》的队列操作`,
+    sections: sections(
+      track,
+      () => controller()?.selectTrack(index, true),
+      index
+    ),
+    trigger,
+    fallbackFocus: () => containerProps.ref.value,
+  })
+}
 </script>
 
 <template>
@@ -123,6 +163,7 @@ const { idx } = toRefs(state)
     v-bind="containerProps"
     class="queue-viewport panel-scroll min-h-0"
     :class="{ 'sidebar-queue': !compact }"
+    tabindex="-1"
     @keydown="browse"
   >
     <div
@@ -148,6 +189,8 @@ const { idx } = toRefs(state)
         role="button"
         tabindex="0"
         @click="controller()?.selectTrack(index, true)"
+        @contextmenu="openMenu($event, index)"
+        @keydown="openMenu($event, index)"
         :aria-current="index === idx ? 'true' : undefined"
         @keydown.enter.self.stop.prevent="
           controller()?.selectTrack(index, true)
@@ -213,31 +256,50 @@ const { idx } = toRefs(state)
           title="下一首播放"
           :aria-label="`下一首播放《${tracks[index]!.title}》`"
           @click.stop="controller()?.playNext(index)"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            fill="currentColor"
+            aria-hidden="true"
+          >
+            <path d="m5 5 7 7-7 7zm8 0 7 7-7 7zM21 5h1v14h-1z" />
+          </svg>
+        </BaseButton>
+        <BaseButton
+          class="qnext grid h-[26px] w-[26px] flex-none cursor-pointer place-items-center rounded-[8px] border-none bg-transparent p-0 text-inherit opacity-[.6] focus-visible:outline focus-visible:outline-white/70"
+          title="更多操作"
+          :aria-label="`《${tracks[index]!.title}》的更多操作`"
+          aria-haspopup="menu"
+          @click.stop="openMenu($event, index)"
           ><svg
             viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
+            fill="currentColor"
+            aria-hidden="true"
           >
-            <path
-              d="M5 5v14l7-7z"
-              fill="currentColor"
-              stroke="none"
+            <circle
+              cx="5"
+              cy="12"
+              r="1.6"
             />
-            <path
-              d="M13 5v14l7-7z"
-              fill="currentColor"
-              stroke="none"
-              opacity=".55"
+            <circle
+              cx="12"
+              cy="12"
+              r="1.6"
             />
-            <path d="M21 5v14" /></svg
+            <circle
+              cx="19"
+              cy="12"
+              r="1.6"
+            /></svg
         ></BaseButton>
         <span class="qd">{{ formatTime(tracks[index]!.dur) }}</span>
         <TrackPlaybackBars :active="index === idx" />
       </div>
     </div>
+    <BaseContextMenu
+      ref="menu"
+      :motion="state.settings.motion"
+    />
   </div>
 </template>
 <style scoped>

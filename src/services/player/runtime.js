@@ -392,8 +392,9 @@ export function mountSourcePlayer(root, options = {}) {
       })
     })
   }
-  // 原稿交互：保留 setVol 对应的界面行为与调用规则。
+  // 设置真实播放音量，并在暂停时也向托盘和桌面小窗同步音量。
   function setVol(v) {
+    const previousVolume = effVol()
     v = Math.max(0, Math.min(100, Math.round(v)))
     state.vol = v
     if (v > 0) {
@@ -402,9 +403,11 @@ export function mountSourcePlayer(root, options = {}) {
     }
     renderVolume()
     showVolTips()
+    if (effVol() !== previousVolume) options.onStateChange?.(getSnapshot())
   }
-  // 原稿交互：保留 toggleMute 对应的界面行为与调用规则。
+  // 切换静音并即时广播新的有效音量，供托盘和桌面小窗更新滑杆。
   function toggleMute() {
+    const previousVolume = effVol()
     if (state.muted || state.vol === 0) {
       state.muted = false
       if (state.vol === 0) state.vol = state.lastVol > 0 ? state.lastVol : 70
@@ -414,6 +417,7 @@ export function mountSourcePlayer(root, options = {}) {
     }
     renderVolume()
     showVolTips()
+    if (effVol() !== previousVolume) options.onStateChange?.(getSnapshot())
   }
   var volTipTimer = 0
   // 按滑杆当前值把气泡对准 thumb 中心，并钳制在定位父级的可见范围内。
@@ -603,6 +607,14 @@ export function mountSourcePlayer(root, options = {}) {
     buildLists()
     render()
   }
+  // 按曲目身份移出非当前歌曲，菜单打开后重新排序也不会删错队列项。
+  function removeQueue(index) {
+    if (index === state.idx) return
+    const position = state.queue?.indexOf(index) ?? -1
+    if (position < 0) return
+    state.queue.splice(position, 1)
+    render()
+  }
   // 将原稿桌面功能入口接入对应的 Tauri 独立窗口。
   function handleUtil(u) {
     if (u === 'lyr') {
@@ -670,6 +682,7 @@ export function mountSourcePlayer(root, options = {}) {
     daily: '每日推荐',
     discovery: '发现歌单',
     search: '搜索',
+    mv: 'MV 播放',
     library: '音乐库',
     playlists: '歌单',
     albums: '专辑',
@@ -692,6 +705,7 @@ export function mountSourcePlayer(root, options = {}) {
   var NAVKEY = {
     daily: 'home',
     discovery: 'home',
+    mv: 'search',
     album: 'library',
     playlists: 'library',
     artist: 'library',
@@ -2260,7 +2274,9 @@ export function mountSourcePlayer(root, options = {}) {
     players().forEach(bindPlayer)
   }
   bind()
+  // MV 页面和弹层保留自身的键盘操作，避免同时控制底栏音乐。
   document.addEventListener('keydown', function (e) {
+    if (e.defaultPrevented || nativeDocument.fullscreenElement || e.target?.closest?.('[data-panel="mv"]')) return
     // 模态层自行处理键盘，避免 Escape 返回首页或空格改变背景播放。
     if (nativeDocument.querySelector('dialog[open]')) return
     if (e.code === 'Escape' && (state.stage || state.stageLoading)) {
@@ -2479,6 +2495,7 @@ export function mountSourcePlayer(root, options = {}) {
     smartList,
     playNext,
     moveQueue,
+    removeQueue,
     render,
     addUploadToLibrary,
   }

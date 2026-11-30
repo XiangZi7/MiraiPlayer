@@ -4,6 +4,8 @@ export interface CatalogSource {
   platform: MusicPlatform
   id: string
   sourceUrl: string
+  /** 同平台目录已确认的音乐视频编号。 */
+  mvId?: string | null
   /** 原曲所在平台的歌手、专辑身份，点击详情时使用。 */
   artistRefs?: CatalogRef[]
   albumRef?: CatalogRef | null

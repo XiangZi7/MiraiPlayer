@@ -8,13 +8,22 @@ const props = withDefaults(
     total: number
     slots?: (number | string)[]
     pageSize?: number
-    unit?: '首' | '个歌单'
+    unit?: '首' | '个歌单' | '个 MV' | '条评论'
   }>(),
   { pageSize: 10, unit: '首' }
 )
 const current = defineModel<number>('current', { default: 1 })
 const root = useTemplateRef<HTMLElement>('root')
 const pages = computed(() => Math.ceil(props.total / props.pageSize))
+const pageLabel = computed(
+  () =>
+    ({
+      首: '歌曲分页',
+      个歌单: '歌单分页',
+      '个 MV': 'MV 分页',
+      条评论: '评论分页',
+    })[props.unit]
+)
 const slots = computed(() => {
   const count = pages.value,
     value = current.value
@@ -36,7 +45,7 @@ function go(page: number): void {
     ref="root"
     class="pager m-[18px_auto_6px] flex w-[fit-content] max-w-[100%] flex-wrap items-center justify-center gap-[3px] rounded-full p-[5px]"
     :data-vue-pager="pageKey"
-    :aria-label="unit === '首' ? '歌曲分页' : '歌单分页'"
+    :aria-label="pageLabel"
   >
     <BaseButton
       class="pg-btn h-[34px] min-w-[34px] place-items-center rounded-full border-none bg-transparent p-[0_7px] font-mono text-[12.5px] font-extrabold text-inherit"

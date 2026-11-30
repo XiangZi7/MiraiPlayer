@@ -347,6 +347,11 @@ async function syncRoute(): Promise<void> {
 
 watch(() => route.fullPath, syncRoute, { flush: 'post' })
 
+// 进入视频页时先暂停主音轨，保留曲目、进度和队列供用户返回。
+watch(() => route.name, name => {
+  if (name === 'mv') player.value?.dispatch({ type: 'pause' })
+})
+
 const desktopIslandVisible = computed(() => state.settings.lyricIsland)
 watch(desktopIslandVisible, visible => {
   if (isTauri()) void setDesktopIsland(visible)
@@ -447,18 +452,19 @@ const compactLibrary = computed(() =>
     <PlayerTitlebar />
     <div
       class="win-body relative z-[3] grid min-h-[0] flex-1 grid-cols-[228px_minmax(0,1fr)_296px]"
-      :class="{ 'library-layout': compactLibrary }"
+      :class="{ 'library-layout': compactLibrary, 'mv-layout': page === 'mv' }"
     >
       <PlayerSidebar />
       <main
         class="main min-w-[0] overflow-y-auto p-[18px_22px_20px]"
         :class="{ 'show-page': page !== 'home' }"
       >
-        <RouterView v-slot="{ Component }"
-          ><KeepAlive><component :is="Component" /></KeepAlive
-        ></RouterView>
+        <RouterView v-slot="{ Component }">
+          <KeepAlive exclude="MvView"><component :is="Component" /></KeepAlive>
+        </RouterView>
       </main>
       <BaseButton
+        v-show="page !== 'mv'"
         class="np-toggle absolute top-[14px] right-[282px] z-[9] grid h-[28px] w-[28px] place-items-center rounded-full p-0 text-white"
         data-np-toggle
         aria-expanded="true"
@@ -476,9 +482,17 @@ const compactLibrary = computed(() =>
           <path d="M9.5 5.5L16 12l-6.5 6.5" />
         </svg>
       </BaseButton>
-      <PlayerNowPlaying />
+      <PlayerNowPlaying v-show="page !== 'mv'" />
     </div>
     <component :is="fullscreenView" v-if="fullscreenView" />
     <PlayerBar />
   </PlayerWindowFrame>
 </template>
+
+<style scoped>
+@media (min-width: 1021px) {
+  .win-body.mv-layout {
+    grid-template-columns: 228px minmax(0, 1fr) 0;
+  }
+}
+</style>

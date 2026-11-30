@@ -17,6 +17,7 @@ export interface PlayerController extends SourcePlayer {
   smartList(day?: string): number[]
   playNext(index: number): void
   moveQueue(from: number, to: number): void
+  removeQueue(index: number): void
   render(): void
   addUploadToLibrary(index: number): void
 }

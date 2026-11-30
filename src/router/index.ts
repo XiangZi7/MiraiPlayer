@@ -34,6 +34,13 @@ export const router = createRouter({
           meta: { playerPage: 'search' },
         },
         {
+          path: 'mv/:platform(netease|kugou|kuwo)/:id([A-Za-z0-9_-]+)',
+          name: 'mv',
+          component: () => import('@/pages/mv/index.vue'),
+          props: true,
+          meta: { playerPage: 'mv' },
+        },
+        {
           path: 'library',
           component: () => import('@/pages/library/index.vue'),
           meta: { playerPage: 'library' },

@@ -17,6 +17,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
+            crate::netease_mv::netease_mv_detail,
+            crate::netease_mv::netease_mv_playback,
             crate::tuneweave::tuneweave_begin_login,
             crate::tuneweave_catalog::tuneweave_kugou_search_hash,
             crate::tuneweave::tuneweave_finish_login,
@@ -41,6 +43,7 @@ pub fn run() {
             tray_menu::resize_tray_menu,
             tray_menu::dismiss_tray_menu,
             tray_menu::run_tray_action,
+            tray_menu::set_tray_volume,
             settings::open_settings_window,
             #[cfg(target_os = "windows")]
             crate::desktop::media_session::update_system_media_session,

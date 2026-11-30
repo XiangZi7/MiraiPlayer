@@ -70,7 +70,11 @@ async function keydown(event: KeyboardEvent): Promise<void> {
 function containsTarget(target: EventTarget | null): boolean {
   return (
     target instanceof Node &&
-    !!(root.value?.contains(target) || panel.value?.contains(target))
+    !!(
+      root.value?.contains(target) ||
+      panel.value?.contains(target) ||
+      queueList.value?.containsMenu(target)
+    )
   )
 }
 
@@ -82,9 +86,19 @@ useEventListener(document, 'focusin', event => {
   if (state.open && !containsTarget(event.target)) close()
 })
 // 拖放或虚拟行回收可能让浏览器暂时把焦点交给 body，Escape 仍然归当前气泡处理。
-useEventListener(document, 'keydown', event => {
-  if (state.open && event.key === 'Escape') void keydown(event)
-}, { capture: true })
+useEventListener(
+  document,
+  'keydown',
+  event => {
+    if (
+      state.open &&
+      event.key === 'Escape' &&
+      !queueList.value?.containsMenu(event.target)
+    )
+      void keydown(event)
+  },
+  { capture: true }
+)
 useEventListener(window, 'blur', () => close())
 // 打开全屏后隐藏底栏气泡，两个队列入口不会抢同一个开关。
 watch(

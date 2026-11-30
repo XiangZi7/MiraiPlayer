@@ -1,22 +1,27 @@
 //! 自定义托盘菜单：缓存透明 WebView、最小 IPC、工作区定位和原生菜单回退。
 
-use super::{tray, windows::SURFACE_INSET};
+use super::tray;
 use serde::Deserialize;
 use std::sync::{
     Mutex,
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
 use tauri::{
-    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalRect, PhysicalSize, Rect,
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalRect, PhysicalSize,
     WebviewWindow, Window, WindowEvent, Wry, menu::Menu,
 };
 #[cfg(target_os = "windows")]
-use tauri::{WebviewUrl, WebviewWindowBuilder, utils::config::Color, webview::PageLoadEvent};
+use tauri::{Rect, WebviewUrl, WebviewWindowBuilder, utils::config::Color, webview::PageLoadEvent};
 
 pub(crate) const TRAY_LABEL: &str = "tray";
-const CONTENT_WIDTH: f64 = 288.0;
-const INITIAL_HEIGHT: f64 = 440.0;
+const CONTENT_WIDTH: f64 = 208.0;
+const INITIAL_HEIGHT: f64 = 291.0;
+const SURFACE_INSET: f64 = 24.0;
+#[cfg(target_os = "windows")]
+const CORNER_RADIUS: f64 = 12.0;
 const MENU_GAP: f64 = 4.0;
+#[cfg(target_os = "windows")]
+const READY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
 
 pub(crate) struct TrayMenuState {
     ready: AtomicBool,
@@ -32,8 +37,10 @@ pub(crate) struct TrayMenuState {
     height: Mutex<f64>,
     anchor: Mutex<Option<PhysicalRect<f64, u32>>>,
     fallback: Mutex<Option<Menu<Wry>>>,
+    native_menu_active: AtomicBool,
 }
 impl Default for TrayMenuState {
+    /// 启动时等待自定义页面，先保留预热尺寸和取消状态。
     fn default() -> Self {
         Self {
             ready: AtomicBool::new(false),
@@ -48,6 +55,7 @@ impl Default for TrayMenuState {
             height: Mutex::new(INITIAL_HEIGHT),
             anchor: Mutex::new(None),
             fallback: Mutex::new(None),
+            native_menu_active: AtomicBool::new(false),
         }
     }
 }
@@ -67,7 +75,7 @@ impl Drop for AtomicGuard<'_> {
 
 /// 页面代号和开合代号相互独立，正常收起不会使缓存 Vue 的尺寸 session 失效。
 #[derive(Clone, Copy)]
-pub(crate) struct OpenRequest {
+struct OpenRequest {
     generation: u64,
     opening: u64,
 }
@@ -77,6 +85,16 @@ fn new_request(state: &TrayMenuState) -> OpenRequest {
         generation: state.generation.load(Ordering::Acquire),
         opening: state.opening.fetch_add(1, Ordering::AcqRel) + 1,
     }
+}
+/// 首次尺寸握手只接续仍未取消的最新右键，后续尺寸变化不会重复弹出。
+fn finish_loading(state: &TrayMenuState) -> Option<OpenRequest> {
+    if state.ready.swap(true, Ordering::AcqRel) || !state.wanted.load(Ordering::Acquire) {
+        return None;
+    }
+    Some(OpenRequest {
+        generation: state.generation.load(Ordering::Acquire),
+        opening: state.opening.load(Ordering::Acquire),
+    })
 }
 fn valid_request(state: &TrayMenuState, request: OpenRequest) -> bool {
     state.ready.load(Ordering::Acquire)
@@ -99,7 +117,21 @@ pub(crate) enum TrayAction {
     Media,
     Settings,
     Exit,
+    Prev,
     Toggle,
+    Next,
+}
+
+impl TrayAction {
+    /// 播放控制沿用主窗口事件值，执行时保持菜单展开。
+    fn player_action(self) -> Option<&'static str> {
+        match self {
+            Self::Prev => Some("previous"),
+            Self::Toggle => Some("toggle"),
+            Self::Next => Some("next"),
+            _ => None,
+        }
+    }
 }
 fn ensure_tray(label: &str) -> Result<(), String> {
     if label == TRAY_LABEL {
@@ -115,6 +147,21 @@ fn ensure_generation(current: u64, requested: u64) -> Result<(), String> {
         Err("托盘页面已更新，旧请求已取消".into())
     }
 }
+
+/// 只允许已显示菜单的当前页面发出操作。
+fn ensure_open_session(state: &TrayMenuState, generation: u64) -> Result<(), String> {
+    ensure_generation(state.generation.load(Ordering::Acquire), generation)?;
+    if !state.shown.load(Ordering::Acquire) {
+        return Err("请先打开托盘菜单".into());
+    }
+    Ok(())
+}
+
+/// 验证音量百分比，拒绝越界值和非有限数值。
+fn valid_volume(volume: f64) -> bool {
+    (0.0..=100.0).contains(&volume)
+}
+
 fn valid_height(height: f64) -> bool {
     height.is_finite() && (220.0..=640.0).contains(&height)
 }
@@ -141,9 +188,8 @@ where
     .map_err(|error| error.to_string())?
 }
 
-pub(crate) fn is_ready(app: &AppHandle) -> bool {
-    app.state::<TrayMenuState>().ready.load(Ordering::Acquire)
-}
+/// 保存 Windows 自定义菜单失败时使用的原生菜单。
+#[cfg(target_os = "windows")]
 pub(crate) fn remember_native_menu(app: &AppHandle, menu: &Menu<Wry>) -> Result<(), String> {
     *app.state::<TrayMenuState>()
         .fallback
@@ -152,7 +198,7 @@ pub(crate) fn remember_native_menu(app: &AppHandle, menu: &Menu<Wry>) -> Result<
     Ok(())
 }
 
-/// 第一次右键后在后台准备下次使用的菜单，重复右键共用同一个创建任务。
+/// 应用启动时在后台预热菜单，重复请求共用同一个创建任务。
 #[cfg(target_os = "windows")]
 pub(crate) fn prepare_window(app: &AppHandle) {
     if app.get_webview_window(TRAY_LABEL).is_some() {
@@ -165,14 +211,19 @@ pub(crate) fn prepare_window(app: &AppHandle) {
             return;
         };
         if app.get_webview_window(TRAY_LABEL).is_none() {
+            watch_readiness(&app, state.generation.load(Ordering::Acquire));
             if let Err(error) = create_window(&app) {
                 eprintln!("{error}；继续使用原生托盘菜单");
+                let _ = app.run_on_main_thread({
+                    let app = app.clone();
+                    move || restore_native_menu(&app)
+                });
             }
         }
     });
 }
 
-/// 在后台工作线程创建隐藏菜单，页面和尺寸就绪后再接管系统菜单。
+/// 在后台工作线程创建隐藏菜单，等待页面就绪和首次尺寸测量。
 #[cfg(target_os = "windows")]
 fn create_window(app: &AppHandle) -> Result<(), String> {
     let window = super::appearance::configure_webview(WebviewWindowBuilder::new(
@@ -196,36 +247,71 @@ fn create_window(app: &AppHandle) -> Result<(), String> {
     .focused(false)
     .on_page_load(|window, payload| {
         if matches!(payload.event(), PageLoadEvent::Started) {
-            restore_native_menu(window.app_handle());
+            begin_page(window.app_handle());
         }
     })
     .build()
     .map_err(|error| format!("创建托盘菜单失败：{error}"))?;
-    super::shadow_hit_test::add_surface_window(&window, SURFACE_INSET, 18.0)
+    super::shadow_hit_test::add_surface_window(&window, SURFACE_INSET, CORNER_RADIUS)
         .map_err(|error| error.to_string())?;
     Ok(())
 }
 
-/// 仅在 UI 回调/事务中调用；每次重载或回退都作废旧页，无论 ready 是否已经为 false。
+/// 重载时作废旧页，同时保留新页面加载期间收到的右键。
+#[cfg(target_os = "windows")]
+fn begin_page(app: &AppHandle) {
+    let state = app.state::<TrayMenuState>();
+    let generation = state.generation.fetch_add(1, Ordering::AcqRel) + 1;
+    if state.ready.swap(false, Ordering::AcqRel) {
+        cancel_pending(app);
+    }
+    watch_readiness(app, generation);
+}
+
+/// 窗口创建或页面加载一直无响应时恢复原生菜单，旧页面的计时器不能影响新页面。
+#[cfg(target_os = "windows")]
+fn watch_readiness(app: &AppHandle, generation: u64) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(READY_TIMEOUT).await;
+        let _ = on_ui_thread(&app, move |app| {
+            let state = app.state::<TrayMenuState>();
+            if !state.ready.load(Ordering::Acquire)
+                && !state.native_menu_active.load(Ordering::Acquire)
+                && state.generation.load(Ordering::Acquire) == generation
+            {
+                eprintln!("等待自定义托盘菜单就绪超时；继续使用原生托盘菜单");
+                enable_native_menu(app);
+                cancel_pending(app);
+            }
+            Ok(())
+        })
+        .await;
+    });
+}
+
+/// 窗口销毁或打开失败时作废旧页，恢复原生菜单。
 fn restore_native_menu(app: &AppHandle) {
     let state = app.state::<TrayMenuState>();
     state.generation.fetch_add(1, Ordering::AcqRel);
-    if state.ready.swap(false, Ordering::AcqRel) {
-        let menu = state.fallback.lock().ok().and_then(|menu| menu.clone());
-        if let (Some(icon), Some(menu)) = (app.tray_by_id(tray::TRAY_ICON_ID), menu) {
-            if let Err(error) = icon.set_menu(Some(menu)) {
-                eprintln!("恢复原生托盘菜单失败：{error}");
-            }
-        }
-    }
+    state.ready.store(false, Ordering::Release);
+    enable_native_menu(app);
     cancel_pending(app);
 }
-pub(crate) async fn restore_native_menu_async(app: &AppHandle) -> Result<(), String> {
-    on_ui_thread(app, |app| {
-        restore_native_menu(app);
-        Ok(())
-    })
-    .await
+
+/// 在 UI 线程启用原生菜单，避免同一次点击同时打开两种菜单。
+fn enable_native_menu(app: &AppHandle) {
+    let state = app.state::<TrayMenuState>();
+    if state.native_menu_active.load(Ordering::Acquire) {
+        return;
+    }
+    let menu = state.fallback.lock().ok().and_then(|menu| menu.clone());
+    if let (Some(icon), Some(menu)) = (app.tray_by_id(tray::TRAY_ICON_ID), menu) {
+        match icon.set_menu(Some(menu)) {
+            Ok(()) => state.native_menu_active.store(true, Ordering::Release),
+            Err(error) => eprintln!("恢复原生托盘菜单失败：{error}"),
+        }
+    }
 }
 
 /// 左键托盘和原生关闭也作废在途显示，即使窗口尚未真正 show。
@@ -240,6 +326,8 @@ pub(crate) fn cancel_pending(app: &AppHandle) {
 fn hide_popup(window: &WebviewWindow) -> Result<(), String> {
     let app = window.app_handle();
     let was_shown = invalidate_visibility(&app.state::<TrayMenuState>());
+    #[cfg(target_os = "windows")]
+    super::tray_backdrop::hide();
     window.hide().map_err(|error| error.to_string())?;
     if was_shown {
         let _ = app.emit_to(TRAY_LABEL, "tray-closed", ());
@@ -379,14 +467,28 @@ fn request_snapshot(app: &AppHandle) {
     let _ = app.emit_to("main", "settings-ready", ());
 }
 
+/// 从托盘右键记录打开意图，页面加载期间由首次尺寸握手接续。
+#[cfg(target_os = "windows")]
+pub(crate) fn open_at(app: &AppHandle, pointer: PhysicalPosition<f64>, rect: Rect) {
+    match request_open(app, pointer, rect) {
+        Ok(Some(request)) => queue_show(app, request),
+        Ok(None) => prepare_window(app),
+        Err(error) => {
+            eprintln!("记录托盘菜单位置失败：{error}");
+            restore_native_menu(app);
+        }
+    }
+}
+
 /// 在原生右键 Up 回调内记录图标边界和开合代号，图标无有效尺寸时沿用点击坐标。
-pub(crate) fn request_open(
+#[cfg(target_os = "windows")]
+fn request_open(
     app: &AppHandle,
     pointer: PhysicalPosition<f64>,
     rect: Rect,
 ) -> Result<Option<OpenRequest>, String> {
     let state = app.state::<TrayMenuState>();
-    if !state.ready.load(Ordering::Acquire) {
+    if state.native_menu_active.load(Ordering::Acquire) {
         return Ok(None);
     }
     if !pointer.x.is_finite() || !pointer.y.is_finite() {
@@ -404,28 +506,41 @@ pub(crate) fn request_open(
             }
         };
     *state.anchor.lock().map_err(|_| "托盘位置状态不可用")? = Some(anchor);
-    Ok(Some(new_request(&state)))
+    let request = new_request(&state);
+    Ok(state.ready.load(Ordering::Acquire).then_some(request))
 }
 
-pub(crate) async fn show(app: &AppHandle, request: OpenRequest) -> Result<(), String> {
+/// 在后台定位并打开当前菜单，避免在托盘回调里等待窗口调用。
+fn queue_show(app: &AppHandle, request: OpenRequest) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = show(&app, request).await {
+            eprintln!("打开自定义托盘菜单失败：{error}");
+        }
+    });
+}
+
+/// 完成定位后重新确认开合代号，只有当前请求失败时才恢复原生菜单。
+async fn show(app: &AppHandle, request: OpenRequest) -> Result<(), String> {
     if !valid_request(&app.state::<TrayMenuState>(), request) {
         return Ok(());
     }
-    let window = app
+    let placement = app
         .get_webview_window(TRAY_LABEL)
-        .ok_or("托盘菜单窗口不可用")?;
-    place_popup(&window)?;
+        .ok_or_else(|| "托盘菜单窗口不可用".to_string())
+        .and_then(|window| place_popup(&window));
     // 定位可能等待 UI/DPI；取消、重载或较新的右键已经让旧请求失效。
     on_ui_thread(app, move |app| {
         let state = app.state::<TrayMenuState>();
         if !valid_request(&state, request) {
             return Ok(());
         }
-        let window = app
-            .get_webview_window(TRAY_LABEL)
-            .ok_or("托盘菜单窗口不可用")?;
-        state.shown.store(true, Ordering::Release);
         let result = (|| {
+            placement?;
+            let window = app
+                .get_webview_window(TRAY_LABEL)
+                .ok_or("托盘菜单窗口不可用")?;
+            state.shown.store(true, Ordering::Release);
             window.show().map_err(|error| error.to_string())?;
             if !valid_request(&state, request) {
                 return Ok(());
@@ -434,17 +549,26 @@ pub(crate) async fn show(app: &AppHandle, request: OpenRequest) -> Result<(), St
             if !valid_request(&state, request) {
                 return Ok(());
             }
+            #[cfg(target_os = "windows")]
+            let native_backdrop = window.hwnd().ok().is_some_and(|hwnd| {
+                super::tray_backdrop::show(hwnd.0, SURFACE_INSET, CORNER_RADIUS)
+            });
+            #[cfg(not(target_os = "windows"))]
+            let native_backdrop = false;
             app.emit_to(
                 TRAY_LABEL,
                 "tray-opened",
-                app.state::<tray::TrayPreferences>().enabled(),
+                serde_json::json!({
+                    "miniEnabled": app.state::<tray::TrayPreferences>().enabled(),
+                    "nativeBackdrop": native_backdrop,
+                }),
             )
             .map_err(|error| error.to_string())?;
             request_snapshot(app);
             Ok(())
         })();
-        if result.is_err() {
-            let _ = hide_popup(&window);
+        if result.is_err() && valid_request(&state, request) {
+            restore_native_menu(app);
         }
         result
     })
@@ -475,22 +599,31 @@ pub(crate) async fn resize_tray_menu(
         return Err("托盘菜单高度无效".into());
     }
     update_popup(&window, Some((content_height, generation)))?;
-    // placement 已释放；同一 UI 事务内核对代号、移除原生菜单并发布 ready。
-    on_ui_thread(window.app_handle(), move |app| {
+    let app = window.app_handle();
+    // placement 已释放；同一 UI 事务内核对代号并消费加载期间的打开意图。
+    let request = on_ui_thread(app, move |app| {
         let state = app.state::<TrayMenuState>();
         ensure_generation(state.generation.load(Ordering::Acquire), generation)?;
-        if !state.ready.load(Ordering::Acquire) {
+        if state.ready.load(Ordering::Acquire) {
+            return Ok(None);
+        }
+        if state.native_menu_active.load(Ordering::Acquire) {
             let icon = app
                 .tray_by_id(tray::TRAY_ICON_ID)
                 .ok_or("系统托盘尚未就绪")?;
             icon.set_menu(None::<Menu<Wry>>)
                 .map_err(|error| error.to_string())?;
-            state.ready.store(true, Ordering::Release);
-            request_snapshot(app);
+            state.native_menu_active.store(false, Ordering::Release);
         }
-        Ok(())
+        let request = finish_loading(&state);
+        request_snapshot(app);
+        Ok(request)
     })
-    .await
+    .await?;
+    if let Some(request) = request {
+        queue_show(app, request);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -512,7 +645,33 @@ pub(crate) async fn dismiss_tray_menu(
     .await
 }
 
-/// 在当前托盘会话执行菜单操作，收起菜单后再打开所选窗口。
+/// 在当前托盘页面调整主播放器音量，及时收起菜单也保留拖动的最终值。
+#[tauri::command]
+pub(crate) fn set_tray_volume(
+    window: WebviewWindow,
+    volume: f64,
+    generation: u64,
+) -> Result<(), String> {
+    ensure_tray(window.label())?;
+    if !valid_volume(volume) {
+        return Err("托盘音量无效".into());
+    }
+    let app = window.app_handle();
+    ensure_generation(
+        app.state::<TrayMenuState>()
+            .generation
+            .load(Ordering::Acquire),
+        generation,
+    )?;
+    app.emit_to(
+        "main",
+        "player-action",
+        serde_json::json!({ "type": "volume", "value": volume }),
+    )
+    .map_err(|error| error.to_string())
+}
+
+/// 在当前托盘会话执行播放控制，或先收起菜单再打开所选窗口。
 #[tauri::command]
 pub(crate) async fn run_tray_action(
     window: WebviewWindow,
@@ -526,18 +685,15 @@ pub(crate) async fn run_tray_action(
     let _guard = AtomicGuard::acquire(&state.acting).ok_or("托盘操作正在处理中")?;
     let revision = on_ui_thread(app, move |app| {
         let state = app.state::<TrayMenuState>();
-        ensure_generation(state.generation.load(Ordering::Acquire), generation)?;
-        if !state.shown.load(Ordering::Acquire) {
-            return Err("请先打开托盘菜单".into());
-        }
+        ensure_open_session(&state, generation)?;
         if action == TrayAction::Mini && !app.state::<tray::TrayPreferences>().enabled() {
             return Err("迷你播放器已在设置中关闭。".into());
         }
-        if action == TrayAction::Toggle {
+        if let Some(player_action) = action.player_action() {
             app.emit_to(
                 "main",
                 "player-action",
-                serde_json::json!({ "type": "toggle" }),
+                serde_json::json!({ "type": player_action }),
             )
             .map_err(|error| error.to_string())?;
             return Ok(None);
@@ -585,7 +741,7 @@ pub(crate) async fn run_tray_action(
             app.exit(0);
             Ok(())
         }
-        TrayAction::Toggle => unreachable!(),
+        TrayAction::Prev | TrayAction::Toggle | TrayAction::Next => unreachable!(),
     };
     if result.is_err() {
         // 若用户已收起/左键恢复/再次右键，不因旧操作失败重新抢回菜单焦点。
@@ -608,6 +764,7 @@ pub(crate) async fn run_tray_action(
     result
 }
 
+/// 处理托盘菜单失焦、收起以及显示器变化后的定位校准。
 pub(crate) fn handle_window_event(window: &Window, event: &WindowEvent) {
     if window.label() != TRAY_LABEL {
         return;
@@ -618,13 +775,17 @@ pub(crate) fn handle_window_event(window: &Window, event: &WindowEvent) {
     match event {
         WindowEvent::Focused(false) => {
             let state = window.app_handle().state::<TrayMenuState>();
-            // 我们自己 hide 产生的失焦不再次取消下一次开合/错误恢复。
-            if state.shown.load(Ordering::Acquire) || state.wanted.load(Ordering::Acquire) {
+            // 隐藏的预热窗口从未取得焦点，不能取消等待页面的首次右键。
+            if state.shown.load(Ordering::Acquire) {
                 cancel_pending(window.app_handle());
             }
         }
         WindowEvent::CloseRequested { .. } => cancel_pending(window.app_handle()),
-        WindowEvent::Destroyed => restore_native_menu(window.app_handle()),
+        WindowEvent::Destroyed => {
+            #[cfg(target_os = "windows")]
+            super::tray_backdrop::destroy();
+            restore_native_menu(window.app_handle());
+        }
         WindowEvent::Resized(_)
         | WindowEvent::ScaleFactorChanged { .. }
         | WindowEvent::Moved(_)
@@ -635,6 +796,14 @@ pub(crate) fn handle_window_event(window: &Window, event: &WindowEvent) {
                 .shown
                 .load(Ordering::Acquire)
             {
+                #[cfg(target_os = "windows")]
+                if window.hwnd().ok().is_some_and(|hwnd| {
+                    super::tray_backdrop::sync(hwnd.0, SURFACE_INSET, CORNER_RADIUS) == Some(false)
+                }) {
+                    let _ = window
+                        .app_handle()
+                        .emit_to(TRAY_LABEL, "tray-backdrop-changed", false);
+                }
                 if let Some(popup) = window.app_handle().get_webview_window(TRAY_LABEL) {
                     tauri::async_runtime::spawn(async move {
                         if let Err(error) = place_popup(&popup) {
@@ -645,5 +814,76 @@ pub(crate) fn handle_window_event(window: &Window, event: &WindowEvent) {
             }
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 页面启动前的右键由首次尺寸握手接续，后续尺寸变更不重复打开。
+    #[test]
+    fn first_right_click_survives_initial_page_load() {
+        let state = TrayMenuState::default();
+        let early = new_request(&state);
+        assert!(!valid_request(&state, early));
+
+        state.generation.fetch_add(1, Ordering::AcqRel);
+        let request = finish_loading(&state).expect("应接续首次右键");
+        assert_eq!(request.opening, early.opening);
+        assert!(valid_request(&state, request));
+        assert!(finish_loading(&state).is_none());
+    }
+
+    /// 握手前多次右键只打开最新请求，左键收起可取消之后的等待。
+    #[test]
+    fn pending_right_clicks_keep_only_the_latest_intent() {
+        let state = TrayMenuState::default();
+        let first = new_request(&state);
+        let latest = new_request(&state);
+        let request = finish_loading(&state).expect("应接续最新右键");
+        assert_eq!(request.opening, latest.opening);
+        assert!(!valid_request(&state, first));
+
+        let waiting = TrayMenuState::default();
+        new_request(&waiting);
+        invalidate_visibility(&waiting);
+        assert!(finish_loading(&waiting).is_none());
+    }
+
+    /// 紧凑菜单的可交互边界留在工作区，透明外缘可以覆盖任务栏。
+    #[test]
+    fn compact_popup_stays_above_a_bottom_taskbar() {
+        let work = PhysicalRect {
+            position: PhysicalPosition::new(0, 0),
+            size: PhysicalSize::new(1920, 1040),
+        };
+        let icon = PhysicalRect {
+            position: PhysicalPosition::new(1900.0, 1060.0),
+            size: PhysicalSize::new(16, 16),
+        };
+        let size = constrained_size(INITIAL_HEIGHT, work.size, 1.0);
+        assert_eq!(size, LogicalSize::new(256.0, 339.0));
+        assert_eq!(
+            popup_position(icon, size.to_physical(1.0), work, 1.0),
+            PhysicalPosition::new(1684, 721)
+        );
+    }
+
+    /// 托盘上、下首沿用主播放器事件名称，音量滑块仅接受有效百分比。
+    #[test]
+    fn playback_controls_use_player_events_and_finite_percentages() {
+        let prev: TrayAction = serde_json::from_str("\"prev\"").expect("上一首托盘动作");
+        let next: TrayAction = serde_json::from_str("\"next\"").expect("下一首托盘动作");
+        assert_eq!(prev.player_action(), Some("previous"));
+        assert_eq!(next.player_action(), Some("next"));
+        assert_eq!(TrayAction::Toggle.player_action(), Some("toggle"));
+        assert_eq!(TrayAction::Main.player_action(), None);
+        for volume in [0.0, 48.5, 100.0] {
+            assert!(valid_volume(volume));
+        }
+        for volume in [-1.0, 101.0, f64::NAN, f64::INFINITY] {
+            assert!(!valid_volume(volume));
+        }
     }
 }
