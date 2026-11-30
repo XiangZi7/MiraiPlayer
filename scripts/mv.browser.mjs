@@ -559,9 +559,9 @@ try {
       async invoke(name, args) {
         if (!name.startsWith('netease_mv_')) return null
         globalThis.mvCommands.push([name, args.id])
-        const detail = ${JSON.stringify({ ...album, id: missingId, title: 'STAY (Official Video)', sourceUrl: missingSourceUrl, qualities: ['1080p'] })}
+        const detail = ${JSON.stringify({ ...album, id: missingId, title: 'STAY (Official Video)', sourceUrl: missingSourceUrl, qualities: ['1080'] })}
         if (name === 'netease_mv_detail') return args.id === detail.id ? detail : null
-        if (args.id === detail.id) return { status: 'full', url: ${JSON.stringify(mediaUrl)}, quality: '1080p', sourceUrl: detail.sourceUrl }
+        if (args.id === detail.id) return { status: 'full', url: ${JSON.stringify(mediaUrl)}, quality: '1080', sourceUrl: detail.sourceUrl }
         return { status: 'unavailable', url: null, quality: null, sourceUrl: ${JSON.stringify(album.sourceUrl)} }
       }
     }

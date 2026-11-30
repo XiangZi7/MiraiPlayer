@@ -90,12 +90,23 @@ async fn request(path: &str, params: &[(&str, &str)]) -> Result<Option<Value>, &
         bytes.extend_from_slice(&chunk);
     }
     let mut body: Value = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
-    match body["code"].as_i64() {
-        Some(200) => Ok(body["data"].is_object().then(|| body["data"].take())),
-        Some(401 | 403 | 404 | 410 | 451) => Ok(None),
-        Some(429 | 500..=599) => Err(NETWORK_ERROR),
-        Some(code) if code < 0 => Ok(None),
+    if !allows_request(&body)? {
+        return Ok(None);
+    }
+    match body["data"].take() {
+        Value::Null => Ok(None),
+        row @ Value::Object(_) => Ok(Some(row)),
         _ => Err(INVALID),
+    }
+}
+
+// 将限流和服务故障保留为可重试错误，其余业务拒绝按平台许可结果处理。
+fn allows_request(body: &Value) -> Result<bool, &'static str> {
+    match body["code"].as_i64() {
+        Some(200) => Ok(true),
+        Some(429 | 500..=599) => Err(NETWORK_ERROR),
+        Some(_) => Ok(false),
+        None => Err(INVALID),
     }
 }
 
@@ -237,12 +248,11 @@ fn to_playback(row: Option<Value>, id: &str) -> Result<MvPlayback, &'static str>
         quality: None,
         source_url: format!("{BASE}mv?id={id}"),
     };
-    if let Some(row) = row {
+    if let Some(row) = row
+        && allows_request(&row)?
+    {
         require_same_id(&row, id)?;
-        let code = row["code"].as_i64().ok_or(INVALID)?;
-        if code == 200
-            && let Some(url) = official_url(&row["url"], MEDIA_DOMAINS)
-        {
+        if let Some(url) = official_url(&row["url"], MEDIA_DOMAINS) {
             playback.status = "full";
             playback.url = Some(url);
             playback.quality = row["r"]
@@ -329,14 +339,19 @@ mod tests {
             Some("https://vodkgeyttp8.vod.126.net/demo.mp4?token=s%2B1%3D")
         );
         assert_eq!(allowed.quality.as_deref(), Some("480"));
-        let denied = to_playback(
-            Some(json!({"id": 14298179, "code": -125, "url": signed_url})),
-            "14298179",
-        )
-        .unwrap();
+        let denied =
+            to_playback(Some(json!({"code": -125, "url": signed_url})), "14298179").unwrap();
         assert_eq!(denied.status, "unavailable");
         assert!(denied.url.is_none());
         assert_eq!(denied.source_url, "https://music.163.com/mv?id=14298179");
+        assert!(to_playback(Some(json!({"code": 429})), "14298179").is_err());
+        assert!(
+            to_playback(
+                Some(json!({"code": 200, "id": 1, "url": signed_url})),
+                "14298179"
+            )
+            .is_err()
+        );
         assert!(
             official_url(
                 &json!("https://vod.126.net.example.org/a.mp4"),

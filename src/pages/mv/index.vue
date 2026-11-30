@@ -805,4 +805,23 @@ function hideCover(event: Event): void {
 .calm :is(.mv-tab-pill, .mv-retry, .mv-source-link, .mv-related-card) {
   transition: none;
 }
-@container (mi
+@container (min-width: 46rem) {
+  .mv-columns {
+    grid-template-columns: minmax(0, 1fr) minmax(16.5rem, 33%);
+  }
+  .mv-video-anchor {
+    position: sticky;
+    top: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mv-tab-pill,
+  .mv-retry,
+  .mv-source-link,
+  .mv-related-card,
+  .mv-panel-fade-enter-active,
+  .mv-panel-fade-leave-active {
+    transition: none;
+  }
+}
+</style>
