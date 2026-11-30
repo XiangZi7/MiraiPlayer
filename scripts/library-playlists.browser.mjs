@@ -6,7 +6,7 @@ import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createServer } from 'vite'
 
-// 运行 node scripts/library-playlists.browser.mjs。MIRAI_TEST_BROWSER 可指定 Chromium 浏览器。
+// 运行 node scripts/library-playlists.browser.mjs。MIRAI_TEST_BROWSER 可指定 Chromium 浏览器，MIRAI_TEST_OUTPUT_DIR 可指定截图目录。
 const platforms = { netease: '网易云音乐', kugou: '酷狗音乐', kuwo: '酷我音乐' }
 const publicIds = { netease: ['3779629', '3778678'], kugou: ['9095716', '9183003'], kuwo: ['1082685104', '2952464073'] }
 const popularIds = Object.fromEntries(Object.keys(platforms).map((platform, index) => [
@@ -17,14 +17,13 @@ const covers = ['pop-stage', 'pop-hero-pinkwave', 'pop-library', 'pop-hero-tealt
 const playlistNames = ['秋日逃离｜藏在街头的 Lo-Fi 回忆', '夜晚收音机',
   '风吹过海边之前｜适合黄昏、晚霞和散步的日系独立歌单', '日常听觉档案',
   '午后放空｜温柔爵士和氛围配乐', '城市漫游指南', '摇滚进行时', '假日电影配乐']
-const radarPlaylists = new Map([
-  ['5300458264', '新歌雷达'], ['5320167908', '时光雷达'], ['5362359247', '宝藏雷达'],
-])
+const stationRadarIds = new Set(['5300458264', '5320167908', '5362359247'])
 const favoritePlaylistId = '71001'
 const favoriteTrackId = favoritePlaylistId + '1'
+const dailyPlaylistId = '71003'
 const similarTrackId = '710021'
-const fallbackTrackId = '710041'
 const captureNeteaseHome = process.env.MIRAI_CAPTURE_NETEASE_HOME === '1'
+const outputDir = resolve(process.env.MIRAI_TEST_OUTPUT_DIR || '.tmp')
 const hot = { value: 'hot', label: '热门' }
 const browseFilters = {
   netease: { categoryOrders: true, orders: [hot],
@@ -63,12 +62,7 @@ async function mockPlatform(method, url, headers) {
   requests.push({ platform, api, first, last, pageNum, pageSize, query, category, order, hasAuthorization })
   if (platform === 'platforms') return [200, Object.keys(platforms)]
   if (platform === 'netease' && api === 'auth' && first === 'recommendations' && last === 'daily') {
-    return [200, playlist(platform, '71003', '账号每日推荐测试').tracks]
-  }
-  if (legacyNeteaseHome && platform === 'netease' && api === 'search' && query === '测试歌手') {
-    const sameArtist = playlist(platform, '71004', '同歌手公开推荐').tracks[0]
-    const otherArtist = { ...playlist(platform, '71005', '匹配词不同歌手').tracks[0], artists: ['另一位歌手'] }
-    return [200, { platform, pageNum, pageSize, total: 2, tracks: [otherArtist, sameArtist] }]
+    return [200, playlist(platform, dailyPlaylistId, '账号每日推荐测试').tracks]
   }
   if (api === 'playlists' && first === 'filters') {
     return [200, { platform, ...browseFilters[platform] }]
@@ -111,18 +105,16 @@ async function mockPlatform(method, url, headers) {
     })]
   }
   if (api === 'playlists') {
-    const title = (platform === 'netease' && radarPlaylists.get(first)) || titles.get(platform + ':' + first) ||
+    const title = titles.get(platform + ':' + first) ||
       platforms[platform] + '公开歌单 ' + (publicIds[platform].indexOf(first) + 1)
-    const detail = playlist(platform, first, title, pageNum, pageSize)
-    if (platform === 'netease' && radarPlaylists.has(first)) {
-      const preview = [...radarPlaylists.keys()].indexOf(first)
-      detail.coverUrl = `${origin}/images/${covers[4 + preview]}.webp`
-    }
-    return [200, detail]
+    return [200, playlist(platform, first, title, pageNum, pageSize)]
   }
-  if (platform === 'netease' && api === 'tracks' && first === favoriteTrackId && last === 'similar') {
-    if (legacyNeteaseHome) return [404, { detail: 'Not Found' }]
-    const related = playlist(platform, '71002', '心动相似推荐').tracks[0]
+  if (platform === 'netease' && api === 'tracks' && first === favoriteTrackId && !last) {
+    return [200, playlist(platform, favoritePlaylistId, '公开红心歌单').tracks[0]]
+  }
+  if (platform === 'netease' && api === 'tracks' && last === 'similar' &&
+      (first === favoriteTrackId || first === dailyPlaylistId + '1')) {
+    const related = playlist(platform, '71002', '相似歌曲测试').tracks[0]
     return [200, [related, related]]
   }
   if (api === 'tracks' && last === 'playback') {
@@ -262,7 +254,7 @@ async function open(width, height, theme, profiles, imports = [playlist('kuwo', 
     await wait('等待歌单封面', coversReady)
     await delay(240)
     const { data } = await call('Page.captureScreenshot', { fromSurface: true })
-    await writeFile(resolve('.tmp', `library-playlists-${name}.png`), Buffer.from(data, 'base64'))
+    await writeFile(resolve(outputDir, `library-playlists-${name}.png`), Buffer.from(data, 'base64'))
   }
   return { evaluate, wait, click, search, key, screenshot, resize, reduceMotion }
 }
@@ -286,13 +278,17 @@ const reset = control('重置筛选', panel)
 const noOverflow = panel + '.scrollWidth <= ' + panel + '.clientWidth + 1'
 const list = select('[data-panel="playlists"] [aria-label="歌单列表"]')
 const home = select('[data-nav="home"]')
-const shortcut = kind => select(`[data-netease-shortcut="${kind}"]`)
+const dailyTile = select('.home-content .daily-tile')
 const dailyTitle = select('.daily-tile #daily-tile-title')
 const dailyDetail = select('.daily-tile .daily-ghost')
 const dailyPreview = select('.daily-tile .daily-rows .daily-row:not(.daily-skeleton)')
-const radar = select('[data-netease-radar]')
-const radarPlaylist = id => select(`[data-netease-radar-id="${id}"]`)
-const radarRoute = id => `location.hash === "#/discovery/netease/${id}"`
+const radar = select('.home-content .radar-tile')
+const heartbeatTile = select('.home-content .heartbeat-tile')
+const chartTile = select('.home-content .chart-tile')
+const radioTile = select('.home-content .radio-tile')
+const homeCardsAreUnique = `document.querySelectorAll('.home-content .radar-tile').length === 1 &&
+  document.querySelectorAll('.home-content .heartbeat-tile').length === 1 &&
+  !document.querySelector('[data-netease-shortcuts], [data-netease-radar]')`
 const recommendationRail = select('[data-netease-recommended-rail]')
 const recommendationPrevious = control('上一页推荐')
 const recommendationNext = control('下一页推荐')
@@ -319,9 +315,25 @@ const recommendationAtEnd = `(() => {
     ${recommendationNext}?.getAttribute('aria-disabled') === 'true'
 })()`
 const homeCoversReady = `!!${recommendationRail} && [...${recommendationRail}.querySelectorAll('img')].some(image => image.naturalWidth > 0)`
-const radarCoversReady = `!!${radar} && [...${radar}.querySelectorAll('img')].filter(image => image.naturalWidth > 0).length === 3`
-const neteaseConnectRoute = 'location.hash === "#/connect?platform=netease"'
 const loginDialog = select('dialog[open]')
+
+// 按卡片边界核对宽屏两列独立排布及窄屏顺序堆叠。
+function homeLayout(wide) {
+  return `(() => {
+    const cards = [${dailyTile}, ${heartbeatTile}, ${chartTile}, ${radioTile}, ${radar}]
+    if (!cards.every(Boolean)) return false
+    const boxes = cards.map(card => card.getBoundingClientRect())
+    const [daily, heart, chart, radio, radar] = boxes
+    if (!cards.every((_, index) => index === 0 ||
+        (cards[index - 1].compareDocumentPosition(cards[index]) & Node.DOCUMENT_POSITION_FOLLOWING))) return false
+    if (![heart, radar].every(card => card.height >= 189 && card.height <= 220)) return false
+    const next = (previous, current) => Math.abs(current.top - previous.bottom - 16) <= 1 &&
+      Math.abs(current.left - previous.left) <= 1
+    if (!${wide}) return boxes.slice(1).every((card, index) => next(boxes[index], card))
+    return Math.abs(daily.top - chart.top) <= 1 && daily.right <= chart.left &&
+      next(daily, heart) && next(chart, radio) && next(radio, radar)
+  })()`
+}
 
 // 心动模式从实际播放器队列读取曲目序列，验证红心种子和去重。
 const queueMatches = expected => `(async () => {
@@ -339,7 +351,7 @@ try {
     await server.listen(0)
     origin = 'http://127.0.0.1:' + server.httpServer.address().port
   }
-  await mkdir(resolve('.tmp'), { recursive: true })
+  await Promise.all([mkdir(resolve('.tmp'), { recursive: true }), mkdir(outputDir, { recursive: true })])
   const profile = await mkdtemp(resolve('.tmp/library-playlists-edge-'))
   browser = spawn(process.env.MIRAI_TEST_BROWSER || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', [
     '--headless=new', '--no-first-run', '--disable-background-networking', '--disable-gpu',
@@ -363,12 +375,10 @@ try {
   const guest = await open(1360, 860, 'frosted', {})
   await guest.wait('游客首页的发现歌单', homeCards + '.length >= 2')
   assert.deepEqual(await guest.evaluate(homeCards), popularIds.netease.map(id => 'netease:' + id))
-  await guest.wait('网易云首页保留今日主打样式，显示心动、雷达和推荐区',
-    `${dailyTitle}?.textContent.trim() === '今日主打歌单' && ${dailyPreview} && ${shortcut('heartbeat')} &&
-    ${radar} && ${recommendationRail} && document.body.innerText.includes('推荐歌单')`)
-  assert.equal(await guest.evaluate(`!${shortcut('daily')} && !${shortcut('radar')}`), true)
-  assert.equal(await guest.evaluate(`Boolean(${dailyTitle}.compareDocumentPosition(${radar}) & Node.DOCUMENT_POSITION_FOLLOWING)`), true)
+  await guest.wait('网易云首页保留今日主打、推荐区及一组心动雷达',
+    `${dailyTitle}?.textContent.trim() === '今日主打歌单' && ${dailyPreview} && ${recommendationRail} && ${homeCardsAreUnique}`)
   await guest.resize(1560, 930)
+  await guest.wait('毛玻璃宽窗两列独立排列，雷达在电台下方', homeLayout(true))
   await guest.wait('宽窗推荐区保持单排且能横向滚动', recommendationSingleRow)
   await guest.wait('推荐歌单处于起点，只能向右翻', recommendationAtStart)
   await guest.evaluate(`${recommendationNext}.focus()`)
@@ -382,9 +392,9 @@ try {
   await guest.evaluate(`${recommendationRail}.scrollTo({ left: 0, behavior: 'instant' })`)
   await guest.wait('返回推荐起点后向左按钮禁用', recommendationAtStart)
   if (captureNeteaseHome) {
-    await guest.evaluate(`${radar}.scrollIntoView({ block: 'center' })`)
-    await guest.screenshot('netease-station-wide', radarCoversReady)
-    await guest.evaluate(`${radar}.scrollIntoView({ block: 'start' })`)
+    await guest.evaluate(`${dailyTile}.scrollIntoView({ block: 'start' })`)
+    await guest.screenshot('netease-cards-wide', homeLayout(true))
+    await guest.evaluate(`${recommendationRail}.scrollIntoView({ block: 'start' })`)
     await guest.screenshot('netease-home-wide', homeCoversReady)
   }
   await guest.resize(1360, 860)
@@ -392,17 +402,10 @@ try {
   await guest.click(dailyDetail)
   await guest.wait('未登录仍可打开原有今日主打歌单', `location.hash === '#/daily' && !${loginDialog}`)
   await guest.click(home)
-  await guest.click(shortcut('heartbeat'))
-  await guest.wait('没有红心种子时心动模式进入对应平台连接页', `${neteaseConnectRoute} && !!${loginDialog}`)
-  await guest.key('Escape')
-  await guest.wait('关闭登录弹窗后可以返回雷达入口', `!${loginDialog}`)
-  await guest.click(home)
-  await guest.wait('雷达歌单直接显示三个公开雷达',
-    [...radarPlaylists.keys()].map(id => `${radarPlaylist(id)}?.getClientRects().length > 0`).join(' && '))
-  await guest.evaluate(`${radarPlaylist('5300458264')}.focus()`)
+  await guest.wait('换位后歌曲电台仍保留键盘入口', `!!${radioTile}`)
+  await guest.evaluate(`${radioTile}.focus()`)
   await guest.key('Enter')
-  await guest.wait('键盘按下 Enter 直接进入真实雷达歌单详情',
-    `${radarRoute('5300458264')} && ${select('[data-panel="discovery"] [data-pl-name]')}?.textContent.includes('新歌雷达')`)
+  await guest.wait('回车进入歌曲电台', `!!${select('[data-panel="radio"].active')}`)
   await guest.click(home)
   await guest.click(more)
   await guest.wait('进入音乐库歌单页', `location.hash.startsWith("#/playlists") && ${hasPlaylist('netease')}`)
@@ -479,7 +482,7 @@ try {
   })
   await member.wait('已关联酷我首页热门歌单', homeCards + '.length >= 2')
   assert.deepEqual(await member.evaluate(homeCards), popularIds.kuwo.map(id => 'kuwo:' + id))
-  assert.equal(await member.evaluate(`!!${dailyTitle} && !${shortcut('heartbeat')} && !${radar} && !${recommendationRail}`), true)
+  assert.equal(await member.evaluate(`!!${dailyTitle} && ${homeCardsAreUnique} && !${recommendationRail}`), true)
   await member.click(more)
   await member.wait('酷我热门歌单第一页', hasPlaylist('kuwo'))
   await member.evaluate(`${list}.scrollTop = ${list}.scrollHeight`)
@@ -499,6 +502,7 @@ try {
   await member.wait('已核验网易云身份切换默认热门平台', hasPlaylist('netease'))
   await member.click(select('[data-nav="home"]'))
   await member.wait('首页同步网易云账号平台', homeCards + '.every(key => key.startsWith("netease:")) && ' + homeCards + `.length === ${popularIds.netease.length}`)
+  await member.wait('液态窄窗按今日主打、心动、榜单、电台及雷达顺序纵排', `(${homeLayout(false)}) && ${homeCardsAreUnique}`)
   await member.wait('窄窗推荐区保持单排，页面没有横向溢出', recommendationSingleRow)
   await member.wait('窄窗推荐歌单从起点展示', recommendationAtStart)
   await member.click(recommendationNext)
@@ -508,8 +512,10 @@ try {
   await member.evaluate(`${recommendationRail}.scrollTo({ left: 0, behavior: 'instant' })`)
   await member.wait('窄窗回到首张封面', recommendationAtStart)
   if (captureNeteaseHome) {
-    await member.evaluate(`${radar}.scrollIntoView({ block: 'center' })`)
-    await member.screenshot('netease-station-narrow', radarCoversReady)
+    await member.evaluate(`${dailyTile}.scrollIntoView({ block: 'start' })`)
+    await member.screenshot('netease-cards-narrow-top', homeLayout(false))
+    await member.evaluate(`${chartTile}.scrollIntoView({ block: 'start' })`)
+    await member.screenshot('netease-cards-narrow-bottom', homeLayout(false))
     await member.evaluate(`${recommendationRail}.scrollIntoView({ block: 'start' })`)
     await member.screenshot('netease-home-narrow', homeCoversReady)
   }
@@ -539,11 +545,11 @@ try {
   const heartbeat = await open(900, 620, 'liquid', {
     netease: { userId: '801', syncedAt: 1, displayName: '公开红心账号' },
   }, [{ ...playlist('netease', favoritePlaylistId, '公开红心歌单'), favoriteOwnerId: '801' }])
-  await heartbeat.wait('已关联网易云的首页提供心动模式', `!!${shortcut('heartbeat')}`)
-  await heartbeat.click(shortcut('heartbeat'))
+  await heartbeat.wait('已关联网易云的首页提供心动模式', `!!${heartbeatTile}`)
+  await heartbeat.click(heartbeatTile)
   await heartbeat.wait('心动模式用已确认红心和真实相似歌曲建立队列', queueMatches([favoriteTrackId, similarTrackId]))
   assert.ok(requests.some(request => request.platform === 'netease' && request.api === 'tracks' &&
-    request.first === favoriteTrackId && request.last === 'similar' && request.pageSize === 8))
+    request.first === favoriteTrackId && request.last === 'similar'))
   // 使用验证过的临时授权公用入口，只在本地夹具中读取账号日推。
   await heartbeat.evaluate(`(async () => {
     const { acceptPlaybackGrant } = await import('/src/services/player/playback-session.ts')
@@ -556,25 +562,25 @@ try {
     `location.hash === '#/daily' && document.body.innerText.includes('账号每日推荐测试')`)
   assert.ok(requests.some(request => request.platform === 'netease' && request.api === 'auth' &&
     request.first === 'recommendations' && request.last === 'daily' && request.hasAuthorization))
-
   legacyNeteaseHome = true
   const legacyStart = requests.length
   await heartbeat.click(home)
   await heartbeat.wait('旧接口推荐返回 422 时显示网易云热门精选',
     `document.body.innerText.includes('网易云热门精选') && ${homeCards}.length === ${popularIds.netease.length}`)
-  assert.deepEqual(requests.slice(legacyStart).filter(request => request.platform === 'netease' &&
-    request.api === 'playlists' && ['recommended', 'popular'].includes(request.first)).map(request => request.first),
-  ['recommended', 'popular'])
-  await heartbeat.click(shortcut('heartbeat'))
-  await heartbeat.wait('旧接口缺少相似歌曲时只采用同歌手目录曲目', queueMatches([favoriteTrackId, fallbackTrackId]))
-  assert.ok(requests.slice(legacyStart).some(request => request.platform === 'netease' &&
-    request.api === 'search' && request.query === '测试歌手'))
+  const legacyRequests = requests.slice(legacyStart).filter(request => request.platform === 'netease' && request.api === 'playlists')
+  const recommendationRequest = legacyRequests.findIndex(request => request.first === 'recommended')
+  assert.ok(recommendationRequest >= 0 && legacyRequests.findIndex(request => request.first === 'popular') > recommendationRequest)
+  await heartbeat.wait('首页恢复已验证账号的每日推荐', `${dailyPreview}?.textContent.includes('账号每日推荐测试')`)
+  await heartbeat.evaluate(`${radar}.focus()`)
+  await heartbeat.key('Enter')
+  await heartbeat.wait('换位后的雷达仍从每日推荐查找相似歌曲并去重', queueMatches([similarTrackId]))
   const publicHomeRequests = requests.filter(request => request.platform === 'netease' && (
     request.api === 'playlists' || request.api === 'search' || request.last === 'similar'
   ))
   assert.ok(publicHomeRequests.every(request => !request.hasAuthorization))
+  assert.ok(publicHomeRequests.every(request => request.api !== 'playlists' || !stationRadarIds.has(request.first)))
   assert.deepEqual(errors, [])
-  console.log('通过登录平台优先级、热门歌单分页、排除个人歌单、网易云快捷入口、心动模式和液态玻璃最小窗口')
+  console.log('通过首页卡片换位、单组心动与雷达、登录平台优先级、热门歌单分页和液态玻璃最小窗口')
 } finally {
   slowSearch.resolve()
   if (browser && !browser.killed && browser.exitCode === null && !launchError) {

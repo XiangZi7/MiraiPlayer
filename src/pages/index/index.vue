@@ -10,7 +10,6 @@ import ChartTile from '@/pages/index/components/chart-tile.vue'
 import ArtistTile from '@/pages/index/components/artist-tile.vue'
 import RadioTile from '@/pages/index/components/radio-tile.vue'
 import ListeningShelves from '@/pages/index/components/listening-shelves.vue'
-import NeteaseHome from '@/pages/index/components/netease-home.vue'
 import RecommendedAlbums from '@/pages/index/components/recommended-albums.vue'
 import HeartbeatTile from '@/pages/index/components/heartbeat-tile.vue'
 import RadarTile from '@/pages/index/components/radar-tile.vue'
@@ -267,25 +266,29 @@ function focusDailyView(element: Element): void {
     <FeaturedBanner :songs="dailySongs" :source-label="sourceLabel" :loading="dailyLoading"
       :retry-account="discovery.accountFailed" :greeting="greeting" :dateline="dateline"
       @retry="discovery.accountRetry++" @play="playDaily()" @open="controller()?.navigate('daily')" />
-    <!-- 智能入口排：心动模式与私人雷达并排，种子都取今日推荐与红心。 -->
-    <div class="smart-row">
-      <HeartbeatTile class="smart-heartbeat" :seeds="dailyPicks" />
-      <RadarTile class="smart-radar" :seeds="dailyPicks" />
-    </div>
-    <!-- 主区 7/5 分栏：左栏今日主打歌单大 tile，右栏榜单与电台叠放，歌手与发现 rail 整行收尾。 -->
-    <div class="home-bento">
-      <DailyTile class="bento-daily" :songs="dailySongs" :source-label="sourceLabel" :loading="dailyLoading"
-        :retry-account="discovery.accountFailed" :current-key="currentKey" @retry="discovery.accountRetry++" @play="playDaily()"
-        @play-track="playDaily" @open="controller()?.navigate('daily')" />
-      <ChartTile class="bento-chart" :playlists="discovery.previews" :loading="discovery.loading" @play="playPublic" />
-      <RadioTile class="bento-radio" />
-      <div v-if="neteaseHome" class="home-netease">
-        <NeteaseHome />
-        <RecommendedAlbums platform="netease" heading="推荐歌单" featured :feed-label="popular.feed === 'popular' ? '热门歌单' : '推荐歌单'"
-          :source-label="popular.feed === 'popular' ? '网易云热门精选' : undefined"
-          :playlists="popular.platform === 'netease' ? popular.playlists : []" :loading="popular.loading" :failed="popular.failed"
-          @retry="popular.retry++" @play-public="playPublic" />
+    <!-- 两列分别按内容高度排列，心动与雷达保持紧凑。 -->
+    <div class="home-featured">
+      <div class="home-featured-column">
+        <!-- 左侧依次展示今日主打和心动模式。 -->
+        <DailyTile :songs="dailySongs" :source-label="sourceLabel" :loading="dailyLoading"
+          :retry-account="discovery.accountFailed" :current-key="currentKey" @retry="discovery.accountRetry++" @play="playDaily()"
+          @play-track="playDaily" @open="controller()?.navigate('daily')" />
+        <HeartbeatTile :seeds="dailyPicks" />
       </div>
+      <div class="home-featured-column">
+        <!-- 右侧依次展示榜单、歌曲电台和私人雷达。 -->
+        <ChartTile :playlists="discovery.previews" :loading="discovery.loading" @play="playPublic" />
+        <RadioTile />
+        <RadarTile :seeds="dailyPicks" />
+      </div>
+    </div>
+    <!-- 发现歌单和歌手选听在两列下方使用整行宽度。 -->
+    <div class="home-discovery">
+      <!-- 网易云公开推荐歌单横滑区。 -->
+      <RecommendedAlbums v-if="neteaseHome" platform="netease" heading="推荐歌单" featured :feed-label="popular.feed === 'popular' ? '热门歌单' : '推荐歌单'"
+        :source-label="popular.feed === 'popular' ? '网易云热门精选' : undefined"
+        :playlists="popular.platform === 'netease' ? popular.playlists : []" :loading="popular.loading" :failed="popular.failed"
+        @retry="popular.retry++" @play-public="playPublic" />
       <ArtistTile class="bento-artists" :playlists="discovery.playlists" :preview="publicPreview"
         :loading="discovery.loading" @play="playPublic" />
       <!-- 发现歌单横滑区：只展示当前平台，更多入口进入音乐库歌单。 -->
@@ -333,47 +336,27 @@ function focusDailyView(element: Element): void {
 .home-content {
   padding-bottom: 28px;
 }
-.home-netease {
+/* 窄窗将两列依次堆叠，键盘顺序跟随画面顺序。 */
+.home-featured,
+.home-featured-column,
+.home-discovery {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 20px;
-}
-/* 智能入口排：与 bento 同一 12 列网格，心动占 7、雷达占 5，窄窗上下堆叠。 */
-.smart-row {
-  display: grid;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
   gap: 16px;
+}
+.home-featured,
+.home-discovery {
   margin-top: 16px;
 }
-.smart-row > * {
-  grid-column: span 12;
-  min-width: 0;
+.home-featured {
+  align-items: start;
+}
+.home-featured-column > .tile:is(.heartbeat-tile, .radar-tile) {
+  min-height: 190px;
 }
 @container (min-width: 800px) {
-  .smart-heartbeat { grid-column: span 7; }
-  .smart-radar { grid-column: span 5; }
-}
-/* bento 主区：12 列不对称网格，主打占左列两行，榜单与电台叠在右列，歌手与 rail 整行。 */
-.home-bento {
-  display: grid;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
-  gap: 16px;
-  margin-top: 24px;
-}
-.home-bento > * {
-  grid-column: span 12;
-  min-width: 0;
-}
-@container (min-width: 800px) {
-  .bento-daily {
-    grid-column: span 7;
-    grid-row: span 2;
-  }
-  .bento-chart {
-    grid-column: span 5;
-  }
-  .bento-radio {
-    grid-column: span 5;
+  .home-featured {
+    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
   }
 }
 /* tile 统一语言：20px 圆角、发丝边、顶部内高光与暗玻璃底，液态下换渐变并加强高光。 */
@@ -393,7 +376,7 @@ function focusDailyView(element: Element): void {
 .bento-rail :deep(.feat-head) {
   margin: 0 2px 16px;
 }
-/* 今日曲目 tile 紧跟主区下方，与 bento 保持同一间距。 */
+/* 今日曲目卡片沿用首页区块间距。 */
 .home-picks {
   margin-top: 16px;
 }

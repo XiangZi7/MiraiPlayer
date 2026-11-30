@@ -164,7 +164,7 @@ function onPlay(): void {
 </template>
 
 <style scoped>
-/* 主打 tile：占 bento 左列两行高，背景色wash来自封面主色。 */
+/* 今日主打卡片的背景色来自封面主色。 */
 .daily-tile {
   position: relative;
   overflow: hidden;
