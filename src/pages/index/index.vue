@@ -12,11 +12,16 @@ import RadioTile from '@/pages/index/components/radio-tile.vue'
 import ListeningShelves from '@/pages/index/components/listening-shelves.vue'
 import NeteaseHome from '@/pages/index/components/netease-home.vue'
 import RecommendedAlbums from '@/pages/index/components/recommended-albums.vue'
+import HeartbeatTile from '@/pages/index/components/heartbeat-tile.vue'
+import RadarTile from '@/pages/index/components/radar-tile.vue'
+import RecommendedPlaylists from '@/pages/index/components/recommended-playlists.vue'
 import TrackRow from '@/components/player/TrackRow.vue'
 import { usePlayer } from '@/composables/usePlayer'
+import { useTrackMenu } from '@/composables/useTrackMenu'
+import { openContextMenu } from '@/services/context-menu'
 import { useActiveMusicPlatform } from '@/composables/useActiveMusicPlatform'
 import { usePlayerStore } from '@/stores/player'
-import { getAccountDailyTracks, getPopularPlaylists, type CatalogPlaylist, type CatalogTrack, type MusicPlatform, type PublicPlaylistSummary } from '@/api'
+import { getAccountDailyTracks, getPopularPlaylists, getRecommendedPlaylists, type CatalogPlaylist, type CatalogTrack, type MusicPlatform, type PublicPlaylistSummary } from '@/api'
 import { getNeteaseRecommendedPlaylists } from '@/api/netease-home'
 import { catalogKey, platformNames, toSourceTrack } from '@/services/player/catalog'
 import { playbackAccount } from '@/services/player/playback-session'
@@ -62,6 +67,31 @@ const popular = reactive({
   // 发现区重试与首页其它公开内容请求独立。
   retry: 0,
 })
+const recommended = reactive({
+  // 网易云推荐歌单摘要，与发现区的热门歌单分开读取。
+  playlists: [] as PublicPlaylistSummary[],
+  // 推荐区首次读取或重试中的状态。
+  loading: true,
+  // 推荐接口未能返回，允许原位重试。
+  failed: false,
+  // 推荐区重试与首页其它请求独立。
+  retry: 0,
+})
+// 推荐歌单按推荐接口独立读取，离开首页时取消在途请求。
+watch([() => route.name, () => recommended.retry], async ([page], _, onCleanup) => {
+  if (page !== 'home') return
+  const request = new AbortController()
+  onCleanup(() => request.abort())
+  recommended.loading = true
+  recommended.failed = false
+  try {
+    recommended.playlists = await getRecommendedPlaylists(request.signal)
+  } catch {
+    if (!request.signal.aborted) recommended.failed = true
+  } finally {
+    if (!request.signal.aborted) recommended.loading = false
+  }
+}, { immediate: true })
 const now = useNow({ scheduler: tick => useIntervalFn(tick, 60_000) })
 const day = computed(() => now.value.toDateString())
 // 北京时间 06:00 开始新一期网易云日推，按固定时区计算，不受设备时区影响。
@@ -201,6 +231,24 @@ function playDaily(position = 0, order?: number[]): void {
   if (queue[position] !== undefined) controller()?.playTracks(queue, queue[position])
 }
 
+const trackMenu = useTrackMenu()
+
+// 首页今日曲目右键菜单：与曲库行同一套动作，在线曲目打开菜单时惰性注册。
+function onDailyContextMenu(event: MouseEvent, position: number): void {
+  const song = dailySongs.value[position]
+  if (!song) return
+  openContextMenu(event, trackMenu({
+    play: () => playDaily(position),
+    globalIndex: () => {
+      if (dailyPicks.value.length && song.catalog) {
+        const at = dailyPicks.value.findIndex(track => catalogKey(track) === catalogKey(song.catalog!))
+        if (at >= 0) return registerCatalogTracks(dailyPicks.value)[at] ?? -1
+      }
+      return localIndices.value[position] ?? -1
+    },
+  }))
+}
+
 // 开合详情后把键盘焦点交给新标题或返回的首页入口。
 function focusDailyView(element: Element): void {
   element.querySelector<HTMLElement>('[data-pl-name], [data-open-daily]')?.focus({ preventScroll: true })
@@ -219,7 +267,12 @@ function focusDailyView(element: Element): void {
     <FeaturedBanner :songs="dailySongs" :source-label="sourceLabel" :loading="dailyLoading"
       :retry-account="discovery.accountFailed" :greeting="greeting" :dateline="dateline"
       @retry="discovery.accountRetry++" @play="playDaily()" @open="controller()?.navigate('daily')" />
-    <!-- bento 主区：主打、榜单、电台、歌手与发现 rail 以不对称网格排布。 -->
+    <!-- 智能入口排：心动模式与私人雷达并排，种子都取今日推荐与红心。 -->
+    <div class="smart-row">
+      <HeartbeatTile class="smart-heartbeat" :seeds="dailyPicks" />
+      <RadarTile class="smart-radar" :seeds="dailyPicks" />
+    </div>
+    <!-- 主区 7/5 分栏：左栏今日主打歌单大 tile，右栏榜单与电台叠放，歌手与发现 rail 整行收尾。 -->
     <div class="home-bento">
       <DailyTile class="bento-daily" :songs="dailySongs" :source-label="sourceLabel" :loading="dailyLoading"
         :retry-account="discovery.accountFailed" :current-key="currentKey" @retry="discovery.accountRetry++" @play="playDaily()"
@@ -241,9 +294,9 @@ function focusDailyView(element: Element): void {
           :failed="popular.failed" @retry="popular.retry++" @play-public="playPublic" />
       </div>
     </div>
-    <!-- 今日曲目完整列表保留日推顺序，位于 bento 下方。 -->
-    <section v-if="dailySongs.length" class="home-picks" aria-labelledby="home-picks-title">
-      <div class="feat-head m-[24px_2px_12px] flex items-center justify-between gap-2">
+    <!-- 今日曲目完整列表保留日推顺序，收进 tile 紧跟主区下方。 -->
+    <section v-if="dailySongs.length" class="tile home-picks" aria-labelledby="home-picks-title">
+      <div class="feat-head m-[0_2px_12px] flex items-center justify-between gap-2">
         <h5 id="home-picks-title">今日曲目</h5>
         <BaseButton v-if="dailySongs.length > 8" class="rounded-md px-2 py-1 text-xs text-white/75 hover:bg-white/10 focus-visible:outline-2"
           @click="controller()?.navigate('daily')">查看全部 {{ dailySongs.length }} 首 ›</BaseButton>
@@ -257,9 +310,13 @@ function focusDailyView(element: Element): void {
           :active="!!currentTrack && catalogKey(currentTrack) === catalogKey(song.catalog!)"
           :title="song.title + ' · ' + song.artist"
           @play="playDaily(position)"
+          @contextmenu="onDailyContextMenu($event, position)"
         />
       </div>
     </section>
+    <!-- 推荐歌单：网易云推荐接口的真实歌单，与发现区热门歌单分开成区。 -->
+    <RecommendedPlaylists :playlists="recommended.playlists" :loading="recommended.loading"
+      :failed="recommended.failed" @retry="recommended.retry++" />
     <ListeningShelves :playlists="discovery.playlists" :preview="publicPreview" @play="playPublic" />
   </div>
   </Transition>
@@ -280,6 +337,21 @@ function focusDailyView(element: Element): void {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 20px;
+}
+/* 智能入口排：与 bento 同一 12 列网格，心动占 7、雷达占 5，窄窗上下堆叠。 */
+.smart-row {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 16px;
+}
+.smart-row > * {
+  grid-column: span 12;
+  min-width: 0;
+}
+@container (min-width: 800px) {
+  .smart-heartbeat { grid-column: span 7; }
+  .smart-radar { grid-column: span 5; }
 }
 /* bento 主区：12 列不对称网格，主打占左列两行，榜单与电台叠在右列，歌手与 rail 整行。 */
 .home-bento {
@@ -320,6 +392,10 @@ function focusDailyView(element: Element): void {
 /* 宽 tile 内的发现区去掉自带上边距，与 tile 内边距对齐。 */
 .bento-rail :deep(.feat-head) {
   margin: 0 2px 16px;
+}
+/* 今日曲目 tile 紧跟主区下方，与 bento 保持同一间距。 */
+.home-picks {
+  margin-top: 16px;
 }
 .home-pick-list {
   display: grid;

@@ -218,6 +218,16 @@ export function resolveCatalogPlaylist(
   )
 }
 
+// 读取网易云推荐歌单摘要，供首页推荐歌单区展示，账号凭据不参与请求。
+export function getRecommendedPlaylists(signal: AbortSignal): Promise<PublicPlaylistSummary[]> {
+  return httpGet<PublicPlaylistSummary[]>('/netease/playlists/recommended', { signal })
+}
+
+// 读取网易云单曲的相似歌曲，供心动模式与私人雷达现算队列。
+export function getSimilarTracks(trackId: string, signal: AbortSignal): Promise<CatalogTrack[]> {
+  return httpGet<CatalogTrack[]>(`/netease/tracks/${encodeURIComponent(trackId)}/similar`, { signal })
+}
+
 // 将本设备的网易云授权只发给对应平台的每日推荐接口。
 export function getAccountDailyTracks(signal: AbortSignal): Promise<CatalogTrack[]> {
   const token = playbackBearer()

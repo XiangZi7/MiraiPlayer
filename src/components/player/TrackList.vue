@@ -5,6 +5,8 @@ import TrackRow from '@/components/player/TrackRow.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import PaginationBar from '@/components/ui/PaginationBar.vue'
 import { usePlayer } from '@/composables/usePlayer'
+import { useTrackMenu } from '@/composables/useTrackMenu'
+import { openContextMenu } from '@/services/context-menu'
 import { sortTrackIndices } from '@/services/player/library'
 import { catalogPlaybackKey } from '@/services/player/preferences'
 import type { SourceTrack } from '@/types/prototype'
@@ -76,6 +78,15 @@ function play(index: number): void {
   else if (props.playAsQueue) controller()?.playTracks(sorted.value, index)
   else controller()?.selectTrack(index, true)
 }
+
+const trackMenu = useTrackMenu()
+
+// 曲目行右键菜单：动作走统一构造器，播放保持本列表自己的队列语义。
+function onRowContextMenu(event: MouseEvent, index: number): void {
+  const track = rows.value[index]
+  if (!track || (track.mine && !track.catalog)) return
+  openContextMenu(event, trackMenu({ play: () => play(index), globalIndex: () => index }))
+}
 const { idx } = toRefs(state)
 // 外部列表按平台及发行版本高亮当前行，酷狗同 hash 的其他专辑保持未选中。
 function isCurrent(index: number): boolean {
@@ -124,6 +135,7 @@ defineExpose({ playFirst, playShuffled })
         "
         :active="isCurrent(index)"
         @play="play(index)"
+        @contextmenu="onRowContextMenu($event, index)"
       />
       <!-- 空态波普贴纸：页面传入插画时以 framed 贴纸图加文案呈现，未传时沿用原图标空态。 -->
       <div
