@@ -9,6 +9,8 @@ import { usePlayer } from '@/composables/usePlayer'
 import { emptyTrack, playbackQualities } from '@/constants/music'
 import { collectionRoute, trackArtistNames } from '@/services/player/library'
 
+defineProps<{ trackCommentsAvailable: boolean; trackCommentsOpen: boolean }>()
+const emit = defineEmits<{ 'track-comments': [event: MouseEvent] }>()
 const { state, tracks, setSetting, controller } = usePlayer()
 const router = useRouter()
 const { settings, stage } = toRefs(state)
@@ -206,6 +208,30 @@ const qualityHint = computed(() => {
         above
         @select="setSetting('quality', $event)"
       />
+      <BaseButton
+        v-if="trackCommentsAvailable"
+        class="ctl small grid size-9 flex-none cursor-pointer place-items-center rounded-full border-none bg-transparent text-inherit hover:bg-white/10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white/75 aria-expanded:bg-white/10"
+        :class="{ on: trackCommentsOpen, 'transition-colors duration-150 motion-reduce:transition-none': settings.motion }"
+        data-track-comments-trigger
+        aria-label="歌曲评论"
+        aria-haspopup="dialog"
+        aria-controls="track-comments-panel"
+        :aria-expanded="trackCommentsOpen"
+        title="歌曲评论"
+        @click.stop="emit('track-comments', $event)"
+      >
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M20 11.5c0 4-3.6 7.3-8 7.3-1.1 0-2.1-.2-3-.5L4 20l1.4-4.1A6.9 6.9 0 0 1 4 11.5c0-4 3.6-7.3 8-7.3s8 3.3 8 7.3ZM8.5 10h7m-7 3.2h4.5" />
+        </svg>
+      </BaseButton>
       <!-- 底栏队列：从当前按钮上方弹出，不改变全屏或页面状态。 -->
       <PlayerQueueMenu />
       <BaseButton

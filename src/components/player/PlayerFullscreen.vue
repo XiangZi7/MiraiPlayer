@@ -23,6 +23,8 @@ import QueueList from '@/components/player/QueueList.vue'
 import LocalWeather from '@/components/player/LocalWeather.vue'
 import { usePlayer } from '@/composables/usePlayer'
 
+defineProps<{ trackCommentsAvailable: boolean; trackCommentsOpen: boolean }>()
+const emit = defineEmits<{ 'track-comments': [event: MouseEvent] }>()
 const player = usePlayer()
 const { settings, stage, playing, fsQ } = toRefs(player.state)
 // 首次展开队列才挂载虚拟列表，本次舞台内保留它完成退场，下次进场再按需创建。
@@ -693,6 +695,7 @@ const dust = [
 
         <div
           class="dock-right flex min-w-[0] flex-1 items-center justify-end gap-[9px]"
+          :class="{ 'dock-right-comments': trackCommentsAvailable }"
         >
           <div
             class="dock-nextwrap flex max-w-[134px] min-w-[0] flex-none flex-col items-start gap-[4px]"
@@ -707,6 +710,30 @@ const dust = [
               data-meta1
             ></span>
           </div>
+          <BaseButton
+            v-if="trackCommentsAvailable"
+            class="ctl small grid size-9 flex-none cursor-pointer place-items-center rounded-full border-none bg-transparent text-inherit hover:bg-white/10 aria-expanded:bg-white/10"
+            :class="{ on: trackCommentsOpen, 'transition-colors duration-150 motion-reduce:transition-none': settings.motion }"
+            data-track-comments-trigger
+            aria-label="歌曲评论"
+            aria-haspopup="dialog"
+            aria-controls="track-comments-panel"
+            :aria-expanded="trackCommentsOpen"
+            title="歌曲评论"
+            @click.stop="emit('track-comments', $event)"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M20 11.5c0 4-3.6 7.3-8 7.3-1.1 0-2.1-.2-3-.5L4 20l1.4-4.1A6.9 6.9 0 0 1 4 11.5c0-4 3.6-7.3 8-7.3s8 3.3 8 7.3ZM8.5 10h7m-7 3.2h4.5" />
+            </svg>
+          </BaseButton>
           <BaseButton
             class="ctl small grid h-[36px] w-[36px] flex-none place-items-center rounded-full border-none bg-transparent text-inherit"
             data-fsq-toggle
@@ -817,6 +844,19 @@ const dust = [
 </template>
 
 <style scoped>
+/* 右侧工具按内容保留空间，长曲名收在左侧；窄屏时恢复为独立一行。 */
+.dock-right-comments {
+  min-inline-size: max-content;
+}
+@media (max-width: 640px) {
+  .fs-dock-main:has(.dock-right-comments) {
+    flex-wrap: wrap;
+  }
+  .dock-right-comments {
+    min-inline-size: 0;
+  }
+}
+
 @font-face {
   font-family: 'Ma Shan Zheng';
   src: url('/fonts/ma-shan-zheng.woff2') format('woff2');
@@ -1442,7 +1482,6 @@ const dust = [
   transform: scale(1.07);
 }
 
-/* —— 本轮波普加强（只集中四处：封面贴纸化、舞台半调、当前行标记、播放键平涂，其余控件保持玻璃原样） —— */
 /* 舞台半调点田：绝对铺满但遮罩只放行右半幅，点色克制；无封面兜底时点色与密度加强，与舞台插画同框。 */
 .fs-halftone {
   position: absolute;
@@ -1457,9 +1496,11 @@ const dust = [
   --pop-halftone-color: rgb(160 195 255 / 20%);
   --pop-halftone-size: 13px;
 }
-/* 封面贴纸化：白边、墨环与硬阴影只作用于主封面图（倒影图不带 .fs-cover 类名不受影响）；
-   微倾用独立 rotate 属性，与暂停缩放的 transform、浮动动画分属不同属性互不覆盖。 */
-.fs .fs-cover {
+/* 时尚沿用玻璃材质的圆角、倒影和专辑色光晕，其余舞台保留封面贴纸。 */
+.fs[data-lyric-theme='magazine'] :is(.fs-pop-star, .fs-pop-plus) {
+  display: none;
+}
+.fs:not([data-lyric-theme='magazine']) .fs-cover {
   border: 5px solid #fff;
   outline: 1.5px solid var(--pop-ink);
   box-shadow:
@@ -1512,29 +1553,12 @@ const dust = [
   transform: scale(0.7);
   transform-origin: center;
 }
-/* 当前歌词行波普黄标记：只在时尚与字幕舞台的真实歌词当前行，用粗黄下划线贴着字形走
-   （text-decoration 只跟随文字宽度，不会像整行色带那样拖出长条）；不改字号、行高、
-   种子偏移与居中锚点；无歌词占位行不加，手书已有暖金笔触、对话为气泡，均不叠加。 */
-.fs[data-lyric-theme='magazine']
-  .fs-main
-  .fs-lyrics:not(.lyrics-unavailable)
-  :deep(.fl-line.on .fl-o),
+/* 字幕舞台的当前真实歌词保留原有黄色下划线。 */
 .fs[data-lyric-theme='cinema']
   .fs-main
   .fs-lyrics:not(.lyrics-unavailable)
   :deep(.fl-line.on .fl-o) {
   text-decoration: underline solid rgb(255 216 61 / 70%) 0.13em;
   text-underline-offset: 0.16em;
-}
-/* 全屏播放键波普黄平涂：墨字形、墨边与硬阴影；子组件自身的 280ms 路径形变在 svg 内部，不受影响。 */
-.fs .dock-controls :deep(.playbtn) {
-  background: var(--pop-yellow);
-  color: var(--pop-ink);
-  border: 2px solid var(--pop-ink);
-  box-shadow: 3px 3px 0 rgb(23 18 31 / 60%);
-}
-/* 液态材质给播放键加的顶部白色光泽斑与平涂黄冲突，只在全屏内关掉这一处伪元素。 */
-.fs .dock-controls :deep(.playbtn::after) {
-  content: none;
 }
 </style>

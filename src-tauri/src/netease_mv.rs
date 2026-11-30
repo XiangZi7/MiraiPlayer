@@ -9,6 +9,7 @@ const DETAIL_PATH: &str = "api/v1/mv/detail";
 const PLAYBACK_PATH: &str = "api/song/enhance/play/mv/url";
 const IMAGE_DOMAINS: &[&str] = &["music.126.net", "music.163.com"];
 const MEDIA_DOMAINS: &[&str] = &["vod.126.net", "music.126.net", "music.163.com"];
+const RIGHTS_RESTRICTED: i64 = -125;
 const INVALID: &str = "网易云音乐返回了无法核实的 MV 数据";
 const NETWORK_ERROR: &str = "暂时无法连接网易云音乐 MV 服务";
 const RESPONSE_LIMIT: usize = 256 * 1024;
@@ -36,6 +37,8 @@ pub(crate) struct MvPlayback {
     url: Option<String>,
     quality: Option<String>,
     source_url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<&'static str>,
 }
 
 // 仅允许主播放器窗口查询平台目录中的正整数字符串标识。
@@ -240,17 +243,21 @@ fn to_detail(row: Value, id: &str) -> Result<MvDetail, &'static str> {
     })
 }
 
-// 只交付上游明确允许播放的同一支 MV，保留平台确认的实际清晰度。
+// 区分版权方停用与缺少媒体的情况，只交付获准播放的同一支 MV。
 fn to_playback(row: Option<Value>, id: &str) -> Result<MvPlayback, &'static str> {
     let mut playback = MvPlayback {
         status: "unavailable",
         url: None,
         quality: None,
         source_url: format!("{BASE}mv?id={id}"),
+        reason: None,
     };
-    if let Some(row) = row
-        && allows_request(&row)?
-    {
+    let Some(row) = row else {
+        return Ok(playback);
+    };
+    if row["code"].as_i64() == Some(RIGHTS_RESTRICTED) {
+        playback.reason = Some("rights_restricted");
+    } else if allows_request(&row)? {
         require_same_id(&row, id)?;
         if let Some(url) = official_url(&row["url"], MEDIA_DOMAINS) {
             playback.status = "full";
@@ -339,11 +346,19 @@ mod tests {
             Some("https://vodkgeyttp8.vod.126.net/demo.mp4?token=s%2B1%3D")
         );
         assert_eq!(allowed.quality.as_deref(), Some("480"));
+        assert!(allowed.reason.is_none());
         let denied =
             to_playback(Some(json!({"code": -125, "url": signed_url})), "14298179").unwrap();
         assert_eq!(denied.status, "unavailable");
+        assert_eq!(denied.reason, Some("rights_restricted"));
         assert!(denied.url.is_none());
         assert_eq!(denied.source_url, "https://music.163.com/mv?id=14298179");
+        assert!(
+            to_playback(Some(json!({"code": 403})), "14298179")
+                .unwrap()
+                .reason
+                .is_none()
+        );
         assert!(to_playback(Some(json!({"code": 429})), "14298179").is_err());
         assert!(
             to_playback(
@@ -365,12 +380,12 @@ mod tests {
     // 手动验证公开样本能经原生网络逻辑取得详情和可读取的真实 MP4。
     #[test]
     #[ignore = "需要访问网易云音乐公开接口和媒体 CDN"]
-    fn live_public_stay() {
+    fn live_public_mv() {
         tauri::async_runtime::block_on(async {
-            let id = "14298179";
+            let id = "10913109";
             let row = request(DETAIL_PATH, &[("id", id)]).await.unwrap().unwrap();
             let detail = to_detail(row, id).unwrap();
-            assert_eq!(detail.title, "STAY (Official Video)");
+            assert_eq!(detail.title, "Blinding Lights");
             let row = request(PLAYBACK_PATH, &[("id", id), ("r", "1080")])
                 .await
                 .unwrap();

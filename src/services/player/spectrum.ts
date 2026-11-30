@@ -8,6 +8,7 @@ import {
 } from '@/services/player/spectrum-profile'
 
 const fftSize = 4096
+const DOCK_RELEASE_MS = 360
 
 // 横幅点阵音频绑定的平滑参数：点位/点径全部由原图提取层承担（见 paintDots），
 // 这里只定能量怎样调制叠加 alpha——攻击快、释放慢的一阶平滑加 alpha 限幅，
@@ -106,6 +107,10 @@ export function createSpectrum(
   let profile: Float32Array = new Float32Array(0)
   let levels = new Float32Array(0)
   let targets = new Float32Array(0)
+  let dockHeights = new Float32Array(0)
+  let dockHasPeaks = false
+  let dockReleaseFrame: number | undefined
+  let dockReleaseStart: number | undefined
   let clock = 0
   let lastTimestamp: number | undefined
   let lastPaint: number | undefined
@@ -326,16 +331,46 @@ export function createSpectrum(
     return `rgba(${currentColor.join(',')},0.55)`
   }
 
+  // 根据最后绘制的归一化柱高画底栏，回落期间只缩放柱高而不采样音频。
+  function paintDock(
+    target: CanvasRenderingContext2D,
+    size: NonNullable<ReturnType<typeof fitCanvas>>,
+    scale: number
+  ): void {
+    const { width, height, ratio } = size
+    const { count, step, barWidth, padding } = spectrumLayout(width)
+    for (let band = 0; band < count; band++) {
+      const index = Math.floor((band * dockHeights.length) / count)
+      const barHeight = height * (dockHeights[index] ?? 0) * scale
+      if (barHeight <= 0) continue
+      const x =
+        Math.round((padding + band * step + (step - barWidth) / 2) * ratio) /
+        ratio
+      const y = height - barHeight
+      if (typeof target.roundRect === 'function') {
+        const radius = Math.min(1, barWidth / 2, barHeight / 2)
+        target.beginPath()
+        target.roundRect(x, y, barWidth, barHeight, [radius, radius, 0, 0])
+        target.fill()
+      } else target.fillRect(x, y, barWidth, barHeight)
+    }
+  }
+
   // 在底栏保留原有细柱，并把相同的一帧频带复用给横幅。
   function paintBars(timestamp: number, resting: boolean): void {
     if (!paint || destroyed || !hasVisibleOutput) return
+    if (resting) {
+      if (dockReleaseFrame === undefined) fitCanvas(canvas, paint)
+      paintColor(timestamp, true)
+      paintBanner()
+      paintDots(timestamp)
+      return
+    }
     const size = fitCanvas(canvas, paint)
     if (!size && !banner?.canvas.clientWidth) return
     const width = size?.width || banner!.canvas.clientWidth
-    const height = size?.height ?? 0
-    const ratio = size?.ratio ?? 1
-    paint.fillStyle = paintColor(timestamp, resting)
-    const { count, step, barWidth, padding } = spectrumLayout(width)
+    paint.fillStyle = paintColor(timestamp, false)
+    const { count } = spectrumLayout(width)
     const seed = playback?.seed ?? 0
     if (levels.length !== count || profileSeed !== seed) {
       profileSeed = seed
@@ -344,7 +379,7 @@ export function createSpectrum(
       targets = new Float32Array(count)
       canvas.dataset.spectrumBands = String(count)
     }
-    if (!resting && mode === 'live' && analyser && context) {
+    if (mode === 'live' && analyser && context) {
       analyser.getByteFrequencyData(bins)
       const binScale = fftSize / context.sampleRate
       // 保留真实的 50Hz–10kHz 对数频带，柱高只取实际能量，不乘随机轮廓。
@@ -362,38 +397,29 @@ export function createSpectrum(
           peak = Math.max(peak, bins[bin] ?? 0)
         targets[band] = peak / 255
       }
-    } else if (!resting && mode === 'simulated') {
+    } else if (mode === 'simulated') {
       spectrumRhythm(seed, clock, playback?.duration ?? 200, profile, targets)
     }
+    if (size && dockHeights.length !== count)
+      dockHeights = new Float32Array(count)
+    dockHasPeaks = false
     for (let band = 0; band < count; band++) {
-      let barHeight: number
-      if (resting) barHeight = (height * Math.round(profile[band]! * 100)) / 100
-      else {
-        const target = targets[band]!
-        const previous = levels[band]!
-        const attack = mode === 'live' ? 0.62 : 0.6
-        const release = mode === 'live' ? 0.24 : 0.16
-        levels[band] =
-          previous +
-          (target - previous) * (target > previous ? attack : release)
-        barHeight =
+      const target = targets[band]!
+      const previous = levels[band]!
+      const attack = mode === 'live' ? 0.62 : 0.6
+      const release = mode === 'live' ? 0.24 : 0.16
+      levels[band] =
+        previous + (target - previous) * (target > previous ? attack : release)
+      if (size) {
+        const normalized =
           mode === 'live'
-            ? height * levels[band]!
-            : height * profile[band]! * (0.06 + levels[band]! * 1.12)
+            ? levels[band]!
+            : profile[band]! * (0.06 + levels[band]! * 1.12)
+        dockHeights[band] = Math.min(1, Math.max(0, normalized))
+        if (dockHeights[band]! > 0) dockHasPeaks = true
       }
-      barHeight = Math.min(height, Math.max(0, barHeight))
-      if (barHeight <= 0) continue
-      const x =
-        Math.round((padding + band * step + (step - barWidth) / 2) * ratio) /
-        ratio
-      const y = height - barHeight
-      if (typeof paint.roundRect === 'function') {
-        const radius = Math.min(1, barWidth / 2, barHeight / 2)
-        paint.beginPath()
-        paint.roundRect(x, y, barWidth, barHeight, [radius, radius, 0, 0])
-        paint.fill()
-      } else paint.fillRect(x, y, barWidth, barHeight)
     }
+    if (size) paintDock(paint, size, 1)
     paintBanner()
     paintDots(timestamp)
   }
@@ -496,13 +522,57 @@ export function createSpectrum(
       void context.resume().catch(() => undefined)
   }
 
-  // 停止动画帧，但原稿静态轮廓仍然留在玻璃背景上。
+  // 恢复播放、隐藏底栏或关闭动效时取消剩余的回落帧。
+  function cancelDockRelease(): void {
+    if (dockReleaseFrame !== undefined) cancelAnimationFrame(dockReleaseFrame)
+    dockReleaseFrame = undefined
+    dockReleaseStart = undefined
+  }
+
+  // 以经过的时间缓动最后一帧，落到底后退出，不再占用帧循环。
+  function drawDockRelease(timestamp: number): void {
+    const size = paint ? fitCanvas(canvas, paint) : undefined
+    if (!paint || !size || destroyed || !enabled || reduced.matches) {
+      cancelDockRelease()
+      dockHasPeaks = false
+      return
+    }
+    dockReleaseStart ??= timestamp
+    const progress = Math.min(
+      1,
+      Math.max(0, (timestamp - dockReleaseStart) / DOCK_RELEASE_MS)
+    )
+    if (progress === 1) {
+      cancelDockRelease()
+      dockHasPeaks = false
+      return
+    }
+    paint.fillStyle = paintColor(timestamp, true)
+    paintDock(paint, size, (1 - progress) ** 2)
+    dockReleaseFrame = requestAnimationFrame(drawDockRelease)
+  }
+
+  // 停止音频采样，保留最后的底栏柱高用于一次回落，重复停止不重启过渡。
   function stop(): void {
     if (frame !== undefined) cancelAnimationFrame(frame)
     frame = undefined
     lastTimestamp = lastPaint = undefined
     levels.fill(0)
     setMode('static')
+    if (
+      !destroyed &&
+      hasVisibleOutput &&
+      enabled &&
+      !reduced.matches &&
+      canvas.clientWidth > 0 &&
+      canvas.clientHeight > 0 &&
+      dockHasPeaks
+    ) {
+      dockReleaseFrame ??= requestAnimationFrame(drawDockRelease)
+    } else {
+      cancelDockRelease()
+      dockHasPeaks = false
+    }
     if (!hasVisibleOutput) {
       if (dotsFadeFrame !== undefined) cancelAnimationFrame(dotsFadeFrame)
       dotsFadeFrame = undefined
@@ -512,7 +582,7 @@ export function createSpectrum(
     paintBars(0, true)
   }
 
-  // 共享帧只在至少有一块可见画布时采样；暂停或缓冲仍使用原来的静态分支。
+  // 共享帧只在可见且正在播放时采样，暂停、结束或缓冲交给回落分支。
   function draw(timestamp?: number): void {
     if (
       destroyed ||
@@ -520,7 +590,7 @@ export function createSpectrum(
       !enabled ||
       reduced.matches ||
       !(playback?.playing ?? !audio.paused) ||
-      (!playback?.demo && (audio.paused || audio.readyState < 3))
+      (!playback?.demo && (audio.paused || audio.ended || audio.readyState < 3))
     ) {
       stop()
       return
@@ -547,8 +617,8 @@ export function createSpectrum(
       stop()
       return
     }
-    // 加载、缓冲或无跨域权限的真实曲目保持静态，不把模拟峰值冒充实频。
-    if (!playback?.demo && (audio.paused || audio.readyState < 3)) {
+    // 加载、缓冲或无跨域权限的真实曲目不绘制模拟峰值。
+    if (!playback?.demo && (audio.paused || audio.ended || audio.readyState < 3)) {
       stop()
       return
     }
@@ -584,6 +654,7 @@ export function createSpectrum(
       stop()
       return
     }
+    cancelDockRelease()
     if (mode !== nextMode) {
       if (frame !== undefined) cancelAnimationFrame(frame)
       frame = undefined
@@ -616,7 +687,12 @@ export function createSpectrum(
   // 底栏开关改变画布尺寸；首页滚动、切页及全屏通过横幅可见性标记唤醒或停止采样。
   function syncVisibleOutputs(): void {
     const strip = banner?.canvas
-    const needed = (canvas.clientWidth > 0 && canvas.clientHeight > 0) ||
+    const dockVisible = canvas.clientWidth > 0 && canvas.clientHeight > 0
+    if (!dockVisible) {
+      cancelDockRelease()
+      dockHasPeaks = false
+    }
+    const needed = dockVisible ||
       !!(strip?.isConnected && !strip.dataset.bannerSuspended && strip.clientWidth && strip.clientHeight)
     if (needed !== hasVisibleOutput) {
       hasVisibleOutput = needed

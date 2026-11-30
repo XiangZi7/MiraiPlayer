@@ -53,10 +53,8 @@ const sections: {
   title: string
   description: string
   icon: string
-  // 分组图标底衬的波普平涂色，七个分组按色板轮换。
+  // 分类图标的平涂底色，七个分组沿用原有色板。
   chip: string
-  // 黄底分组的字形改用墨色：全站黄底元素（热门贴纸、电台徽章）一律深色字，白字压黄底看不清。
-  chipInk?: boolean
 }[] = [
   {
     key: 'general',
@@ -81,7 +79,6 @@ const sections: {
     description: '本机目录、下载音质、占用与安全清理。',
     icon: 'M3 7h18v13H3zM3 7V4h7l2 3M12 10v7m-3-3 3 3 3-3',
     chip: 'var(--pop-yellow)',
-    chipInk: true,
   },
   {
     key: 'appearance',
@@ -393,13 +390,10 @@ onUnmounted(() => {
             :aria-current="section === item.key ? 'page' : undefined"
             @click="selectSection(item.key)"
           >
-            <!-- 分组图标底衬：波普平涂色块配墨边硬阴影的贴纸配方，图标默认白色、黄底改墨色，分组间轮换色板。 -->
+            <!-- 分类图标用原有平涂色块与白色字形区分分组。 -->
             <span
               class="nav-chip"
-              :style="{
-                backgroundColor: item.chip,
-                color: item.chipInk ? 'var(--pop-ink)' : undefined,
-              }"
+              :style="{ backgroundColor: item.chip }"
             >
               <svg
                 viewBox="0 0 24 24"
@@ -529,16 +523,14 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-/* 分组图标底衬：28px 圆角平涂色块，配 1.5px 墨边与 3px 硬阴影的贴纸配方，比旧版 24px/2px 更醒目；图标转白（黄底分组在模板里改墨色），覆盖全局 .navitem svg 的尺寸与透明度。 */
+/* 分类沿用 24px 圆角平涂底衬及 14px 白色图标。 */
 .nav-chip {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: 24px;
+  height: 24px;
   flex: none;
-  border: 1.5px solid var(--pop-ink);
-  border-radius: 9px;
-  box-shadow: 3px 3px 0 rgb(23 18 31 / 45%);
+  border-radius: 8px;
   color: #fff;
 }
 /* 页头波普半调带：点色压低、遮罩从 52% 起渐显，只做右侧氛围不进标题区。 */
@@ -608,13 +600,14 @@ onUnmounted(() => {
   transform-origin: center;
 }
 .nav-chip svg {
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
   opacity: 1;
 }
-/* 设置开关开启态补墨边：薄荷平涂与贴纸配方对齐，只限设置页内的开关，不改全局开关尺寸与滑程。 */
+/* 设置开关使用原有绿色轨道，滑块位置与焦点样式沿用公共控件。 */
 .main :deep(.switch.on) {
-  border: 1.5px solid var(--pop-ink);
+  border-color: transparent;
+  background: #34c759;
 }
 .settings-section-enter-active,
 .settings-section-leave-active {

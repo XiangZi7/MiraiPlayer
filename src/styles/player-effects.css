@@ -4217,7 +4217,7 @@ body.calm .fs-giant {
 }
 
 /* 原稿频谱贴底作背景：14px 高、左右留 2px、顶部 1px 圆角。
-   画布显示实际音频的频峰，暂停时保留曲目自己的静态轮廓。 */
+   停止播放后，画布从最后一帧的柱高平滑回落并清空。 */
 .player-spectrum {
   overflow: hidden;
   transition: color 0.6s ease;

@@ -1,5 +1,15 @@
 import type { AxiosRequestConfig, AxiosInstance } from 'axios'
 
+// 保留响应状态，调用方可以兼容不同版本的接口能力。
+export class HttpError extends Error {
+  constructor(
+    message: string,
+    readonly status: number
+  ) {
+    super(message)
+  }
+}
+
 const errorMessages: Readonly<Record<string, string>> = {
   invalid_playlist_url: '无法识别该歌单链接，请粘贴公开歌单详情页地址。',
   mv_capability_unsupported: '该平台暂未提供这项 MV 功能。',
@@ -10,7 +20,8 @@ const errorMessages: Readonly<Record<string, string>> = {
   auth_expired: '扫码流程已过期，请重新生成二维码。',
   playback_session_expired: '网易云播放授权已过期，请重新扫码。',
   favorites_scope_required: '请重新扫码登录网易云，授权同步喜欢的歌曲。',
-  playback_store_unavailable: '服务端暂时无法读写已保存的播放授权，请稍后重试。',
+  playback_store_unavailable:
+    '服务端暂时无法读写已保存的播放授权，请稍后重试。',
   auth_identity_invalid: '音乐平台未能确认有效账号，请重新扫码。',
   upstream_rate_limited: '音乐平台暂时繁忙，请稍后重试。',
   upstream_timeout: '音乐平台响应超时，请重试。',
@@ -32,14 +43,15 @@ async function loadClient(baseURL: string): Promise<AxiosInstance> {
     )
       throw cause
     if (cause.code === 'ECONNABORTED' || cause.code === 'ETIMEDOUT')
-      throw new Error('音乐服务响应超时，请重试。')
+      throw new HttpError('音乐服务响应超时，请重试。', 408)
     if (!cause.response)
       throw new Error('无法连接音乐服务，请检查网络连接后重试。')
     const detail = cause.response.data?.detail
     const code = typeof detail === 'object' ? detail?.code : undefined
-    const error = new Error(
+    const error = new HttpError(
       (code && errorMessages[code]) ||
-        `音乐服务请求失败（${cause.response.status}）。`
+        `音乐服务请求失败（${cause.response.status}）。`,
+      cause.response.status
     )
     if (code) error.name = code
     else if (cause.response.status === 404 && detail === 'Not Found')

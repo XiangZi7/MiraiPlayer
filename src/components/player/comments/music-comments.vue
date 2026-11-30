@@ -1,0 +1,585 @@
+<script setup lang="ts">
+import {
+  computed,
+  onBeforeUnmount,
+  reactive,
+  toRefs,
+  useTemplateRef,
+  watch,
+} from 'vue'
+import type { MusicPlatform } from '@/api'
+import {
+  getMusicComments,
+  type CommentPage,
+  type CommentResource,
+  type CommentSort,
+  type MusicComment,
+} from '@/api/comments'
+import BaseButton from '@/components/ui/BaseButton.vue'
+import PaginationBar from '@/components/ui/PaginationBar.vue'
+import CommentItem from '@/components/player/comments/comment-item.vue'
+import CommentReplies from '@/components/player/comments/comment-replies.vue'
+import { notify } from '@/services/notification'
+import { HttpError } from '@/utils/http'
+
+const props = defineProps<{
+  resource: CommentResource
+  platform: MusicPlatform
+  id: string
+  active: boolean
+  motion: boolean
+  sorts?: readonly CommentSort[]
+  repliesSupported?: boolean
+  compact?: boolean
+}>()
+const pageSize = 10
+const threadedBatchSize = 100
+const fastThreadedBatchSize = 1000
+const maxUpstreamPage = 1000
+const commentsBody = useTemplateRef<HTMLElement>('commentsBody')
+const sortLabels: Record<CommentSort, string> = {
+  latest: '最新',
+  hot: '热门',
+}
+const sorts = computed<readonly CommentSort[]>(() =>
+  props.sorts?.length ? props.sorts : ['latest', 'hot']
+)
+const state = reactive({
+  // 当前评论排序，平台可用时允许切换。
+  sort: sorts.value.includes('latest')
+    ? ('latest' as CommentSort)
+    : sorts.value[0]!,
+  // 评论页码交给同一窗口的分页组件。
+  pageNum: 1,
+  // 最新主评论批量读取，再按每页十条切分，楼中楼另行读取。
+  threadedComments: [] as MusicComment[],
+  // 保存当前资源和排序的最新接口响应，包含总数和下批游标。
+  result: null as CommentPage | null,
+  // 读取区域独立显示等待和失败状态。
+  status: 'idle' as 'idle' | 'loading' | 'ready' | 'error',
+  // 原位重试会发起新请求。
+  retry: 0,
+  // 在后台确认总页数，正文与已读页码可以继续浏览。
+  indexingPages: false,
+})
+const { sort, pageNum, result, status, retry, indexingPages } = toRefs(state)
+// 网易云的最新主评论以游标续读，返回的总评论数包含楼中楼。
+const cursorPaging = computed(
+  () => props.repliesSupported && state.sort === 'latest'
+)
+const hasMoreThreaded = computed(
+  () => cursorPaging.value && Boolean(state.result?.hasMore)
+)
+// 后台正在续读时只开放完整的已读页。续读失败后仍可正常翻下一页。
+const threadedPageCount = computed(() =>
+  hasMoreThreaded.value
+    ? Math.max(
+        1,
+        Math.floor(state.threadedComments.length / pageSize) +
+          (state.indexingPages ? 0 : 1)
+      )
+    : Math.ceil(state.threadedComments.length / pageSize)
+)
+// 所有主评论读取完成后才显示具体页数。
+const threadedPageSummary = computed(() => {
+  if (!cursorPaging.value || !state.result) return ''
+  if (state.indexingPages) return '正在统计页数'
+  return !hasMoreThreaded.value && threadedPageCount.value
+    ? `共 ${threadedPageCount.value} 页`
+    : ''
+})
+// 未知总数的普通分页只信当前接口返回的下一页状态。
+const hasNextPage = computed(
+  () => state.result?.pageNum === state.pageNum && state.result.hasMore
+)
+const pagerMode = computed(() =>
+  !cursorPaging.value && state.result?.total == null ? 'cursor' : 'numbered'
+)
+const paginated = computed(() => {
+  const page = state.result
+  if (!page) return false
+  if (cursorPaging.value) return threadedPageCount.value > 1
+  return pagerMode.value === 'cursor'
+    ? hasNextPage.value || state.pageNum > 1
+    : (page.total ?? 0) > pageSize
+})
+// 一页主评论只渲染十条，滚动区的回复依然独立展开。
+const visibleComments = computed(() => {
+  if (!cursorPaging.value) return state.result?.comments ?? []
+  const start = (state.pageNum - 1) * pageSize
+  return state.threadedComments.slice(start, start + pageSize)
+})
+let loadedKey = ''
+let pageIndexRequest: AbortController | undefined
+let pageIndexFailed = false
+let indexBatchLimit = fastThreadedBatchSize
+const threadedCommentIds = new Set<string>()
+
+// 关闭评论或切换资源时停止后台统计，保留已读页。
+function cancelPageIndex(): void {
+  pageIndexRequest?.abort()
+  pageIndexRequest = undefined
+  pageIndexFailed = false
+  state.indexingPages = false
+}
+
+onBeforeUnmount(cancelPageIndex)
+
+// 更换资源或排序时清空上一份数据和游标，从第一页开始。
+function resetComments(): void {
+  cancelPageIndex()
+  loadedKey = ''
+  state.result = null
+  state.status = 'idle'
+  state.pageNum = 1
+  state.threadedComments = []
+  threadedCommentIds.clear()
+}
+
+// 点选评论排序时按该排序单独加载评论和总数。
+function changeSort(value: CommentSort): void {
+  if (value === state.sort) return
+  state.sort = value
+  resetComments()
+}
+
+// 校验接口返回的资源平台、批次与每批容量，再交给对应排序读取。
+async function fetchComments(
+  page: number,
+  size: number,
+  signal: AbortSignal,
+  cursor?: string
+): Promise<CommentPage> {
+  const { resource, platform, id, repliesSupported } = props
+  const data = await getMusicComments(
+    resource,
+    platform,
+    id,
+    state.sort,
+    page,
+    size,
+    { threaded: repliesSupported || undefined, cursor },
+    signal
+  )
+  signal.throwIfAborted()
+  if (
+    data.platform !== platform ||
+    data.pageNum !== page ||
+    data.pageSize !== size
+  )
+    throw new Error('音乐服务返回了其他页面的评论。')
+  return data
+}
+
+// 追加经过校验的一批主评论，重复条目和游标不能推高页数。
+function addThreadedBatch(data: CommentPage, cursor?: string): void {
+  const additions = new Map(
+    data.comments
+      .filter(comment => !threadedCommentIds.has(comment.id))
+      .map(comment => [comment.id, comment] as const)
+  )
+  if (
+    ((data.hasMore || cursor) && !additions.size) ||
+    (data.hasMore && (!data.nextCursor || data.nextCursor === cursor))
+  )
+    throw new Error('音乐服务未返回可继续读取的评论。')
+  for (const id of additions.keys()) threadedCommentIds.add(id)
+  state.threadedComments.push(...additions.values())
+  state.result = { ...data, total: data.total ?? state.result?.total ?? null }
+}
+
+// 同一条游标链固定使用首批的容量，上游会按容量和批号校验请求范围。
+async function loadThreadedBatch(signal: AbortSignal): Promise<void> {
+  const previous = state.result
+  const page = (previous?.pageNum ?? 0) + 1
+  if (page > maxUpstreamPage)
+    throw new Error('已达到音乐服务可读取的评论范围。')
+  const cursor = previous?.nextCursor ?? undefined
+  const data = await fetchComments(
+    page,
+    previous?.pageSize ?? threadedBatchSize,
+    signal,
+    cursor
+  )
+  signal.throwIfAborted()
+  addThreadedBatch(data, cursor)
+}
+
+// 从第一页试用大批次，只有已读评论逐条对齐才接受新的游标链。
+async function expandFirstBatch(signal: AbortSignal): Promise<void> {
+  const first = state.result
+  if (first?.pageNum !== 1 || first.pageSize !== threadedBatchSize) return
+  const desired = Math.max(
+    threadedBatchSize,
+    first.total ?? fastThreadedBatchSize
+  )
+  const size = Math.min(desired, indexBatchLimit)
+  if (size === threadedBatchSize) return
+  try {
+    const data = await fetchComments(1, size, signal)
+    signal.throwIfAborted()
+    if (
+      data.comments.length > state.threadedComments.length &&
+      state.threadedComments.every(
+        (comment, index) => comment.id === data.comments[index]?.id
+      )
+    )
+      addThreadedBatch(data)
+  } catch (error) {
+    if (
+      signal.aborted ||
+      !(error instanceof HttpError) ||
+      ![408, 422, 504].includes(error.status)
+    )
+      throw error
+    if (error.status === 422) indexBatchLimit = threadedBatchSize
+  }
+}
+
+// 后台从可验证的游标链计算确切页数，正文和已读页可继续查看。
+async function indexCommentPages(): Promise<void> {
+  if (
+    !props.active ||
+    !hasMoreThreaded.value ||
+    pageIndexRequest ||
+    pageIndexFailed
+  )
+    return
+  const request = new AbortController()
+  pageIndexRequest = request
+  state.indexingPages = true
+  try {
+    await expandFirstBatch(request.signal)
+    if (request.signal.aborted) return
+    while (hasMoreThreaded.value) {
+      await loadThreadedBatch(request.signal)
+      if (request.signal.aborted) return
+    }
+  } catch (error) {
+    if (!request.signal.aborted) {
+      pageIndexFailed = true
+      notify(
+        error instanceof Error ? error.message : '未能统计评论页数。',
+        'error'
+      )
+    }
+  } finally {
+    if (pageIndexRequest === request) {
+      pageIndexRequest = undefined
+      state.indexingPages = false
+    }
+  }
+}
+
+// 同个数字 ID 在不同平台可重复，换资源时重置筛选和已加载页。
+watch(
+  [
+    () => props.resource,
+    () => props.platform,
+    () => props.id,
+    () => props.repliesSupported,
+    sorts,
+  ],
+  () => {
+    state.sort = sorts.value.includes('latest') ? 'latest' : sorts.value[0]!
+    resetComments()
+  },
+  { flush: 'sync' }
+)
+
+// 离开评论或快速翻页时取消请求，迟到的响应不能替换当前页面。
+watch(
+  [
+    () => props.active,
+    () => props.resource,
+    () => props.platform,
+    () => props.id,
+    () => props.repliesSupported,
+    sort,
+    pageNum,
+    retry,
+  ],
+  async (
+    [active, resource, platform, id, threaded, order, page, attempt],
+    _,
+    onCleanup
+  ) => {
+    if (!active) {
+      cancelPageIndex()
+      return
+    }
+    if (props.compact && commentsBody.value) commentsBody.value.scrollTop = 0
+    const buffered = cursorPaging.value
+    const end = page * pageSize
+    const key = JSON.stringify([
+      platform,
+      resource,
+      id,
+      threaded,
+      order,
+      page,
+      attempt,
+    ])
+    const pageIsBuffered =
+      state.result &&
+      (state.threadedComments.length >= end || !state.result.hasMore)
+    if (buffered ? pageIsBuffered : loadedKey === key) {
+      state.status = 'ready'
+      if (buffered) void indexCommentPages()
+      return
+    }
+    const request = new AbortController()
+    onCleanup(() => request.abort())
+    state.status = 'loading'
+    try {
+      if (buffered) {
+        do {
+          await loadThreadedBatch(request.signal)
+          if (request.signal.aborted) return
+        } while (hasMoreThreaded.value && state.threadedComments.length < end)
+      } else {
+        const data = await fetchComments(page, pageSize, request.signal)
+        if (request.signal.aborted) return
+        state.result = {
+          ...data,
+          total: data.total ?? state.result?.total ?? null,
+        }
+      }
+
+      if (buffered && page > Math.max(1, threadedPageCount.value)) {
+        state.pageNum = Math.max(1, threadedPageCount.value)
+        return
+      }
+      state.status = 'ready'
+      loadedKey = key
+      if (buffered) {
+        pageIndexFailed = false
+        void indexCommentPages()
+      }
+    } catch (error) {
+      if (request.signal.aborted) return
+      state.status = 'error'
+      notify(error instanceof Error ? error.message : '无法读取评论。', 'error')
+    }
+  },
+  { immediate: true }
+)
+</script>
+
+<template>
+  <!-- 评论区工具栏按平台展示排序及已知的评论总数。 -->
+  <div
+    :class="
+      compact
+        ? 'music-comments-dense flex min-h-0 flex-1 flex-col gap-0.5'
+        : 'grid min-h-52 content-start gap-2.5'
+    "
+    :aria-busy="status === 'loading'"
+  >
+    <div
+      class="flex shrink-0 flex-wrap items-center justify-between gap-2"
+      :class="compact ? 'min-h-7 px-3.5' : 'min-h-8'"
+    >
+      <p
+        v-if="result?.total != null"
+        class="text-xs text-white/65"
+      >
+        {{ result.total.toLocaleString('zh-CN') }} 条评论
+        <span
+          v-if="threadedPageSummary"
+          class="ml-1.5 text-white/55"
+        >
+          · {{ threadedPageSummary }}
+        </span>
+        <span
+          v-if="indexingPages"
+          class="sr-only"
+          role="status"
+          >正在统计总页数</span
+        >
+      </p>
+      <p
+        v-else-if="threadedPageSummary"
+        class="text-xs text-white/65"
+      >
+        {{ threadedPageSummary }}
+      </p>
+      <div
+        v-if="sorts.length > 1"
+        class="ml-auto flex gap-0.5 rounded-lg border border-white/10 bg-black/15 p-0.5"
+        role="group"
+        aria-label="评论排序"
+      >
+        <BaseButton
+          v-for="order in sorts"
+          :key="order"
+          class="mv-comment-sort"
+          :aria-pressed="sort === order"
+          @click="changeSort(order)"
+          >{{ sortLabels[order] }}</BaseButton
+        >
+      </div>
+    </div>
+
+    <!-- 载入、失败、空态和真实评论在同一内容区显示。 -->
+    <div
+      ref="commentsBody"
+      :class="{ 'panel-scroll min-h-0 flex-1 overflow-y-auto px-3.5': compact }"
+      :tabindex="compact ? 0 : undefined"
+      :role="compact ? 'region' : undefined"
+      :aria-label="compact ? '评论正文' : undefined"
+      data-music-comments-list
+    >
+      <Transition
+        name="mv-comments-content"
+        mode="out-in"
+        :css="motion"
+      >
+        <div
+          v-if="status === 'loading'"
+          key="loading"
+          class="grid min-h-44 place-content-center justify-items-center gap-3 text-xs text-white/75"
+          role="status"
+        >
+          <span
+            class="h-2 w-28 rounded-full bg-white/14"
+            :class="{ 'motion-safe:animate-pulse': motion }"
+            aria-hidden="true"
+          />
+          正在加载评论
+        </div>
+        <div
+          v-else-if="status === 'error'"
+          key="error"
+          class="grid min-h-44 place-content-center justify-items-center gap-3"
+        >
+          <BaseButton
+            class="mv-comment-sort border border-white/20"
+            @click="retry++"
+            >重新加载评论</BaseButton
+          >
+        </div>
+        <p
+          v-else-if="!visibleComments.length"
+          key="empty"
+          class="grid min-h-44 place-content-center text-xs text-white/70"
+        >
+          暂无评论
+        </p>
+        <ul
+          v-else
+          :key="pageNum"
+          class="grid list-none"
+          :aria-label="resource === 'mvs' ? 'MV 评论' : '歌曲评论列表'"
+        >
+          <li
+            v-for="comment in visibleComments"
+            :key="comment.id"
+            class="min-w-0 border-b border-white/10 last:border-b-0"
+            :class="compact ? 'py-2' : 'py-3'"
+          >
+            <CommentItem
+              :comment="comment"
+              :platform="platform"
+              :dense="compact"
+            >
+              <CommentReplies
+                v-if="
+                  repliesSupported &&
+                  comment.replyCount != null &&
+                  comment.replyCount > 0
+                "
+                :key="platform + ':' + id + ':' + comment.id"
+                :platform="platform"
+                :id="id"
+                :resource="resource"
+                :parent-comment-id="comment.id"
+                :count="comment.replyCount"
+                :motion="motion"
+                :dense="compact"
+              />
+            </CommentItem>
+          </li>
+        </ul>
+      </Transition>
+    </div>
+
+    <!-- 统计中继续显示可访问的页码，完成后直接显示真实末页数字。 -->
+    <div
+      v-if="result && paginated"
+      class="mv-comment-pagination shrink-0 border-t border-white/10 pt-2"
+      :class="{ 'panel-actions px-3.5 py-1': compact }"
+    >
+      <PaginationBar
+        v-model:current="pageNum"
+        page-key="mv-comments"
+        :mode="pagerMode"
+        :total="cursorPaging ? null : result.total"
+        :page-count="cursorPaging ? threadedPageCount : undefined"
+        :page-size="pageSize"
+        :has-next="hasNextPage"
+        :continues="hasMoreThreaded"
+        :disabled="status === 'loading'"
+        :compact="compact"
+        unit="条评论"
+      />
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.mv-comment-sort {
+  min-height: 28px;
+  border-radius: 6px;
+  padding-inline: 10px;
+  color: rgb(255 255 255 / 80%);
+  font-size: 12px;
+  transition: background-color 160ms ease;
+}
+.mv-comment-sort:not(:disabled):is(:hover, [aria-pressed='true']) {
+  background-color: rgb(255 255 255 / 12%);
+  color: white;
+}
+.liquid-win .mv-comment-sort[aria-pressed='true'] {
+  background: linear-gradient(
+    155deg,
+    rgb(255 255 255 / 19%),
+    rgb(255 255 255 / 7%)
+  );
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 25%);
+}
+.mv-comment-sort:focus-visible {
+  outline: 2px solid rgb(255 255 255 / 76%);
+  outline-offset: 1px;
+}
+.mv-comment-sort:disabled {
+  opacity: 0.5;
+}
+.mv-comment-pagination :deep(.pager) {
+  margin-block: 0;
+}
+.music-comments-dense .mv-comment-sort {
+  min-height: 24px;
+}
+.music-comments-dense .panel-actions {
+  min-height: 41px;
+}
+.mv-comments-content-enter-active,
+.mv-comments-content-leave-active {
+  transition: opacity 180ms ease;
+}
+.mv-comments-content-enter-from,
+.mv-comments-content-leave-to {
+  opacity: 0;
+}
+.calm .mv-comment-sort {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mv-comment-sort,
+  .mv-comments-content-enter-active,
+  .mv-comments-content-leave-active {
+    transition: none;
+  }
+}
+</style>

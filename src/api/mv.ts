@@ -1,13 +1,12 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import type { MusicPlatform } from '@/api'
+import type { CommentCapabilities } from '@/api/comments'
 import { httpGet } from '@/utils/http'
 
-export interface MvCapabilities {
+export interface MvCapabilities extends CommentCapabilities {
   search: boolean
   detail: boolean
   playback: boolean
-  comments: boolean
-  commentSorts?: MvCommentSort[]
   related: boolean
 }
 
@@ -33,18 +32,8 @@ export interface MvPlayback {
   url: string | null
   quality: string | null
   sourceUrl: string
+  reason?: 'rights_restricted'
 }
-
-export interface MvComment {
-  id: string
-  author: string
-  avatarUrl: string | null
-  content: string
-  createdAt: number | null
-  likeCount: number | null
-}
-
-export type MvCommentSort = 'latest' | 'hot'
 
 interface MvPage {
   platform: MusicPlatform
@@ -56,10 +45,6 @@ interface MvPage {
 
 export interface MvSearchPage extends MvPage {
   videos: MvSummary[]
-}
-
-export interface MvCommentPage extends MvPage {
-  comments: MvComment[]
 }
 
 export interface MvRelated {
@@ -142,24 +127,6 @@ export function getMvPlayback(
     `/${platform}/mvs/${encodeURIComponent(id)}/playback`,
     {
       params: { quality },
-      signal,
-    }
-  )
-}
-
-// 根据平台支持的排序和分页读取该 MV 的公开评论。
-export function getMvComments(
-  platform: MusicPlatform,
-  id: string,
-  sort: MvCommentSort,
-  pageNum: number,
-  pageSize: number,
-  signal: AbortSignal
-) {
-  return httpGet<MvCommentPage>(
-    `/${platform}/mvs/${encodeURIComponent(id)}/comments`,
-    {
-      params: { sort, pageNum, pageSize },
       signal,
     }
   )

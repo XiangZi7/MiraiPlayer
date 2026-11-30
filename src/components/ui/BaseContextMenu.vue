@@ -13,6 +13,7 @@ export interface ContextMenuRequest {
   label: string
   sections: readonly (readonly ContextMenuEntry[])[]
   trigger: HTMLElement
+  toggleTrigger?: HTMLButtonElement | null
   boundary?: HTMLElement | null
   fallbackFocus?: () => HTMLElement | null | undefined
   requireRoom?: boolean
@@ -38,12 +39,16 @@ const state = reactive({
   host: null as HTMLElement | null,
   // 当前菜单是否响应键盘和指针。
   shown: false,
-  // 保存指针坐标或键盘触发器的初始位置。
-  anchor: { x: 0, y: 0 },
+  // 保存菜单锚点与翻转边缘，打开时为更多按钮留出点击空间。
+  anchor: { x: 0, y: 0, before: 0, above: 0 },
 })
 const { request, host, shown } = toRefs(state)
 const listeningWindow = computed(() => (state.shown ? window : undefined))
 const fixed = computed(() => state.host === document.body)
+// 对应队列行可根据当前菜单入口公开展开状态。
+const activeToggleTrigger = computed(() =>
+  state.shown ? state.request?.toggleTrigger : null
+)
 let revision = 0
 
 // 编辑控件、视频和选中的正文保留系统自己的右键行为。
@@ -105,8 +110,8 @@ function align(): void {
   const height = panel.offsetHeight
   const anchorX = state.anchor.x
   const anchorY = state.anchor.y
-  const x = anchorX + width <= right ? anchorX : anchorX - width
-  const y = anchorY + height <= bottom ? anchorY : anchorY - height
+  const x = anchorX + width <= right ? anchorX : state.anchor.before - width
+  const y = anchorY + height <= bottom ? anchorY : state.anchor.above - height
   const originX = frame.left + (host === document.body ? 0 : host.clientLeft)
   const originY = frame.top + (host === document.body ? 0 : host.clientTop)
   panel.style.left = `${Math.max(left, Math.min(x, right - width)) - originX}px`
@@ -126,18 +131,25 @@ function focusEntry(entry?: HTMLButtonElement): void {
     panel.scrollTop = top + height - panel.clientHeight
 }
 
-// 使用捕获时的条目快照打开菜单，连续右键只允许最后一次请求聚焦。
+// 同一个更多按钮再次点击时收起菜单，其他入口使用最新的条目快照。
 function open(
   event: MouseEvent | KeyboardEvent,
   request: ContextMenuRequest
 ): boolean {
   if (!handles(event)) return false
+  const fromToggle = event.type === 'click' && !!request.toggleTrigger
+  if (fromToggle && request.toggleTrigger === activeToggleTrigger.value) {
+    event.preventDefault()
+    event.stopPropagation()
+    close(true)
+    return true
+  }
   const sections = request.sections.filter(section => section.length)
   if (!sections.length) return false
   const clip = request.boundary?.getBoundingClientRect()
   const neededHeight =
-    sections.reduce((total, section) => total + section.length * 30, 12) +
-    (sections.length - 1) * 9
+    sections.reduce((total, section) => total + section.length * 30, 10) +
+    (sections.length - 1) * 5
   if (
     request.requireRoom &&
     (!clip || clip.height < neededHeight + 2 * inset || clip.width < 160)
@@ -148,9 +160,18 @@ function open(
   const pointer =
     event instanceof MouseEvent &&
     (event.type === 'contextmenu' || event.detail !== 0)
-  state.anchor = pointer
-    ? { x: event.clientX, y: event.clientY }
-    : { x: trigger.left + 8, y: trigger.bottom }
+  if (fromToggle) {
+    state.anchor = {
+      x: trigger.right + 4,
+      y: trigger.bottom,
+      before: trigger.left - 4,
+      above: trigger.top,
+    }
+  } else {
+    const x = pointer ? event.clientX : trigger.left + 8
+    const y = pointer ? event.clientY : trigger.bottom
+    state.anchor = { x, y, before: x, above: y }
+  }
   state.host =
     request.trigger.closest<HTMLElement>(
       '[data-context-menu-root], [data-player]'
@@ -243,12 +264,13 @@ function keydown(event: KeyboardEvent): void {
   focusEntry(entries[next])
 }
 
-// 指针点到外侧、窗口失焦或列表滚动时收起，避免菜单停在旧锚点。
+// 外侧点击和列表滚动收起菜单，原按钮自身交给点击处理器完成切换。
 function closeOutside(event: Event): void {
   if (
     !state.shown ||
     !(event.target instanceof Node) ||
-    menu.value?.contains(event.target)
+    menu.value?.contains(event.target) ||
+    (event.type !== 'scroll' && activeToggleTrigger.value?.contains(event.target))
   )
     return
   const focusInMenu = menu.value?.contains(document.activeElement) ?? false
@@ -280,7 +302,7 @@ function contains(target: EventTarget | null): boolean {
   return target instanceof Node && !!menu.value?.contains(target)
 }
 
-defineExpose({ open, close, handles, contains })
+defineExpose({ open, close, handles, contains, activeToggleTrigger })
 </script>
 
 <template>
@@ -295,7 +317,7 @@ defineExpose({ open, close, handles, contains })
       <div
         v-if="shown && request"
         ref="menu"
-        class="context-menu panel-scroll z-[95] flex w-[176px] flex-col overflow-y-auto rounded-xl border p-[5px] text-white"
+        class="context-menu panel-scroll z-[95] flex w-[148px] flex-col overflow-y-auto rounded-xl border p-1 text-white"
         :class="[
           fixed ? 'fixed' : 'absolute',
           { 'context-menu-calm': !props.motion },
@@ -313,7 +335,7 @@ defineExpose({ open, close, handles, contains })
         >
           <div
             v-if="index"
-            class="mx-1 my-1 h-px shrink-0 bg-white/14"
+            class="mx-2 my-0.5 h-px shrink-0 bg-white/10"
             role="separator"
           />
           <div
@@ -330,13 +352,13 @@ defineExpose({ open, close, handles, contains })
               :disabled="entry.disabled"
               :data-action="entry.id"
               :data-danger="entry.danger || undefined"
-              class="context-menu-item flex min-h-[30px] shrink-0 items-center gap-2 rounded-md px-2 py-1 text-left text-xs/5 font-medium enabled:cursor-pointer"
+              class="context-menu-item flex min-h-[30px] shrink-0 items-center gap-2 rounded-md px-2 py-1 text-left text-xs/4 font-medium enabled:cursor-pointer"
               tabindex="-1"
               @click="select(entry)"
             >
               <svg
                 v-if="entry.icon"
-                class="size-3.5 shrink-0"
+                class="size-3.5 shrink-0 opacity-75"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
@@ -374,22 +396,24 @@ defineExpose({ open, close, handles, contains })
 <style scoped>
 .context-menu {
   visibility: hidden;
-  border-color: rgb(255 255 255 / 19%);
-  background: rgb(19 22 31 / 92%);
-  backdrop-filter: blur(24px) saturate(1.08);
-  box-shadow: 0 8px 22px rgb(0 0 0 / 34%);
+  border-color: rgb(255 255 255 / 16%);
+  background: rgb(21 22 29 / 88%);
+  backdrop-filter: blur(20px) saturate(1.12);
+  box-shadow: 0 7px 20px rgb(0 0 0 / 32%);
+  /* 短菜单两侧保持一样的留白，只有内容溢出时才给滚动条留位。 */
+  scrollbar-gutter: auto;
   overscroll-behavior: contain;
 }
 .liquid-win .context-menu,
 .context-menu[data-material='liquid'] {
-  border-color: rgb(255 255 255 / 34%);
+  border-color: rgb(255 255 255 / 29%);
   background:
-    linear-gradient(155deg, rgb(255 255 255 / 17%), rgb(255 255 255 / 3%) 65%),
-    rgb(19 22 31 / 85%);
-  backdrop-filter: blur(18px) saturate(1.4);
+    linear-gradient(155deg, rgb(255 255 255 / 12%), rgb(255 255 255 / 2%) 68%),
+    rgb(20 23 28 / 78%);
+  backdrop-filter: blur(16px) saturate(1.5);
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 35%),
-    0 9px 22px rgb(0 0 0 / 32%);
+    inset 0 1px 0 rgb(255 255 255 / 25%),
+    0 8px 20px rgb(0 0 0 / 32%);
 }
 .context-menu-item {
   color: rgb(255 255 255 / 90%);
@@ -404,10 +428,10 @@ defineExpose({ open, close, handles, contains })
   color: #ffc0c3;
 }
 .context-menu-item:enabled:is(:hover, :focus-visible) {
-  background: rgb(255 255 255 / 12%);
+  background: rgb(255 255 255 / 10%);
 }
 .context-menu-item:enabled:active {
-  background: rgb(255 255 255 / 18%);
+  background: rgb(255 255 255 / 16%);
 }
 .context-menu-item:enabled[data-danger='true']:is(:hover, :focus-visible) {
   background: rgb(252 113 133 / 15%);

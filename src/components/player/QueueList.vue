@@ -138,13 +138,15 @@ const { idx } = toRefs(state)
 function openMenu(event: MouseEvent | KeyboardEvent, index: number): void {
   if (!menu.value?.handles(event)) return
   const track = tracks[index]
+  const entry = event.currentTarget
+  if (!(entry instanceof HTMLElement) || !track) return
+  const toggleTrigger =
+    entry.closest<HTMLButtonElement>('[data-queue-more]') ??
+    entry.querySelector<HTMLButtonElement>('[data-queue-more]')
   const trigger =
-    event.target instanceof HTMLButtonElement
-      ? event.target
-      : event.currentTarget instanceof HTMLElement
-        ? event.currentTarget
-        : null
-  if (!trigger || !track) return
+    event.target instanceof Node && toggleTrigger?.contains(event.target)
+      ? toggleTrigger
+      : entry
   menu.value.open(event, {
     label: `《${track.title}》的队列操作`,
     sections: sections(
@@ -153,6 +155,7 @@ function openMenu(event: MouseEvent | KeyboardEvent, index: number): void {
       index
     ),
     trigger,
+    toggleTrigger,
     fallbackFocus: () => containerProps.ref.value,
   })
 }
@@ -252,24 +255,12 @@ function openMenu(event: MouseEvent | KeyboardEvent, index: number): void {
           ><span>{{ tracks[index]!.artist }}</span></span
         >
         <BaseButton
-          class="qnext grid h-[26px] w-[26px] flex-none place-items-center rounded-[8px] border-none bg-transparent p-0 text-inherit opacity-[.5]"
-          title="下一首播放"
-          :aria-label="`下一首播放《${tracks[index]!.title}》`"
-          @click.stop="controller()?.playNext(index)"
-        >
-          <svg
-            viewBox="0 0 24 24"
-            fill="currentColor"
-            aria-hidden="true"
-          >
-            <path d="m5 5 7 7-7 7zm8 0 7 7-7 7zM21 5h1v14h-1z" />
-          </svg>
-        </BaseButton>
-        <BaseButton
           class="qnext grid h-[26px] w-[26px] flex-none cursor-pointer place-items-center rounded-[8px] border-none bg-transparent p-0 text-inherit opacity-[.6] focus-visible:outline focus-visible:outline-white/70"
+          :data-queue-more="index"
           title="更多操作"
           :aria-label="`《${tracks[index]!.title}》的更多操作`"
           aria-haspopup="menu"
+          :aria-expanded="menu?.activeToggleTrigger?.dataset.queueMore === String(index)"
           @click.stop="openMenu($event, index)"
           ><svg
             viewBox="0 0 24 24"

@@ -17,8 +17,8 @@ async function loadSpectrum() {
   return import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'))
 }
 
-// 模拟浏览器帧时钟与支持采样的音频设备，记录真实渲染器申请的资源与每次点阵更新。
-test('首页点阵只消费可见实频及暂停淡出，稳态没有专用帧与隐藏位图', async () => {
+// 模拟浏览器帧时钟与采样设备，记录底栏柱高、频带采样和点阵更新。
+test('底栏频峰暂停时回落，首页点阵仍复用可见实频', async () => {
   const { createSpectrum } = await loadSpectrum()
   const scheduled = new Map()
   let frameId = 0
@@ -26,6 +26,7 @@ test('首页点阵只消费可见实频及暂停淡出，稳态没有专用帧�
   let images = 0
   let fftReads = 0
   let bannerPaints = 0
+  let dockHeights = []
   let visibilityChanged
   let resized
   const motion = Object.assign(new EventTarget(), { matches: false })
@@ -65,7 +66,11 @@ test('首页点阵只消费可见实频及暂停淡出，稳态没有专用帧�
     }
   }
   const paint = { setTransform() {}, clearRect() {}, fillRect() {} }
-  const bar = { clientWidth: 320, clientHeight: 24, dataset: {}, style: {}, getContext: () => paint }
+  const bar = { clientWidth: 320, clientHeight: 24, dataset: {}, style: {},
+    getContext: () => ({ ...paint,
+      clearRect() { dockHeights = [] },
+      fillRect(_x, _y, _width, height) { dockHeights.push(height) },
+    }) }
   const strip = { clientWidth: 176, clientHeight: 28, isConnected: true, dataset: {},
     getContext: () => ({ ...paint, fillRect() { bannerPaints++ } }) }
   let hiddenContexts = 0
@@ -95,12 +100,26 @@ test('首页点阵只消费可见实频及暂停淡出，稳态没有专用帧�
   assert.ok(samples.at(-1).energy > 0)
   assert.equal(scheduled.size, 1, '稳定播放只使用底栏的帧时钟')
 
+  const liveHeights = dockHeights.slice()
+  const readsBeforePause = fftReads
   player.setPlayback({ ...playback, playing: false })
-  advance(24)
+  assert.deepEqual(dockHeights, liveHeights, '暂停事件保留最后一帧供回落')
+  advance(8)
+  assert.equal(dockHeights.length, liveHeights.length)
+  assert.ok(dockHeights.every((height, index) => height > 0 && height < liveHeights[index]), '停止后各频峰从原高度平滑降低')
+  player.stop()
+  advance(16)
+  assert.deepEqual(dockHeights, [], '重复停止也应按原时长落到底线')
+  assert.equal(fftReads, readsBeforePause, '回落期间无需读取 FFT')
   assert.ok(samples.at(-1).fade > 0 && samples.at(-1).fade < 1)
+  player.setPlayback(playback)
+  advance(16)
+  player.stop()
+  advance(6)
   player.setPlayback(playback)
   advance(75)
   assert.equal(samples.at(-1).fade, 1, '快速恢复后旧淡出不会覆盖新播放')
+  assert.ok(dockHeights.some(height => height > 0), '旧回落不会清掉恢复播放的频峰')
   dots.dataset.dotsSuspended = 'true'
   strip.dataset.bannerSuspended = 'true'
   visibilityChanged()
@@ -125,11 +144,20 @@ test('首页点阵只消费可见实频及暂停淡出，稳态没有专用帧�
   advance(75)
   assert.ok(fftReads > offscreenReads && bannerPaints > offscreenPaints, '底栏关闭时滚回横幅也能恢复')
   assert.equal(samples.at(-1).fade, 1)
+  bar.clientWidth = 320
+  resized()
+  advance(5)
+  audio.ended = true
+  player.update()
+  advance(4)
+  assert.ok(dockHeights.some(height => height > 0), '播放自然结束同样回落')
   motion.matches = true
   motion.dispatchEvent(new Event('change'))
   advance(2)
+  assert.deepEqual(dockHeights, [], '系统减少动态效果立即清掉回落帧')
   assert.equal(samples.at(-1).fade, 0)
   assert.equal(scheduled.size, 0)
+  audio.ended = false
   motion.matches = false
   motion.dispatchEvent(new Event('change'))
   advance(75)

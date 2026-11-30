@@ -23,8 +23,9 @@ const root = useTemplateRef<HTMLElement>('root')
 const menu = useTemplateRef<HTMLElement>('menu')
 const menuId = useId()
 const host = computed(() => root.value?.closest<HTMLElement>('[data-player]'))
+// 选择器跟随最近的面板或主内容区滚动，避免弹层留在旧位置。
 const scrollport = computed(() =>
-  root.value?.closest<HTMLElement>('.panel-scroll')
+  root.value?.closest<HTMLElement>('.panel-scroll, main.main')
 )
 const scrollContent = computed(() => {
   const element = scrollport.value?.firstElementChild

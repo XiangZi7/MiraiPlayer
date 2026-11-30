@@ -7,6 +7,7 @@ import {
   onMounted,
   onUnmounted,
   provide,
+  reactive,
   shallowRef,
   useTemplateRef,
   watch,
@@ -14,7 +15,11 @@ import {
   type Component,
 } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
-import { getCatalogTrack } from '@/api'
+import { getCatalogTrack, type MusicPlatform } from '@/api'
+import {
+  getTrackCommentCapabilities,
+  type CommentCapabilities,
+} from '@/api/comments'
 import {
   useIntervalFn,
   useMutationObserver,
@@ -29,6 +34,7 @@ import PlayerTitlebar from '@/components/player/PlayerTitlebar.vue'
 import PlayerSidebar from '@/components/player/PlayerSidebar.vue'
 import PlayerNowPlaying from '@/components/player/PlayerNowPlaying.vue'
 import PlayerBar from '@/components/player/PlayerBar.vue'
+import TrackCommentsPanel from '@/components/player/comments/track-comments-panel.vue'
 import { playerKey, type PlayerController } from '@/composables/usePlayer'
 import {
   usePlayerStore,
@@ -71,6 +77,82 @@ const { state, tracks, saveIslandPreferences, savePreferences, refreshFavorites,
   usePlayerStore()
 const unlisteners: UnlistenFn[] = []
 const player = shallowRef<PlayerController>()
+const trackComments = reactive({
+  // 两个控制区共用当前播放器的同一评论面板。
+  open: false,
+  // 当前配置的音乐服务返回的真实评论能力。
+  capabilities: null as Record<MusicPlatform, CommentCapabilities> | null,
+})
+const commentTrack = computed(() => tracks[state.idx])
+const commentSource = computed(() => commentTrack.value?.catalog)
+const commentCapability = computed(() => {
+  const source = commentSource.value
+  return source && trackComments.capabilities?.[source.platform]
+})
+let commentTrigger: HTMLButtonElement | undefined
+
+// 有平台歌曲后读取一次能力，旧套件没有此端点时暂不显示入口。
+watch(
+  [() => commentSource.value?.platform, () => commentSource.value?.id],
+  async ([platform, id], _, onCleanup) => {
+    if (!platform || !id || trackComments.capabilities) return
+    const request = new AbortController()
+    onCleanup(() => request.abort())
+    try {
+      const capabilities = await getTrackCommentCapabilities(request.signal)
+      if (!request.signal.aborted) trackComments.capabilities = capabilities
+    } catch {
+      // 评论能力暂时不可用时正常保留播放和队列操作。
+    }
+  },
+  { immediate: true }
+)
+
+// 关闭面板时回到原触发按钮，播放区切换后则使用当前可见入口。
+function closeTrackComments(restoreFocus = true): void {
+  if (!trackComments.open) return
+  trackComments.open = false
+  const trigger = commentTrigger
+  commentTrigger = undefined
+  if (!restoreFocus) return
+  void nextTick(() => {
+    if (trackComments.open) return
+    const selector = state.stage ? '[data-fs]' : '.win-bottom'
+    const button =
+      trigger?.isConnected && trigger.closest(selector)
+        ? trigger
+        : root.value?.querySelector<HTMLButtonElement>(selector + ' [data-track-comments-trigger]')
+    button?.focus({ preventScroll: true })
+  })
+}
+
+// 从任一控制区打开评论，初始焦点移到面板内的关闭键。
+function toggleTrackComments(event: MouseEvent): void {
+  if (trackComments.open) {
+    closeTrackComments()
+    return
+  }
+  if (!commentCapability.value?.comments) return
+  commentTrigger = event.currentTarget instanceof HTMLButtonElement
+    ? event.currentTarget : undefined
+  trackComments.open = true
+  void nextTick(() => {
+    if (trackComments.open)
+      root.value?.querySelector<HTMLButtonElement>('[data-track-comments-close]')?.focus({ preventScroll: true })
+  })
+}
+
+watch(commentCapability, capability => {
+  if (!capability?.comments) closeTrackComments(false)
+})
+watch(() => route.fullPath, () => closeTrackComments(false))
+// 先关闭评论，再让下一次 Escape 关闭全屏舞台。
+useEventListener(document, 'keydown', event => {
+  if (event.key !== 'Escape' || !trackComments.open) return
+  event.preventDefault()
+  event.stopImmediatePropagation()
+  closeTrackComments()
+}, { capture: true })
 const systemMedia = isTauri() && /\bWindows\b/.test(navigator.userAgent)
   ? createSystemMediaSession()
   : undefined
@@ -484,12 +566,52 @@ const compactLibrary = computed(() =>
       </BaseButton>
       <PlayerNowPlaying v-show="page !== 'mv'" />
     </div>
-    <component :is="fullscreenView" v-if="fullscreenView" />
-    <PlayerBar />
+    <component
+      :is="fullscreenView"
+      v-if="fullscreenView"
+      :track-comments-available="state.stage && !!commentCapability?.comments"
+      :track-comments-open="trackComments.open"
+      @track-comments="toggleTrackComments"
+    />
+    <PlayerBar
+      :track-comments-available="!state.stage && !!commentCapability?.comments"
+      :track-comments-open="trackComments.open"
+      @track-comments="toggleTrackComments"
+    />
+    <!-- 底栏与舞台共用一个根层浮窗，避免底栏自身的玻璃模糊裁切评论。 -->
+    <Transition name="track-comments-transition" :css="settings.motion">
+      <TrackCommentsPanel
+        v-if="trackComments.open && commentTrack && commentSource && commentCapability?.comments"
+        :track="commentTrack"
+        :source="commentSource"
+        :capabilities="commentCapability"
+        :stage="state.stage"
+        :motion="settings.motion"
+        @close="closeTrackComments()"
+      />
+    </Transition>
   </PlayerWindowFrame>
 </template>
 
 <style scoped>
+.track-comments-transition-enter-active,
+.track-comments-transition-leave-active {
+  transition: opacity 175ms ease, transform 175ms ease;
+}
+.track-comments-transition-enter-from,
+.track-comments-transition-leave-to {
+  opacity: 0;
+  transform: translateY(5px);
+}
+.track-comments-transition-leave-active {
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .track-comments-transition-enter-active,
+  .track-comments-transition-leave-active {
+    transition: none;
+  }
+}
 @media (min-width: 1021px) {
   .win-body.mv-layout {
     grid-template-columns: 228px minmax(0, 1fr) 0;
