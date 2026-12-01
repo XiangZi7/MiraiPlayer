@@ -1720,24 +1720,6 @@ input[type='range']::-moz-range-thumb {
   }
 }
 
-/* ---------- fullscreen dock quality badge ---------- */
-.glass-win .quality-badge {
-  background: rgba(255, 255, 255, 0.09);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  color: rgba(255, 255, 255, 0.88);
-}
-
-.liquid-win .quality-badge {
-  @apply text-white;
-  background: linear-gradient(
-    160deg,
-    rgba(255, 255, 255, 0.26),
-    rgba(255, 255, 255, 0.06)
-  );
-  border: 1px solid rgba(255, 255, 255, 0.42);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
-}
-
 /* ---------- fullscreen now-playing page ---------- */
 
 .fs {
@@ -2429,8 +2411,7 @@ input[type='range']::-moz-range-thumb {
   .fs-dock {
     width: calc(100% - 36px);
   }
-  .dock-next,
-  .fs-dock .quality-badge {
+  .dock-next {
     display: none;
   }
   .fs-side {
@@ -2585,32 +2566,12 @@ input[type='range']::-moz-range-thumb {
   @apply min-w-[0] gap-[7px];
 }
 
-.dock-nextwrap .dock-next {
-  @apply max-w-[134px];
-}
-
-.dock-nextwrap .quality-badge {
-  @apply flex-none;
-}
-
 .dock-right .ctl.small {
   @apply flex-none;
 }
 
 .fs-vol .vol {
   @apply w-[64px];
-}
-
-@media (max-width: 1020px) {
-  .dock-nextwrap {
-    display: none;
-  }
-}
-
-@media (max-width: 640px) {
-  .dock-nextwrap {
-    display: flex;
-  }
 }
 
 /* ---------- sub pages : search / library / playlist ---------- */

@@ -67,6 +67,7 @@ const requests = []
 const pending = new Map()
 const errors = []
 let heldPage
+let heldTrack
 let browser
 let session
 let serial = 0
@@ -275,6 +276,11 @@ async function respond({ requestId, request }) {
     hold.started()
     await hold.release
   }
+  if (heldTrack && request.method === 'GET' && url.pathname.endsWith('/tracks/302/playback')) {
+    const pendingTrack = heldTrack
+    heldTrack = undefined
+    await pendingTrack.promise
+  }
   const data = request.method === 'GET' ? fixture(url) : null
   const response =
     request.method === 'OPTIONS'
@@ -469,6 +475,83 @@ async function checkCommentScroll(scrollHeight) {
   await wait('评论可以滚回第一条', `${commentsScroll}.scrollTop === 0`)
 }
 
+// 延迟新音源，检查加载期间浏览器渲染的封面大小和原有切歌方向。
+async function checkFullscreenTrackMotion(origin, firstSong) {
+  const artwork = select('[data-fs] .fs-coverwrap')
+  const cover = select('[data-fs] .fs-coverkb > img[data-cover]')
+  const play = select('[data-fs] button[data-play]')
+  const next = select('[data-fs] button[data-next]')
+  const previous = select('[data-fs] button[data-prev]')
+  const scale = `(${artwork}.getBoundingClientRect().width / ${artwork}.offsetWidth)`
+  const currentFrames = `${cover}.getAnimations().flatMap(animation => animation.effect.getKeyframes())`
+  const ghosts = `[...${stage}.querySelectorAll('.fs-xghost')]`
+  // 使用真实媒体元素的当前地址区分上一首残留音源与新曲目实际开始播放。
+  function playingTrack(id) {
+    return `${audio}?.currentSrc.includes('/tracks/${id}/audio') && !${audio}.paused && ${audio}.currentTime > 0`
+  }
+
+  await send('Emulation.setDeviceMetricsOverride', {
+    width: 1400, height: 900, deviceScaleFactor: 1, mobile: false,
+  })
+  await send('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }],
+  })
+  await send('Page.navigate', {
+    url: `${origin}/?fullscreenMotion=1#/playlist?playlist=netease%3A${playlist.id}`,
+  })
+  await wait('动效夹具已加载歌单', `!!${firstSong}`)
+  await click(firstSong)
+  await wait('第一首开始真实媒体播放', playingTrack('301'))
+  await click(select('.win-bottom [data-stage-toggle]'))
+  await wait('全屏分层入场结束', `${visible(cover)} && !${cover}.getAnimations().length`)
+
+  const request = Promise.withResolvers()
+  heldTrack = request
+  try {
+    await click(next)
+    await wait(
+      '边加载音源边向右侧进入，并保留旧封面的退出淡化',
+      `${play}.getAttribute('aria-busy') === 'true' &&
+        (${currentFrames}).some(frame => frame.opacity === '0' && new DOMMatrix(frame.transform).m41 > 0) &&
+        (${ghosts}).some(ghost => ghost.matches('img:not(.fs-peek)') && ghost.getAnimations().some(animation => {
+          const frames = animation.effect.getKeyframes()
+          return frames[0].opacity === '1' && frames.at(-1).opacity === '0' && new DOMMatrix(frames.at(-1).transform).m41 < 0
+        }))`
+    )
+    await delay(420)
+    assert.equal(await evaluate(`${play}.getAttribute('aria-busy')`), 'true')
+    assert.ok(Math.abs(await evaluate(scale) - 1) < 0.01, '加载超过暂停缓动时长后封面仍保持原尺寸')
+  } finally {
+    heldTrack = undefined
+    request.resolve()
+  }
+  await wait('加载完成后保持尺寸并播放下一首', `${playingTrack('302')} && Math.abs(${scale} - 1) < 0.01`)
+
+  await click(previous)
+  await wait('上一首从左侧进入', `(${currentFrames}).some(frame => frame.opacity === '0' && new DOMMatrix(frame.transform).m41 < 0)`)
+  await evaluate(`window.previousTrackGhosts = ${ghosts}`)
+  await click(next)
+  await wait('连续切歌取消早先叠层，保留最后一次方向', `window.previousTrackGhosts.length > 0 &&
+    window.previousTrackGhosts.every(ghost => !ghost.isConnected) &&
+    (${currentFrames}).some(frame => frame.opacity === '0' && new DOMMatrix(frame.transform).m41 > 0)`)
+  await wait('快速切换后只播放最后选中的曲目', playingTrack('302'))
+
+  await click(play)
+  await wait('手动暂停仍可收起封面包裹层', `${audio}.paused && Math.abs(${scale} - 0.86) < 0.01`)
+  await click(play)
+  await wait('继续播放恢复封面尺寸', `${playingTrack('302')} && Math.abs(${scale} - 1) < 0.01`)
+  await wait('连续切歌动画已清理', `!(${ghosts}).length && !${cover}.getAnimations().length`)
+  await send('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
+  })
+  await click(previous)
+  await wait('减少动效时静态切歌', playingTrack('301'))
+  assert.equal(await evaluate(`(${ghosts}).length + ${cover}.getAnimations().length`), 0)
+  await screenshot('track-motion')
+  await escape()
+  await wait('关闭全屏并返回底栏', `!${visible(stage)} && ${visible(bottom)}`)
+}
+
 try {
   let origin =
     process.env.MIRAI_TRACK_COMMENTS_ORIGIN || 'http://127.0.0.1:1420'
@@ -549,7 +632,7 @@ try {
     await send('Page.addScriptToEvaluateOnNewDocument', {
       source: `if (location.hostname === '127.0.0.1') {
         localStorage.setItem('miraiMusic.preferences.v1', JSON.stringify({
-          version: 1, settings: { glassStyle: ${JSON.stringify(glassStyle)}, weather: false, autoUpdate: false, motion: false }
+          version: 1, settings: { glassStyle: ${JSON.stringify(glassStyle)}, weather: false, autoUpdate: false, motion: new URL(location.href).searchParams.has('fullscreenMotion') }
         }))
         localStorage.setItem('miraiMusic.publicPlaylists.v1', JSON.stringify(${JSON.stringify([playlist])}))
       }`,
@@ -676,6 +759,9 @@ try {
 
     await click(select('.win-bottom [data-stage-toggle]'))
     await wait('进入应用全屏舞台', `${visible(stage)} && ${visible(full)}`)
+    const nextSong = select('[data-fs] .dock-next')
+    assert.equal(await evaluate(`!!${select('[data-fs] .fs-dock [data-meta1]')}`), false)
+    assert.equal(await evaluate(`${visible(nextSong)} && ${nextSong}.textContent.includes('下一首')`), true)
     assert.equal(await evaluate(`!!${bottom}`), false)
     assert.equal(
       await evaluate(`${full}.getAttribute('aria-label')`),
@@ -764,6 +850,7 @@ try {
       '窄窗面板也不遮挡舞台控制栏',
       `${clickable(full)} && ${clearDock}`
     )
+    assert.equal(await evaluate(visible(nextSong)), false)
     const narrowDensity = await commentDensity()
     assert.ok(
       narrowDensity.visible >= 5,
@@ -803,9 +890,10 @@ try {
       ),
       false
     )
+    await checkFullscreenTrackMotion(origin, firstSong)
     assert.deepEqual(errors, [])
     console.log(
-      `歌曲评论 Chromium 回归通过（只读夹具、真实音频）：底栏与全屏、大窗 ${density.visible} 条和窄窗 ${narrowDensity.visible} 条完整可见、末页直达、滚动和固定分页、楼中楼、切歌、请求隔离与焦点。`
+      `歌曲评论与全屏 Chromium 回归通过（只读夹具、真实音频）：大窗 ${density.visible} 条和窄窗 ${narrowDensity.visible} 条完整可见，覆盖分页、楼中楼、请求隔离、焦点与切歌动效。`
     )
   } finally {
     if (browser.exitCode === null) {

@@ -56,19 +56,19 @@ Windows 免安装版需要系统具备 WebView2 Runtime，安装版可在缺少�
 
 ### 启用应用内更新
 
-正式版通过 GitHub Releases 的 `version.json` 检查版本。正式版标签构建必须配置签名密钥对，确保发布的版本可在应用内下载。开发包和预发布包仍可在未配置密钥时构建。
+应用通过 GitHub Releases 的 `version.json` 检查版本，用 `src-tauri/tauri.conf.json` 中内置的 MiraiPlayer 公钥验证更新包。内置公钥的 Windows 安装版在发现较新正式版后，可从右上角或「设置 → 关于」下载更新，验签完成后由用户确认安装。Windows 免安装版和 Linux DEB 通过发行页更新。
 
-要启用应用内下载和安装，在 GitHub 仓库的 **Settings → Secrets and variables → Actions** 中配置下表。使用 Tauri 签名工具生成的本项目密钥对，并离线备份私钥与密码。已安装的客户端会使用内置公钥验证后续更新，后续版本应沿用同一对密钥。[Tauri 更新签名说明](https://v2.tauri.app/plugin/updater/#signing-updates)
+已安装的旧版本如果没有内置更新公钥，需要重新打包并覆盖安装一次，或从发行页下载安装一次包含公钥的版本。
+
+正式版标签构建需要签名。在 GitHub 仓库的 **Settings → Secrets and variables → Actions** 中配置下表，沿用项目的现有密钥对，并离线备份私钥与密码。[Tauri 更新签名说明](https://v2.tauri.app/plugin/updater/#signing-updates)
 
 | 名称 | 类型 | 填写内容 |
 | --- | --- | --- |
-| `TAURI_UPDATER_PUBLIC_KEY` | Variable | Tauri 生成的 `.pub` 文件内容 |
+| `TAURI_UPDATER_PUBLIC_KEY` | Variable | 与 `src-tauri/tauri.conf.json` 中的内置公钥一致的 `.pub` 文件内容 |
 | `TAURI_SIGNING_PRIVATE_KEY` | Secret | 对应私钥文件的内容 |
 | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Secret | 生成密钥时设置的密码，无密码时留空 |
 
-版本标签构建时，工作流将公钥编入应用并签名 Windows NSIS、两个架构的 macOS 应用归档和 Linux AppImage。发布任务用同一公钥验证各文件，并将签名记录的版本与 Git 标签核对。通过后，随版本上传四个签名、两个 macOS 更新归档和 `latest.json`，并在 `version.json` 标记 `updater: true`。只配置公钥或私钥其中一项时，构建会报告缺项。
-
-使用旧的未签名安装包的用户，需要从发行页安装一次内置公钥的版本，随后即可从右上角或「设置 → 关于」接收正式版更新。Windows 免安装版和 Linux DEB 通过发行页更新。
+版本标签构建时，工作流核对发布公钥与客户端内置公钥，再签名 Windows NSIS、两个架构的 macOS 应用归档和 Linux AppImage。发布任务用同一公钥验证各文件，并将签名记录的版本与 Git 标签核对。通过后，随版本上传四个签名、两个 macOS 更新归档和 `latest.json`，并在 `version.json` 标记 `updater: true`。正式版签名配置缺失或公钥不一致时，构建会报错。
 
 ### 排查失败步骤
 
@@ -87,10 +87,12 @@ Windows 免安装版需要系统具备 WebView2 Runtime，安装版可在缺少�
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm release:build
+pnpm tauri build
 ```
 
-本机运行后，打开仓库根目录的 `release-output/`。Windows x64 构建会生成以下四个文件。
+Windows 的 NSIS 安装包位于 `src-tauri/target/release/bundle/nsis/`。普通本机打包无需签名私钥，生成的安装版使用内置公钥接收官方签名更新。
+
+使用 `pnpm release:build` 可按发行版命名归档安装包。该命令在未配置发布签名时也能生成支持应用内更新的 Windows 安装版。构建完成后，仓库根目录的 `release-output/` 包含以下文件。
 
 | 文件 | 内容 |
 | --- | --- |
@@ -99,7 +101,7 @@ pnpm release:build
 | `version.json` | 应用版本、对应标签名、Git 提交、平台和架构 |
 | `SHA256SUMS.txt` | 两个分发包和版本信息的 SHA-256 |
 
-`release-output/` 按 MiraiHub 的约定由 Git 忽略。Tauri 原始安装包位于 `src-tauri/target/release/bundle/`，按版本与平台的副本位于 `src-tauri/target/distribution/<版本>/<平台>/`。本机只构建当前系统的包，GitHub Actions 在四个原生环境分别构建。在线曲库使用构建时配置的后端，自建服务可在打包前设置 `VITE_APP_BASE_API`。
+`release-output/` 按 MiraiHub 的约定由 Git 忽略。按版本与平台归档的副本位于 `src-tauri/target/distribution/<版本>/<平台>/`。本机只构建当前系统的包，GitHub Actions 在四个原生环境分别构建。在线曲库使用构建时配置的后端，自建服务可在打包前设置 `VITE_APP_BASE_API`。
 
 ## 核验下载
 

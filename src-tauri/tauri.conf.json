@@ -31,13 +31,14 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEM1MkEyRDlEMDVDQzI4NjQKUldSa0tNd0ZuUzBxeGNJVUVjRWg3RW9neFNseERud085Q0NiSVV3SVBQTXlwQ0FlbmExb2pxWlQK",
       "requireSignedVersion": true,
       "windows": { "installMode": "passive" }
     }
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": false,
     "targets": ["nsis"],
     "publisher": "XiangZi",
     "homepage": "https://github.com/XiangZi7/MiraiPlayer",

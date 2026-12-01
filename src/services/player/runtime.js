@@ -1288,9 +1288,6 @@ export function mountSourcePlayer(root, options = {}) {
       if (fsbg) fsbg.style.backgroundImage = 'url(' + tr.cover + ')'
       var glow = p.querySelector('[data-glow]')
       if (glow) glow.style.backgroundImage = 'url(' + tr.cover + ')'
-      p.querySelectorAll('[data-meta1]').forEach(function (el) {
-        el.textContent = tr.q
-      })
       p.querySelectorAll('[data-meta2]').forEach(function (el) {
         el.textContent = current ?
           'TRACK ' +

@@ -26,7 +26,7 @@ import { usePlayer } from '@/composables/usePlayer'
 defineProps<{ trackCommentsAvailable: boolean; trackCommentsOpen: boolean }>()
 const emit = defineEmits<{ 'track-comments': [event: MouseEvent] }>()
 const player = usePlayer()
-const { settings, stage, playing, fsQ } = toRefs(player.state)
+const { settings, stage, playing, audioLoading, fsQ } = toRefs(player.state)
 // 首次展开队列才挂载虚拟列表，本次舞台内保留它完成退场，下次进场再按需创建。
 const queueMounted = computed<boolean>(previous => stage.value && (fsQ.value || previous === true))
 const lyrics = useTemplateRef<HTMLElement>('lyrics')
@@ -289,7 +289,7 @@ const dust = [
     :class="{
       'fs-reading': reading,
       'fs-no-translation': !showTranslation,
-      'fs-paused': !playing,
+      'fs-paused': !playing && !audioLoading,
       'fs-calm': !settings.motion,
       'fs-nocover': noCover,
     }"
@@ -698,17 +698,9 @@ const dust = [
           :class="{ 'dock-right-comments': trackCommentsAvailable }"
         >
           <div
-            class="dock-nextwrap flex max-w-[134px] min-w-[0] flex-none flex-col items-start gap-[4px]"
+            class="dock-next flex max-w-[134px] min-w-0 flex-none flex-col gap-px"
           >
-            <div
-              class="dock-next flex max-w-[118px] min-w-[0] flex-col gap-[1px]"
-            >
-              <span>下一首</span><b data-next-title></b>
-            </div>
-            <span
-              class="quality-badge rounded-full p-[5px_8px] font-mono text-[9.5px] leading-[1] font-bold tracking-[.05em] whitespace-nowrap"
-              data-meta1
-            ></span>
+            <span>下一首</span><b data-next-title></b>
           </div>
           <BaseButton
             v-if="trackCommentsAvailable"
@@ -1394,8 +1386,7 @@ const dust = [
   scroll-behavior: auto;
 }
 
-/* 暂停时封面整组收至 86%：只缩放包裹层，不碰浮动动画与切歌动画的子层变换；
-   缓动与入场同语言，关动效或系统减动效时直接到位不做过渡。 */
+/* 非加载的暂停状态下封面缩至 86%。切歌等待音源时维持原稿的分层过渡。 */
 .fs-coverwrap {
   transition: transform 340ms cubic-bezier(0.22, 1, 0.36, 1);
 }

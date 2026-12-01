@@ -5,7 +5,6 @@ use tauri::{Manager, Url, WebviewWindow};
 use tauri_plugin_updater::UpdaterExt;
 
 const RELEASES: &str = "https://github.com/XiangZi7/MiraiPlayer/releases";
-const PUBLIC_KEY: Option<&str> = option_env!("TAURI_UPDATER_PUBLIC_KEY");
 
 /// 限定清单与安装包来自 MiraiPlayer 的 GitHub Releases，代理只能转发 HTTPS。
 fn release_url(prefix: &str, original: &str) -> Result<Url, String> {
@@ -40,9 +39,16 @@ fn release_url(prefix: &str, original: &str) -> Result<Url, String> {
     .map_err(|error| error.to_string())
 }
 
-/// 只有已安装的 Windows、macOS 应用和 Linux AppImage 能用签名包原地升级。
-fn can_install() -> bool {
-    if cfg!(debug_assertions) || PUBLIC_KEY.is_none_or(|key| key.trim().is_empty()) {
+/// 检查应用配置中的验签公钥，以及当前安装方式是否支持原地升级。
+fn can_install(window: &WebviewWindow) -> bool {
+    let pubkey = window
+        .config()
+        .plugins
+        .0
+        .get("updater")
+        .and_then(|config| config.get("pubkey"))
+        .and_then(serde_json::Value::as_str);
+    if cfg!(debug_assertions) || pubkey.is_none_or(|key| key.trim().is_empty()) {
         return false;
     }
     let executable = std::env::current_exe().ok();
@@ -68,8 +74,8 @@ fn can_install() -> bool {
 
 /// 向关于页说明当前安装方式能否接收签名包，所有环境均可手动检查。
 #[tauri::command]
-pub(crate) fn updater_can_install() -> bool {
-    can_install()
+pub(crate) fn updater_can_install(window: WebviewWindow) -> bool {
+    can_install(&window)
 }
 
 #[derive(Deserialize)]
@@ -149,12 +155,11 @@ pub(crate) async fn updater_check_source(
         version: release.version,
         package: None,
     };
-    if release.updater && can_install() {
+    if release.updater && can_install(&window) {
         let directory = format!("{RELEASES}/download/{}/", release.tag);
         let endpoint = release_url(&prefix, &format!("{directory}latest.json"))?;
         let updater = window
             .updater_builder()
-            .pubkey(PUBLIC_KEY.unwrap_or_default().trim())
             .endpoints(vec![endpoint])
             .map_err(|e| e.to_string())?
             .timeout(timeout)
@@ -183,7 +188,7 @@ pub(crate) async fn updater_check_source(
 /// Windows 由 NSIS 安装器重启，其他受支持的打包应用在安装成功后重启。
 #[tauri::command]
 pub(crate) fn updater_restart(window: WebviewWindow) -> Result<(), String> {
-    if window.label() != "main" || !can_install() {
+    if window.label() != "main" || !can_install(&window) {
         return Err("当前安装方式不支持应用内重启更新".into());
     }
     #[cfg(not(windows))]

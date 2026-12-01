@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -15,10 +16,16 @@ export function releaseBuildArgs(environment, bundleOnly = false) {
   if (Boolean(pubkey) !== hasPrivateKey) {
     throw new Error('更新签名需要同时配置 TAURI_UPDATER_PUBLIC_KEY 和 TAURI_SIGNING_PRIVATE_KEY')
   }
-  const config = pubkey ? ['--config', JSON.stringify({
-    bundle: { createUpdaterArtifacts: true },
-    plugins: { updater: { pubkey } },
-  })] : []
+  const config = []
+  if (pubkey) {
+    const tauriConfig = JSON.parse(
+      readFileSync(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8')
+    )
+    if (pubkey !== tauriConfig.plugins.updater.pubkey) {
+      throw new Error('TAURI_UPDATER_PUBLIC_KEY 必须与应用内置公钥一致')
+    }
+    config.push('--config', JSON.stringify({ bundle: { createUpdaterArtifacts: true } }))
+  }
   return bundleOnly ? ['bundle', ...config] : ['build', ...config, '--', '--locked']
 }
 
