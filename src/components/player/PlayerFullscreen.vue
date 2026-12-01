@@ -691,10 +691,10 @@ const dust = [
             <span>下一首</span><b data-next-title></b>
           </div>
           <!-- 为有评论的曲目保留固定按钮位，切歌时其他工具不随之移动。 -->
-          <div class="size-9 shrink-0">
+          <div class="grid size-8 shrink-0 place-items-center">
             <BaseButton
               v-if="trackCommentsAvailable"
-              class="ctl small grid size-full cursor-pointer place-items-center rounded-full border-none bg-transparent text-inherit hover:bg-white/10 aria-expanded:bg-white/10"
+              class="ctl small grid cursor-pointer place-items-center rounded-full border-none bg-transparent text-inherit hover:bg-white/10 aria-expanded:bg-white/10"
               :class="{ on: trackCommentsOpen, 'transition-colors duration-150 motion-reduce:transition-none': settings.motion }"
               data-track-comments-trigger
               aria-label="歌曲评论"

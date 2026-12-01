@@ -468,6 +468,22 @@ function dockControlPositions() {
   })`)
 }
 
+// 测量实际渲染的图标和滑轨，检查全屏右侧工具共用中线与等距按钮位。
+async function assertDockToolAlignment(volumeVisible = true) {
+  const centers = await evaluate(`Array.from(${dock}.querySelectorAll(
+    '.dock-right button svg, .dock-right input[type="range"]'
+  )).filter(element => element.getClientRects().length).map(element => {
+    const { x, y, width, height } = element.getBoundingClientRect()
+    return [x + width / 2, y + height / 2]
+  })`)
+  assert.equal(centers.length, volumeVisible ? 5 : 3)
+  const [[firstX, centerY], [secondX]] = centers
+  const buttons = volumeVisible ? centers.slice(0, -1) : centers
+  const step = secondX - firstX
+  assert.ok(centers.every(([, y]) => Math.abs(y - centerY) < 0.5), '右侧图标和滑轨共用水平中线')
+  assert.ok(buttons.every(([x], index) => Math.abs(x - firstX - index * step) < 0.5), '右侧图标等距排列')
+}
+
 // 歌单评论独立于正在播放的歌曲，按歌单编号读取留言及回复。
 async function checkPlaylistComments() {
   const trigger = select('[data-playlist-comments-trigger]')
@@ -754,11 +770,10 @@ try {
     await send('Page.navigate', {
       url: `${origin}/#/playlist?playlist=netease%3A${playlist.id}`,
     })
-    const firstSong = select('[data-vue-tracklist] .trow')
-    const firstSongPlay = `${firstSong}?.querySelector('.track-row-play')`
+    const firstSongPlay = select('[data-panel="playlist"] [data-vue-tracklist] .track-row-play')
     await wait(
       '导入歌单已显示歌曲',
-      `${firstSong}?.textContent.includes(${JSON.stringify(tracks[0].title)})`
+      `${firstSongPlay}?.textContent.includes(${JSON.stringify(tracks[0].title)})`
     )
     assert.equal(
       await evaluate("JSON.parse(localStorage.getItem('miraiMusic.lyricIsland'))?.lyricIsland"),
@@ -880,6 +895,7 @@ try {
 
     await click(select('.win-bottom [data-stage-toggle]'))
     await wait('进入应用全屏舞台', `${visible(stage)} && ${visible(full)}`)
+    await assertDockToolAlignment()
     const beforeTrackChange = await dockControlPositions()
     const nextSong = select('[data-fs] .dock-next')
     assert.equal(await evaluate(`!!${select('[data-fs] .fs-dock [data-meta1]')}`), false)
@@ -973,6 +989,7 @@ try {
       '窄窗面板也不遮挡舞台控制栏',
       `${clickable(full)} && ${clearDock}`
     )
+    await assertDockToolAlignment()
     assert.equal(await evaluate(visible(nextSong)), false)
     const narrowDensity = await commentDensity()
     assert.ok(
@@ -996,6 +1013,7 @@ try {
       width: 600, height: 670, deviceScaleFactor: 1, mobile: false,
     })
     await wait('更窄的窗体里评论面板和底栏仍分开', `${clickable(full)} && ${clearDock}`)
+    await assertDockToolAlignment(false)
     await click(button('关闭歌曲评论'))
     await wait(
       '关闭按钮也让全屏舞台继续显示',

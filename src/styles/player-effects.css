@@ -2361,7 +2361,7 @@ input[type='range']::-moz-range-thumb {
 }
 
 .fs-vol .volbtn {
-  @apply grid h-[26px] w-[26px] flex-none cursor-pointer place-items-center rounded-full border-none bg-transparent p-0 text-inherit;
+  @apply grid size-8 flex-none cursor-pointer place-items-center rounded-full border-none bg-transparent p-0 text-inherit;
 }
 
 .fs-vol .volbtn:hover {
