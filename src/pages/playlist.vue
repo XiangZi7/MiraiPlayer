@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, useTemplateRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import type { MusicPlatform } from '@/api'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import PlaylistLayout from '@/components/player/PlaylistLayout.vue'
 import TrackList from '@/components/player/TrackList.vue'
@@ -18,6 +19,12 @@ const sync = reactive({
   error: '',
 })
 const openId = computed(() => route.path === '/playlist' && typeof route.query.playlist === 'string' ? route.query.playlist : '')
+// 已导入歌单由平台和原始编号组成，本地合辑没有线上评论入口。
+const commentSource = computed(() => {
+  if (state.customPl?.id !== openId.value) return
+  const match = /^(netease|kugou|kuwo):([1-9]\d{0,19})$/.exec(openId.value)
+  if (match) return { platform: match[1] as MusicPlatform, id: match[2]! }
+})
 // 切换、返回、重选及重试都回源，离开时取消旧请求的所有后续分页。
 watch([openId, () => state.playlistReload], async ([id], _, onCleanup) => {
   sync.pending = false
@@ -71,10 +78,11 @@ function playShuffled(): void {
 
 <template>
   <div class="page-panel hidden" data-panel="playlist">
+    <!-- 歌单详情与歌曲列表，公开来源可在页头打开歌单评论。 -->
     <PlaylistLayout :key="state.customPl?.id ?? state.playlistIdx" list-key="pl"
       :tracks="tracks" :indices="playlistIndices" :title="state.customPl?.name || first?.album || '暂无歌单'"
       :cover="state.customPl?.cover || first?.cover" :description="description" :meta="meta"
-      :playable="!!imported?.length" show-list-tools @play="playAll" @shuffle="playShuffled">
+      :playable="!!imported?.length" :comment-source="commentSource" show-list-tools @play="playAll" @shuffle="playShuffled">
       <template #sync-status>
         <span v-if="sync.pending || sync.error" role="status">{{ sync.pending ? '正在同步…' : '显示上次保存的歌单。' + sync.error }}</span>
         <BaseButton v-if="sync.error" class="rounded-full border border-white/20 px-3 py-1" @click="state.playlistReload++">重新同步</BaseButton>

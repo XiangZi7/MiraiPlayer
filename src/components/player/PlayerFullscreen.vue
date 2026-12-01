@@ -18,6 +18,7 @@ import { defaultCover } from '@/constants/music'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import SlidingTabs from '@/components/ui/SlidingTabs.vue'
 import PlayerPlayButton from '@/components/player/PlayerPlayButton.vue'
+import PlayerTrackMetadata from '@/components/player/PlayerTrackMetadata.vue'
 import FullscreenScenery from '@/components/player/FullscreenScenery.vue'
 import QueueList from '@/components/player/QueueList.vue'
 import LocalWeather from '@/components/player/LocalWeather.vue'
@@ -585,6 +586,7 @@ const dust = [
     </div>
     <div
       class="fs-dock relative z-[3] m-[0_auto_20px] flex w-[min(880px,calc(100%_-_48px))] flex-none flex-col gap-[9px] rounded-[28px] p-[13px_20px_12px]"
+      :inert="!stage"
     >
       <div
         class="fs-dock-top flex items-center gap-[12px] font-mono text-[11px]"
@@ -606,20 +608,9 @@ const dust = [
           >-0:00</span
         >
       </div>
-      <div class="fs-dock-main flex items-center gap-[14px]">
-        <div class="dock-left flex min-w-[0] flex-1 items-center gap-[11px]">
-          <img
-            decoding="async"
-            loading="lazy"
-            class="dock-cover h-[44px] w-[44px] flex-none rounded-[10px] object-cover"
-            data-cover
-            alt="专辑封面"
-            @error="markCoverFailed"
-          />
-          <div class="dock-meta min-w-[0]">
-            <b data-title></b><span data-artist></span>
-            <small class="track-subtitle" data-track-subtitle hidden></small>
-          </div>
+      <div class="fs-dock-main grid items-center gap-[10px]">
+        <div class="dock-left flex min-w-0 items-center gap-[11px]">
+          <PlayerTrackMetadata fullscreen @cover-error="markCoverFailed" />
           <BaseButton
             class="heart grid h-[36px] w-[36px] flex-none place-items-center rounded-full border-none bg-transparent text-inherit"
             data-like
@@ -693,39 +684,39 @@ const dust = [
           ></BaseButton>
         </div>
 
-        <div
-          class="dock-right flex min-w-[0] flex-1 items-center justify-end gap-[9px]"
-          :class="{ 'dock-right-comments': trackCommentsAvailable }"
-        >
+        <div class="dock-right flex min-w-0 items-center justify-end gap-[7px]">
           <div
-            class="dock-next flex max-w-[134px] min-w-0 flex-none flex-col gap-px"
+            class="dock-next flex max-w-[134px] min-w-0 flex-1 flex-col gap-px"
           >
             <span>下一首</span><b data-next-title></b>
           </div>
-          <BaseButton
-            v-if="trackCommentsAvailable"
-            class="ctl small grid size-9 flex-none cursor-pointer place-items-center rounded-full border-none bg-transparent text-inherit hover:bg-white/10 aria-expanded:bg-white/10"
-            :class="{ on: trackCommentsOpen, 'transition-colors duration-150 motion-reduce:transition-none': settings.motion }"
-            data-track-comments-trigger
-            aria-label="歌曲评论"
-            aria-haspopup="dialog"
-            aria-controls="track-comments-panel"
-            :aria-expanded="trackCommentsOpen"
-            title="歌曲评论"
-            @click.stop="emit('track-comments', $event)"
-          >
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
+          <!-- 为有评论的曲目保留固定按钮位，切歌时其他工具不随之移动。 -->
+          <div class="size-9 shrink-0">
+            <BaseButton
+              v-if="trackCommentsAvailable"
+              class="ctl small grid size-full cursor-pointer place-items-center rounded-full border-none bg-transparent text-inherit hover:bg-white/10 aria-expanded:bg-white/10"
+              :class="{ on: trackCommentsOpen, 'transition-colors duration-150 motion-reduce:transition-none': settings.motion }"
+              data-track-comments-trigger
+              aria-label="歌曲评论"
+              aria-haspopup="dialog"
+              aria-controls="track-comments-panel"
+              :aria-expanded="trackCommentsOpen"
+              title="歌曲评论"
+              @click.stop="emit('track-comments', $event)"
             >
-              <path d="M20 11.5c0 4-3.6 7.3-8 7.3-1.1 0-2.1-.2-3-.5L4 20l1.4-4.1A6.9 6.9 0 0 1 4 11.5c0-4 3.6-7.3 8-7.3s8 3.3 8 7.3ZM8.5 10h7m-7 3.2h4.5" />
-            </svg>
-          </BaseButton>
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M20 11.5c0 4-3.6 7.3-8 7.3-1.1 0-2.1-.2-3-.5L4 20l1.4-4.1A6.9 6.9 0 0 1 4 11.5c0-4 3.6-7.3 8-7.3s8 3.3 8 7.3ZM8.5 10h7m-7 3.2h4.5" />
+              </svg>
+            </BaseButton>
+          </div>
           <BaseButton
             class="ctl small grid h-[36px] w-[36px] flex-none place-items-center rounded-full border-none bg-transparent text-inherit"
             data-fsq-toggle
@@ -836,19 +827,6 @@ const dust = [
 </template>
 
 <style scoped>
-/* 右侧工具按内容保留空间，长曲名收在左侧；窄屏时恢复为独立一行。 */
-.dock-right-comments {
-  min-inline-size: max-content;
-}
-@media (max-width: 640px) {
-  .fs-dock-main:has(.dock-right-comments) {
-    flex-wrap: wrap;
-  }
-  .dock-right-comments {
-    min-inline-size: 0;
-  }
-}
-
 @font-face {
   font-family: 'Ma Shan Zheng';
   src: url('/fonts/ma-shan-zheng.woff2') format('woff2');
@@ -1386,22 +1364,6 @@ const dust = [
   scroll-behavior: auto;
 }
 
-/* 非加载的暂停状态下封面缩至 86%。切歌等待音源时维持原稿的分层过渡。 */
-.fs-coverwrap {
-  transition: transform 340ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-.fs-paused .fs-coverwrap {
-  transform: scale(0.86);
-}
-.fs.fs-calm .fs-coverwrap {
-  transition: none;
-}
-@media (prefers-reduced-motion: reduce) {
-  .fs-coverwrap {
-    transition: none;
-  }
-}
-
 /* 种子动态排版（时尚/手书/字幕）：每行的偏移、倾斜、字号因子与入场位移由行内
    --lx-* 种子变量决定（runtime 按曲目与行号生成）；当前行一律清零偏移与倾斜回到
    共享基线，滚动居中按真实行高测量、与变换无关，当前行始终落在视觉中心。
@@ -1504,7 +1466,7 @@ const dust = [
 .fs[data-lyric-theme='cinema'] .fs-cover {
   rotate: none;
 }
-/* 封面角贴纸：定位在封面组（随暂停缩放与浮动一起动），尺寸远小于封面，不遮标题与歌词。 */
+/* 封面角贴纸随封面组浮动，留出标题和歌词的空间。 */
 .fs-pop-star {
   position: absolute;
   top: -13px;

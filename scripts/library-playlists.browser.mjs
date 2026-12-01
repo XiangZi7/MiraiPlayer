@@ -6,7 +6,8 @@ import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createServer } from 'vite'
 
-// 运行 node scripts/library-playlists.browser.mjs。MIRAI_TEST_BROWSER 可指定 Chromium 浏览器，MIRAI_TEST_OUTPUT_DIR 可指定截图目录。
+// 运行 node scripts/library-playlists.browser.mjs；加 --song-tables-only 只检查随机重温和电台歌曲表格。
+// MIRAI_TEST_BROWSER 可指定 Chromium 浏览器，MIRAI_TEST_OUTPUT_DIR 可指定截图目录。
 const platforms = { netease: '网易云音乐', kugou: '酷狗音乐', kuwo: '酷我音乐' }
 const publicIds = { netease: ['3779629', '3778678'], kugou: ['9095716', '9183003'], kuwo: ['1082685104', '2952464073'] }
 const popularIds = Object.fromEntries(Object.keys(platforms).map((platform, index) => [
@@ -196,7 +197,11 @@ async function open(width, height, theme, profiles, imports = [playlist('kuwo', 
   const source = "if (location.hostname === '127.0.0.1') { for (const [name, data] of Object.entries(" +
     JSON.stringify(setup) + ")) if (!localStorage.getItem(name)) localStorage.setItem(name, JSON.stringify(data)); }"
   await call('Page.addScriptToEvaluateOnNewDocument', { source })
-  await call('Page.navigate', { url: origin + '/#/' })
+  // 同一会话切换到指定应用路由，保留当前曲库与播放队列。
+  function navigate(path) {
+    return call('Page.navigate', { url: origin + '/#' + path })
+  }
+  await navigate('/')
 
   // 页面断言使用已挂载的真实应用，测试点击通过浏览器输入协议派发。
   async function evaluate(expression) {
@@ -256,7 +261,7 @@ async function open(width, height, theme, profiles, imports = [playlist('kuwo', 
     const { data } = await call('Page.captureScreenshot', { fromSurface: true })
     await writeFile(resolve(outputDir, `library-playlists-${name}.png`), Buffer.from(data, 'base64'))
   }
-  return { evaluate, wait, click, search, key, screenshot, resize, reduceMotion }
+  return { evaluate, wait, click, search, key, screenshot, resize, reduceMotion, navigate }
 }
 
 const select = selector => 'document.querySelector(' + JSON.stringify(selector) + ')'
@@ -343,6 +348,103 @@ const queueMatches = expected => `(async () => {
   return JSON.stringify(ids) === ${JSON.stringify(JSON.stringify(expected))}
 })()`
 
+// 用同一导入曲库验证随机重温和电台表头、空态、播放菜单以及真实队列排序。
+async function checkSongTables() {
+  const smart = '[data-panel="smart"] .smart-card'
+  const smartToggle = select(smart + ' .smart-tog')
+  const smartPlay = control('播放全部', select(smart))
+  const smartRows = `[...document.querySelectorAll('${smart} [data-vue-tracklist] .trow')]`
+  const radio = '[data-panel="radio"] [data-radio-list]'
+  const radioRows = `[...document.querySelectorAll('${radio} .trow')]`
+  const rowTitles = rows => `${rows}.map(row => row.querySelector('.track-row-play b').textContent.trim())`
+  const tableHead = scope => `[...document.querySelectorAll('${scope} .table-head span')].map(cell => cell.textContent.trim()).filter(Boolean)`
+  const expectedHead = ['#', '标题', '专辑', '时长']
+  const menuNext = select('.context-menu:not(.context-menu-leave-active) [data-action="play-next"]')
+  const empty = await open(1140, 840, 'frosted', {}, [])
+  await empty.navigate('/smart')
+  await empty.click(smartToggle)
+  await empty.wait('无曲库时随机重温展开显示空态', `${select(smart + ' [data-empty-state]')}?.textContent.includes('暂无可推荐的曲目') && ${smartPlay}?.disabled`)
+  assert.equal(await empty.evaluate(`${smartRows}.length`), 0)
+  await empty.click(smartToggle)
+  await empty.wait('收起后折叠随机重温内容', `${smartToggle}.getAttribute('aria-expanded') === 'false' && !${select(smart + ' [data-empty-state]')}`)
+
+  const library = playlist('netease', '72120', '统一列表夹具')
+  library.tracks = Array.from({ length: 10 }, (_, index) => ({
+    ...library.tracks[0], id: String(721201 + index), title: `表格样本 ${index + 1}`,
+    artists: ['表格歌手'], album: '表格专辑',
+  }))
+  library.total = library.tracks.length
+  const member = await open(900, 720, 'liquid', {}, [library])
+  await member.reduceMotion()
+  await member.navigate('/smart')
+  await member.click(smartToggle)
+  await member.wait('随机重温用标准曲目行展示八首', `${smartRows}.length === 8`)
+  assert.deepEqual(await member.evaluate(tableHead(smart)), expectedHead)
+  assert.equal(await member.evaluate(`!${select(smart + ' .srow')}`), true)
+  assert.equal(await member.evaluate(`${smartRows}.every(row => row.querySelector('.alb').textContent.trim() === '表格专辑' && row.querySelector('.dur').textContent === '2:44')`), true)
+  const selectedTitles = await member.evaluate(rowTitles(smartRows))
+  const selectedIds = selectedTitles.map(title => library.tracks.find(track => track.title === title).id)
+  await member.click(smartPlay)
+  await member.wait('播放全部沿用随机重温顺序', queueMatches(selectedIds))
+  await member.wait('夹具点播请求已结束', `document.querySelector('.win-bottom [data-play]').getAttribute('aria-busy') === 'false'`)
+  // 点播接口夹具不返回音源，直接驱动同一 Pinia 播放状态检查封面和时长列的 DOM。
+  assert.deepEqual(await member.evaluate(`(async () => {
+    const { usePlayerStore } = await import('/src/stores/player.ts')
+    const { state } = usePlayerStore()
+    const playingBefore = state.playing
+    try {
+      state.playing = true
+      await new Promise(requestAnimationFrame)
+      const row = ${smartRows}.find(element => element.classList.contains('on'))
+      const playing = row.querySelector('.tt > .row-eq')
+      const reducedMotion = playing && getComputedStyle(playing.firstElementChild).animationName === 'none'
+      const playingWidth = playing?.getBoundingClientRect().width
+      const playingHeight = row.getBoundingClientRect().height
+      const right = row.querySelector('.dur').getBoundingClientRect().right
+      const headerRight = document.querySelector('${smart} .table-head span:last-child').getBoundingClientRect().right
+      state.playing = false
+      await new Promise(requestAnimationFrame)
+      const pausedCover = row.querySelector('.tt > img')
+      return {
+        coverIndicator: playing?.querySelectorAll('i').length,
+        reducedMotion,
+        pausedCover: !!pausedCover,
+        coverWidthStable: playingWidth === pausedCover?.getBoundingClientRect().width,
+        rowHeightStable: playingHeight === row.getBoundingClientRect().height,
+        rightIndicator: ${smartRows}.some(element => element.querySelector('.bars')),
+        columnsAligned: Math.abs(right - headerRight) < 1,
+        durationStable: Math.abs(right - row.querySelector('.dur').getBoundingClientRect().right) < 1,
+      }
+    } finally { state.playing = playingBefore }
+  })()`), { coverIndicator: 5, reducedMotion: true, pausedCover: true, coverWidthStable: true, rowHeightStable: true,
+    rightIndicator: false, columnsAligned: true, durationStable: true })
+  await member.click(control(`《${selectedTitles[2]}》的更多操作`, select(smart)))
+  await member.wait('随机重温标准菜单提供下一首播放', `${menuNext}?.textContent.trim() === '下一首播放'`)
+  await member.click(menuNext)
+  await member.wait('从随机重温菜单调整真实队列顺序', queueMatches([selectedIds[0], selectedIds[2], selectedIds[1], ...selectedIds.slice(3)]))
+
+  await member.navigate('/radio')
+  await member.click(select('[data-panel="radio"] [data-radio-toggle]'))
+  await member.wait('开启电台后节目单使用标准曲目行', `${radioRows}.length === 9`)
+  assert.deepEqual(await member.evaluate(tableHead(radio)), expectedHead)
+  assert.equal(await member.evaluate(`${radioRows}.every(row => row.closest('[draggable="true"]')?.textContent.includes('同专辑'))`), true)
+  const upcomingTitles = await member.evaluate(rowTitles(radioRows))
+  await member.evaluate(`(() => {
+    const [first, second] = ${radioRows}.map(row => row.closest('[draggable="true"]'))
+    const dataTransfer = new DataTransfer()
+    first.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer }))
+    const bounds = second.getBoundingClientRect()
+    const after = { bubbles: true, cancelable: true, dataTransfer, clientY: bounds.bottom - 1 }
+    second.dispatchEvent(new DragEvent('dragover', after))
+    second.dispatchEvent(new DragEvent('drop', after))
+  })()`)
+  await member.wait('拖拽改变电台真实节目顺序', `${rowTitles(radioRows)}[0] === ${JSON.stringify(upcomingTitles[1])} && ${rowTitles(radioRows)}[1] === ${JSON.stringify(upcomingTitles[0])}`)
+  await member.click(control(`《${upcomingTitles[0]}》的更多操作`, select(radio)))
+  await member.wait('电台节目也提供标准曲目菜单', `${menuNext}?.textContent.trim() === '下一首播放'`)
+  await member.key('Escape')
+  console.log('通过随机重温和电台曲目表头、毛玻璃空态、液态窄窗八首回归、统一菜单与电台拖放')
+}
+
 
 try {
   if (!await fetch(origin + '/@vite/client', { signal: AbortSignal.timeout(1500) }).then(response => response.ok, () => false)) {
@@ -372,6 +474,21 @@ try {
     }
   })
 
+  await checkSongTables()
+  if (!process.argv.includes('--song-tables-only')) await checkLibraryPlaylists()
+  assert.deepEqual(errors, [])
+} finally {
+  slowSearch.resolve()
+  if (browser && !browser.killed && browser.exitCode === null && !launchError) {
+    await Promise.race([send('Browser.close').catch(() => {}), delay(250)])
+    await Promise.race([exited, delay(1200)])
+    if (browser.exitCode === null) browser.kill()
+  }
+  await server?.close()
+}
+
+// 保留首页推荐、三平台歌单目录和心动模式的原有回归入口。
+async function checkLibraryPlaylists() {
   const guest = await open(1360, 860, 'frosted', {})
   await guest.wait('游客首页的发现歌单', homeCards + '.length >= 2')
   assert.deepEqual(await guest.evaluate(homeCards), popularIds.netease.map(id => 'netease:' + id))
@@ -579,14 +696,5 @@ try {
   ))
   assert.ok(publicHomeRequests.every(request => !request.hasAuthorization))
   assert.ok(publicHomeRequests.every(request => request.api !== 'playlists' || !stationRadarIds.has(request.first)))
-  assert.deepEqual(errors, [])
   console.log('通过首页卡片换位、单组心动与雷达、登录平台优先级、热门歌单分页和液态玻璃最小窗口')
-} finally {
-  slowSearch.resolve()
-  if (browser && !browser.killed && browser.exitCode === null && !launchError) {
-    await Promise.race([send('Browser.close').catch(() => {}), delay(250)])
-    await Promise.race([exited, delay(1200)])
-    if (browser.exitCode === null) browser.kill()
-  }
-  await server?.close()
 }

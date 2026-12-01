@@ -1,13 +1,13 @@
 <script setup lang="ts">
-import { computed, toRefs } from 'vue'
+import { computed, toRefs, useId } from 'vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
-import TrackSuggestion from '@/components/player/TrackSuggestion.vue'
-import EmptyState from '@/components/ui/EmptyState.vue'
+import TrackList from '@/components/player/TrackList.vue'
 import { usePlayer } from '@/composables/usePlayer'
 
 const { state, controller } = usePlayer()
 const { smartOpen } = toRefs(state)
 const indices = computed(() => controller()?.smartList() || [])
+const previewId = useId()
 </script>
 
 <template>
@@ -54,28 +54,23 @@ const indices = computed(() => controller()?.smartList() || [])
       <BaseButton
         class="smart-tog min-h-[32px] rounded-full bg-transparent p-[7px_13px] text-[12px] font-extrabold text-inherit"
         :aria-expanded="smartOpen === 'rewind'"
+        :aria-controls="smartOpen === 'rewind' ? previewId : undefined"
         @click="smartOpen = smartOpen === 'rewind' ? null : 'rewind'"
         >{{ smartOpen === 'rewind' ? '收起' : '展开' }}</BaseButton
       >
     </div>
-    <div
-      v-if="smartOpen === 'rewind'"
-      class="smart-rows mt-[11px] flex flex-col gap-[5px]"
-    >
-      <!-- 推荐列表：仅展示曲库中的曲目，无数据时显示空态。 -->
-      <EmptyState
-        v-if="!indices.length"
-        class="min-h-[140px]"
-        icon="playlist"
-        label="暂无可推荐的曲目"
-      />
-      <TrackSuggestion
-        v-for="index in indices"
-        :key="index"
-        :index="index"
-        meta=""
-      />
-    </div>
+    <Transition name="smart-preview" :css="state.settings.motion">
+      <div v-if="smartOpen === 'rewind'" :id="previewId" class="mt-2">
+        <!-- 随机重温表格：沿用曲库歌曲行、更多操作和波普空态。 -->
+        <TrackList
+          :indices="indices"
+          list-key="rewind"
+          number-by-position
+          empty="暂无可推荐的曲目"
+          empty-art="/images/pop-boombox.webp"
+        />
+      </div>
+    </Transition>
   </div>
 </template>
 
@@ -99,5 +94,11 @@ const indices = computed(() => controller()?.smartList() || [])
 .smart-txt {
   flex: 1;
   min-width: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .smart-preview-enter-active,
+  .smart-preview-leave-active { transition: opacity 180ms ease; }
+  .smart-preview-enter-from,
+  .smart-preview-leave-to { opacity: 0; }
 }
 </style>

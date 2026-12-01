@@ -230,6 +230,8 @@ export const usePlayerStore = defineStore('player', () => {
     audioLoading: false,
     /** 服务端为本曲实际返回的音质或码率。 */
     actualQuality: '',
+    /** 当前音源返回的码率，用于估算音频数据量。 */
+    actualBitrateKbps: null as number | null,
     catalogStatus: null as PlaybackStatus | 'loading' | 'error' | null,
     /** 当前平台账号及本机曲目实际显示的红心。 */ liked: favorites.liked,
     /** 正在向平台账号写回的歌曲，以平台与曲目 ID 标识。 */ pendingFavorites: favorites.pending,
@@ -337,6 +339,8 @@ export const usePlayerStore = defineStore('player', () => {
         if ((!track.album || track.album === '—') && item.album) track.album = item.album
         if (track.catalog && item.artistRefs?.length) track.catalog.artistRefs = item.artistRefs
         if (track.catalog && item.albumRef?.name === track.album) track.catalog.albumRef = item.albumRef
+        if (track.catalog && item.playbackQualities)
+          track.catalog.playbackQualities = { ...item.playbackQualities, ...track.catalog.playbackQualities }
         if (track.catalog && (item.mvId !== undefined || item.mvid !== undefined))
           track.catalog.mvId = catalogMvId(item)
         if ((!track.cover || track.cover === defaultCover) && item.coverUrl) track.cover = item.coverUrl

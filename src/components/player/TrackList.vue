@@ -2,11 +2,10 @@
 import { computed, ref, toRefs, useTemplateRef } from 'vue'
 import { useResizeObserver } from '@vueuse/core'
 import TrackRow from '@/components/player/TrackRow.vue'
+import TrackTableHeader from '@/components/player/TrackTableHeader.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import PaginationBar from '@/components/ui/PaginationBar.vue'
 import { usePlayer } from '@/composables/usePlayer'
-import { useTrackMenu } from '@/composables/useTrackMenu'
-import { openContextMenu } from '@/services/context-menu'
 import { sortTrackIndices } from '@/services/player/library'
 import { catalogPlaybackKey } from '@/services/player/preferences'
 import type { SourceTrack } from '@/types/prototype'
@@ -26,6 +25,7 @@ const props = defineProps<{
     | 'heart'
     | 'history'
   playAsQueue?: boolean
+  numberByPosition?: boolean
   fitHeight?: boolean
   sourceTracks?: SourceTrack[]
 }>()
@@ -79,14 +79,6 @@ function play(index: number): void {
   else controller()?.selectTrack(index, true)
 }
 
-const trackMenu = useTrackMenu()
-
-// 曲目行右键菜单：动作走统一构造器，播放保持本列表自己的队列语义。
-function onRowContextMenu(event: MouseEvent, index: number): void {
-  const track = rows.value[index]
-  if (!track || (track.mine && !track.catalog)) return
-  openContextMenu(event, trackMenu({ play: () => play(index), globalIndex: () => index }))
-}
 const { idx } = toRefs(state)
 // 外部列表按平台及发行版本高亮当前行，酷狗同 hash 的其他专辑保持未选中。
 function isCurrent(index: number): boolean {
@@ -116,59 +108,60 @@ defineExpose({ playFirst, playShuffled })
 </script>
 
 <template>
-  <div
-    ref="viewport"
-    :class="{ 'flex min-h-0 flex-1 flex-col': fitHeight }"
-  >
-    <div
-      data-vue-tracklist
-      :class="{ 'flex min-h-0 flex-1 flex-col overflow-y-auto': fitHeight }"
-    >
-      <!-- 满页平分剩余高度，短页保持原始行高，不把空白留在满页末尾。 -->
-      <TrackRow
-        v-for="(index, position) in visible"
-        :key="`${index}:${position}`"
-        :class="{ 'flex-1': fitHeight && visible.length === pageSize }"
-        :track="rows[index]!"
-        :number="
-          playAsQueue ? (current - 1) * pageSize + position + 1 : index + 1
-        "
-        :active="isCurrent(index)"
-        @play="play(index)"
-        @contextmenu="onRowContextMenu($event, index)"
-      />
-      <!-- 空态波普贴纸：页面传入插画时以 framed 贴纸图加文案呈现，未传时沿用原图标空态。 -->
+  <div :class="{ 'flex min-h-0 flex-1 flex-col': fitHeight }">
+    <TrackTableHeader v-if="indices.length" />
+    <div ref="viewport" :class="{ 'flex min-h-0 flex-1 flex-col': fitHeight }">
       <div
-        v-if="!indices.length && emptyArt"
-        class="tl-empty"
-        data-empty-state
-        role="img"
-        :aria-label="empty || '暂无歌曲'"
+        data-vue-tracklist
+        :class="{ 'flex min-h-0 flex-1 flex-col overflow-y-auto': fitHeight }"
       >
-        <img
-          class="pop-sticker pop-sticker--framed tl-empty-art"
-          style="--pop-sticker-angle: -3deg"
-          :src="emptyArt"
-          alt=""
-          loading="lazy"
-          decoding="async"
+        <!-- 满页平分剩余高度，短页保持原始行高，不把空白留在满页末尾。 -->
+        <TrackRow
+          v-for="(index, position) in visible"
+          :key="`${index}:${position}`"
+          :class="{ 'flex-1': fitHeight && visible.length === pageSize }"
+          :track="rows[index]!"
+          :number="
+            playAsQueue || numberByPosition
+              ? (current - 1) * pageSize + position + 1
+              : index + 1
+          "
+          :active="isCurrent(index)"
+          @play="play(index)"
         />
-        <p>{{ empty || '暂无歌曲' }}</p>
+        <!-- 空态波普贴纸：页面传入插画时以 framed 贴纸图加文案呈现，未传时沿用原图标空态。 -->
+        <div
+          v-if="!indices.length && emptyArt"
+          class="tl-empty"
+          data-empty-state
+          role="img"
+          :aria-label="empty || '暂无歌曲'"
+        >
+          <img
+            class="pop-sticker pop-sticker--framed tl-empty-art"
+            style="--pop-sticker-angle: -3deg"
+            :src="emptyArt"
+            alt=""
+            loading="lazy"
+            decoding="async"
+          />
+          <p>{{ empty || '暂无歌曲' }}</p>
+        </div>
+        <EmptyState
+          v-else-if="!indices.length"
+          :class="{ 'min-h-[140px]': !fitHeight }"
+          :icon="emptyIcon || 'music'"
+          :label="empty || '暂无歌曲'"
+        />
       </div>
-      <EmptyState
-        v-else-if="!indices.length"
-        :class="{ 'min-h-[140px]': !fitHeight }"
-        :icon="emptyIcon || 'music'"
-        :label="empty || '暂无歌曲'"
+      <PaginationBar
+        :class="{ 'shrink-0': fitHeight }"
+        v-model:current="current"
+        :page-key="listKey"
+        :total="indices.length"
+        :page-size="pageSize"
       />
     </div>
-    <PaginationBar
-      :class="{ 'shrink-0': fitHeight }"
-      v-model:current="current"
-      :page-key="listKey"
-      :total="indices.length"
-      :page-size="pageSize"
-    />
   </div>
 </template>
 

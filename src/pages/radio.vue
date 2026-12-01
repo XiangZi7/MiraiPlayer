@@ -2,7 +2,8 @@
 import { computed, reactive, toRefs, watch } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import BaseButton from '@/components/ui/BaseButton.vue'
-import TrackSuggestion from '@/components/player/TrackSuggestion.vue'
+import TrackRow from '@/components/player/TrackRow.vue'
+import TrackTableHeader from '@/components/player/TrackTableHeader.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import { usePlayer } from '@/composables/usePlayer'
 import { artworkColor } from '@/services/player/artwork-color'
@@ -51,6 +52,13 @@ function hoverDrag(event: DragEvent, position: number): void {
 // 结束或取消拖拽后清除拖放标记，防止残留高亮。
 function endDrag(): void {
   drag.from = null
+  drag.over = null
+}
+
+// 从行内子控件移动时保留落点，离开整行才清除插入标记。
+function leaveDrag(event: DragEvent): void {
+  if (event.currentTarget instanceof Element && event.relatedTarget instanceof Node &&
+      event.currentTarget.contains(event.relatedTarget)) return
   drag.over = null
 }
 
@@ -326,38 +334,33 @@ watch(
         <!-- 右栏：上半是带序号的节目单队列，下半是电台构成统计与种子来源。 -->
         <div class="radio-main">
           <div class="radio-secttl">节目单 · 接下来</div>
-          <div
-            class="radio-list flex flex-col gap-[10px]"
-            data-radio-list
-          >
-            <!-- 节目行：左侧节目单序号 + 电台曲目建议组件（点播、下一首播放、相似标签与整行拖拽排序都在行内）。 -->
-            <div
+          <div class="radio-list" data-radio-list>
+            <TrackTableHeader v-if="upcoming.length" />
+            <!-- 节目表格：共用曲库行，保留推荐来源和按真实队列位置拖拽。 -->
+            <TrackRow
               v-for="(index, position) in upcoming"
               :key="`${index}:${position}`"
               class="radio-row"
-              :class="tagTier(index)"
+              :class="{
+                dragging: drag.from === segStart + position,
+                'drop-before': drag.over === segStart + position && !drag.after,
+                'drop-after': drag.over === segStart + position && drag.after,
+              }"
+              :track="tracks[index]!"
+              :number="position + 1"
+              :active="index === state.idx"
+              draggable="true"
+              @play="controller()?.selectTrack(index, true)"
+              @dragstart="startDrag($event, position)"
+              @dragover="hoverDrag($event, position)"
+              @dragleave="leaveDrag"
+              @dragend="endDrag"
+              @drop="dropDrag($event, position)"
             >
-              <span
-                class="radio-no"
-                aria-hidden="true"
-                >{{ String(position + 1).padStart(2, '0') }}</span
-              >
-              <TrackSuggestion
-                class="radio-row-item"
-                :index="index"
-                :meta="tag(index)"
-                show-album
-                drag-enabled
-                :dragging="drag.from === segStart + position"
-                :drop-before="drag.over === segStart + position && !drag.after"
-                :drop-after="drag.over === segStart + position && drag.after"
-                @dragstart="startDrag($event, position)"
-                @dragover="hoverDrag($event, position)"
-                @dragleave="drag.over = null"
-                @dragend="endDrag"
-                @drop="dropDrag($event, position)"
-              />
-            </div>
+              <template #after-artist>
+                <span class="radio-track-tag" :class="tagTier(index)">{{ tag(index) }}</span>
+              </template>
+            </TrackRow>
             <EmptyState
               v-if="!upcoming.length"
               class="radio-list-empty"
@@ -858,125 +861,48 @@ watch(
   min-width: 0;
 }
 
-/* 节目行：序号在胶囊左侧当节目单编号，曲目胶囊弹性占满行宽。 */
-.radio-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-/* 序号用等宽数字字体，与右侧时长同一套数字语言，居中对齐胶囊行。 */
-.radio-no {
-  flex: none;
-  width: 24px;
-  font-family:
-    ui-monospace, 'SF Mono', 'Cascadia Mono', Consolas, monospace;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  line-height: 1;
-  text-align: center;
-  opacity: 0.38;
-  font-variant-numeric: tabular-nums;
-}
-.radio-row-item {
-  flex: 1;
-  min-width: 0;
-}
-
 /* 右栏空态：图标块拉高到与左栏空面板相当，图标落在右栏竖向中线附近，不贴顶。 */
 .radio-list-empty {
   min-height: 326px;
 }
 
-/* 电台队列：每行独立成一枚圆角胶囊（20px，与首页 tile 同圆角），表面色与页面拉开一层，行间留白呼吸。 */
-.radio-list :deep(.srow) {
-  padding: 9px 12px;
-  border-color: rgba(255, 255, 255, 0.08);
-  border-radius: 20px;
-  background-color: rgba(255, 255, 255, 0.045);
-}
-.radio-list :deep(.srow:hover) {
-  border-color: rgba(255, 255, 255, 0.17);
-  background-color: rgba(255, 255, 255, 0.075);
-}
-/* 液态行配方与首页 tile 对齐：155deg 渐变、26% 边、24% 顶部内高光。 */
-.liquid-win .radio-list :deep(.srow) {
-  border-color: rgba(255, 255, 255, 0.26);
-  background-image: linear-gradient(
-    155deg,
-    rgba(255, 255, 255, 0.13),
-    rgba(255, 255, 255, 0.045)
-  );
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
-}
-.liquid-win .radio-list :deep(.srow:hover) {
-  border-color: rgba(255, 255, 255, 0.36);
-}
-/* 行内过渡：底色/边色 160ms 渐变，下一首按钮平时半透、整行悬停或聚焦时 150ms 淡入全显。 */
-@media (prefers-reduced-motion: no-preference) {
-  .radio-list :deep(.srow) {
-    transition:
-      background-color 160ms ease,
-      border-color 160ms ease;
-  }
-  .radio-list :deep(.qnext) {
-    transition:
-      opacity 150ms ease,
-      background-color 150ms ease;
-  }
-}
-.radio-list :deep(.qnext) {
-  opacity: 0.45;
-}
-.radio-list :deep(.srow:hover .qnext),
-.radio-list :deep(.srow:focus-within .qnext) {
-  opacity: 1;
-}
-/* 相似 chip 三档色阶：同专辑最实、同歌手居中、相似推荐最淡，仍走灰阶不抢眼。 */
-.radio-list :deep(.stag) {
-  border-color: rgba(255, 255, 255, 0.2);
-  background: rgba(255, 255, 255, 0.09);
-  opacity: 1;
-}
-.radio-row.tag-album :deep(.stag) {
-  border-color: rgba(255, 255, 255, 0.32);
-  background: rgba(255, 255, 255, 0.15);
-}
-.radio-row.tag-similar :deep(.stag) {
-  border-color: rgba(255, 255, 255, 0.11);
-  background: rgba(255, 255, 255, 0.045);
-  opacity: 0.78;
-}
-.liquid-win .radio-list :deep(.stag) {
-  background: linear-gradient(160deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.05));
-  border-color: rgba(255, 255, 255, 0.28);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3);
-}
-.liquid-win .radio-row.tag-album :deep(.stag) {
-  background: linear-gradient(160deg, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.08));
-  border-color: rgba(255, 255, 255, 0.38);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4);
-}
-.liquid-win .radio-row.tag-similar :deep(.stag) {
-  background: rgba(255, 255, 255, 0.05);
-  border-color: rgba(255, 255, 255, 0.16);
-  box-shadow: none;
-}
-/* 当前播出行（正播曲目若出现在节目单中）：专辑色淡染底 + 左缘色条，在队列里一眼可辨。 */
-.radio-list :deep(.srow.on) {
-  border-color: rgba(var(--radio-accent, 255, 255, 255), 0.38);
-  background-color: rgba(var(--radio-accent, 255, 255, 255), 0.13);
-  box-shadow: inset 3px 0 0 rgba(var(--radio-accent, 255, 255, 255), 0.9);
+/* 序号为可拖位置，曲目和专辑文字沿用表格的点击行为。 */
+.radio-row :deep(.num) {
+  cursor: grab;
 }
 
-/* 拖拽状态与主队列面板同一套语言：被拖行变淡，落点亮线沿目标胶囊的上/下缘标出。 */
-.radio-list :deep(.srow.dragging) {
+/* 电台专属的推荐来源贴在歌手后，不占用列表的操作列。 */
+.radio-track-tag {
+  flex: none;
+  margin-inline-start: 2px;
+  padding: 0 5px;
+  border: 1px solid rgb(255 255 255 / 20%);
+  border-radius: 999px;
+  background: rgb(255 255 255 / 9%);
+  color: rgb(255 255 255 / 75%);
+  font-size: 10px;
+  line-height: 1.4;
+}
+.radio-track-tag.tag-album {
+  border-color: rgb(255 255 255 / 32%);
+  background: rgb(255 255 255 / 15%);
+}
+.radio-track-tag.tag-similar {
+  border-color: rgb(255 255 255 / 13%);
+  background: rgb(255 255 255 / 5%);
+}
+.liquid-win .radio-track-tag {
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 22%);
+}
+
+/* 拖拽状态与主队列一致，落点沿目标行的上或下缘标出。 */
+.radio-row.dragging {
   opacity: 0.35;
 }
-.radio-list :deep(.srow.drop-before) {
+.radio-row.drop-before :deep(.trow) {
   box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.9);
 }
-.radio-list :deep(.srow.drop-after) {
+.radio-row.drop-after :deep(.trow) {
   box-shadow: inset 0 -2px 0 rgba(255, 255, 255, 0.9);
 }
 

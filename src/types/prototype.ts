@@ -1,4 +1,4 @@
-import type { CatalogRef, MusicPlatform } from '@/api'
+import type { CatalogPlaybackQualities, CatalogRef, MusicPlatform } from '@/api'
 
 export interface CatalogSource {
   platform: MusicPlatform
@@ -9,6 +9,8 @@ export interface CatalogSource {
   /** 原曲所在平台的歌手、专辑身份，点击详情时使用。 */
   artistRefs?: CatalogRef[]
   albumRef?: CatalogRef | null
+  /** 当前会话已确认的逐曲音源档位。 */
+  playbackQualities?: CatalogPlaybackQualities | null
   /** 酷狗账号收藏使用的专辑曲目编号，null 表示同一 hash 曾对应多个编号。 */
   kugouAlbumAudioId?: string | null
 }

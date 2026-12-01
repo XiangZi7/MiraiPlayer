@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import PlaylistLayout from '@/components/player/PlaylistLayout.vue'
 import TrackRow from '@/components/player/TrackRow.vue'
+import TrackTableHeader from '@/components/player/TrackTableHeader.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import { usePlayer } from '@/composables/usePlayer'
 import { defaultCover } from '@/constants/music'
@@ -50,13 +51,17 @@ function playShuffledDaily(): void {
         <time :datetime="date">{{ dateLabel }}</time>
       </template>
       <template #default="{ indices }">
-      <ol v-if="songs.length" class="m-0 list-none p-0" aria-label="每日推荐曲目">
-        <li v-for="(index, position) in indices" :key="index">
-          <TrackRow :track="songs[index]!" :number="position + 1"
-            :active="!!current && !!songs[index]?.catalog && catalogKey(current) === catalogKey(songs[index]!.catalog!)"
-            @play="emit('play', position, indices)" />
-        </li>
-      </ol>
+      <!-- 日推保留平台顺序和整表点播，表头与曲库共用。 -->
+      <template v-if="songs.length">
+        <TrackTableHeader />
+        <ol class="m-0 list-none p-0" aria-label="每日推荐曲目">
+          <li v-for="(index, position) in indices" :key="index">
+            <TrackRow :track="songs[index]!" :number="position + 1"
+              :active="!!current && !!songs[index]?.catalog && catalogKey(current) === catalogKey(songs[index]!.catalog!)"
+              @play="emit('play', position, indices)" />
+          </li>
+        </ol>
+      </template>
       <div v-else class="grid min-h-40 justify-items-center place-content-center gap-3 text-sm text-white/75">
         <p role="status">{{ loading ? '正在读取推荐歌单…' : failed ? '暂时无法获取推荐歌单' : '今天暂无推荐曲目' }}</p>
         <BaseButton v-if="failed && !loading" class="rounded-full border border-white/20 bg-white/10 px-4 py-2 hover:bg-white/20" @click="emit('retry')">重新获取</BaseButton>

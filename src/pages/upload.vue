@@ -4,7 +4,6 @@ import BaseButton from '@/components/ui/BaseButton.vue'
 import PlayerTabs from '@/components/player/PlayerTabs.vue'
 import { computed } from 'vue'
 import TrackList from '@/components/player/TrackList.vue'
-import EmptyState from '@/components/ui/EmptyState.vue'
 import { usePlayer } from '@/composables/usePlayer'
 const { state, tracks, controller } = usePlayer()
 const uploadedIndices = computed(() =>
@@ -39,7 +38,7 @@ const { uploads, upAdded, upMsg } = toRefs(state)
       class="up-drop mt-[16px] rounded-[18px] p-[26px_18px] text-center"
       data-drop
     >
-      <!-- 波普贴纸：黄星压在上传框右上角，全页唯一一枚点缀。 -->
+      <!-- 波普贴纸：黄星压在上传框右上角。 -->
       <span
         class="up-drop-star pop-sticker"
         style="--pop-sticker-angle: 10deg"
@@ -124,12 +123,22 @@ const { uploads, upAdded, upMsg } = toRefs(state)
         >
       </div>
     </div>
-    <EmptyState
+    <!-- 导入队列空态：复用收音机波普贴纸，配合文案说明登记入口。 -->
+    <div
       v-if="!uploads.length"
-      class="min-h-[140px]"
-      icon="upload"
-      label="文件队列为空，选择音频文件后可登记资料"
-    />
+      class="flex min-h-35 flex-col items-center justify-center gap-3 px-4 py-4 text-center text-[12.5px] text-white/65"
+      data-empty-state
+    >
+      <img
+        class="pop-sticker pop-sticker--framed size-28 rounded-2xl object-cover"
+        style="--pop-sticker-angle: -3deg"
+        src="/images/pop-boombox.webp"
+        alt=""
+        loading="lazy"
+        decoding="async"
+      />
+      <p>文件队列为空，选择音频文件后可登记资料</p>
+    </div>
     <h4 class="import-section-title">手动登记曲目信息</h4>
     <form class="up-form grid items-end gap-2" @submit.prevent>
       <label>歌名 <span class="text-white/55">（必填）</span>
@@ -155,7 +164,7 @@ const { uploads, upAdded, upMsg } = toRefs(state)
     <TrackList
       :indices="uploadedIndices"
       list-key="up"
-      empty-icon="upload"
+      empty-art="/images/pop-radio.webp"
       empty="暂无已登记曲目"
     />
   </div>

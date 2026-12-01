@@ -7,10 +7,19 @@ const props = withDefaults(
   defineProps<{
     label: string
     value: string
-    options: readonly { value: string; label: string; icon?: string; disabled?: boolean }[]
+    options: readonly {
+      value: string
+      label: string
+      icon?: string
+      disabled?: boolean
+      badge?: string
+      detail?: string
+      title?: string
+    }[]
     above?: boolean
     hint?: string
     displayValue?: string
+    contextKey?: string
     motion?: boolean
     enabled?: boolean
     variant?: 'compact' | 'field'
@@ -216,9 +225,11 @@ watch(canOpen, enabled => {
   if (!enabled) close()
 })
 // 音源或设置分类改变时结束旧菜单，防止同名档位提交到新平台。
-watch(() => props.label, () => {
+watch([() => props.label, () => props.contextKey], () => {
   if (open.value) close(canOpen.value && !!menu.value?.contains(document.activeElement))
 })
+// 当前曲目的档位资料补齐后，重新贴合入口并限制弹层高度。
+watch(() => props.options, alignMenu, { flush: 'post' })
 </script>
 
 <template>
@@ -296,6 +307,7 @@ watch(() => props.label, () => {
             :role="field ? 'option' : 'menuitemradio'"
             tabindex="-1"
             :disabled="option.disabled"
+            :title="option.title"
             :aria-checked="field ? undefined : value === option.value"
             :aria-selected="field ? value === option.value : undefined"
             :data-selected="value === option.value"
@@ -317,10 +329,12 @@ watch(() => props.label, () => {
               <path :d="option.icon" />
             </svg>
             <span class="min-w-0 wrap-anywhere">{{ option.label }}</span>
+            <span v-if="option.badge" class="shrink-0 rounded border border-amber-200/30 bg-amber-200/10 px-1 text-[9px] font-bold text-amber-100">{{ option.badge }}</span>
+            <span v-if="option.detail" class="ml-auto min-w-0 text-right text-[10px] font-medium text-white/65">{{ option.detail }}</span>
             <svg
               viewBox="0 0 16 16"
-              class="ml-auto size-3 shrink-0"
-              :class="{ invisible: value !== option.value }"
+              class="size-3 shrink-0"
+              :class="{ invisible: value !== option.value, 'ml-auto': !option.detail }"
               fill="none"
               stroke="currentColor"
               stroke-width="1.5"

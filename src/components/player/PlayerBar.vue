@@ -2,49 +2,21 @@
 import BaseButton from '@/components/ui/BaseButton.vue'
 import PlayerQueueMenu from '@/components/player/PlayerQueueMenu.vue'
 import PlayerPlayButton from '@/components/player/PlayerPlayButton.vue'
+import PlayerTrackMetadata from '@/components/player/PlayerTrackMetadata.vue'
 import BaseChoiceMenu from '@/components/ui/BaseChoiceMenu.vue'
 import { computed, toRefs } from 'vue'
-import { useRouter } from 'vue-router'
 import { usePlayer } from '@/composables/usePlayer'
-import { emptyTrack, playbackQualityKeys, playbackQualityLabel, playbackQualityOptions } from '@/constants/music'
+import { playbackQualityKeys, playbackQualityLabel, playbackQualityOptions } from '@/constants/music'
 import { platformNames } from '@/services/player/catalog'
 import { tuneWeaveAccounts, tuneWeaveDesktop } from '@/services/player/tuneweave-session'
-import { collectionRoute, trackArtistNames } from '@/services/player/library'
+import { formatSize } from '@/utils/format'
 
 defineProps<{ trackCommentsAvailable: boolean; trackCommentsOpen: boolean }>()
 const emit = defineEmits<{ 'track-comments': [event: MouseEvent] }>()
 const { state, tracks, qualityPlatform, setSetting, controller } = usePlayer()
-const router = useRouter()
 const { settings, stage } = toRefs(state)
 const current = computed(() => tracks[state.idx])
-const artistLinks = computed(() =>
-  trackArtistNames(current.value).map(name => ({
-    name,
-    route: router.resolve(collectionRoute('artist', current.value!, state.idx, name)),
-  }))
-)
-const albumLink = computed(() => {
-  const name = current.value?.album.trim()
-  if (!name || name === '—' || name === '未知专辑') return
-  return { name, route: router.resolve(collectionRoute('album', current.value!, state.idx, name)) }
-})
 
-// 以当前曲目的来源搜索歌名或作品说明，继续播放当前队列。
-function searchMetadata(text: string): void {
-  const track = current.value
-  if (track && text.trim()) controller()?.setQuery(text, track.catalog?.platform ?? 'local')
-}
-
-// 普通点击进入播放器详情页并保留返回历史，带修饰键的点击由链接本身处理。
-function openDetail(event: MouseEvent, page: 'artist' | 'album', path: string): void {
-  const player = controller()
-  if (
-    !player || event.defaultPrevented || event.button !== 0 ||
-    event.ctrlKey || event.metaKey || event.shiftKey || event.altKey
-  ) return
-  event.preventDefault()
-  player.navigate(page, state.idx, false, path)
-}
 // 已选曲目以其音源为准，未选曲目时使用当前账号对应的平台。
 const sourcePlatform = computed(() =>
   current.value ? current.value.catalog?.platform : qualityPlatform.value
@@ -56,13 +28,7 @@ const needsPlaybackAccount = computed(() => {
   const platform = sourcePlatform.value
   return !!platform && platform !== 'netease' && (!tuneWeaveDesktop || !tuneWeaveAccounts[platform])
 })
-const qualityOptions = computed(() => {
-  const options = playbackQualityOptions(sourcePlatform.value)
-  return needsPlaybackAccount.value
-    ? options.map(option => ({ ...option, disabled: option.value !== 'auto' }))
-    : options
-})
-const supportsQuality = computed(() => qualityOptions.value.length > 0)
+const supportsQuality = computed(() => !!sourcePlatform.value)
 const qualityValue = computed(() => {
   const platform = sourcePlatform.value
   if (!platform) return ''
@@ -71,37 +37,80 @@ const qualityValue = computed(() => {
 const qualityLabel = computed(() =>
   qualityPlatformName.value ? `${qualityPlatformName.value}播放音质` : '本地音频音质'
 )
+const qualityContext = computed(() => {
+  const source = current.value?.catalog
+  return source ? [source.platform, source.id, source.kugouAlbumAudioId].join(':') : ''
+})
 const actualLabel = computed(() =>
   playbackQualityLabel(current.value?.catalog?.platform, state.actualQuality)
 )
-const requestedLabel = computed(() =>
-  playbackQualityLabel(sourcePlatform.value, qualityValue.value)
-)
+const sourceQualities = computed(() => current.value?.catalog?.playbackQualities)
 const qualityDisplay = computed(() => {
   if (actualLabel.value) return actualLabel.value
-  if (supportsQuality.value) return undefined
-  return '本地音频'
+  if (state.audioLoading) return '切换中'
+  if (state.catalogStatus === 'unavailable' || state.catalogStatus === 'error') return '不可用'
+  if (!supportsQuality.value) return '本地音频'
+  if (current.value && state.catalogStatus) return '未确认'
 })
+const qualitySelection = computed(() => {
+  if (state.actualQuality) return state.actualQuality
+  if (qualityDisplay.value) return ''
+  return qualityOptions.value.some(option => option.value === qualityValue.value) ? qualityValue.value : 'auto'
+})
+const preview = computed(() => state.catalogStatus === 'preview')
+const actualDuration = computed(() => state.streamDuration || (state.catalogStatus === 'full' ? current.value?.dur : undefined))
+const actualSize = computed(() => estimateSize(actualDuration.value, state.actualBitrateKbps))
+const qualityOptions = computed(() => playbackQualityOptions(sourcePlatform.value).filter(option =>
+  !current.value || option.value === 'auto' || option.value === state.actualQuality || sourceQualities.value?.[option.value]?.available === true
+).map(option => {
+  const active = option.value === state.actualQuality
+  const source = sourceQualities.value?.[option.value]
+  const bitrate = active ? state.actualBitrateKbps : source?.bitrateKbps
+  const estimated = active ? actualSize.value : estimateSize(current.value?.dur, bitrate)
+  const size = (!active || !preview.value) && source?.available === true && validSize(source.sizeBytes)
+    ? formatSize(source.sizeBytes)
+    : ''
+  const estimate = estimated ? `${active && preview.value ? '试听约' : '约'} ${estimated}` : ''
+  const detail = option.value === 'auto' ? '' : (active ? estimate || size : size || estimate) || (bitrate ? `${bitrate} kbps` : '')
+  return {
+    ...option,
+    disabled: option.value !== 'auto' && needsPlaybackAccount.value,
+    badge: option.membership,
+    detail,
+    title: [option.label, option.membership, detail].filter(Boolean).join(' · '),
+  }
+}))
+const accountInstruction = computed(() => needsPlaybackAccount.value
+  ? `${tuneWeaveDesktop ? '' : '在桌面版'}连接${qualityPlatformName.value}账号后可切换档位`
+  : '')
 const qualityHint = computed(() => {
-  const actual = actualLabel.value ? `实际音质：${actualLabel.value}` : ''
-  if (needsPlaybackAccount.value) {
-    const instruction = `${tuneWeaveDesktop ? '' : '在桌面版'}连接${qualityPlatformName.value}账号后可切换档位`
-    return actual ? `${actual}，${instruction}` : instruction
-  }
-  if (supportsQuality.value) {
-    const requested = `请求音质：${requestedLabel.value}`
-    return actual
-      ? `${actual}，${requested}`
-      : `${requested}，实际档位由${qualityPlatformName.value}返回`
-  }
-  return actual || '播放音质由本地文件决定'
+  const bitrate = state.actualBitrateKbps ? `${state.actualBitrateKbps} kbps` : ''
+  const data = actualSize.value ? `${preview.value ? '试听流量' : '音源流量'}约 ${actualSize.value}` : ''
+  return [qualityDisplay.value || qualityLabel.value, bitrate !== actualLabel.value ? bitrate : '', data, accountInstruction.value]
+    .filter(Boolean).join(' · ')
 })
 
-// 底栏的选择仅写入当前歌曲来源平台的音质偏好。
+// 平台返回的字节数必须为正数才用于显示音源大小。
+function validSize(bytes: number | null | undefined): bytes is number {
+  return typeof bytes === 'number' && Number.isFinite(bytes) && bytes > 0
+}
+
+// 按音源码率和时长估算音频数据量，缺少任意一项时交给平台确认。
+function estimateSize(duration: number | undefined, bitrate: number | null | undefined): string {
+  if (!validSize(duration) || !validSize(bitrate)) return ''
+  return formatSize(duration * bitrate * 1000 / 8)
+}
+
+// 保存当前平台的音质偏好；已保存的档位可在曲目资料补齐后重新请求。
 function selectPlaybackQuality(value: string): void {
   const platform = sourcePlatform.value
-  if (platform && (!needsPlaybackAccount.value || value === 'auto'))
-    setSetting(playbackQualityKeys[platform], value)
+  if (!platform || !qualityOptions.value.some(option => option.value === value && !option.disabled)) return
+  const key = playbackQualityKeys[platform]
+  if (current.value && value !== 'auto' && state.settings[key] === value && state.actualQuality !== value) {
+    controller()?.reloadPlayback()
+    return
+  }
+  setSetting(key, value)
 }
 </script>
 
@@ -124,53 +133,7 @@ function selectPlaybackQuality(value: string): void {
           alt="专辑封面"
       /></BaseButton>
       <!-- 底栏曲目信息以独立入口呈现，封面和红心各自保留原有操作。 -->
-      <div class="mini-txt min-w-0" :inert="stage">
-        <b v-if="!current">{{ emptyTrack.title }}</b>
-        <template v-else>
-          <b>
-            <BaseButton
-              class="metadata-link block"
-              :aria-label="'搜索歌曲：' + current.title"
-              :title="'搜索歌曲：' + current.title"
-              @click="searchMetadata(current.title)"
-            >
-              {{ current.title }}
-            </BaseButton>
-          </b>
-          <div class="metadata-credits flex min-w-0 items-baseline gap-1 text-[12px]">
-            <template v-for="(artist, index) in artistLinks" :key="artist.name">
-              <i v-if="index" class="shrink-0 not-italic" aria-hidden="true">/</i>
-              <a
-                class="metadata-link"
-                :href="artist.route.href"
-                :aria-label="'查看歌手：' + artist.name"
-                :title="'查看歌手：' + artist.name"
-                @click="openDetail($event, 'artist', artist.route.fullPath)"
-              >{{ artist.name }}</a>
-            </template>
-            <i v-if="!artistLinks.length && current.artist" class="truncate not-italic">{{ current.artist }}</i>
-            <i v-if="current.artist && albumLink" class="shrink-0 not-italic" aria-hidden="true">·</i>
-            <a
-              v-if="albumLink"
-              class="metadata-link"
-              :href="albumLink.route.href"
-              :aria-label="'查看专辑：' + albumLink.name"
-              :title="'查看专辑：' + albumLink.name"
-              @click="openDetail($event, 'album', albumLink.route.fullPath)"
-            >{{ albumLink.name }}</a>
-          </div>
-          <small v-if="current.subtitle" class="track-subtitle">
-            <BaseButton
-              class="metadata-link block"
-              :aria-label="'搜索：' + current.subtitle"
-              :title="'搜索：' + current.subtitle"
-              @click="searchMetadata(current.subtitle)"
-            >
-              {{ current.subtitle }}
-            </BaseButton>
-          </small>
-        </template>
-      </div>
+      <PlayerTrackMetadata />
       <BaseButton
         class="heart grid h-[36px] w-[36px] flex-none place-items-center rounded-full border-none bg-transparent text-inherit"
         data-like
@@ -247,8 +210,9 @@ function selectPlaybackQuality(value: string): void {
       <BaseChoiceMenu
         :label="qualityLabel"
         :hint="qualityHint"
-        :value="qualityValue"
+        :value="qualitySelection"
         :display-value="qualityDisplay"
+        :context-key="qualityContext"
         :enabled="supportsQuality && !stage"
         :motion="settings.motion"
         :options="qualityOptions"
@@ -368,34 +332,3 @@ function selectPlaybackQuality(value: string): void {
     />
   </div>
 </template>
-
-<style scoped>
-.metadata-credits {
-  color: rgb(255 255 255 / 65%);
-}
-.metadata-link {
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-  padding: 0;
-  border: 0;
-  border-radius: 2px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  text-decoration: none;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.metadata-link:hover, .metadata-link:focus-visible {
-  color: white;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-.metadata-link:focus-visible {
-  outline: 2px solid currentColor;
-  outline-offset: -2px;
-}
-</style>

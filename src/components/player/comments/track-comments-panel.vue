@@ -1,39 +1,45 @@
 <script setup lang="ts">
-import { useId } from 'vue'
+import { computed, useId } from 'vue'
+import type { MusicPlatform } from '@/api'
 import type { CommentCapabilities } from '@/api/comments'
-import type { CatalogSource, SourceTrack } from '@/types/prototype'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import MusicComments from '@/components/player/comments/music-comments.vue'
 
-defineProps<{
-  track: SourceTrack
-  source: CatalogSource
+const props = defineProps<{
+  resource: 'tracks' | 'playlists'
+  platform: MusicPlatform
+  id: string
+  title: string
+  cover?: string
   capabilities: CommentCapabilities
   stage: boolean
   motion: boolean
 }>()
 const emit = defineEmits<{ close: [] }>()
 const heading = useId()
+const playlist = computed(() => props.resource === 'playlists')
+const label = computed(() => playlist.value ? '歌单评论' : '歌曲评论')
 </script>
 
 <template>
-  <!-- 同一个评论面板悬在当前播放器根层，歌名、关闭键和页码留在滚动区外。 -->
+  <!-- 同一个评论面板悬在播放器根层，标题、关闭键和页码留在滚动区外。 -->
   <section
-    id="track-comments-panel"
+    :id="playlist ? 'playlist-comments-panel' : 'track-comments-panel'"
     class="track-comments absolute z-[42] flex min-w-0 flex-col overflow-hidden rounded-2xl border text-white"
     :class="{ 'track-comments-stage': stage }"
     :aria-labelledby="heading"
     role="dialog"
-    data-track-comments-panel
+    :data-track-comments-panel="playlist ? undefined : ''"
+    :data-playlist-comments-panel="playlist ? '' : undefined"
     @keydown.stop
   >
     <header
       class="flex shrink-0 items-center gap-2 border-b border-white/10 px-3.5 py-2"
     >
       <img
-        v-if="track.cover"
-        :key="track.cover"
-        :src="track.cover"
+        v-if="cover"
+        :key="cover"
+        :src="cover"
         alt=""
         loading="lazy"
         decoding="async"
@@ -44,24 +50,24 @@ const heading = useId()
           :id="heading"
           class="text-sm/[18px] font-bold text-white"
         >
-          歌曲评论
+          {{ label }}
         </h2>
         <p
           class="truncate text-xs/[15px] text-white/70"
-          :title="
-            track.artist ? track.title + ' · ' + track.artist : track.title
-          "
-          data-track-comments-title
+          :title="title"
+          :data-track-comments-title="playlist ? undefined : ''"
+          :data-playlist-comments-title="playlist ? '' : undefined"
         >
-          {{ track.title
-          }}<template v-if="track.artist"> · {{ track.artist }}</template>
+          {{ title }}
         </p>
       </div>
       <BaseButton
         class="track-comments-close grid size-8 flex-none place-items-center rounded-full text-white/76"
-        aria-label="关闭歌曲评论"
-        title="关闭歌曲评论"
-        data-track-comments-close
+        :aria-label="'关闭' + label"
+        :title="'关闭' + label"
+        data-music-comments-close
+        :data-track-comments-close="playlist ? undefined : ''"
+        :data-playlist-comments-close="playlist ? '' : undefined"
         @click="emit('close')"
       >
         <svg
@@ -79,10 +85,10 @@ const heading = useId()
     </header>
     <div class="flex min-h-0 flex-1 flex-col">
       <MusicComments
-        :key="source.platform + ':' + source.id"
-        resource="tracks"
-        :platform="source.platform"
-        :id="source.id"
+        :key="resource + ':' + platform + ':' + id"
+        :resource="resource"
+        :platform="platform"
+        :id="id"
         :sorts="capabilities.commentSorts"
         :replies-supported="capabilities.commentReplies"
         :motion="motion"
@@ -136,10 +142,15 @@ const heading = useId()
 .calm .track-comments-close {
   transition: none;
 }
-@media (max-width: 640px) {
+@media (max-width: 680px) {
   .track-comments-stage {
     --track-comments-bottom: 185px;
     --track-comments-side: 14px;
+  }
+}
+@media (max-width: 420px) {
+  .track-comments-stage {
+    --track-comments-bottom: 235px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

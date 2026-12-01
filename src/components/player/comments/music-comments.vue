@@ -41,6 +41,11 @@ const sortLabels: Record<CommentSort, string> = {
   latest: '最新',
   hot: '热门',
 }
+const listLabels: Record<CommentResource, string> = {
+  mvs: 'MV 评论',
+  tracks: '歌曲评论列表',
+  playlists: '歌单评论列表',
+}
 const sorts = computed<readonly CommentSort[]>(() =>
   props.sorts?.length ? props.sorts : ['latest', 'hot']
 )
@@ -188,7 +193,7 @@ function addThreadedBatch(data: CommentPage, cursor?: string): void {
   state.result = { ...data, total: data.total ?? state.result?.total ?? null }
 }
 
-// 同一条游标链固定使用首批的容量，上游会按容量和批号校验请求范围。
+// 同一游标链固定首批容量，歌单每次只读取当前请求的页数。
 async function loadThreadedBatch(signal: AbortSignal): Promise<void> {
   const previous = state.result
   const page = (previous?.pageNum ?? 0) + 1
@@ -197,7 +202,7 @@ async function loadThreadedBatch(signal: AbortSignal): Promise<void> {
   const cursor = previous?.nextCursor ?? undefined
   const data = await fetchComments(
     page,
-    previous?.pageSize ?? threadedBatchSize,
+    previous?.pageSize ?? (props.resource === 'playlists' ? pageSize : threadedBatchSize),
     signal,
     cursor
   )
@@ -236,10 +241,10 @@ async function expandFirstBatch(signal: AbortSignal): Promise<void> {
   }
 }
 
-// 后台从可验证的游标链计算确切页数，正文和已读页可继续查看。
+// 后台只为歌曲及 MV 计算确切页数，歌单按用户翻页继续请求。
 async function indexCommentPages(): Promise<void> {
   if (
-    !props.active ||
+    !props.active || props.resource === 'playlists' ||
     !hasMoreThreaded.value ||
     pageIndexRequest ||
     pageIndexFailed
@@ -470,7 +475,7 @@ watch(
           v-else
           :key="pageNum"
           class="grid list-none"
-          :aria-label="resource === 'mvs' ? 'MV 评论' : '歌曲评论列表'"
+          :aria-label="listLabels[resource]"
         >
           <li
             v-for="comment in visibleComments"

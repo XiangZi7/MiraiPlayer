@@ -260,10 +260,6 @@ function fallbackCover(event: Event): void {
               <PlayerTabs kind="segment" class="sort-seg inline-flex gap-[3px] rounded-full p-[3px]"
                 role="group" aria-label="列表排序" hook="data-sort" :options="sortOptions" />
             </div>
-            <div aria-hidden="true"
-              class="table-head mb-[4px] grid grid-cols-[28px_minmax(0,1.6fr)_minmax(0,1fr)_52px_34px] items-center gap-[10px] px-[10px] pt-[16px] pb-[8px] text-[11px] font-extrabold tracking-[.08em] opacity-[.5]">
-              <span>#</span><span>标题</span><span>专辑</span><span class="text-right">时长</span><span></span>
-            </div>
             <TrackList ref="list" :indices="indices" :list-key="listKey" :source-tracks="local ? undefined : rows"
               :play-as-queue="!local" @play-source="playSource" />
           </div>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, useTemplateRef, watch } from 'vue'
+import { computed, inject, reactive, useTemplateRef, watch } from 'vue'
 import PlayerTabs from '@/components/player/PlayerTabs.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
@@ -7,6 +7,7 @@ import { usePlayer } from '@/composables/usePlayer'
 import { defaultCover } from '@/constants/music'
 import type { SourceTrack } from '@/types/prototype'
 import { artworkColor } from '@/services/player/artwork-color'
+import { playlistCommentsKey, type PlaylistCommentSource } from '@/components/player/comments/playlist-comments'
 
 const props = defineProps<{
   title: string
@@ -18,9 +19,27 @@ const props = defineProps<{
   showListTools: boolean
   tracks: SourceTrack[]
   indices: number[]
+  commentSource?: PlaylistCommentSource
 }>()
 const emit = defineEmits<{ play: [indices: number[], searching: boolean]; shuffle: [] }>()
 const { state } = usePlayer()
+const comments = inject(playlistCommentsKey)
+const canOpenComments = computed(() => {
+  const source = props.commentSource
+  return !!source && !!comments?.capabilities.value[source.platform]?.comments
+})
+const commentsOpen = computed(() => {
+  const target = comments?.target.value
+  return !!target && target.platform === props.commentSource?.platform && target.id === props.commentSource.id
+})
+
+// 按页头正在显示的来源打开真实歌单评论，播放队列保持当前状态。
+function toggleComments(event: MouseEvent): void {
+  if (!canOpenComments.value || !props.commentSource) return
+  const { platform, id } = props.commentSource
+  comments?.toggle(event, { platform, id, title: props.title, cover: props.cover })
+}
+
 const search = reactive({
   /** 仅用于当前歌单详情的输入，不写入全站搜索记录。 */
   query: '',
@@ -138,6 +157,21 @@ watch(
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3h5v5" /><path d="M4 20 21 3" /><path d="M21 16v5h-5" /><path d="m15 15 6 6" /><path d="m4 4 5 5" /></svg>
           </BaseButton>
+          <!-- 评论入口使用当前歌单的独立编号，歌单加载后按平台能力显示。 -->
+          <BaseButton
+            v-if="canOpenComments"
+            class="pl-shuffle inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/80"
+            data-playlist-comments-trigger
+            aria-haspopup="dialog"
+            :aria-expanded="commentsOpen"
+            :aria-controls="commentsOpen ? 'playlist-comments-panel' : undefined"
+            @click="toggleComments"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M20 11.5c0 4-3.6 7.3-8 7.3-1.1 0-2.1-.2-3-.5L4 20l1.4-4.1A6.9 6.9 0 0 1 4 11.5c0-4 3.6-7.3 8-7.3s8 3.3 8 7.3ZM8.5 10h7m-7 3.2h4.5" />
+            </svg>
+            歌单评论
+          </BaseButton>
           <slot name="sync-status" />
           <span aria-live="polite" aria-atomic="true">{{ keyword ? '找到 ' + matches.length + ' 首' : '' }}</span>
         </div>
@@ -163,9 +197,6 @@ watch(
             </BaseButton>
           </Transition>
         </div>
-      </div>
-      <div class="table-head mb-[4px] grid grid-cols-[28px_minmax(0,1.6fr)_minmax(0,1fr)_52px_34px] items-center gap-[10px] px-[10px] pt-[16px] pb-[8px] text-[11px] font-extrabold tracking-[.08em] opacity-[.6]" aria-hidden="true">
-        <span>#</span><span>标题</span><span>专辑</span><span class="text-right">时长</span><span></span>
       </div>
     </template>
     <div v-if="showListTools && keyword && !matches.length" class="grid min-h-40 place-content-center justify-items-center gap-3">
@@ -269,6 +300,7 @@ watch(
 }
 .pl-shuffle svg { width: 17px; height: 17px; }
 .pl-shuffle:disabled { opacity: .45; }
+.pl-shuffle[aria-expanded='true'] { background: rgb(255 255 255 / 15%); }
 @media (prefers-reduced-motion: no-preference) {
   .pl-shuffle { transition: filter 150ms ease, transform 150ms ease; }
 }

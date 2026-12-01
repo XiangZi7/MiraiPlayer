@@ -45,6 +45,7 @@ export function toSourceTrack(track: CatalogTrack): SourceTrack {
       mvId: catalogMvId(track),
       artistRefs: track.artistRefs,
       albumRef: track.albumRef,
+      playbackQualities: track.playbackQualities ?? undefined,
       kugouAlbumAudioId: track.platform === 'kugou' ? track.kugouAlbumAudioId ?? undefined : undefined,
     },
   }

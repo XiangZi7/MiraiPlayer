@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { useTemplateRef } from 'vue'
+import { computed, useTemplateRef } from 'vue'
+import { useRouter } from 'vue-router'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseContextMenu from '@/components/ui/BaseContextMenu.vue'
-import TrackPlaybackBars from '@/components/player/TrackPlaybackBars.vue'
 import CoverThumbnail from '@/components/player/CoverThumbnail.vue'
 import { useTrackContext } from '@/components/player/track-context'
 import { usePlayer } from '@/composables/usePlayer'
+import { collectionRoute, trackArtistNames } from '@/services/player/library'
 import type { SourceTrack } from '@/types/prototype'
 import { formatTime } from '@/utils/format'
 
@@ -15,27 +16,53 @@ const props = defineProps<{
   active: boolean
 }>()
 const emit = defineEmits<{ play: [] }>()
-const { state } = usePlayer()
+const { state, tracks, controller } = usePlayer()
+const router = useRouter()
 const menu = useTemplateRef<InstanceType<typeof BaseContextMenu>>('menu')
 const row = useTemplateRef<HTMLElement>('row')
 const { sections } = useTrackContext()
+const playable = computed(() => !props.track.mine || !!props.track.catalog)
+const localIndex = computed(() => props.track.catalog ? undefined : tracks.indexOf(props.track))
+const artistLinks = computed(() => localIndex.value === -1 ? [] : trackArtistNames(props.track).map(name => ({
+  name,
+  route: router.resolve(collectionRoute('artist', props.track, localIndex.value ?? 0, name)),
+})))
+const albumLink = computed(() => {
+  const name = props.track.album.trim()
+  if (localIndex.value === -1 || !name || name === '—' || name === '未知专辑') return
+  return { name, route: router.resolve(collectionRoute('album', props.track, localIndex.value ?? 0, name)) }
+})
+
+// 行内空白、封面和标题交给上层播放，保留所在列表的队列顺序。
+function play(): void {
+  if (playable.value) emit('play')
+}
+
+// 进入署名对应的详情页，并让组合键继续使用浏览器的链接操作。
+function openDetail(event: MouseEvent, page: 'artist' | 'album', path: string): void {
+  const player = controller()
+  if (
+    !player || event.defaultPrevented || event.button !== 0 ||
+    event.ctrlKey || event.metaKey || event.shiftKey || event.altKey
+  ) return
+  event.preventDefault()
+  player.navigate(page, localIndex.value, false, path)
+}
 
 // 右键、键盘菜单键和更多按钮共用歌曲操作与焦点恢复。
 function openMenu(event: MouseEvent | KeyboardEvent): void {
   if (!menu.value?.handles(event)) return
-  const button =
+  const control =
     event.target instanceof Element
-      ? event.target.closest<HTMLButtonElement>('button')
+      ? event.target.closest<HTMLElement>('button:enabled, a[href]')
       : null
-  const trigger =
-    button && !button.disabled
-      ? button
-      : row.value?.querySelector<HTMLButtonElement>('button:enabled')
+  const trigger = control ?? row.value?.querySelector<HTMLButtonElement>('button:enabled')
   if (!trigger) return
   menu.value.open(event, {
     label: `《${props.track.title}》的操作`,
     sections: sections(props.track, () => emit('play')),
     trigger,
+    toggleTrigger: row.value?.querySelector<HTMLButtonElement>('.context-trigger'),
   })
 }
 </script>
@@ -45,18 +72,14 @@ function openMenu(event: MouseEvent | KeyboardEvent): void {
   <div
     ref="row"
     class="grid min-w-0 grid-cols-[minmax(0,1fr)_32px] items-center"
-    @contextmenu="openMenu"
     @keydown="openMenu"
+    @contextmenu="openMenu"
   >
-    <BaseButton
-      class="trow grid min-h-[52px] w-full grid-cols-[28px_minmax(0,1.6fr)_minmax(0,1fr)_52px_34px] items-center gap-[10px] rounded-[12px] border-none bg-transparent p-[0_10px] pt-[7px] pb-[7px] text-left text-[13px] text-inherit"
-      :class="{ on: active }"
-      :aria-current="active ? 'true' : undefined"
-      :disabled="!!track.mine && !track.catalog"
-      :title="
-        track.mine && !track.catalog ? '已登记曲目信息，暂无音源' : undefined
-      "
-      @click="emit('play')"
+    <div
+      class="trow track-table-columns min-h-[52px] w-full items-center gap-[10px] rounded-[12px] border-none bg-transparent p-[0_10px] pt-[7px] pb-[7px] text-left text-[13px] text-inherit"
+      :class="{ on: active, 'cursor-pointer': playable }"
+      :title="playable ? undefined : '已登记曲目信息，暂无音源'"
+      @click="play"
     >
       <span class="num">{{ String(number).padStart(2, '0') }}</span>
       <span class="tt">
@@ -64,6 +87,7 @@ function openMenu(event: MouseEvent | KeyboardEvent): void {
         <span
           v-if="active && state.playing"
           class="row-eq"
+          :class="{ 'row-eq-static': !state.settings.motion }"
           aria-hidden="true"
           ><i /><i /><i /><i /><i
         /></span>
@@ -75,24 +99,46 @@ function openMenu(event: MouseEvent | KeyboardEvent): void {
           loading="lazy"
         />
         <span class="min-w-0">
-          <b :title="track.title">{{ track.title }}</b>
-          <small
-            v-if="track.subtitle"
-            class="track-subtitle"
-            :title="track.subtitle"
-            >{{ track.subtitle }}</small
+          <BaseButton
+            class="track-row-play block w-fit max-w-full border-0 bg-transparent p-0 text-left text-inherit"
+            :disabled="!playable"
+            :aria-current="active ? 'true' : undefined"
+            :aria-label="`播放《${track.title}》`"
+            @click.stop="play"
           >
-          <span>{{ track.artist }}</span>
+            <b :title="track.title">{{ track.title }}</b>
+            <small v-if="track.subtitle" class="track-subtitle" :title="track.subtitle">{{ track.subtitle }}</small>
+          </BaseButton>
+          <span class="track-row-artists flex min-w-0 items-baseline gap-1">
+            <template v-if="artistLinks.length">
+              <template v-for="(artist, index) in artistLinks" :key="artist.name">
+                <i v-if="index" class="shrink-0 not-italic" aria-hidden="true">/</i>
+                <a
+                  class="track-row-link"
+                  :href="artist.route.href"
+                  :aria-label="'查看歌手：' + artist.name"
+                  :title="artist.name"
+                  @click.stop="openDetail($event, 'artist', artist.route.fullPath)"
+                >{{ artist.name }}</a>
+              </template>
+            </template>
+            <i v-else class="truncate not-italic" :title="track.artist">{{ track.artist }}</i>
+            <slot name="after-artist" />
+          </span>
         </span>
       </span>
-      <span
-        class="alb"
-        :title="track.album"
-        >{{ track.album }}</span
-      >
+      <span class="alb" :title="track.album">
+        <a
+          v-if="albumLink"
+          class="track-row-link block w-fit max-w-full"
+          :href="albumLink.route.href"
+          :aria-label="'查看专辑：' + albumLink.name"
+          @click.stop="openDetail($event, 'album', albumLink.route.fullPath)"
+        >{{ albumLink.name }}</a>
+        <template v-else>{{ track.album }}</template>
+      </span>
       <span class="dur">{{ track.dur ? formatTime(track.dur) : '—' }}</span>
-      <TrackPlaybackBars :active="active && !state.playing" />
-    </BaseButton>
+    </div>
     <BaseButton
       class="context-trigger mr-1 grid size-7 cursor-pointer place-items-center rounded-md text-white/65 hover:bg-white/10 hover:text-white focus-visible:outline focus-visible:outline-white/70"
       :class="{
@@ -101,6 +147,7 @@ function openMenu(event: MouseEvent | KeyboardEvent): void {
       }"
       :aria-label="`《${track.title}》的更多操作`"
       aria-haspopup="menu"
+      :aria-expanded="!!menu?.activeToggleTrigger"
       title="更多操作"
       @click="openMenu"
     >
@@ -135,16 +182,31 @@ function openMenu(event: MouseEvent | KeyboardEvent): void {
 </template>
 
 <style scoped>
+.track-row-link {
+  min-width: 0;
+  overflow: hidden;
+  border-radius: 2px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.track-row-link:hover,
+.track-row-link:focus-visible {
+  color: white;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.track-row-link:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+
 /* 播放行均衡器：五根绿色竖条在封面位跳动，只动 transform；关动效时静止定格。 */
 .row-eq {
   display: flex;
-  width: 40px;
-  height: 40px;
-  flex: none;
   align-items: flex-end;
   justify-content: center;
   gap: 3px;
-  padding-bottom: 10px;
+  padding-bottom: 8px;
 }
 .row-eq i {
   width: 4px;
@@ -157,7 +219,7 @@ function openMenu(event: MouseEvent | KeyboardEvent): void {
 .row-eq i:nth-child(4) { height: 95%; }
 .row-eq i:nth-child(5) { height: 55%; }
 @media (prefers-reduced-motion: no-preference) {
-  .row-eq i { animation: row-eq-bounce 0.9s ease-in-out infinite alternate; transform-origin: bottom; }
+  .row-eq:not(.row-eq-static) i { animation: row-eq-bounce 0.9s ease-in-out infinite alternate; transform-origin: bottom; }
   .row-eq i:nth-child(2) { animation-delay: 0.15s; }
   .row-eq i:nth-child(3) { animation-delay: 0.3s; }
   .row-eq i:nth-child(4) { animation-delay: 0.45s; }

@@ -178,9 +178,10 @@ export function mountSourcePlayer(root, options = {}) {
       state.audioLoading = loading
       options.onStateChange?.(getSnapshot())
     },
-    // 只公布音源实际返回的档位或码率。
-    quality(quality) {
+    // 公布实际音源档位和码率，换源时随音频一起清除。
+    quality(quality, bitrateKbps) {
       state.actualQuality = quality
+      state.actualBitrateKbps = bitrateKbps
     },
     ended: finishPlayback,
   })
@@ -1414,6 +1415,7 @@ export function mountSourcePlayer(root, options = {}) {
     const shouldPlay = resume && (state.playing || state.audioLoading)
     state.resumeTime = state.resumeTime || audio.position() || state.t
     audio.reset()
+    state.streamDuration = 0
     state.playing = false
     state.catalogStatus = null
     if (shouldPlay) setPlaying(true)
@@ -2485,6 +2487,7 @@ export function mountSourcePlayer(root, options = {}) {
     selectTrack,
     reloadPlayback,
     openStage,
+    closeStage,
     playTracks,
     toggleRadio,
     setQuery,

@@ -9,7 +9,8 @@ import { createServer } from 'vite'
 // node scripts/playback-quality.browser.mjs 使用 Chromium 与拦截的播放、扫码服务。
 // MIRAI_PLAYBACK_QUALITY_ORIGIN 可指定已有播放器，MIRAI_PLAYBACK_QUALITY_SCREENSHOTS 可保存实拍。
 const platforms = ['netease', 'kugou', 'kuwo']
-const levels = ['auto', 'standard', 'exhigh', 'lossless', 'hires', 'jyeffect', 'sky', 'jymaster', 'vivid', 'dolby']
+const levels = ['auto', 'standard', 'higher', 'exhigh', 'lossless', 'hires', 'jyeffect', 'sky', 'jymaster', 'vivid', 'dolby']
+const firstTrackLevels = levels.filter(level => !['jyeffect', 'sky'].includes(level))
 const platformNames = { netease: '网易云音乐', kugou: '酷狗音乐', kuwo: '酷我音乐' }
 const desktopLevels = {
   kugou: ['auto', 'standard', 'high', 'lossless', 'hires', 'master'],
@@ -23,20 +24,27 @@ const lists = platforms.map((platform, index) => {
   const trackId = platform === 'kugou' ? 'c4'.repeat(16) : String(301 + index)
   return {
     platform, id, title: platform + ' 音质回归歌单', coverUrl: null,
-    pageNum: 1, pageSize: 1, total: 1,
+    pageNum: 1, pageSize: platform === 'netease' ? 2 : 1, total: platform === 'netease' ? 2 : 1,
     sourceUrl: 'https://example.test/playlist/' + id,
     tracks: [{
       platform, id: trackId, title: platform + ' 音质回归曲目',
-      artists: ['音质回归歌手'], album: '音质回归专辑', durationMs: 45_000,
+      artists: ['音质回归歌手'], album: '音质回归专辑', durationMs: platform === 'netease' ? 180_000 : 45_000,
       coverUrl: null, sourceUrl: 'https://example.test/track/' + trackId,
+      playbackQualities: Object.fromEntries((desktopLevels[platform] ?? firstTrackLevels).slice(1).map(level => [level, {
+        available: true, ...(level === 'exhigh' ? { sizeBytes: 6 * 1024 * 1024 } : {}),
+      }])),
       ...(platform === 'kugou' ? { kugouAlbumAudioId: '302' } : {}),
     }],
   }
+})
+lists[0].tracks.push({ ...lists[0].tracks[0], id: '399', title: '只有部分音源的曲目', sourceUrl: 'https://example.test/track/399',
+  playbackQualities: { sky: { available: false }, standard: { available: false }, exhigh: { available: true } },
 })
 const requests = []
 const errors = []
 const pending = new Map()
 let heldPlayback
+let heldDetails
 let browser
 let session
 let serial = 0
@@ -135,15 +143,17 @@ function fixture(url, method) {
     if (route === 'netease/auth/qr/cancel' || route === 'netease/auth/playback/end') return {}
     return null
   }
-  if (route === 'platforms/track-comments') return {}
+  if (route === 'platforms/track-comments') return { netease: { comments: true } }
   if (platform === 'netease' && group === 'users' && id === account.userId)
     return { platform, ...account, pageNum: 1, pageSize: 20, hasMore: false, playlists: [] }
   const list = lists.find(item => item.platform === platform)
   if (!list) return null
   if (group === 'playlists' && id === list.id) return list
-  const track = list.tracks[0]
-  if (group !== 'tracks' || id !== track.id) return null
-  if (!operation) return track
+  const track = list.tracks.find(item => item.id === id)
+  if (group !== 'tracks' || !track) return null
+  if (!operation) return track.id === '399' ? { ...track, playbackQualities: {
+    lossless: { available: true, sizeBytes: 12 * 1024 * 1024 },
+  } } : track
   if (operation === 'lyrics') return { lrc: '[00:00.00]音质浏览器验证', translatedLrc: '' }
   if (operation !== 'playback') return null
   const level = url.searchParams.get('quality')
@@ -151,9 +161,9 @@ function fixture(url, method) {
   const stream = new URL(url)
   stream.pathname = stream.pathname.replace(/playback$/, 'stream')
   return {
-    status: 'full', url: stream.href, sourceUrl: track.sourceUrl,
-    bitrateKbps: platform === 'kuwo' ? 320 : 128,
-    ...(platform === 'netease' ? { quality: level === 'jymaster' ? 'jyeffect' : 'standard' } : {}),
+    status: level === 'sky' ? 'preview' : 'full', url: stream.href, sourceUrl: track.sourceUrl,
+    bitrateKbps: platform === 'kuwo' ? 320 : level === 'higher' ? 192 : 128,
+    ...(platform === 'netease' ? { quality: level === 'jymaster' ? 'jyeffect' : level === 'higher' ? 'higher' : 'standard' } : {}),
   }
 }
 
@@ -186,6 +196,8 @@ async function respond({ requestId, request }) {
   const hold = heldPlayback && request.method === 'GET' && url.pathname.endsWith('/playback') && quality === 'jymaster'
     ? heldPlayback : null
   if (hold) await hold.promise
+  if (heldDetails && request.method === 'GET' && url.pathname.endsWith('/tracks/399'))
+    await heldDetails.promise
   const data = fixture(url, request.method)
   const response = request.method === 'OPTIONS'
     ? { responseCode: 204, responseHeaders: [] }
@@ -272,7 +284,7 @@ const trigger = select('.win-bottom button[aria-label*="播放音质"]')
 const panel = select('[role="menu"][aria-label*="播放音质"]:not([inert])')
 const option = level => `${panel}?.querySelector('[data-choice="${level}"]')`
 const audio = select('.native-player audio')
-const firstSong = select('[data-vue-tracklist] .trow')
+const firstSong = select('[data-vue-tracklist] .trow .track-row-play')
 const expanded = `${trigger}?.getAttribute('aria-expanded') === 'true'`
 const hasOption = level => `!!(${option(level)})`
 const playing = `${audio} && !${audio}.paused && ${audio}.currentTime > 0`
@@ -303,7 +315,7 @@ async function checkGuestQuality(platform, displayed = '自动') {
   ), desktopLevels[platform])
   const [brandValue, brandName] = platform === 'kugou'
     ? ['master', '蝰蛇母带'] : ['vinyl', '黑胶音质']
-  assert.equal(await evaluate(`(${option(brandValue)}).textContent.trim()`), brandName)
+  assert.ok((await evaluate(`(${option(brandValue)}).textContent.trim()`)).startsWith(brandName))
   assert.equal(await evaluate(optionDisabled('auto')), false)
   assert.equal(await evaluate(optionDisabled('lossless')), true)
   await press('End', 35)
@@ -349,12 +361,12 @@ async function chooseDesktopQuality(platform, level) {
 }
 
 // 渲染时确认弹层直属玻璃根，比较毛玻璃与液态玻璃的真实 CSS。
-async function checkMaterial(material, platform = 'netease') {
+async function checkMaterial(material, platform = 'netease', expectedOptions = desktopLevels[platform] ?? levels) {
   await wait('音质菜单已打开', expanded)
   assert.deepEqual(await evaluate(
     `[...(${panel}).querySelectorAll('[data-choice]')].map(item => item.dataset.choice)`
-  ), desktopLevels[platform] ?? levels)
-  if (platform === 'netease')
+  ), expectedOptions)
+  if (expectedOptions.includes('jyeffect'))
     assert.match(await evaluate(`(${option('jyeffect')}).textContent`), /高清臻音/)
   const rendered = await evaluate(`(() => {
     const panel = ${panel}
@@ -364,11 +376,13 @@ async function checkMaterial(material, platform = 'netease') {
       root: panel.parentElement.hasAttribute('data-player'),
       blur: style.backdropFilter,
       background: style.backgroundImage,
+      width: panel.getBoundingClientRect().width,
     }
   })()`)
   assert.ok(rendered.root && rendered.material, '弹层必须从对应玻璃根取景')
   assert.match(rendered.blur, material === 'liquid' ? /blur.*saturate/ : /^blur\([\d.]+px\)$/)
   assert.equal(rendered.background.includes('gradient'), material === 'liquid')
+  assert.ok(rendered.width <= 256, `音质菜单应保持紧凑，实际为 ${rendered.width}px`)
   const directory = process.env.MIRAI_PLAYBACK_QUALITY_SCREENSHOTS
   if (directory) {
     await wait('截图前淡入结束', `getComputedStyle(${panel}).opacity === '1'`)
@@ -452,10 +466,18 @@ try {
     assert.equal(firstPlayback.authorization, 'Bearer ' + playbackToken)
     assert.notEqual(await evaluate(`getComputedStyle(${trigger}).transitionDuration`), '0s')
     await click(trigger)
-    await checkMaterial('frosted')
-    assert.equal(await evaluate(`(${option('hires')}).getAttribute('aria-checked')`), 'true')
+    await checkMaterial('frosted', 'netease', firstTrackLevels)
+    assert.equal(await evaluate(`(${option('hires')}).getAttribute('aria-checked')`), 'false')
+    assert.equal(await evaluate(`(${option('standard')}).getAttribute('aria-checked')`), 'true')
+    assert.equal(await evaluate(`${trigger}.innerText.trim()`), '标准')
+    assert.doesNotMatch(await evaluate(`${panel}.innerText`), /实际|播放偏好/)
+    assert.match(await evaluate(`${option('standard')}.innerText`), /约 703 KB/)
+    assert.match(await evaluate(`${option('exhigh')}.innerText`), /VIP\s*6\.0 MB/)
+    assert.match(await evaluate(`${option('hires')}.innerText`), /VIP/)
+    assert.match(await evaluate(`${option('dolby')}.innerText`), /SVIP/)
 
-    await resize(1024, 360)
+    await resize(1024, 260)
+    await wait('窄矮窗口的音质菜单变为滚动区', `${panel}?.scrollHeight > ${panel}?.clientHeight`)
     await press('End', 35)
     await wait('窄矮窗口最末项可在键盘下滚动至可见', `(() => {
       const panel = ${panel}
@@ -470,9 +492,25 @@ try {
     assert.equal(await evaluate('document.activeElement?.dataset.choice'), 'auto')
     await press('Escape', 27)
     await wait('Escape 收起菜单并恢复入口焦点', `!(${expanded}) && document.activeElement === ${trigger}`)
+    await resize(900, 620)
+    await wait('最窄桌面窗口内音质与音量同排可访问', `(() => {
+      const quality = ${trigger}
+      const comments = document.querySelector('.win-bottom [data-track-comments-trigger]')
+      const volume = document.querySelector('.win-bottom .vol')
+      if (!quality || !comments || !volume) return false
+      const box = quality.getBoundingClientRect()
+      const volumeBox = volume.getBoundingClientRect()
+      return volumeBox.right <= innerWidth && Math.abs(box.y + box.height / 2 - volumeBox.y - volumeBox.height / 2) < 1
+    })()`)
     await resize(1360, 860)
     await setReducedMotion(true)
     assert.equal(await evaluate(`getComputedStyle(${trigger}).transitionDuration`), '0s')
+
+    await click(trigger)
+    await click(option('higher'))
+    await wait('192 kbps 的较高档位可以点播', `${playing} && ${audio}.src.includes('quality=higher') &&
+      ${trigger}.innerText.trim() === '较高' && ${trigger}.title.includes('192 kbps')`)
+    assert.ok(requests.some(item => item.path.endsWith('/playback') && item.quality === 'higher'))
 
     heldPlayback = Promise.withResolvers()
     await click(trigger)
@@ -482,17 +520,20 @@ try {
     await click(option('vivid'))
     await wait('最后一次选择已加载真实媒体', `${playing} && ${audio}.src.includes('quality=vivid')`)
     heldPlayback.resolve()
-    assert.equal(await evaluate(`${trigger}.textContent.includes('标准') && ${trigger}.title.includes('臻音全景声')`), true)
+    assert.equal(await evaluate(`${trigger}.innerText.trim()`), '标准')
     assert.ok(requests.some(item => item.path.endsWith('/stream') && item.quality === 'vivid'))
     await click(trigger)
-    await wait('重新打开的菜单聚焦最新选择', `document.activeElement?.dataset.choice === 'vivid'`)
+    await wait('重新打开的菜单聚焦平台返回档位', `document.activeElement?.dataset.choice === 'standard'`)
     await press('End', 35)
     await wait('末项获得焦点', `document.activeElement?.dataset.choice === 'dolby'`)
     await press('Enter', 13)
-    await wait('不可播响应不会保留旧音质', `${trigger}.textContent.includes('杜比全景声') &&
+    await wait('不可播响应不会保留旧音质', `${trigger}.textContent.includes('不可用') &&
       !${trigger}.title.includes('标准') && ${audio}.paused &&
       document.body.innerText.includes('当前曲目没有可用的播放地址')`)
     assert.ok(requests.some(item => item.path.endsWith('/playback') && item.quality === 'dolby'))
+    await click(trigger)
+    await wait('无可用音源时没有错误勾选旧档位', `${expanded} && !${panel}.querySelector('[aria-checked="true"]')`)
+    await press('Escape', 27)
 
     for (const [platform, bitrate] of [['kugou', '128 kbps'], ['kuwo', '320 kbps']]) {
       await playPlatform(platform)
@@ -509,6 +550,26 @@ try {
     await saveDefaultQuality('netease', 'sky')
     await playPlatform('netease')
     assert.ok(requests.some(item => item.path.endsWith('/netease/tracks/301/playback') && item.quality === 'sky'))
+    await click(trigger)
+    await wait('试听流量按实际试听时长估算', `${option('standard')}?.innerText.includes('试听约 703 KB')`)
+    await press('Escape', 27)
+
+    const secondSong = select('[data-vue-tracklist] .track-row-play[aria-label*="只有部分音源"]')
+    heldDetails = Promise.withResolvers()
+    await click(secondSong)
+    await wait('仅点播第二首的可用音源', `${playing} && ${audio}.src.includes('/tracks/399/')`)
+    await click(trigger)
+    await checkMaterial('frosted', 'netease', ['auto', 'standard', 'exhigh'])
+    heldDetails.resolve()
+    await wait('曲目档位补齐后弹层仍对齐触发器', `(() => {
+      const above = ${panel}
+      return !!${option('lossless')} && above.getBoundingClientRect().bottom < ${trigger}.getBoundingClientRect().top
+    })()`)
+    await checkMaterial('frosted', 'netease', ['auto', 'standard', 'exhigh', 'lossless'])
+    assert.equal(await evaluate(`${option('standard')}.getAttribute('aria-checked')`), 'true')
+    assert.match(await evaluate(`${option('lossless')}.innerText`), /12\.0 MB/)
+    assert.equal(requests.findLast(item => item.path.endsWith('/tracks/399/playback'))?.quality, null)
+    await press('Escape', 27)
 
     await send('Page.navigate', { url: origin + '/?keepPreferences=1&profile=kuwo#/connect' })
     await wait('切换已关联平台后主窗口可用', `!!${trigger}`)
@@ -520,8 +581,7 @@ try {
     await playPlatform('kugou')
     await wait('酷狗采用独立保存的无损档位', `${playing} && ${audio}.src.includes('quality=lossless')`)
     await chooseDesktopQuality('kugou', 'master')
-    await wait('酷狗显示降级后的实际音质', `${trigger}.textContent.trim() !== '蝰蛇母带' &&
-      ${trigger}.title.includes('蝰蛇母带')`)
+    await wait('酷狗显示降级后的实际音质', `${trigger}.innerText.trim() === '高品音质'`)
     await playPlatform('kuwo')
     await wait('酷我采用独立保存的 Hi-Res 档位', `${playing} && ${audio}.src.includes('quality=hires')`)
     await chooseDesktopQuality('kuwo', 'vinyl')
@@ -554,6 +614,7 @@ try {
     console.log('音质浏览器回归通过（真实浏览器及模拟平台和桌面 IPC），涵盖双材质、键盘焦点、独立平台偏好与真实媒体加载。')
   } finally {
     heldPlayback?.resolve()
+    heldDetails?.resolve()
     if (browser.exitCode === null) {
       await Promise.race([send('Browser.close', {}, null).catch(() => {}), delay(500)])
       await Promise.race([closed, delay(1000)])

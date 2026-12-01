@@ -16,8 +16,6 @@ import RadarTile from '@/pages/index/components/radar-tile.vue'
 import RecommendedPlaylists from '@/pages/index/components/recommended-playlists.vue'
 import TrackRow from '@/components/player/TrackRow.vue'
 import { usePlayer } from '@/composables/usePlayer'
-import { useTrackMenu } from '@/composables/useTrackMenu'
-import { openContextMenu } from '@/services/context-menu'
 import { useActiveMusicPlatform } from '@/composables/useActiveMusicPlatform'
 import { usePlayerStore } from '@/stores/player'
 import { getAccountDailyTracks, getPopularPlaylists, getRecommendedPlaylists, type CatalogPlaylist, type CatalogTrack, type MusicPlatform, type PublicPlaylistSummary } from '@/api'
@@ -230,24 +228,6 @@ function playDaily(position = 0, order?: number[]): void {
   if (queue[position] !== undefined) controller()?.playTracks(queue, queue[position])
 }
 
-const trackMenu = useTrackMenu()
-
-// 首页今日曲目右键菜单：与曲库行同一套动作，在线曲目打开菜单时惰性注册。
-function onDailyContextMenu(event: MouseEvent, position: number): void {
-  const song = dailySongs.value[position]
-  if (!song) return
-  openContextMenu(event, trackMenu({
-    play: () => playDaily(position),
-    globalIndex: () => {
-      if (dailyPicks.value.length && song.catalog) {
-        const at = dailyPicks.value.findIndex(track => catalogKey(track) === catalogKey(song.catalog!))
-        if (at >= 0) return registerCatalogTracks(dailyPicks.value)[at] ?? -1
-      }
-      return localIndices.value[position] ?? -1
-    },
-  }))
-}
-
 // 开合详情后把键盘焦点交给新标题或返回的首页入口。
 function focusDailyView(element: Element): void {
   element.querySelector<HTMLElement>('[data-pl-name], [data-open-daily]')?.focus({ preventScroll: true })
@@ -313,7 +293,6 @@ function focusDailyView(element: Element): void {
           :active="!!currentTrack && catalogKey(currentTrack) === catalogKey(song.catalog!)"
           :title="song.title + ' · ' + song.artist"
           @play="playDaily(position)"
-          @contextmenu="onDailyContextMenu($event, position)"
         />
       </div>
     </section>
@@ -386,18 +365,10 @@ function focusDailyView(element: Element): void {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
 }
 .home-pick-list :deep(.trow) {
-  grid-template-columns: minmax(0, 1fr) 40px 16px;
+  grid-template-columns: minmax(0, 1fr) 40px;
 }
 .home-pick-list :deep(.num),
 .home-pick-list :deep(.alb) {
   display: none;
 }
-.home-pick-list :deep(.tt span span) {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.home-pick-list :deep(.tt > span) { opacity: 1; }
-.home-pick-list :deep(.tt > span > span) { opacity: .7; }
 </style>

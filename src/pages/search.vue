@@ -6,6 +6,7 @@ import { useRouter } from 'vue-router'
 import type { MvSummary } from '@/api'
 import TrackList from '@/components/player/TrackList.vue'
 import TrackRow from '@/components/player/TrackRow.vue'
+import TrackTableHeader from '@/components/player/TrackTableHeader.vue'
 import PaginationBar from '@/components/ui/PaginationBar.vue'
 import SlidingTabs from '@/components/ui/SlidingTabs.vue'
 import {
@@ -13,8 +14,6 @@ import {
   useCatalogSearch,
 } from '@/composables/useCatalogSearch'
 import { usePlayer } from '@/composables/usePlayer'
-import { useTrackMenu } from '@/composables/useTrackMenu'
-import { openContextMenu } from '@/services/context-menu'
 import {
   catalogKey,
   defaultCover,
@@ -107,18 +106,6 @@ function playOnline(position: number): void {
   if (index !== undefined) controller()?.playTracks(indices, index)
 }
 
-const trackMenu = useTrackMenu()
-
-// 在线结果行右键菜单：打开时先把该曲目注册进曲库拿到全局序号，其余动作与曲库行一致。
-function onOnlineContextMenu(event: MouseEvent, position: number): void {
-  if (!songPage.value) return
-  const catalog = songPage.value.tracks[position]
-  if (!catalog) return
-  openContextMenu(event, trackMenu({
-    play: () => playOnline(position),
-    globalIndex: () => registerCatalogTracks([catalog])[0] ?? -1,
-  }))
-}
 // 用搜索页返回的平台和歌单 ID 打开已有详情页，沿用完整曲目分页和播放流程。
 function openPlaylist(id: string): void {
   if (!playlistPage.value) return
@@ -381,6 +368,8 @@ const searchLabel = computed(() =>
           </BaseButton>
         </div>
         <template v-else>
+          <!-- 在线歌曲继续按服务端分页，表头和行与曲库列表共用。 -->
+          <TrackTableHeader v-if="onlineRows.length" />
           <TrackRow
             v-for="(track, position) in onlineRows"
             :key="catalogKey(track.catalog!) + ':' + position"
@@ -391,7 +380,6 @@ const searchLabel = computed(() =>
               catalogKey(activeCatalog) === catalogKey(track.catalog!)
             "
             @play="playOnline(position)"
-            @contextmenu="onOnlineContextMenu($event, position)"
           />
         </template>
         <!-- 根据结果类型显示分页单位。 -->

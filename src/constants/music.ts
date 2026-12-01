@@ -8,6 +8,13 @@ const waveIcon = 'M3 10v4m4-8v12m5-15v18m5-15v12m4-8v4'
 const barIcon = 'M4 15v4m5-8v8m5-12v12m5-16v16'
 const noteIcon = 'M9 17V6l11-2v11M9 17a3 2.5 0 1 1-3-2.5c1.7 0 3 1.1 3 2.5Zm11-2a3 2.5 0 1 1-3-2.5c1.7 0 3 1.1 3 2.5Z'
 
+interface PlaybackQualityOption {
+  label: string
+  value: string
+  icon: string
+  membership?: 'VIP' | 'SVIP' | '会员'
+}
+
 const autoQuality = {
   label: '自动',
   value: 'auto',
@@ -22,31 +29,39 @@ const neteasePlaybackQualities = [
     icon: noteIcon,
   },
   {
+    label: '较高',
+    value: 'higher',
+    icon: barIcon,
+  },
+  {
     label: '极高',
     value: 'exhigh',
     icon: barIcon,
+    membership: 'VIP',
   },
   {
     label: '无损',
     value: 'lossless',
     icon: discIcon,
+    membership: 'VIP',
   },
   {
     label: 'Hi-Res',
     value: 'hires',
     icon: waveIcon,
+    membership: 'VIP',
   },
   { label: '高清臻音', value: 'jyeffect', icon: waveIcon },
-  { label: '沉浸环绕声', value: 'sky', icon: waveIcon },
-  { label: '超清母带', value: 'jymaster', icon: discIcon },
+  { label: '沉浸环绕声', value: 'sky', icon: waveIcon, membership: '会员' },
+  { label: '超清母带', value: 'jymaster', icon: discIcon, membership: '会员' },
   { label: '臻音全景声', value: 'vivid', icon: waveIcon },
-  { label: '杜比全景声', value: 'dolby', icon: waveIcon },
+  { label: '杜比全景声', value: 'dolby', icon: waveIcon, membership: 'SVIP' },
 ] as const
 
 const tuneWeaveMusicQualities = [
   { label: '标准音质', value: 'standard', icon: noteIcon },
   { label: '高品音质', value: 'high', icon: barIcon },
-  { label: '无损音质', value: 'lossless', icon: discIcon },
+  { label: '无损音质', value: 'lossless', icon: discIcon, membership: 'VIP' },
   { label: 'Hi-Res', value: 'hires', icon: waveIcon },
 ] as const
 
@@ -73,11 +88,11 @@ export const playbackQualityKeys = {
 } as const
 
 export const neteaseDownloadQualities = neteasePlaybackQualities.filter(
-  option => option.value !== 'auto'
+  option => option.value !== 'auto' && option.value !== 'higher'
 )
 
 // 返回平台授权取源所用的档位；本机文件不使用在线音质选项。
-export function playbackQualityOptions(platform?: MusicPlatform) {
+export function playbackQualityOptions(platform?: MusicPlatform): readonly PlaybackQualityOption[] {
   return platform ? qualitiesByPlatform[platform] : []
 }
 
@@ -90,10 +105,10 @@ export function normalizePlaybackQuality(platform: MusicPlatform, value: string)
   )?.value ?? 'auto'
 }
 
-// 下载只接受明确档位，旧偏好没有对应档位时沿用默认的极高音质。
+// 下载沿用独立的档位范围，未知旧偏好回退到默认的极高音质。
 export function normalizeDownloadQuality(value: string): string {
   const quality = normalizePlaybackQuality('netease', value)
-  return quality === 'auto' ? 'exhigh' : quality
+  return neteaseDownloadQualities.some(option => option.value === quality) ? quality : 'exhigh'
 }
 
 // 仅按音源所属平台解释档位，保留服务端报告的原始码率。

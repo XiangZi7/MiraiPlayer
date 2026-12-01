@@ -1,7 +1,7 @@
 import type { MusicPlatform } from '@/api'
 import { httpGet } from '@/utils/http'
 
-export type CommentResource = 'mvs' | 'tracks'
+export type CommentResource = 'mvs' | 'tracks' | 'playlists'
 export type CommentSort = 'latest' | 'hot'
 
 export interface CommentCapabilities {
@@ -36,6 +36,7 @@ interface CommentReplyPage {
   platform: MusicPlatform
   mvId?: string
   trackId?: string
+  playlistId?: string
   parentCommentId: string
   total: number | null
   hasMore: boolean
@@ -51,7 +52,15 @@ export function getTrackCommentCapabilities(signal: AbortSignal) {
   )
 }
 
-// 按资源种类选择歌曲或 MV 的评论列表，并沿用平台要求的翻页方式。
+// 公开歌单独立声明评论能力，兼容没有此入口的旧版服务。
+export function getPlaylistCommentCapabilities(signal: AbortSignal) {
+  return httpGet<Record<MusicPlatform, CommentCapabilities>>(
+    '/platforms/playlist-comments',
+    { signal }
+  )
+}
+
+// 按资源种类读取评论列表，并沿用平台要求的翻页方式。
 export function getMusicComments(
   resource: CommentResource,
   platform: MusicPlatform,

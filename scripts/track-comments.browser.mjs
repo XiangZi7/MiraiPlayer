@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { createServer } from 'vite'
 
 // node scripts/track-comments.browser.mjs 可用 MIRAI_TRACK_COMMENTS_ORIGIN 指定打包预览。
-const tracks = ['评论验证第一首', '评论验证第二首'].map((title, index) => ({
+const tracks = ['评论验证第一首', '评论验证第二首 · 一段明显更长、需要在全屏底栏截断的曲名'].map((title, index) => ({
   platform: 'netease',
   id: String(301 + index),
   title,
@@ -17,6 +17,7 @@ const tracks = ['评论验证第一首', '评论验证第二首'].map((title, in
   coverUrl: null,
   sourceUrl: 'https://music.163.com/song?id=' + (301 + index),
   mvid: 9001,
+  subtitle: index ? '用于验证切歌时底栏垂直位置稳定的副标题' : undefined,
 }))
 const playlist = {
   platform: 'netease',
@@ -117,7 +118,7 @@ function send(method, params = {}, target = session) {
 // 捕捉真正发出的 GET，并用不同歌曲的内容与回帖验证平台和资源编号。
 function fixture(url) {
   const route = url.pathname.split('/api/v1/')[1]
-  if (route === 'platforms/track-comments')
+  if (['platforms/track-comments', 'platforms/playlist-comments'].includes(route))
     return {
       netease: {
         comments: true,
@@ -130,6 +131,32 @@ function fixture(url) {
   if (route === 'netease/playlists/' + playlist.id) return playlist
   const [platform, section, id, operation, parentCommentId, collection] =
     route.split('/')
+  if (platform === 'netease' && section === 'playlists' && id === playlist.id && operation === 'comments') {
+    const hot = url.searchParams.get('sort') === 'hot'
+    const pageNum = Number(url.searchParams.get('pageNum'))
+    const pageSize = Number(url.searchParams.get('pageSize'))
+    const hasMore = pageNum === 1 && !hot
+    const comment = {
+      id: '81', author: '歌单听众', avatarUrl: null, createdAt: 1720000000000,
+      content: hot ? '歌单热门评论' : '歌单最新评论',
+      likeCount: 2, replyCount: 1,
+    }
+    if (parentCommentId === comment.id && collection === 'replies') return {
+      platform, playlistId: id, parentCommentId, total: 1, hasMore: false, nextCursor: null,
+      replies: [{ ...comment, id: '82', content: '歌单评论的公开回复', replyCount: null }],
+    }
+    return {
+      platform, pageNum, pageSize, total: hot ? 1 : 11, hasMore,
+      nextCursor: hasMore ? '1720000000000' : null,
+      comments: hot
+        ? [comment]
+        : hasMore
+          ? [comment, ...Array.from({ length: 9 }, (_, index) => ({
+            ...comment, id: String(91 + index), content: `第 ${index + 2} 条歌单评论`, replyCount: 0,
+          }))]
+          : [{ ...comment, id: '101', content: '歌单下一页评论', replyCount: 0 }],
+    }
+  }
   if (platform !== 'netease' || section !== 'tracks') return null
   const track = tracks.find(entry => entry.id === id)
   if (!track) return null
@@ -431,6 +458,80 @@ const button = name => `[...${panel}.querySelectorAll('button')].find(element =>
   (element.getAttribute('aria-label') || element.textContent.trim()) === ${JSON.stringify(name)} &&
   !element.disabled && element.getClientRects().length)`
 
+// 用真实布局坐标检查歌曲资料变化时播放键和两侧工具的位置。
+function dockControlPositions() {
+  return evaluate(`Array.from(${dock}.querySelectorAll(
+    '.dock-controls button, .dock-left [data-like], .dock-right button:not([data-track-comments-trigger])'
+  ), button => {
+    const { x, y, width, height } = button.getBoundingClientRect()
+    return [x, y, width, height]
+  })`)
+}
+
+// 歌单评论独立于正在播放的歌曲，按歌单编号读取留言及回复。
+async function checkPlaylistComments() {
+  const trigger = select('[data-playlist-comments-trigger]')
+  const dialog = select('[data-playlist-comments-panel]')
+  const title = select('[data-playlist-comments-title]')
+  const close = select('[data-playlist-comments-close]')
+  const action = name => `[...${dialog}.querySelectorAll('button')].find(button =>
+    (button.getAttribute('aria-label') || button.textContent.trim()) === ${JSON.stringify(name)})`
+  await wait('歌单来源支持评论时显示入口', clickable(trigger))
+  assert.equal(requests.some(request => request.path.includes('/playlists/' + playlist.id + '/comments')), false)
+  await click(trigger)
+  await wait('歌单入口显示对应歌单和最新评论', `${title}?.textContent.includes(${JSON.stringify(playlist.title)}) &&
+    ${dialog}?.innerText.includes('歌单最新评论') && document.activeElement === ${close}`)
+  await click(action('查看 1 条回复'))
+  await wait('歌单评论可查看楼层', `${dialog}.innerText.includes('歌单评论的公开回复')`)
+  assert.ok(requests.some(request => request.path.endsWith('/playlists/' + playlist.id + '/comments/81/replies')))
+  const listRequests = () => requests.filter(request => request.path.endsWith('/playlists/' + playlist.id + '/comments'))
+  assert.equal(listRequests().length, 1, '打开大歌单时只读取第一页')
+  await click(action('下一页'))
+  await wait('按游标加载用户选择的歌单评论下一页', `${dialog}.innerText.includes('歌单下一页评论')`)
+  assert.equal(listRequests().at(-1).params.get('cursor'), '1720000000000')
+  await click(action('热门'))
+  await wait('歌单热门评论走同一歌单接口', `${dialog}.innerText.includes('歌单热门评论')`)
+  await click(select('.playlist-layout .table-head'))
+  await wait('点击面板外空白可关闭歌单评论并恢复焦点', `!${visible(dialog)} && document.activeElement === ${trigger}`)
+  await click(trigger)
+  await wait('空白处关闭后仍能再次打开歌单评论', `${visible(dialog)} && document.activeElement === ${close}`)
+  await escape()
+  await wait('关闭歌单评论后焦点回到原入口', `!${visible(dialog)} && document.activeElement === ${trigger}`)
+}
+
+// 从全屏底栏打开资料页，当前音轨与播放队列继续工作。
+async function checkDockNavigation() {
+  await send('Emulation.setDeviceMetricsOverride', {
+    width: 1400, height: 900, deviceScaleFactor: 1, mobile: false,
+  })
+  const open = select('.win-bottom [data-stage-toggle]')
+  const links = [
+    ['.dock-meta b button', '#/search'],
+    ['.dock-meta a[href^="#/artist"]', '#/artist'],
+    ['.dock-meta a[href^="#/album"]', '#/album'],
+    ['a.dock-cover-link', '#/album'],
+  ]
+  for (const [selector, route] of links) {
+    await click(open)
+    const link = select('[data-fs] ' + selector)
+    await wait('底栏的曲目资料可操作', clickable(link))
+    if (route === '#/artist') {
+      await evaluate(`${link}.focus()`)
+      for (const type of ['keyDown', 'keyUp'])
+        await send('Input.dispatchKeyEvent', {
+          type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13,
+        })
+    } else await click(link)
+    await wait(
+      '打开资料页并退出舞台，当前歌曲持续播放',
+      `!${visible(stage)} && location.hash.startsWith(${JSON.stringify(route)}) &&
+        ${audio}?.currentSrc.includes('/tracks/302/audio') && !${audio}.paused`
+    )
+    if (route !== '#/search')
+      assert.equal(await evaluate("new URLSearchParams(location.hash.split('?')[1]).get('track')"), '302')
+  }
+}
+
 // 统计完全落在滚动区域内的评论，裁切到一部分的评论不计数。
 function commentDensity() {
   return evaluate(`(() => {
@@ -476,7 +577,7 @@ async function checkCommentScroll(scrollHeight) {
 }
 
 // 延迟新音源，检查加载期间浏览器渲染的封面大小和原有切歌方向。
-async function checkFullscreenTrackMotion(origin, firstSong) {
+async function checkFullscreenTrackMotion(origin, firstSongPlay) {
   const artwork = select('[data-fs] .fs-coverwrap')
   const cover = select('[data-fs] .fs-coverkb > img[data-cover]')
   const play = select('[data-fs] button[data-play]')
@@ -499,11 +600,12 @@ async function checkFullscreenTrackMotion(origin, firstSong) {
   await send('Page.navigate', {
     url: `${origin}/?fullscreenMotion=1#/playlist?playlist=netease%3A${playlist.id}`,
   })
-  await wait('动效夹具已加载歌单', `!!${firstSong}`)
-  await click(firstSong)
+  await wait('动效夹具已加载歌单', `!!${firstSongPlay}`)
+  await click(firstSongPlay)
   await wait('第一首开始真实媒体播放', playingTrack('301'))
   await click(select('.win-bottom [data-stage-toggle]'))
-  await wait('全屏分层入场结束', `${visible(cover)} && !${cover}.getAnimations().length`)
+  await wait('全屏分层入场结束', `${visible(cover)} && !${cover}.getAnimations().length && !${dock}.getAnimations().length`)
+  const positions = await dockControlPositions()
 
   const request = Promise.withResolvers()
   heldTrack = request
@@ -520,7 +622,7 @@ async function checkFullscreenTrackMotion(origin, firstSong) {
     )
     await delay(420)
     assert.equal(await evaluate(`${play}.getAttribute('aria-busy')`), 'true')
-    assert.ok(Math.abs(await evaluate(scale) - 1) < 0.01, '加载超过暂停缓动时长后封面仍保持原尺寸')
+    assert.ok(Math.abs(await evaluate(scale) - 1) < 0.01, '等待音源期间封面保持原尺寸')
   } finally {
     heldTrack = undefined
     request.resolve()
@@ -535,12 +637,24 @@ async function checkFullscreenTrackMotion(origin, firstSong) {
     window.previousTrackGhosts.every(ghost => !ghost.isConnected) &&
     (${currentFrames}).some(frame => frame.opacity === '0' && new DOMMatrix(frame.transform).m41 > 0)`)
   await wait('快速切换后只播放最后选中的曲目', playingTrack('302'))
+  assert.deepEqual(await dockControlPositions(), positions)
 
-  await click(play)
-  await wait('手动暂停仍可收起封面包裹层', `${audio}.paused && Math.abs(${scale} - 0.86) < 0.01`)
-  await click(play)
-  await wait('继续播放恢复封面尺寸', `${playingTrack('302')} && Math.abs(${scale} - 1) < 0.01`)
   await wait('连续切歌动画已清理', `!(${ghosts}).length && !${cover}.getAnimations().length`)
+  const coverSize = `[${artwork}, ${cover}].map(element => {
+    const { width, height } = element.getBoundingClientRect()
+    return [Math.round(width * 10), Math.round(height * 10)]
+  })`
+  const playingSize = await evaluate(coverSize)
+  for (const resume of [false, true, false, true]) {
+    await click(play)
+    await wait(resume ? '继续播放当前音轨' : '暂停当前音轨', resume ? playingTrack('302') : `${audio}.paused`)
+    await evaluate(`new Promise(resolve => requestAnimationFrame(() =>
+      Promise.allSettled([${artwork}, ${cover}].flatMap(element =>
+        element.getAnimations().map(animation => animation.finished)
+      )).then(resolve)
+    ))`)
+    assert.deepEqual(await evaluate(coverSize), playingSize, '播放和暂停时封面尺寸一致')
+  }
   await send('Emulation.setEmulatedMedia', {
     features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
   })
@@ -641,17 +755,24 @@ try {
       url: `${origin}/#/playlist?playlist=netease%3A${playlist.id}`,
     })
     const firstSong = select('[data-vue-tracklist] .trow')
+    const firstSongPlay = `${firstSong}?.querySelector('.track-row-play')`
     await wait(
       '导入歌单已显示歌曲',
       `${firstSong}?.textContent.includes(${JSON.stringify(tracks[0].title)})`
     )
+    assert.equal(
+      await evaluate("JSON.parse(localStorage.getItem('miraiMusic.lyricIsland'))?.lyricIsland"),
+      false,
+      '首次启动默认关闭桌面灵动岛'
+    )
+    await checkPlaylistComments()
     assert.equal(
       await evaluate(
         `!!(${bottom} && !${bottom}.disabled && ${visible(bottom)})`
       ),
       false
     )
-    await click(firstSong)
+    await click(firstSongPlay)
     await wait(
       '原生音频正在播放',
       `${audio} && !${audio}.paused && ${audio}.currentTime > 0`
@@ -759,6 +880,7 @@ try {
 
     await click(select('.win-bottom [data-stage-toggle]'))
     await wait('进入应用全屏舞台', `${visible(stage)} && ${visible(full)}`)
+    const beforeTrackChange = await dockControlPositions()
     const nextSong = select('[data-fs] .dock-next')
     assert.equal(await evaluate(`!!${select('[data-fs] .fs-dock [data-meta1]')}`), false)
     assert.equal(await evaluate(`${visible(nextSong)} && ${nextSong}.textContent.includes('下一首')`), true)
@@ -796,6 +918,7 @@ try {
         `${panelTitle}?.textContent.includes(${JSON.stringify(tracks[1].title)}) &&
         ${panel}.innerText.includes('第二首歌曲公开评论')`
       )
+      assert.deepEqual(await dockControlPositions(), beforeTrackChange)
     } finally {
       release.resolve()
     }
@@ -869,11 +992,23 @@ try {
       '第二首仍可通过全屏入口再次打开',
       `${visible(panel)} && ${panel}.innerText.includes('第二首歌曲公开评论')`
     )
+    await send('Emulation.setDeviceMetricsOverride', {
+      width: 600, height: 670, deviceScaleFactor: 1, mobile: false,
+    })
+    await wait('更窄的窗体里评论面板和底栏仍分开', `${clickable(full)} && ${clearDock}`)
     await click(button('关闭歌曲评论'))
     await wait(
       '关闭按钮也让全屏舞台继续显示',
       `!${visible(panel)} && ${visible(stage)}`
     )
+    const narrowPositions = await dockControlPositions()
+    const next = select('[data-fs] [data-next]')
+    for (const track of tracks) {
+      await click(next)
+      await wait('窄窗切歌后仍可操作播放键', `${clickable(next)} &&
+        ${audio}?.currentSrc.includes('/tracks/${track.id}/audio') && !${audio}.paused`)
+      assert.deepEqual(await dockControlPositions(), narrowPositions)
+    }
     await escape()
     await wait(
       '关闭舞台后仅恢复底栏评论入口',
@@ -890,10 +1025,11 @@ try {
       ),
       false
     )
-    await checkFullscreenTrackMotion(origin, firstSong)
+    await checkDockNavigation()
+    await checkFullscreenTrackMotion(origin, firstSongPlay)
     assert.deepEqual(errors, [])
     console.log(
-      `歌曲评论与全屏 Chromium 回归通过（只读夹具、真实音频）：大窗 ${density.visible} 条和窄窗 ${narrowDensity.visible} 条完整可见，覆盖分页、楼中楼、请求隔离、焦点与切歌动效。`
+      `歌曲及歌单评论与全屏 Chromium 回归通过（只读夹具、真实音频）：大窗 ${density.visible} 条和窄窗 ${narrowDensity.visible} 条完整可见，覆盖分页、楼中楼、请求隔离、焦点与切歌动效。`
     )
   } finally {
     if (browser.exitCode === null) {

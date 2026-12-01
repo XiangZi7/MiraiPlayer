@@ -8,9 +8,11 @@ import { setTimeout as delay } from 'node:timers/promises'
 // node scripts/context-menu.browser.mjs 使用真实浏览器、应用路由和队列，平台响应由测试提供。
 const titles = ['测试歌曲壹', '测试歌曲贰', '测试歌曲叁', '测试歌曲肆']
 const mvFields = [{ mvid: 9001 }, { mvid: 0 }, {}, { mvId: '9001' }]
+const artistRefs = [{ id: '901', name: '测试歌手' }, { id: '902', name: '合作歌手' }]
+const albumRef = { id: '903', name: '测试专辑' }
 const tracks = titles.map((title, index) => ({
-  platform: 'netease', id: String(index + 301), title, artists: ['测试歌手'],
-  durationMs: 120000, coverUrl: null, album: '测试专辑',
+  platform: 'netease', id: String(index + 301), title, artists: artistRefs.map(artist => artist.name),
+  artistRefs, albumRef, durationMs: 120000, coverUrl: null, album: albumRef.name,
   sourceUrl: 'https://music.163.com/song?id=' + (index + 301),
   ...mvFields[index],
 }))
@@ -33,6 +35,7 @@ const testOrigin = process.env.MIRAI_CONTEXT_ORIGIN
 let origin = testOrigin || 'http://127.0.0.1:1420'
 let lookupCount = 0
 let capabilityCount = 0
+let playbackCount = 0
 const pending = new Map()
 const exceptions = []
 
@@ -64,7 +67,17 @@ async function respond({ requestId, request }) {
       body = { netease: capability }
     }
     if (path.endsWith('/netease/mvs/9001')) body = cover
-    if (path.endsWith('/playback')) body = { status: 'unavailable', url: null, quality: null, sourceUrl: cover.sourceUrl }
+    const collection = /\/netease\/(artists|albums)\/(\d+)$/.exec(path)
+    if (collection) {
+      const kind = collection[1] === 'artists' ? 'artist' : 'album'
+      const ref = (kind === 'artist' ? artistRefs : [albumRef]).find(item => item.id === collection[2])
+      if (ref) body = { platform: 'netease', kind, ...ref, total: 1, tracks: [tracks[0]],
+        pageNum: 1, pageSize: 100, hasMore: false, coverUrl: null, description: null, sourceUrl: request.url }
+    }
+    if (path.endsWith('/playback')) {
+      playbackCount++
+      body = { status: 'unavailable', url: null, quality: null, sourceUrl: cover.sourceUrl }
+    }
     if (path.endsWith('/lyrics')) body = { lrc: '', translatedLrc: '' }
     if (/\/tracks\/\d+\/mv$/.test(path)) {
       lookupCount++
@@ -126,6 +139,7 @@ async function screenshot(name) {
 
 const select = selector => 'document.querySelector(' + JSON.stringify(selector) + ')'
 const song = index => "document.querySelectorAll('[data-vue-tracklist] .trow')[" + index + ']'
+const songPlay = index => song(index) + '.querySelector(".track-row-play")'
 const menu = select('.context-menu:not(.context-menu-leave-active)')
 const action = id => select('.context-menu:not(.context-menu-leave-active) [data-action="' + id + '"]')
 const active = 'document.activeElement.dataset.action'
@@ -241,6 +255,23 @@ try {
     await send('Page.navigate', { url: origin + '/#/playlist?playlist=netease%3A10002' })
     await wait('导入歌单载入', song(2) + '?.textContent.includes(' + JSON.stringify(titles[2]) + ')')
 
+    const backing = select('[data-nav-back]')
+    const artist = song(0) + '.querySelectorAll(".track-row-artists a")[1]'
+    const album = song(0) + '.querySelector(".alb a")'
+    const beforeMetadata = playbackCount
+    await pointer(artist)
+    await wait('合作署名单独进入歌手详情', `location.hash.startsWith('#/artist?') &&
+      location.hash.includes('id=902') && ${select('[data-panel="artist"] .trow')}?.textContent.includes(${JSON.stringify(titles[0])})`)
+    await pointer(backing)
+    await wait('播放器后退回到原歌单', `location.hash.startsWith('#/playlist?playlist=') && !!${album}`)
+    await evaluate(`${album}.focus()`)
+    await key('Enter')
+    await wait('专辑链接支持键盘进入详情', `location.hash.startsWith('#/album?') &&
+      location.hash.includes('id=903') && ${select('[data-panel="album"] .trow')}?.textContent.includes(${JSON.stringify(titles[0])})`)
+    await pointer(backing)
+    await wait('返回歌单继续使用原来的曲目操作', `location.hash.startsWith('#/playlist?playlist=') && !!${artist}`)
+    assert.equal(playbackCount, beforeMetadata, '点击歌手和专辑链接不会触发所在行的点播')
+
     await pointer(song(0), 'right')
     await wait('右键聚焦第一个菜单项', active + ' === "play"')
     assert.equal(await evaluate(action('mv') + '.textContent.trim()'), '观看 MV')
@@ -254,7 +285,7 @@ try {
     await key('End')
     assert.equal(await evaluate(active), 'mv')
     await key('Escape')
-    await wait('Esc 恢复歌曲行焦点', '!' + menu + ' && document.activeElement === ' + song(0))
+    await wait('Esc 恢复歌曲播放入口的焦点', '!' + menu + ' && document.activeElement === ' + songPlay(0))
     await key('F10', true)
     await wait('Shift+F10 打开歌曲菜单', active + ' === "play"')
     await pointer(action('mv'))
@@ -264,7 +295,13 @@ try {
 
     const openedCapabilities = capabilityCount
     for (const index of [1, 2]) {
-      await pointer(song(index) + '.parentElement.querySelector("[aria-haspopup=menu]")')
+      const more = song(index) + '.parentElement.querySelector("[aria-haspopup=menu]")'
+      await wait('歌单返回后更多操作可点击', `(() => {
+        const trigger = ${more}
+        const box = trigger?.getBoundingClientRect()
+        return box && box.width > 0 && trigger.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+      })()`)
+      await pointer(more)
       await wait('更多操作打开歌曲菜单', '!!' + action('play'))
       assert.equal(await evaluate('!!' + action('mv')), false)
       assert.doesNotMatch(await evaluate(menu + '.textContent'), /MV/)

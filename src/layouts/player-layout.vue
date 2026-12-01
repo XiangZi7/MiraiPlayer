@@ -17,6 +17,7 @@ import {
 import { RouterView, useRoute, useRouter } from 'vue-router'
 import { getCatalogTrack, type MusicPlatform } from '@/api'
 import {
+  getPlaylistCommentCapabilities,
   getTrackCommentCapabilities,
   type CommentCapabilities,
 } from '@/api/comments'
@@ -35,6 +36,7 @@ import PlayerSidebar from '@/components/player/PlayerSidebar.vue'
 import PlayerNowPlaying from '@/components/player/PlayerNowPlaying.vue'
 import PlayerBar from '@/components/player/PlayerBar.vue'
 import TrackCommentsPanel from '@/components/player/comments/track-comments-panel.vue'
+import { playlistCommentsKey, type PlaylistCommentTarget } from '@/components/player/comments/playlist-comments'
 import { playerKey, type PlayerController } from '@/composables/usePlayer'
 import { useActiveMusicPlatform } from '@/composables/useActiveMusicPlatform'
 import {
@@ -70,6 +72,7 @@ import {
   playbackRevision,
 } from '@/services/player/playback-session'
 import type { SettingsAction, SettingsSnapshot } from '@/types/settings'
+import { HttpError } from '@/utils/http'
 
 const frame = useTemplateRef<InstanceType<typeof PlayerWindowFrame>>('frame')
 const root = computed(() => frame.value?.element ?? null)
@@ -80,17 +83,41 @@ const { state, tracks, saveIslandPreferences, savePreferences, refreshFavorites,
 const qualityPlatform = useActiveMusicPlatform()
 const unlisteners: UnlistenFn[] = []
 const player = shallowRef<PlayerController>()
-const trackComments = reactive({
-  // 两个控制区共用当前播放器的同一评论面板。
-  open: false,
-  // 当前配置的音乐服务返回的真实评论能力。
-  capabilities: null as Record<MusicPlatform, CommentCapabilities> | null,
+const comments = reactive({
+  // 歌单和歌曲操作共用当前播放器的一个评论面板。
+  active: null as 'tracks' | PlaylistCommentTarget | null,
+  // 当前音乐服务按平台返回的歌曲评论能力。
+  trackCapabilities: null as Record<MusicPlatform, CommentCapabilities> | null,
+  // 当前音乐服务按平台返回的歌单评论能力，旧版服务用空对象标记。
+  playlistCapabilities: null as Partial<Record<MusicPlatform, CommentCapabilities>> | null,
 })
 const commentTrack = computed(() => tracks[state.idx])
 const commentSource = computed(() => commentTrack.value?.catalog)
 const commentCapability = computed(() => {
   const source = commentSource.value
-  return source && trackComments.capabilities?.[source.platform]
+  return source && comments.trackCapabilities?.[source.platform]
+})
+const trackCommentsOpen = computed(() => comments.active === 'tracks')
+const playlistCommentTarget = computed(() => comments.active === 'tracks' ? null : comments.active)
+const playlistCommentCapabilities = computed(() => comments.playlistCapabilities ?? {})
+const commentPanel = computed(() => {
+  const playlist = playlistCommentTarget.value
+  if (playlist) {
+    const capabilities = playlistCommentCapabilities.value[playlist.platform]
+    if (capabilities?.comments) return { ...playlist, resource: 'playlists' as const, capabilities }
+  }
+  const track = commentTrack.value
+  const source = commentSource.value
+  const capabilities = commentCapability.value
+  if (!trackCommentsOpen.value || !track || !source || !capabilities?.comments) return null
+  return {
+    resource: 'tracks' as const,
+    platform: source.platform,
+    id: source.id,
+    title: track.artist ? track.title + ' · ' + track.artist : track.title,
+    cover: track.cover,
+    capabilities,
+  }
 })
 let commentTrigger: HTMLButtonElement | undefined
 
@@ -98,12 +125,12 @@ let commentTrigger: HTMLButtonElement | undefined
 watch(
   [() => commentSource.value?.platform, () => commentSource.value?.id],
   async ([platform, id], _, onCleanup) => {
-    if (!platform || !id || trackComments.capabilities) return
+    if (!platform || !id || comments.trackCapabilities) return
     const request = new AbortController()
     onCleanup(() => request.abort())
     try {
       const capabilities = await getTrackCommentCapabilities(request.signal)
-      if (!request.signal.aborted) trackComments.capabilities = capabilities
+      if (!request.signal.aborted) comments.trackCapabilities = capabilities
     } catch {
       // 评论能力暂时不可用时正常保留播放和队列操作。
     }
@@ -111,50 +138,98 @@ watch(
   { immediate: true }
 )
 
+// 浏览线上歌单时读取服务能力，旧版服务兼容隐藏该入口。
+watch(
+  () => route.name === 'discovery' ? route.params.id : route.path === '/playlist' ? route.query.playlist : null,
+  async (id, _, onCleanup) => {
+    if (typeof id !== 'string' || !id || comments.playlistCapabilities) return
+    const request = new AbortController()
+    onCleanup(() => request.abort())
+    try {
+      const capabilities = await getPlaylistCommentCapabilities(request.signal)
+      if (!request.signal.aborted) comments.playlistCapabilities = capabilities
+    } catch (error) {
+      if (!request.signal.aborted && error instanceof HttpError && error.status === 404)
+        comments.playlistCapabilities = {}
+    }
+  },
+  { immediate: true }
+)
+
 // 关闭面板时回到原触发按钮，播放区切换后则使用当前可见入口。
-function closeTrackComments(restoreFocus = true): void {
-  if (!trackComments.open) return
-  trackComments.open = false
+function closeComments(restoreFocus = true): void {
+  const active = comments.active
+  if (!active) return
+  comments.active = null
   const trigger = commentTrigger
   commentTrigger = undefined
   if (!restoreFocus) return
   void nextTick(() => {
-    if (trackComments.open) return
-    const selector = state.stage ? '[data-fs]' : '.win-bottom'
+    if (comments.active) return
+    const selector = active === 'tracks'
+      ? (state.stage ? '[data-fs]' : '.win-bottom')
+      : '.playlist-layout'
+    const hook = active === 'tracks' ? '[data-track-comments-trigger]' : '[data-playlist-comments-trigger]'
     const button =
       trigger?.isConnected && trigger.closest(selector)
         ? trigger
-        : root.value?.querySelector<HTMLButtonElement>(selector + ' [data-track-comments-trigger]')
+        : root.value?.querySelector<HTMLButtonElement>(selector + ' ' + hook)
     button?.focus({ preventScroll: true })
   })
 }
 
-// 从任一控制区打开评论，初始焦点移到面板内的关闭键。
-function toggleTrackComments(event: MouseEvent): void {
-  if (trackComments.open) {
-    closeTrackComments()
-    return
-  }
-  if (!commentCapability.value?.comments) return
+// 共用评论面板与焦点入口，切换资源时直接替换正文。
+function openComments(event: MouseEvent, target: 'tracks' | PlaylistCommentTarget): void {
   commentTrigger = event.currentTarget instanceof HTMLButtonElement
     ? event.currentTarget : undefined
-  trackComments.open = true
+  comments.active = target
   void nextTick(() => {
-    if (trackComments.open)
-      root.value?.querySelector<HTMLButtonElement>('[data-track-comments-close]')?.focus({ preventScroll: true })
+    if (comments.active)
+      root.value?.querySelector<HTMLButtonElement>('[data-music-comments-close]')?.focus({ preventScroll: true })
   })
 }
 
-watch(commentCapability, capability => {
-  if (!capability?.comments) closeTrackComments(false)
+// 底栏和舞台按当前歌曲的能力打开或关闭评论。
+function toggleTrackComments(event: MouseEvent): void {
+  if (trackCommentsOpen.value) closeComments()
+  else if (commentCapability.value?.comments) openComments(event, 'tracks')
+}
+
+// 歌单页头始终使用当前歌单的来源编号，与正在播放的歌曲无关。
+function togglePlaylistComments(event: MouseEvent, target: PlaylistCommentTarget): void {
+  const current = playlistCommentTarget.value
+  if (current?.platform === target.platform && current.id === target.id) closeComments()
+  else if (playlistCommentCapabilities.value[target.platform]?.comments) openComments(event, target)
+}
+
+provide(playlistCommentsKey, {
+  capabilities: playlistCommentCapabilities,
+  target: playlistCommentTarget,
+  toggle: togglePlaylistComments,
 })
-watch(() => route.fullPath, () => closeTrackComments(false))
+
+watch(commentCapability, capability => {
+  if (trackCommentsOpen.value && !capability?.comments) closeComments(false)
+})
+watch(() => route.fullPath, () => closeComments(false))
+watch(() => state.stage, stage => {
+  if (stage && playlistCommentTarget.value) closeComments(false)
+})
+// 点击播放器的空白处关闭评论，同时保留面板内和其他明确控件的操作。
+function dismissCommentsFromBackground(event: MouseEvent): void {
+  if (!comments.active || event.button !== 0 || !(event.target instanceof Element)) return
+  const controls = 'button, a[href], input, select, textarea, label, [role="button"], [role="slider"], [contenteditable="true"]'
+  if (event.target.closest(`[data-track-comments-panel], [data-playlist-comments-panel], ${controls}`)) return
+  event.stopPropagation()
+  closeComments()
+}
+useEventListener(root, 'click', dismissCommentsFromBackground, { capture: true })
 // 先关闭评论，再让下一次 Escape 关闭全屏舞台。
 useEventListener(document, 'keydown', event => {
-  if (event.key !== 'Escape' || !trackComments.open) return
+  if (event.key !== 'Escape' || !comments.active) return
   event.preventDefault()
   event.stopImmediatePropagation()
-  closeTrackComments()
+  closeComments()
 }, { capture: true })
 const systemMedia = isTauri() && /\bWindows\b/.test(navigator.userAgent)
   ? createSystemMediaSession()
@@ -175,28 +250,35 @@ watch([
   () => tuneWeaveAccounts.kugou, () => tuneWeaveAccounts.kuwo,
 ], () => player.value?.render(), { flush: 'post' })
 const checkedDetails = new Set<string>()
-// 仅为当前曲目补查作品和专辑，按平台与 ID 复用结果，切歌时取消旧请求。
-watch(() => tracks[state.idx], async (track, _previous, onCleanup) => {
-  if (!track?.catalog || track.subtitle) return
-  const { platform, id, kugouAlbumAudioId } = track.catalog
-  const key = [platform, id, kugouAlbumAudioId].join(':')
-  if (checkedDetails.has(key)) return
-  const request = new AbortController()
-  onCleanup(() => request.abort())
-  try {
-    const detail = await getCatalogTrack(platform, id, request.signal, kugouAlbumAudioId)
-    if (kugouAlbumAudioId && detail.kugouAlbumAudioId !== kugouAlbumAudioId) return
-    if (request.signal.aborted || detail.platform !== platform || detail.id !== id) return
-    checkedDetails.add(key)
-    if (detail.artistRefs?.length) track.catalog.artistRefs = detail.artistRefs
-    if (detail.albumRef) track.catalog.albumRef = detail.albumRef
-    if (detail.subtitle) track.subtitle = detail.subtitle
-    if (detail.album && (!track.album || track.album === '—')) track.album = detail.album
-    player.value?.render()
-  } catch {
-    // 作品信息不可用时继续播放已有音源。
-  }
-}, { immediate: true })
+// 仅为当前曲目补查署名、作品和音源档位，切歌或切换发行版本时取消旧请求。
+watch(
+  [() => tracks[state.idx], () => tracks[state.idx]?.catalog?.kugouAlbumAudioId],
+  async ([track, kugouAlbumAudioId], _previous, onCleanup) => {
+    const source = track?.catalog
+    if (!source) return
+    const { platform, id } = source
+    const key = [platform, id, kugouAlbumAudioId].join(':')
+    if (checkedDetails.has(key)) return
+    const request = new AbortController()
+    onCleanup(() => request.abort())
+    try {
+      const detail = await getCatalogTrack(platform, id, request.signal, kugouAlbumAudioId)
+      if (kugouAlbumAudioId && detail.kugouAlbumAudioId !== kugouAlbumAudioId) return
+      if (request.signal.aborted || detail.platform !== platform || detail.id !== id) return
+      checkedDetails.add(key)
+      if (detail.artistRefs?.length) source.artistRefs = detail.artistRefs
+      if (detail.albumRef) source.albumRef = detail.albumRef
+      if (detail.playbackQualities)
+        source.playbackQualities = { ...source.playbackQualities, ...detail.playbackQualities }
+      if (detail.subtitle) track.subtitle = detail.subtitle
+      if (detail.album && (!track.album || track.album === '—')) track.album = detail.album
+      player.value?.render()
+    } catch {
+      // 作品信息不可用时继续播放已有音源。
+    }
+  },
+  { immediate: true }
+)
 // 听歌统计：切到一首新歌并开始播放时计一次播放；同一首暂停后继续不重复计数。
 let lastCountedIndex = -1
 watch(
@@ -592,24 +674,22 @@ const compactLibrary = computed(() =>
       :is="fullscreenView"
       v-if="fullscreenView"
       :track-comments-available="state.stage && !!commentCapability?.comments"
-      :track-comments-open="trackComments.open"
+      :track-comments-open="trackCommentsOpen"
       @track-comments="toggleTrackComments"
     />
     <PlayerBar
       :track-comments-available="!state.stage && !!commentCapability?.comments"
-      :track-comments-open="trackComments.open"
+      :track-comments-open="trackCommentsOpen"
       @track-comments="toggleTrackComments"
     />
-    <!-- 底栏与舞台共用一个根层浮窗，避免底栏自身的玻璃模糊裁切评论。 -->
+    <!-- 歌单页头、底栏与舞台共用根层浮窗，滚动区和底栏不会裁切评论。 -->
     <Transition name="track-comments-transition" :css="settings.motion">
       <TrackCommentsPanel
-        v-if="trackComments.open && commentTrack && commentSource && commentCapability?.comments"
-        :track="commentTrack"
-        :source="commentSource"
-        :capabilities="commentCapability"
+        v-if="commentPanel"
+        v-bind="commentPanel"
         :stage="state.stage"
         :motion="settings.motion"
-        @close="closeTrackComments()"
+        @close="closeComments()"
       />
     </Transition>
   </PlayerWindowFrame>

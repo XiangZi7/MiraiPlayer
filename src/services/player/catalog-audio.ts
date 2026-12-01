@@ -26,7 +26,7 @@ interface AudioEvents {
   playing: (playing: boolean) => void
   status: (status: CatalogAudioStatus) => void
   loading?: (loading: boolean) => void
-  quality?: (quality: string) => void
+  quality?: (quality: string, bitrateKbps: number | null) => void
   ended: () => void
   equalizer?: (status: EqualizerStatus) => void
 }
@@ -230,7 +230,7 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     pending?.abort()
     pending = undefined
     loaded = null
-    events.quality?.('')
+    events.quality?.('', null)
     events.loading?.(false)
     equalizer.setSourceSupported(null)
     spectrum?.reset()
@@ -271,8 +271,12 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     pending = operation
     const key = catalogKey(track)
     const needsLoad = loaded !== key || !!audio.error
-    const quality = playbackQualityOptions(track.platform)
-      .find(option => option.value !== 'auto' && option.value === preferredQuality)?.value
+    const availability = track.playbackQualities?.[preferredQuality]?.available
+    // 较高档位由新版目录提供，旧接口未确认时沿用自动点播。
+    const quality = availability === false || (preferredQuality === 'higher' && availability !== true)
+      ? undefined
+      : playbackQualityOptions(track.platform)
+          .find(option => option.value !== 'auto' && option.value === preferredQuality)?.value
     events.loading?.(needsLoad || audio.readyState < 3)
     if (needsLoad) equalizer.setSourceSupported(null)
     void equalizer.prepare()
@@ -302,7 +306,10 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
         loaded = key
         nativeFallback = false
         events.status(response.status)
-        events.quality?.(response.quality ?? (response.bitrateKbps ? `${response.bitrateKbps} kbps` : ''))
+        const bitrateKbps = response.bitrateKbps && Number.isFinite(response.bitrateKbps) && response.bitrateKbps > 0
+          ? response.bitrateKbps
+          : null
+        events.quality?.(response.quality ?? (bitrateKbps ? `${bitrateKbps} kbps` : ''), bitrateKbps)
         audio.crossOrigin = 'anonymous'
         audio.src = response.accountPlayback
           ? stream.href

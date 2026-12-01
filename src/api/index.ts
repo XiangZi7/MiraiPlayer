@@ -17,6 +17,16 @@ export interface CatalogRef {
   name: string
 }
 
+export type CatalogPlaybackQualities = Record<
+  string,
+  {
+    /** 曲目目录明确记录了该档位的有无，未返回的档位仍为待确认。 */
+    available: boolean
+    bitrateKbps?: number | null
+    sizeBytes?: number | null
+  }
+>
+
 export interface CatalogTrack {
   platform: MusicPlatform
   id: string
@@ -33,6 +43,8 @@ export interface CatalogTrack {
   albumRef?: CatalogRef | null
   album: string | null
   subtitle?: string | null
+  /** 服务端从该曲目的公开目录读取的音源档位。 */
+  playbackQualities?: CatalogPlaybackQualities | null
   durationMs: number | null
   coverUrl: string | null
   sourceUrl: string

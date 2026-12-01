@@ -71,12 +71,6 @@ const totalTime = computed(() =>
             >{{ indices.length }} 首 · {{ totalTime }}</span
           >
         </div>
-        <div
-          class="table-head mt-3 mb-1 grid flex-none grid-cols-[28px_minmax(0,1.6fr)_minmax(0,1fr)_52px_34px] items-center gap-[10px] px-[10px] pb-2 text-[11px] font-extrabold tracking-[.08em] opacity-50"
-        >
-          <span>#</span><span>标题</span><span>专辑</span>
-          <span class="text-right">时长</span><span></span>
-        </div>
         <!-- 曲库列表：根据当前窗口可用高度分页。 -->
         <TrackList
           :indices="indices"

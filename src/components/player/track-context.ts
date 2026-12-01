@@ -9,6 +9,7 @@ import type { SourceTrack } from '@/types/prototype'
 const icons = {
   play: 'm8 5 12 7-12 7z',
   next: 'm4 5 8 7-8 7zM15 5v14m5-14v14',
+  radio: 'M12 12h.01M8.5 8.5a5 5 0 0 0 0 7m7-7a5 5 0 0 1 0 7M6 6a8.5 8.5 0 0 0 0 12M18 6a8.5 8.5 0 0 1 0 12',
   heart:
     'M20.8 5.6a5.2 5.2 0 0 0-7.4 0L12 7l-1.4-1.4a5.2 5.2 0 1 0-7.4 7.4L12 22l8.8-9a5.2 5.2 0 0 0 0-7.4Z',
   video: 'M4 5h16v14H4zm6 4 5 3-5 3z',
@@ -86,6 +87,20 @@ export function useTrackContext() {
       },
     ]
     const source = track.catalog
+    if (source && queueIndex === undefined) {
+      playback.push({
+        id: 'radio',
+        label: '歌曲电台',
+        icon: icons.radio,
+        action: () => {
+          const player = controller()
+          const target = player ? resolveTrack(track) : undefined
+          if (!player || target === undefined) return
+          player.selectTrack(target, true)
+          if (!state.radioOn) player.toggleRadio()
+        },
+      })
+    }
     const info: ContextMenuEntry[] = [
       {
         id: 'favorite',

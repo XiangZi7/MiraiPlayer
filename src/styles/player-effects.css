@@ -887,7 +887,13 @@ h1 .thin {
   );
 }
 
+.track-table-columns {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1.6fr) minmax(0, 1fr) 52px;
+}
+
 .table-head {
+  padding-inline-end: 42px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.1);
 }
 
@@ -899,20 +905,24 @@ h1 .thin {
   @apply flex min-w-[0] items-center gap-[11px];
 }
 
+.trow .tt > :is(img, .row-eq) {
+  @apply h-[36px] w-[36px] flex-none;
+}
+
 .trow .tt img {
-  @apply h-[36px] w-[36px] flex-none rounded-[9px] object-cover;
+  @apply rounded-[9px] object-cover;
 }
 
 .trow .tt b {
   @apply block overflow-hidden text-[13.5px] text-ellipsis whitespace-nowrap;
 }
 
-.trow .tt span {
-  @apply text-[11.5px] opacity-[.58];
+.trow .track-row-artists {
+  @apply text-[11.5px] text-white/[.58];
 }
 
 .trow .alb {
-  @apply overflow-hidden text-ellipsis whitespace-nowrap opacity-[.62];
+  @apply overflow-hidden text-ellipsis whitespace-nowrap text-white/[.62];
 }
 
 .track-subtitle:not([hidden]) {
@@ -934,11 +944,13 @@ h1 .thin {
   --track-row-hover: rgb(255 255 255 / 7%);
 }
 
-:is(.trow, .srow, .qrow):is(:hover:not(:disabled), [aria-current='true']) {
+.trow:is(:hover:has(.track-row-play:enabled), .on),
+.qrow:is(:hover:not(:disabled), [aria-current='true']) {
   background-color: var(--track-row-hover);
 }
 
-:is(.trow, .srow, .qrow):focus-visible {
+.trow:has(.track-row-play:focus-visible),
+.qrow:focus-visible {
   outline: 2px solid rgb(255 255 255 / 75%);
   outline-offset: -2px;
 }
@@ -958,7 +970,7 @@ h1 .thin {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  :where(body:not(.calm) .win) :is(.trow, .srow, .qrow) {
+  :where(body:not(.calm) .win) :is(.trow, .qrow) {
     transition: background-color 150ms ease;
   }
 
@@ -2307,10 +2319,6 @@ input[type='range']::-moz-range-thumb {
   @apply block overflow-hidden text-[13.5px] text-ellipsis whitespace-nowrap;
 }
 
-.dock-meta span {
-  @apply mt-[2px] block overflow-hidden text-[12px] text-ellipsis whitespace-nowrap opacity-[.6];
-}
-
 .dock-left .heart {
   @apply h-[34px] w-[34px];
 }
@@ -2493,20 +2501,6 @@ input[type='range']::-moz-range-thumb {
     border-radius: 22px;
     padding: 12px 14px 10px;
   }
-  .fs-dock-main {
-    flex-wrap: wrap;
-    row-gap: 8px;
-  }
-  .dock-left {
-    flex: 1 1 42%;
-  }
-  .dock-right {
-    order: 3;
-    flex: 1 1 100%;
-  }
-  .fs-vol {
-    display: none;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2547,7 +2541,29 @@ input[type='range']::-moz-range-thumb {
 }
 
 .fs-dock-main {
-  @apply flex-nowrap gap-[10px];
+  /* 播放键由列宽定位，曲目信息与评论入口不会改变中间列的宽度。 */
+  grid-template-columns: minmax(0, 1fr) auto minmax(228px, 1fr);
+}
+
+@media (max-width: 680px) {
+  .fs-dock-main {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 8px;
+  }
+
+  .dock-right {
+    grid-column: 1 / -1;
+  }
+
+  .fs-vol {
+    display: none;
+  }
+}
+
+@media (max-width: 420px) {
+  .fs-dock-main {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .dock-controls {
@@ -2556,14 +2572,6 @@ input[type='range']::-moz-range-thumb {
 
 .dock-controls .ctl.small {
   @apply opacity-[.85];
-}
-
-.dock-left {
-  @apply min-w-[0];
-}
-
-.dock-right {
-  @apply min-w-[0] gap-[7px];
 }
 
 .dock-right .ctl.small {
@@ -2801,7 +2809,7 @@ input[type='range']::-moz-range-thumb {
     display: none;
   }
   .trow {
-    grid-template-columns: minmax(0, 1fr) 48px 16px;
+    grid-template-columns: minmax(0, 1fr) 48px;
   }
   .trow .num,
   .trow .alb {
@@ -2828,7 +2836,7 @@ input[type='range']::-moz-range-thumb {
 /* Windows 最小尺寸下，底栏仍能横排封面、播放和音量控制。 */
 @media (900px <= width <= 1020px) {
   .native-player .win-bottom {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) auto minmax(380px, 1fr);
     height: 72px;
     padding-bottom: 8px;
   }
@@ -4712,32 +4720,6 @@ kbd {
 
 .fs-queue-head .q-radio-chip {
   @apply mr-auto ml-[8px];
-}
-
-/* ---------- this round : shared slim rows (radio list / smart lists) ---------- */
-
-.srow img {
-  @apply h-[34px] w-[34px] flex-none rounded-[9px] object-cover;
-}
-
-.srow .qt {
-  @apply min-w-[0] flex-1;
-}
-
-.srow .qt b {
-  @apply block overflow-hidden text-[13px] text-ellipsis whitespace-nowrap;
-}
-
-.srow .qt span {
-  @apply block overflow-hidden text-[11.5px] text-ellipsis whitespace-nowrap opacity-[.6];
-}
-
-.srow .qd {
-  @apply flex-none font-mono text-[11px] opacity-[.6];
-}
-
-.stag {
-  border: 1px solid rgba(255, 255, 255, 0.28);
 }
 
 /* ---------- this round : radio seed card + smart playlists ---------- */

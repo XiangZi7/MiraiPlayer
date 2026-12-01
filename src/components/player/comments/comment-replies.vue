@@ -47,6 +47,11 @@ const state = reactive({
 let request: AbortController | undefined
 // 展开楼层后，用已加载的回复和明确的引用对象还原会话层级。
 const conversation = computed(() => buildCommentThread(state.replies))
+const resourceKeys = {
+  mvs: 'mvId',
+  tracks: 'trackId',
+  playlists: 'playlistId',
+} as const
 
 // 折叠、离开或换评论时作废回复请求。
 function cancelRequest(): void {
@@ -97,7 +102,7 @@ async function loadReplies(advance = false): Promise<void> {
     if (current.signal.aborted) return
     if (
       result.platform !== platform ||
-      (resource === 'mvs' ? result.mvId : result.trackId) !== id ||
+      result[resourceKeys[resource]] !== id ||
       result.parentCommentId !== parentCommentId
     )
       throw new Error('评论线程不匹配')
