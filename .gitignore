@@ -29,3 +29,7 @@ dist-ssr
 
 # 本机生成的安装包、版本信息和校验清单
 /release-output/
+
+logs/
+
+.pnpm-store/
