@@ -4,8 +4,10 @@ import {
   type PlaybackStatus,
 } from '@/api'
 import { notify } from '@/services/notification'
+import { playbackQualityOptions } from '@/constants/music'
 import type { CatalogSource } from '@/types/prototype'
 import { catalogKey } from '@/services/player/catalog'
+import { getTuneWeavePlayback } from '@/services/player/tuneweave-session'
 import {
   createEqualizer,
   normalizeEqualizerConfig,
@@ -269,19 +271,21 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     pending = operation
     const key = catalogKey(track)
     const needsLoad = loaded !== key || !!audio.error
-    const quality = track.platform === 'netease' && preferredQuality !== 'auto' ? preferredQuality : undefined
+    const quality = playbackQualityOptions(track.platform)
+      .find(option => option.value !== 'auto' && option.value === preferredQuality)?.value
     events.loading?.(needsLoad || audio.readyState < 3)
     if (needsLoad) equalizer.setSourceSupported(null)
     void equalizer.prepare()
     try {
       if (needsLoad) {
         events.status('loading')
-        const response = await getCatalogPlayback(
-          track.platform,
-          track.id,
-          operation.signal,
-          quality
-        )
+        const nativeSource = quality && track.platform !== 'netease'
+          ? await getTuneWeavePlayback(track, quality, operation.signal)
+          : undefined
+        const publicQuality = track.platform === 'netease' ? quality : undefined
+        const response = nativeSource
+          ? { ...nativeSource, accountPlayback: true }
+          : await getCatalogPlayback(track.platform, track.id, operation.signal, publicQuality)
         if (destroyed || operation.signal.aborted || playVersion !== version)
           return
         if (!response.url || response.status === 'unavailable') {
@@ -300,7 +304,9 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
         events.status(response.status)
         events.quality?.(response.quality ?? (response.bitrateKbps ? `${response.bitrateKbps} kbps` : ''))
         audio.crossOrigin = 'anonymous'
-        audio.src = response.accountPlayback ? stream.href : getCatalogAudioUrl(track.platform, track.id, quality)
+        audio.src = response.accountPlayback
+          ? stream.href
+          : getCatalogAudioUrl(track.platform, track.id, publicQuality)
         const proxyElement = audio
         try {
           await proxyElement.play()

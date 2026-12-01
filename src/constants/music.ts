@@ -1,39 +1,107 @@
+import type { MusicPlatform } from '@/api'
 import type { SourceTrack } from '@/types/prototype'
 
 export const defaultCover = '/images/music-placeholder.svg'
 
-export const playbackQualities = [
-  {
-    label: '自动',
-    value: 'auto',
-    icon: 'M4 10a8 8 0 0 1 13-4l3 3m0-5v5h-5M20 14a8 8 0 0 1-13 4l-3-3m0 5v-5h5',
-  },
+const discIcon = 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm0 7a2 2 0 1 0 0 4 2 2 0 1 0 0-4Zm-6 2a6 6 0 0 1 6-6'
+const waveIcon = 'M3 10v4m4-8v12m5-15v18m5-15v12m4-8v4'
+const barIcon = 'M4 15v4m5-8v8m5-12v12m5-16v16'
+const noteIcon = 'M9 17V6l11-2v11M9 17a3 2.5 0 1 1-3-2.5c1.7 0 3 1.1 3 2.5Zm11-2a3 2.5 0 1 1-3-2.5c1.7 0 3 1.1 3 2.5Z'
+
+const autoQuality = {
+  label: '自动',
+  value: 'auto',
+  icon: 'M4 10a8 8 0 0 1 13-4l3 3m0-5v5h-5M20 14a8 8 0 0 1-13 4l-3-3m0 5v-5h5',
+} as const
+
+const neteasePlaybackQualities = [
+  autoQuality,
   {
     label: '标准',
     value: 'standard',
-    icon: 'M9 17V6l11-2v11M9 17a3 2.5 0 1 1-3-2.5c1.7 0 3 1.1 3 2.5Zm11-2a3 2.5 0 1 1-3-2.5c1.7 0 3 1.1 3 2.5Z',
+    icon: noteIcon,
   },
   {
     label: '极高',
     value: 'exhigh',
-    icon: 'M4 15v4m5-8v8m5-12v12m5-16v16',
+    icon: barIcon,
   },
   {
     label: '无损',
     value: 'lossless',
-    icon: 'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18Zm0 7a2 2 0 1 0 0 4 2 2 0 1 0 0-4Zm-6 2a6 6 0 0 1 6-6',
+    icon: discIcon,
   },
   {
     label: 'Hi-Res',
     value: 'hires',
-    icon: 'M3 10v4m4-8v12m5-15v18m5-15v12m4-8v4',
+    icon: waveIcon,
   },
-]
+  { label: '高清臻音', value: 'jyeffect', icon: waveIcon },
+  { label: '沉浸环绕声', value: 'sky', icon: waveIcon },
+  { label: '超清母带', value: 'jymaster', icon: discIcon },
+  { label: '臻音全景声', value: 'vivid', icon: waveIcon },
+  { label: '杜比全景声', value: 'dolby', icon: waveIcon },
+] as const
 
-// 恢复旧版展示用音质名称，平台没有对应档位时使用自动协商。
-export function normalizePlaybackQuality(value: string): string {
-  const legacy: Record<string, string> = { '标准': 'standard', 'FLAC · 16-BIT': 'lossless', 'FLAC · 24-BIT': 'hires' }
-  return playbackQualities.find(option => option.value === value)?.value ?? legacy[value] ?? 'auto'
+const tuneWeaveMusicQualities = [
+  { label: '标准音质', value: 'standard', icon: noteIcon },
+  { label: '高品音质', value: 'high', icon: barIcon },
+  { label: '无损音质', value: 'lossless', icon: discIcon },
+  { label: 'Hi-Res', value: 'hires', icon: waveIcon },
+] as const
+
+const qualitiesByPlatform = {
+  netease: neteasePlaybackQualities,
+  kugou: [
+    autoQuality,
+    ...tuneWeaveMusicQualities,
+    { label: '蝰蛇母带', value: 'master', icon: discIcon },
+  ],
+  kuwo: [
+    autoQuality,
+    { label: '流畅音质', value: 'low', icon: noteIcon },
+    ...tuneWeaveMusicQualities,
+    { label: '黑胶音质', value: 'vinyl', icon: discIcon },
+  ],
+} as const
+
+// 保留网易云原设置键，新增的两个平台各自记住所选档位。
+export const playbackQualityKeys = {
+  netease: 'quality',
+  kugou: 'kugouQuality',
+  kuwo: 'kuwoQuality',
+} as const
+
+export const neteaseDownloadQualities = neteasePlaybackQualities.filter(
+  option => option.value !== 'auto'
+)
+
+// 返回平台授权取源所用的档位；本机文件不使用在线音质选项。
+export function playbackQualityOptions(platform?: MusicPlatform) {
+  return platform ? qualitiesByPlatform[platform] : []
+}
+
+// 恢复同平台保存的音质，兼容旧版网易云展示名称。
+export function normalizePlaybackQuality(platform: MusicPlatform, value: string): string {
+  if (platform === 'netease' && value === 'FLAC · 16-BIT') return 'lossless'
+  if (platform === 'netease' && value === 'FLAC · 24-BIT') return 'hires'
+  return playbackQualityOptions(platform).find(
+    option => option.value === value || option.label === value
+  )?.value ?? 'auto'
+}
+
+// 下载只接受明确档位，旧偏好没有对应档位时沿用默认的极高音质。
+export function normalizeDownloadQuality(value: string): string {
+  const quality = normalizePlaybackQuality('netease', value)
+  return quality === 'auto' ? 'exhigh' : quality
+}
+
+// 仅按音源所属平台解释档位，保留服务端报告的原始码率。
+export function playbackQualityLabel(
+  platform: MusicPlatform | undefined,
+  value: string
+): string {
+  return playbackQualityOptions(platform).find(option => option.value === value)?.label ?? value
 }
 
 // 空播放状态的界面占位，不属于曲库、播放队列或收藏。

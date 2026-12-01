@@ -249,6 +249,8 @@ export function writePlayerPreferences<T extends Record<string, SettingValue>>(
             'bannerCharacter',
             'crossfade',
             'quality',
+            'kugouQuality',
+            'kuwoQuality',
             'bottomSpectrum',
             'output',
             'eq',

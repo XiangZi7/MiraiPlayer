@@ -6,7 +6,7 @@ import { parseCatalogLyrics } from '@/services/player/catalog-lyrics'
 import { metaSeed } from '@/utils/stable-seed'
 import { createLyricWindow, lyricRow, mountedLyricRows } from '@/services/player/lyric-window'
 import { getCatalogLyrics } from '@/api'
-import { defaultCover, emptyTrack } from '@/constants/music'
+import { defaultCover, emptyTrack, playbackQualityKeys } from '@/constants/music'
 import { notify } from '@/services/notification'
 import { catalogPlaybackKey, recentSearches } from '@/services/player/preferences'
 import { favoriteHint, favoriteKey, favoriteTarget } from '@/services/player/favorites'
@@ -1403,7 +1403,7 @@ export function mountSourcePlayer(root, options = {}) {
     if (!source) return
     if (v) {
       if (!catalogLyrics && !lyricRequest) void loadCatalogLyrics(source)
-      void audio.play(source, state.settings.quality)
+      void audio.play(source, state.settings[playbackQualityKeys[source.platform]])
     } else audio.pause()
   }
   // 点击加载中的播放按钮也可取消取源，键盘和桌面控制沿用同一行为。
@@ -1411,9 +1411,9 @@ export function mountSourcePlayer(root, options = {}) {
     setPlaying(!state.playing && !state.audioLoading)
   }
 
-  // 网易云音质或授权变化时释放旧媒体，保留真实进度，暂停中的歌曲等待下次播放。
+  // 当前平台的音质或授权变化时释放旧媒体，保留进度，暂停时等下一次播放。
   function reloadPlayback(resume = true) {
-    if (TRACKS[state.idx]?.catalog?.platform !== 'netease') return
+    if (!TRACKS[state.idx]?.catalog) return
     const shouldPlay = resume && (state.playing || state.audioLoading)
     state.resumeTime = state.resumeTime || audio.position() || state.t
     audio.reset()

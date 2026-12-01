@@ -7,7 +7,7 @@ const props = withDefaults(
   defineProps<{
     label: string
     value: string
-    options: readonly { value: string; label: string; icon?: string }[]
+    options: readonly { value: string; label: string; icon?: string; disabled?: boolean }[]
     above?: boolean
     hint?: string
     displayValue?: string
@@ -32,9 +32,15 @@ const scrollContent = computed(() => {
   return element instanceof HTMLElement ? element : undefined
 })
 const field = computed(() => props.variant === 'field')
-const canOpen = computed(() => props.enabled && props.options.length > 0)
+const canOpen = computed(() => props.enabled && props.options.some(option => !option.disabled))
 const selected = computed(() =>
   props.options.find(option => option.value === props.value)
+)
+// 实际值与勾选项不同时，触发器图标跟随显示值。
+const visibleOption = computed(() =>
+  props.displayValue
+    ? props.options.find(option => option.label === props.displayValue)
+    : selected.value
 )
 const visibleValue = computed(
   () =>
@@ -122,7 +128,7 @@ async function openMenu(edge?: 'first' | 'last'): Promise<void> {
   if (!open.value || request !== openRequest) return
   alignMenu()
   if (!open.value) return
-  const items = menu.value?.querySelectorAll<HTMLButtonElement>('[data-choice]')
+  const items = menu.value?.querySelectorAll<HTMLButtonElement>('[data-choice]:enabled')
   if (!items?.length) return
   focusOption(
     edge === 'last'
@@ -130,7 +136,7 @@ async function openMenu(edge?: 'first' | 'last'): Promise<void> {
       : edge === 'first'
         ? items[0]
         : (menu.value?.querySelector<HTMLButtonElement>(
-            '[data-selected="true"]'
+            '[data-selected="true"]:enabled'
           ) ?? items[0])
   )
 }
@@ -146,6 +152,12 @@ function choose(value: string): void {
   if (!open.value) return
   close(true)
   emit('select', value)
+}
+
+// 指针按到禁用档位时保留当前键盘焦点，仍可用 Escape 收起。
+function keepDisabledOptionFocus(event: PointerEvent): void {
+  if (event.target instanceof Element && event.target.closest('[data-choice]:disabled'))
+    event.preventDefault()
 }
 
 // 方向键只在选择器内导航，Tab 仍可离开，Escape 不触发背景快捷键。
@@ -171,7 +183,7 @@ function keydown(event: KeyboardEvent): void {
     return
   }
   const items = Array.from(
-    menu.value?.querySelectorAll<HTMLButtonElement>('[data-choice]') ?? []
+    menu.value?.querySelectorAll<HTMLButtonElement>('[data-choice]:enabled') ?? []
   )
   if (!items.length) return
   const index = items.findIndex(item => item === document.activeElement)
@@ -203,6 +215,10 @@ useEventListener(window, 'blur', () => close())
 watch(canOpen, enabled => {
   if (!enabled) close()
 })
+// 音源或设置分类改变时结束旧菜单，防止同名档位提交到新平台。
+watch(() => props.label, () => {
+  if (open.value) close(canOpen.value && !!menu.value?.contains(document.activeElement))
+})
 </script>
 
 <template>
@@ -229,7 +245,7 @@ watch(canOpen, enabled => {
       @click.stop="toggle"
     >
       <svg
-        v-if="selected?.icon"
+        v-if="visibleOption?.icon"
         viewBox="0 0 24 24"
         class="size-3.5 shrink-0"
         fill="none"
@@ -239,7 +255,7 @@ watch(canOpen, enabled => {
         stroke-linejoin="round"
         aria-hidden="true"
       >
-        <path :d="selected.icon" />
+        <path :d="visibleOption.icon" />
       </svg>
       <span class="min-w-0 truncate">{{ visibleValue }}</span>
       <svg
@@ -270,6 +286,7 @@ watch(canOpen, enabled => {
           :inert="!open"
           class="choice-panel panel-scroll absolute z-20 flex w-max flex-col gap-0.5 overflow-y-auto rounded-xl border p-1.5 text-white"
           :class="{ 'choice-calm': !motion }"
+          @pointerdown.capture="keepDisabledOptionFocus"
           @keydown="keydown"
         >
           <button
@@ -278,11 +295,12 @@ watch(canOpen, enabled => {
             type="button"
             :role="field ? 'option' : 'menuitemradio'"
             tabindex="-1"
+            :disabled="option.disabled"
             :aria-checked="field ? undefined : value === option.value"
             :aria-selected="field ? value === option.value : undefined"
             :data-selected="value === option.value"
             :data-choice="option.value"
-            class="choice-option flex min-h-8 shrink-0 cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left text-xs font-semibold text-white/85"
+            class="choice-option flex min-h-8 shrink-0 items-center gap-2 rounded-md px-2 py-1 text-left text-xs font-semibold text-white/85 enabled:cursor-pointer disabled:opacity-55"
             @click="choose(option.value)"
           >
             <svg
@@ -366,7 +384,7 @@ watch(canOpen, enabled => {
   background-color: rgb(255 255 255 / 10%);
   color: white;
 }
-.choice-option:is(:hover, :focus-visible) {
+.choice-option:enabled:is(:hover, :focus-visible) {
   background-color: rgb(255 255 255 / 15%);
   color: white;
 }

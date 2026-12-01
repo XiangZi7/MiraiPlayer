@@ -3,7 +3,7 @@ import { defineStore } from 'pinia'
 import { useLocalStorage } from '@vueuse/core'
 import type { SourceTrack } from '@/types/prototype'
 import { publicAvatar } from '@/services/public-avatar'
-import { defaultCover, normalizePlaybackQuality } from '@/constants/music'
+import { defaultCover, normalizeDownloadQuality, normalizePlaybackQuality } from '@/constants/music'
 import {
   catalogPlaybackKey,
   playbackPreferenceKey,
@@ -163,7 +163,12 @@ export function createDefaultSettings() {
     // 选项列表与素材映射在 services/player/banner-art.ts，自定义图本体不进设置。
     bannerCharacter: 'original',
     crossfade: 6,
+    // 网易云播放请求档位，兼容旧偏好。
     quality: 'auto',
+    // 酷狗账号点播优先请求的档位。
+    kugouQuality: 'auto',
+    // 酷我账号点播优先请求的档位。
+    kuwoQuality: 'auto',
     // 主窗口底部频谱独立于首页横幅。
     bottomSpectrum: true,
     output: '桌面音箱',
@@ -193,7 +198,10 @@ export function createDefaultSettings() {
 export const usePlayerStore = defineStore('player', () => {
   const tracks = reactive<SourceTrack[]>([])
   const preferences = readPlayerPreferences(createDefaultSettings())
-  preferences.settings.quality = normalizePlaybackQuality(preferences.settings.quality)
+  preferences.settings.quality = normalizePlaybackQuality('netease', preferences.settings.quality)
+  preferences.settings.kugouQuality = normalizePlaybackQuality('kugou', preferences.settings.kugouQuality)
+  preferences.settings.kuwoQuality = normalizePlaybackQuality('kuwo', preferences.settings.kuwoQuality)
+  preferences.settings.downloadQuality = normalizeDownloadQuality(preferences.settings.downloadQuality)
   // 存量人物的选项已下线时（如侧脸版 'mirai'）回退原始人物，各窗口共用这一处校验。
   preferences.settings.bannerCharacter = normalizeBannerCharacter(
     preferences.settings.bannerCharacter

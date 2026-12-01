@@ -5,6 +5,7 @@ import { isTauri } from '@tauri-apps/api/core'
 import PlayerTabs from '@/components/player/PlayerTabs.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import { usePlayer } from '@/composables/usePlayer'
+import { normalizeDownloadQuality, playbackQualityLabel } from '@/constants/music'
 import { notify } from '@/services/notification'
 import { openSettingsWindow } from '@/services/desktop'
 import {
@@ -19,12 +20,13 @@ const player = usePlayer()
 const router = useRouter()
 const supported = isNativeStorageSupported()
 const current = computed(() => player.tracks[player.state.idx])
-const quality = computed(
-  () =>
-    ({ standard: '标准', exhigh: '极高', lossless: '无损', hires: 'Hi-Res' })[
-      player.state.settings.downloadQuality as
-        'standard' | 'exhigh' | 'lossless' | 'hires'
-    ] || '平台默认'
+// 为下载请求读取已经应用的网易云音质偏好。
+const downloadQuality = computed(() =>
+  normalizeDownloadQuality(player.state.settings.downloadQuality)
+)
+// 下载统计用网易云音质名称显示同一偏好。
+const quality = computed(() =>
+  playbackQualityLabel('netease', downloadQuality.value)
 )
 // 响应式状态
 const state = reactive({
@@ -69,7 +71,7 @@ async function downloadCurrent(): Promise<void> {
     const saved = await downloadCatalogTrack(
       track,
       track.catalog.platform === 'netease'
-        ? { quality: player.state.settings.downloadQuality }
+        ? { quality: downloadQuality.value }
         : {}
     )
     state.records = [
@@ -250,7 +252,11 @@ onMounted(refresh)
             >
             <p class="mt-1 mb-0 truncate text-[12px] leading-[18px] text-white/65">
               {{ item.artist }} · {{ formatBytes(item.bytes) }} ·
-              {{ item.quality || '平台未报告实际音质' }}
+              {{
+                item.quality
+                  ? playbackQualityLabel(item.platform, item.quality)
+                  : '平台未报告实际音质'
+              }}
             </p>
           </div>
           <span

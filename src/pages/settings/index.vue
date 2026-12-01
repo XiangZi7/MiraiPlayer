@@ -19,6 +19,8 @@ import WindowControls from '@/components/ui/WindowControls.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import SettingsPanel from '@/pages/settings/components/settings-panel.vue'
 import { playerKey } from '@/composables/usePlayer'
+import { useActiveMusicPlatform } from '@/composables/useActiveMusicPlatform'
+import type { MusicPlatform } from '@/api'
 import { useSlidingPill } from '@/composables/useSlidingPill'
 import {
   createDefaultSettings,
@@ -43,6 +45,7 @@ const {
   saveIslandPreferences,
   savePreferences,
 } = usePlayerStore()
+const activeMusicPlatform = useActiveMusicPlatform()
 const updater = useAppUpdaterStore()
 const router = useRouter()
 const navigation = useTemplateRef<HTMLElement>('navigation')
@@ -119,6 +122,7 @@ const state = reactive({
   /** 首次接收主窗口状态后开放表单。 */ ready: !isTauri(),
   /** 提交期间禁止重复点击。 */ saving: false,
   /** 当前曲目封面，曲库为空时使用默认封面。 */ cover: tracks[0]?.cover || defaultCover,
+  /** 主窗口当前账号对应的平台，供独立设置窗口使用。 */ qualityPlatform: undefined as MusicPlatform | undefined,
   /** 设置分类历史，供标题栏前进和后退使用。 */ history: [
     'general',
   ] as SettingsSection[],
@@ -136,6 +140,9 @@ const activeSection = computed(() =>
 const canBack = computed(() => state.historyIndex > 0)
 const canForward = computed(() => state.historyIndex < state.history.length - 1)
 const glassStyle = computed(() => playerState.settings.glassStyle)
+const qualityPlatform = computed(() =>
+  state.qualityPlatform ?? activeMusicPlatform.value
+)
 const hasChanges = computed(
   () =>
     playerState.npOpen !== state.baselinePanel ||
@@ -149,6 +156,7 @@ let stopSnapshot: UnlistenFn | undefined
 provide(playerKey, {
   state: playerState,
   tracks,
+  qualityPlatform,
   controller: () => undefined,
   setSetting,
   setNowPlaying,
@@ -194,6 +202,7 @@ function applySnapshot(snapshot: SettingsSnapshot): void {
   Object.assign(state.baseline, snapshot.settings)
   state.baselinePanel = snapshot.npOpen
   state.cover = snapshot.track.cover
+  state.qualityPlatform = snapshot.qualityPlatform
   if (snapshot.equalizerStatus)
     playerState.equalizerStatus = snapshot.equalizerStatus
   if (!keepDraft) {

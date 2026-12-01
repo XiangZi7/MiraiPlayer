@@ -255,7 +255,7 @@ function submitProfile(): void {
         >
           <input v-model="mode" :name="id + '-mode'" class="sr-only" type="radio" value="favorites" :disabled="busy" />
           <svg class="size-4.5 flex-none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M20.5 4.9a5 5 0 0 0-7.1 0L12 6.3l-1.4-1.4a5 5 0 0 0-7.1 7.1l1.4 1.4L12 20.5l7.1-7.1 1.4-1.4a5 5 0 0 0 0-7.1Z"/></svg>
-          收藏同步
+          播放与收藏
         </label>
       </fieldset>
 

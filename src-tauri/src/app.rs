@@ -25,6 +25,7 @@ pub fn run() {
             crate::tuneweave::tuneweave_cancel_login,
             crate::tuneweave::tuneweave_logout,
             crate::tuneweave::tuneweave_account,
+            crate::tuneweave::tuneweave_playback,
             crate::tuneweave::tuneweave_favorites,
             crate::tuneweave::tuneweave_kugou_track_hash,
             crate::tuneweave::tuneweave_set_favorite,

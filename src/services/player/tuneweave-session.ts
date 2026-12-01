@@ -1,5 +1,7 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { reactive } from 'vue'
+import { getCatalogTrack, type CatalogPlayback } from '@/api'
+import type { CatalogSource } from '@/types/prototype'
 
 export type TuneWeavePlatform = 'kugou' | 'kuwo'
 export type KugouEdition = 'standard' | 'concept'
@@ -23,12 +25,54 @@ export const tuneWeaveDesktop = isTauri()
 export const tuneWeaveAccounts = reactive<
   Record<TuneWeavePlatform, FavoriteAccount | null>
 >({
-  /** 酷狗当前可读写红心的账号，仅在播放器运行期间有效。 */
+  /** 酷狗当前的播放和收藏账号，仅在播放器运行期间有效。 */
   kugou: null,
-  /** 酷我当前可读写红心的账号，与公开资料关联分别管理。 */
+  /** 酷我当前的播放和收藏账号，与公开资料分别管理。 */
   kuwo: null,
 })
 const revisions = { kugou: 0, kuwo: 0 }
+
+// 按曲目身份调用原生授权取源，平台凭据由本机进程持有。
+export async function getTuneWeavePlayback(
+  track: CatalogSource,
+  quality: string,
+  signal: AbortSignal
+): Promise<CatalogPlayback | undefined> {
+  const { platform } = track
+  if (!tuneWeaveDesktop || platform === 'netease') return
+  const account = tuneWeaveAccounts[platform]
+  if (!account) return
+
+  let trackId = track.id
+  if (platform === 'kugou') {
+    let albumAudioId = track.kugouAlbumAudioId
+    if (albumAudioId === undefined) {
+      const detail = await getCatalogTrack(platform, track.id, signal)
+      if (
+        detail.platform === platform && detail.id.toLowerCase() === track.id.toLowerCase() &&
+        (!track.albumRef || detail.albumRef?.id === track.albumRef.id)
+      ) albumAudioId = detail.kugouAlbumAudioId
+    }
+    if (!albumAudioId)
+      throw new Error('酷狗未确认这首歌的发行版本，请从对应专辑重新打开。')
+    trackId = albumAudioId
+  }
+
+  signal.throwIfAborted()
+  try {
+    const source = await invoke<Omit<CatalogPlayback, 'sourceUrl'>>('tuneweave_playback', {
+      platform,
+      uid: account.userId,
+      edition: account.edition,
+      trackId,
+      quality,
+    })
+    signal.throwIfAborted()
+    return { ...source, sourceUrl: track.sourceUrl }
+  } catch (error) {
+    throw error instanceof Error ? error : new Error(String(error))
+  }
+}
 
 type Challenge = {
   transactionId: string
@@ -95,7 +139,7 @@ export async function finishTuneWeaveLogin(
   })
   if (result.status === 'confirmed' && isCurrent()) {
     if (!result.account?.uid)
-      throw new Error('平台未返回收藏账号，请重新登录。')
+      throw new Error('平台未返回桌面账号，请重新登录。')
     revisions[platform]++
     tuneWeaveAccounts[platform] = favoriteAccount(result.account)
   }
@@ -110,7 +154,7 @@ export function cancelTuneWeaveLogin(
   return invoke('tuneweave_cancel_login', { platform, transactionId })
 }
 
-// 结束此平台的收藏会话，立即使播放器丢弃与旧账号有关的红心缓存。
+// 结束此平台的会话，释放旧账号的播放与收藏状态。
 export async function logoutTuneWeave(
   platform: TuneWeavePlatform
 ): Promise<void> {

@@ -6,12 +6,14 @@ import BaseChoiceMenu from '@/components/ui/BaseChoiceMenu.vue'
 import { computed, toRefs } from 'vue'
 import { useRouter } from 'vue-router'
 import { usePlayer } from '@/composables/usePlayer'
-import { emptyTrack, playbackQualities } from '@/constants/music'
+import { emptyTrack, playbackQualityKeys, playbackQualityLabel, playbackQualityOptions } from '@/constants/music'
+import { platformNames } from '@/services/player/catalog'
+import { tuneWeaveAccounts, tuneWeaveDesktop } from '@/services/player/tuneweave-session'
 import { collectionRoute, trackArtistNames } from '@/services/player/library'
 
 defineProps<{ trackCommentsAvailable: boolean; trackCommentsOpen: boolean }>()
 const emit = defineEmits<{ 'track-comments': [event: MouseEvent] }>()
-const { state, tracks, setSetting, controller } = usePlayer()
+const { state, tracks, qualityPlatform, setSetting, controller } = usePlayer()
 const router = useRouter()
 const { settings, stage } = toRefs(state)
 const current = computed(() => tracks[state.idx])
@@ -43,19 +45,64 @@ function openDetail(event: MouseEvent, page: 'artist' | 'album', path: string): 
   event.preventDefault()
   player.navigate(page, state.idx, false, path)
 }
-const supportsQuality = computed(
-  () => tracks[state.idx]?.catalog?.platform === 'netease'
+// 已选曲目以其音源为准，未选曲目时使用当前账号对应的平台。
+const sourcePlatform = computed(() =>
+  current.value ? current.value.catalog?.platform : qualityPlatform.value
 )
-// 酷狗与酷我跟随平台音源，直接显示后端已报告的档位或码率。
-const actualLabel = computed(() =>
-  playbackQualities.find(item => item.value === state.actualQuality)?.label ?? state.actualQuality
+const qualityPlatformName = computed(() =>
+  sourcePlatform.value ? platformNames[sourcePlatform.value] : undefined
 )
-const qualityHint = computed(() => {
-  if (actualLabel.value) return `当前音源实际音质：${actualLabel.value}`
-  return !supportsQuality.value
-    ? '播放档位由音源平台提供'
-    : '选择请求的播放音质，实际音质由平台返回'
+const needsPlaybackAccount = computed(() => {
+  const platform = sourcePlatform.value
+  return !!platform && platform !== 'netease' && (!tuneWeaveDesktop || !tuneWeaveAccounts[platform])
 })
+const qualityOptions = computed(() => {
+  const options = playbackQualityOptions(sourcePlatform.value)
+  return needsPlaybackAccount.value
+    ? options.map(option => ({ ...option, disabled: option.value !== 'auto' }))
+    : options
+})
+const supportsQuality = computed(() => qualityOptions.value.length > 0)
+const qualityValue = computed(() => {
+  const platform = sourcePlatform.value
+  if (!platform) return ''
+  return needsPlaybackAccount.value ? 'auto' : state.settings[playbackQualityKeys[platform]]
+})
+const qualityLabel = computed(() =>
+  qualityPlatformName.value ? `${qualityPlatformName.value}播放音质` : '本地音频音质'
+)
+const actualLabel = computed(() =>
+  playbackQualityLabel(current.value?.catalog?.platform, state.actualQuality)
+)
+const requestedLabel = computed(() =>
+  playbackQualityLabel(sourcePlatform.value, qualityValue.value)
+)
+const qualityDisplay = computed(() => {
+  if (actualLabel.value) return actualLabel.value
+  if (supportsQuality.value) return undefined
+  return '本地音频'
+})
+const qualityHint = computed(() => {
+  const actual = actualLabel.value ? `实际音质：${actualLabel.value}` : ''
+  if (needsPlaybackAccount.value) {
+    const instruction = `${tuneWeaveDesktop ? '' : '在桌面版'}连接${qualityPlatformName.value}账号后可切换档位`
+    return actual ? `${actual}，${instruction}` : instruction
+  }
+  if (supportsQuality.value) {
+    const requested = `请求音质：${requestedLabel.value}`
+    return actual
+      ? `${actual}，${requested}`
+      : `${requested}，实际档位由${qualityPlatformName.value}返回`
+  }
+  return actual || '播放音质由本地文件决定'
+})
+
+// 底栏的选择仅写入当前歌曲来源平台的音质偏好。
+function selectPlaybackQuality(value: string): void {
+  const platform = sourcePlatform.value
+  if (platform && (!needsPlaybackAccount.value || value === 'auto'))
+    setSetting(playbackQualityKeys[platform], value)
+}
 </script>
 
 <template>
@@ -198,15 +245,15 @@ const qualityHint = computed(() => {
     </div>
     <div class="right-ctl flex flex-wrap items-center justify-end gap-[6px]">
       <BaseChoiceMenu
-        label="音质"
+        :label="qualityLabel"
         :hint="qualityHint"
-        :value="supportsQuality ? settings.quality : 'auto'"
-        :display-value="supportsQuality ? undefined : actualLabel"
+        :value="qualityValue"
+        :display-value="qualityDisplay"
         :enabled="supportsQuality && !stage"
         :motion="settings.motion"
-        :options="playbackQualities"
+        :options="qualityOptions"
         above
-        @select="setSetting('quality', $event)"
+        @select="selectPlaybackQuality"
       />
       <BaseButton
         v-if="trackCommentsAvailable"

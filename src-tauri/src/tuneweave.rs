@@ -1,7 +1,8 @@
-use reqwest::{Client, Method, StatusCode};
+use reqwest::{Client, Method, StatusCode, Url};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
+    net::{IpAddr, Ipv4Addr},
     sync::Mutex,
     time::{Duration, Instant},
 };
@@ -865,4 +866,305 @@ pub async fn tuneweave_kugou_track_hash(
         .as_str()
         .filter(|s| s.len() == 32 && s.bytes().all(|c| c.is_ascii_hexdigit()))
         .map(str::to_owned))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Playback {
+    status: &'static str,
+    url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    quality: Option<&'static str>,
+    bitrate_kbps: Option<u32>,
+}
+
+// 将原生接口的普通音质规范为客户端枚举，单独保留需要各平台授权的档位。
+fn playback_quality(platform: Platform, value: &str) -> Option<&'static str> {
+    match (platform, value) {
+        (_, "auto") => Some("auto"),
+        (Platform::Kuwo, "low") => Some("low"),
+        (_, "standard") => Some("standard"),
+        (_, "higher" | "high") => Some("high"),
+        (_, "lossless") => Some("lossless"),
+        (_, "hires") => Some("hires"),
+        (Platform::Kugou, "master") => Some("master"),
+        (Platform::Kuwo, "vinyl") => Some("vinyl"),
+        _ => None,
+    }
+}
+
+// 酷狗允许平台调度的公共 CDN IP，这里排除本机、保留和局域网地址。
+fn public_ipv4(ip: Ipv4Addr) -> bool {
+    let [first, second, ..] = ip.octets();
+    !(ip.is_private()
+        || ip.is_loopback()
+        || ip.is_link_local()
+        || ip.is_multicast()
+        || first == 0
+        || first >= 240
+        || (first == 100 && (64..=127).contains(&second)))
+}
+
+// 酷我镜像使用固定 CDN 家族，酷狗允许公共且动态调度的源站。
+fn playback_host(platform: Platform, host: &str) -> bool {
+    if matches!(platform, Platform::Kuwo) {
+        return matches!(host, "kw-lv.kuwo.cn" | "kw-er.kuwo.cn")
+            || host.strip_suffix(".kuwo.cn").is_some_and(|name| {
+                name.len() <= 63
+                    && name.ends_with("-sycdn")
+                    && name
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+            });
+    }
+    let host = host.trim_end_matches('.');
+    let address = host.trim_start_matches('[').trim_end_matches(']');
+    match address.parse() {
+        Ok(IpAddr::V4(ip)) => public_ipv4(ip),
+        Ok(IpAddr::V6(ip)) => ip
+            .to_ipv4_mapped()
+            .map_or_else(|| ip.segments()[0] & 0xe000 == 0x2000, public_ipv4),
+        Err(_) => host.contains('.') && !host.ends_with(".localhost") && !host.ends_with(".local"),
+    }
+}
+
+// 只向媒体元素交付无需请求头的明文音频地址，保留平台返回的签名原样。
+fn playback_url(data: &Value, platform: Platform) -> Result<String, String> {
+    let headers = data["headers"].as_object().ok_or(INVALID)?;
+    if !headers.is_empty() {
+        return Err("此平台音源需要独立播放认证，当前无法直接播放".into());
+    }
+    let media = data["url"].as_str().ok_or(INVALID)?;
+    if media.len() > 8192
+        || media.chars().any(|character| {
+            character.is_control() || character.is_whitespace() || character == '\\'
+        })
+    {
+        return Err(INVALID.into());
+    }
+    let url = Url::parse(media).map_err(|_| INVALID)?;
+    let host = url.host_str().ok_or(INVALID)?;
+    if !matches!(url.scheme(), "https" | "http")
+        || (matches!(platform, Platform::Kuwo) && (url.scheme() != "https" || url.port().is_some()))
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.fragment().is_some()
+        || !playback_host(platform, host)
+    {
+        return Err(INVALID.into());
+    }
+    let extension = url
+        .path()
+        .rsplit('/')
+        .next()
+        .unwrap_or_default()
+        .rsplit('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let format = data["format"].as_str().ok_or(INVALID)?;
+    if matches!(format, "mflac" | "mmp4" | "mgg" | "kgm" | "kgma" | "vpr")
+        || matches!(
+            extension.as_str(),
+            "mflac" | "mmp4" | "mgg" | "kgm" | "kgma" | "vpr"
+        )
+    {
+        return Err("此音源格式需要平台内容接口处理，当前无法直接播放".into());
+    }
+    if !matches!(format, "aac" | "flac" | "m4a" | "mp3" | "ogg") {
+        return Err("当前播放器无法直接读取此音源格式".into());
+    }
+    if matches!(platform, Platform::Kuwo)
+        && (url.path().contains('%')
+            || (format != extension && !(format == "aac" && extension == "m4a")))
+    {
+        return Err(INVALID.into());
+    }
+    Ok(media.to_owned())
+}
+
+// 核对原曲、实际档位和试听范围，返回播放器认识的同平台取源结果。
+fn playback_result(
+    data: &Value,
+    platform: Platform,
+    reference: &str,
+    requested: &str,
+) -> Result<Playback, String> {
+    if data["origin_track"] != reference
+        || data["resolved_track"] != reference
+        || data["resolved_platform"] != platform.name()
+        || data["requested_quality"]
+            .as_str()
+            .and_then(|value| playback_quality(platform, value))
+            != Some(requested)
+    {
+        return Err(INVALID.into());
+    }
+    let url = playback_url(data, platform)?;
+    let actual = data["actual_quality"].as_str().ok_or(INVALID)?;
+    let quality = match (platform, actual) {
+        // 酷狗可能将低码率播放结果归为 low，底栏以实际码率呈现。
+        (Platform::Kugou, "low") => None,
+        _ => Some(
+            playback_quality(platform, actual)
+                .filter(|quality| *quality != "auto")
+                .ok_or(INVALID)?,
+        ),
+    };
+    if matches!(platform, Platform::Kuwo)
+        && requested != "auto"
+        && quality.is_some_and(|actual| actual != requested)
+    {
+        return Err(INVALID.into());
+    }
+    let trial = data.get("trial").ok_or(INVALID)?;
+    let status = if trial.is_null() {
+        "full"
+    } else {
+        let start = trial["start_ms"].as_u64().ok_or(INVALID)?;
+        let end = trial["end_ms"].as_u64().ok_or(INVALID)?;
+        let tolerance = if matches!(platform, Platform::Kugou) {
+            999
+        } else {
+            0
+        };
+        if end <= start
+            || end > u64::from(u32::MAX)
+            || data["duration_ms"]
+                .as_u64()
+                .is_some_and(|duration| end - start > duration.saturating_add(tolerance))
+        {
+            return Err(INVALID.into());
+        }
+        "preview"
+    };
+    let bitrate_kbps = if matches!(platform, Platform::Kuwo) && data["bitrate"].is_null() {
+        None
+    } else {
+        Some(
+            data["bitrate"]
+                .as_u64()
+                .and_then(|value| u32::try_from(value).ok())
+                .filter(|value| *value > 0)
+                .ok_or(INVALID)?
+                .div_ceil(1000),
+        )
+    };
+    Ok(Playback {
+        status,
+        url,
+        quality,
+        bitrate_kbps,
+    })
+}
+
+// 使用主窗口已登录的同平台会话请求音质，逐首由 TuneWeave 重新核对播放授权。
+#[tauri::command]
+pub async fn tuneweave_playback(
+    window: WebviewWindow,
+    state: State<'_, Accounts>,
+    platform: Platform,
+    uid: String,
+    edition: Option<Edition>,
+    track_id: String,
+    quality: String,
+) -> Result<Playback, String> {
+    let slot = state.slot(&window, platform)?;
+    if !numeric_id(&uid) || !numeric_id(&track_id) {
+        return Err("账号或曲目标识无效".into());
+    }
+    let quality = playback_quality(platform, &quality).ok_or("当前平台不支持此播放音质")?;
+    let reference = format!("{}:{track_id}", platform.name());
+    let path = format!("tracks/{reference}/stream?quality={quality}&fallback=false&unblock=false");
+    let generation = slot.state()?.generation;
+    let _order = slot.requests.lock().await;
+    if slot.state()?.generation != generation {
+        return Err(CHANGED.into());
+    }
+    let result = account_request(slot, platform, &uid, edition, false, Method::GET, &path).await?;
+    if slot.state()?.generation != generation {
+        return Err(CHANGED.into());
+    }
+    if matches!(platform, Platform::Kuwo)
+        && result.status == StatusCode::UNPROCESSABLE_ENTITY
+        && result.body["error"]["message"]
+            == "Kuwo encrypted audio requires the audio content endpoint"
+    {
+        return Err("此歌曲的酷我音源需要平台内容接口处理，请选择其他音质".into());
+    }
+    playback_result(result.data()?, platform, &reference, quality)
+}
+
+#[cfg(test)]
+mod playback_tests {
+    use super::*;
+
+    // 生成固定曲目的已授权音频结果，测试档位、试听及非法跨平台响应。
+    fn stream(track: &str, platform: &str) -> Value {
+        let host = if platform == "kuwo" {
+            "kw-lv.kuwo.cn"
+        } else {
+            "media.kugou.example"
+        };
+        json!({
+            "origin_track": track, "resolved_track": track, "resolved_platform": platform,
+            "url": format!("https://{host}/track.mp3"), "headers": {}, "format": "mp3",
+            "bitrate": 128_000, "actual_quality": "standard", "requested_quality": "standard", "trial": null
+        })
+    }
+
+    #[test]
+    fn distinguishes_actual_kugou_quality_and_kuwo_exact_quality() {
+        let mut data = stream("kugou:27", "kugou");
+        data["requested_quality"] = json!("master");
+        let result = playback_result(&data, Platform::Kugou, "kugou:27", "master").unwrap();
+        assert_eq!(result.status, "full");
+        assert_eq!(result.quality, Some("standard"));
+        assert_eq!(result.bitrate_kbps, Some(128));
+        assert!(playback_result(&data, Platform::Kugou, "kugou:27", "high").is_err());
+        data["actual_quality"] = json!("low");
+        data["bitrate"] = json!(96_000);
+        let low = playback_result(&data, Platform::Kugou, "kugou:27", "master").unwrap();
+        assert_eq!(low.quality, None);
+        assert_eq!(low.bitrate_kbps, Some(96));
+        let mut kuwo = stream("kuwo:27", "kuwo");
+        kuwo["requested_quality"] = json!("hires");
+        assert!(playback_result(&kuwo, Platform::Kuwo, "kuwo:27", "hires").is_err());
+        assert_eq!(playback_quality(Platform::Kuwo, "vinyl"), Some("vinyl"));
+        assert_eq!(playback_quality(Platform::Kugou, "vinyl"), None);
+    }
+
+    #[test]
+    fn validates_preview_and_does_not_expose_credentialed_or_encrypted_urls() {
+        let mut data = stream("kuwo:27", "kuwo");
+        data["trial"] = json!({"start_ms": 500, "end_ms": 30_500});
+        let result = playback_result(&data, Platform::Kuwo, "kuwo:27", "standard").unwrap();
+        assert_eq!(result.status, "preview");
+        data["trial"]["end_ms"] = json!(499);
+        assert!(playback_result(&data, Platform::Kuwo, "kuwo:27", "standard").is_err());
+        data["trial"] = Value::Null;
+        data["headers"] = json!({"Authorization": "test"});
+        assert!(playback_result(&data, Platform::Kuwo, "kuwo:27", "standard").is_err());
+        data["headers"] = json!({});
+        data["url"] = json!("https://kw-lv.kuwo.cn/track.mflac?expires=1");
+        assert!(playback_result(&data, Platform::Kuwo, "kuwo:27", "standard").is_err());
+        data["url"] = json!("http://127.0.0.1:7832/stream.mp3");
+        assert!(playback_result(&data, Platform::Kuwo, "kuwo:27", "standard").is_err());
+        data["url"] = json!("https://kw-lv.kuwo.cn.example/track.mp3");
+        assert!(playback_result(&data, Platform::Kuwo, "kuwo:27", "standard").is_err());
+        data["url"] = json!("https://kw-lv.kuwo.cn/track.mp3");
+        data["resolved_track"] = json!("kugou:27");
+        assert!(playback_result(&data, Platform::Kuwo, "kuwo:27", "standard").is_err());
+    }
+
+    #[test]
+    fn allows_verified_platform_cdn_families() {
+        assert!(playback_host(Platform::Kugou, "rotating.cdn.example"));
+        assert!(playback_host(Platform::Kugou, "203.0.113.1"));
+        assert!(!playback_host(Platform::Kugou, "127.0.0.1"));
+        assert!(!playback_host(Platform::Kugou, "[::1]"));
+        assert!(playback_host(Platform::Kuwo, "kw-er.kuwo.cn"));
+        assert!(playback_host(Platform::Kuwo, "sd-sycdn.kuwo.cn"));
+        assert!(!playback_host(Platform::Kuwo, "other.kuwo.cn"));
+    }
 }

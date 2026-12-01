@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import BaseButton from '@/components/ui/BaseButton.vue'
-import { playbackQualities } from '@/constants/music'
+import BaseChoiceMenu from '@/components/ui/BaseChoiceMenu.vue'
+import { playbackQualityKeys, playbackQualityOptions } from '@/constants/music'
+import { platformNames } from '@/services/player/catalog'
 import PlayerTabs from '@/components/player/PlayerTabs.vue'
 import DeferredSettingsPanel from '@/pages/settings/components/deferred-settings-panel.vue'
 import AppUpdatePanel from '@/pages/settings/components/app-update-panel.vue'
-import { reactive, toRefs, useTemplateRef } from 'vue'
+import { computed, reactive, toRefs, useId, useTemplateRef } from 'vue'
 import {
   bannerArtAssets,
   bannerArtOptions,
@@ -19,9 +21,18 @@ import { openUrl } from '@tauri-apps/plugin-opener'
 import { notify } from '@/services/notification'
 
 defineProps<{ section: SettingsSection }>()
-const { state, setSetting, setNowPlaying } = usePlayer()
+const { state, qualityPlatform, setSetting, setNowPlaying } = usePlayer()
 const { settings, npOpen } = toRefs(state)
 const appInfo = __APP_INFO__
+const qualityDescriptionId = useId()
+const qualityPlatformName = computed(() => platformNames[qualityPlatform.value])
+const qualityKey = computed(() => playbackQualityKeys[qualityPlatform.value])
+const qualityOptions = computed(() => playbackQualityOptions(qualityPlatform.value))
+const qualityDescription = computed(() =>
+  qualityPlatform.value === 'netease'
+    ? `${qualityPlatformName.value}点播时优先请求所选音质，实际音质由平台返回。`
+    : `桌面版连接${qualityPlatformName.value}账号后，将优先请求所选音质。`
+)
 
 // 桌面窗口在系统浏览器打开项目主页，网页预览沿用链接的原生行为。
 async function openProject(event: MouseEvent): Promise<void> {
@@ -246,20 +257,20 @@ function pickBannerCharacter(value: string): void {
         <div
           class="set-card rounded-[16px] border border-transparent p-[4px_14px]"
         >
-          <div class="set-row flex items-center gap-[14px] py-[5px]">
-            <div class="set-txt min-w-[0] flex-1">
-              <b>默认音质</b
-              ><span
-                >网易云点播将请求所选音质，实际档位由平台授权决定。</span
-              >
+          <div class="set-row flex flex-wrap items-center gap-x-[14px] gap-y-2 py-[5px]">
+            <div class="set-txt min-w-0 flex-1 basis-44">
+              <b>默认播放音质</b>
+              <span :id="qualityDescriptionId">{{ qualityDescription }}</span>
             </div>
-            <!-- 页面分类与排序组件：复用公共标签条和原稿滑动胶囊。 -->
-            <PlayerTabs
-              kind="segment"
-              class="set-seg flex flex-none flex-wrap justify-end gap-[4px]"
-              setting-key="quality"
-              hook="data-set-seg"
-              :options="playbackQualities"
+            <!-- 播放音质设置：按当前平台展示档位，选择结果写入设置草稿。 -->
+            <BaseChoiceMenu
+              variant="field"
+              :label="`${qualityPlatformName}默认播放音质`"
+              :description-id="qualityDescriptionId"
+              :value="settings[qualityKey]"
+              :options="qualityOptions"
+              :motion="settings.motion"
+              @select="setSetting(qualityKey, $event)"
             />
           </div>
           <div class="set-row flex items-center gap-[14px] py-[5px]">

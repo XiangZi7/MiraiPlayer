@@ -91,12 +91,12 @@ const activeProfile = computed(() =>
     : undefined
 )
 const profileByPlatform = computed(() => importer.linkedProfiles.value)
-// 平台卡分别列出收藏写入的版本和 UID，避免与公开资料的用户名混淆。
-function favoriteAccountLabel(platform: TuneWeavePlatform): string {
+// 平台卡列出播放与收藏所用的桌面账号，区分公开资料关联。
+function nativeAccountLabel(platform: TuneWeavePlatform): string {
   const account = tuneWeaveAccounts[platform]
-  if (!account) return '连接收藏账号'
+  if (!account) return '连接播放与收藏账号'
   const edition = account.edition ? kugouEditionNames[account.edition] + ' · ' : ''
-  return '收藏账号 · ' + edition + 'UID ' + account.userId
+  return '桌面账号 · ' + edition + 'UID ' + account.userId
 }
 const dialogInitialValue = computed(() => {
   const platform = state.dialogPlatform
@@ -289,7 +289,7 @@ onDeactivated(() => {
             aria-haspopup="dialog"
             aria-controls="platform-connection-dialog"
             @click="openConnectionDialog(card.id, 'favorites')"
-          >{{ favoriteAccountLabel(card.id) }}</BaseButton>
+          >{{ nativeAccountLabel(card.id) }}</BaseButton>
         </div>
         <!-- 卡片按钮展开连接表单，或读取已关联的公开歌单。 -->
         <BaseButton

@@ -68,7 +68,7 @@ function showError(error: unknown): void {
       ? error.message
       : typeof error === 'string'
         ? error
-        : '收藏服务连接失败，请重试。',
+        : '平台账号连接失败，请重试。',
     'error'
   )
 }
@@ -202,7 +202,7 @@ function startKugouAuthorization(intent: 'replace' | 'supplement'): void {
   if (intent === 'supplement') void start()
 }
 
-// 退出后只结束当前平台红心同步，其他平台与本地歌单保留各自状态。
+// 结束此平台的播放与收藏授权，释放当前账号的音源。
 async function logout(): Promise<void> {
   if (state.busy) return
   state.busy = 'logout'
@@ -222,7 +222,7 @@ onBeforeUnmount(cancelChallenge)
 <template>
   <section
     class="favorite-login mt-5"
-    :aria-label="name + '收藏授权'"
+    :aria-label="name + '播放与收藏授权'"
   >
     <Transition
       name="favorite-stage"
@@ -265,7 +265,7 @@ onBeforeUnmount(cancelChallenge)
             class="favorite-action"
             :loading="state.busy === 'logout'"
             @click="logout"
-            >退出收藏账号</BaseButton
+            >退出桌面账号</BaseButton
           >
         </div>
       </div>
@@ -273,7 +273,7 @@ onBeforeUnmount(cancelChallenge)
         v-else-if="!tuneWeaveDesktop"
         class="m-0 text-[12px] leading-relaxed text-white/70"
       >
-        请在 MiraiPlayer 桌面版连接本机 TuneWeave 服务，登录后即可同步{{
+        请在 MiraiPlayer 桌面版连接本机 TuneWeave 服务，登录后可以切换音质并同步{{
           name
         }}收藏。
         <a
@@ -290,9 +290,9 @@ onBeforeUnmount(cancelChallenge)
         key="login"
       >
         <p class="mt-0 mb-3 text-[12px] leading-relaxed text-white/65">
-          先在本机启动 TuneWeave（127.0.0.1:7832）。登录后，点爱心会更新此{{
+          先在本机启动 TuneWeave（127.0.0.1:7832）。登录后，可以切换{{
             name
-          }}账号的收藏，退出播放器后需重新登录。
+          }}的播放音质并同步收藏。退出播放器后需重新登录。
           <a
             :href="setupUrl"
             target="_blank"

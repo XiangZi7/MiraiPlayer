@@ -4,7 +4,7 @@ import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseChoiceMenu from '@/components/ui/BaseChoiceMenu.vue'
 import BaseDialog from '@/components/ui/BaseDialog.vue'
 import { usePlayer } from '@/composables/usePlayer'
-import { playbackQualities } from '@/constants/music'
+import { neteaseDownloadQualities } from '@/constants/music'
 import { notify } from '@/services/notification'
 import {
   getStorageInfo,
@@ -18,10 +18,6 @@ import {
 
 const player = usePlayer()
 const { settings } = toRefs(player.state)
-// 下载请求使用具体的音质档位，沿用播放器的标签和图标。
-const downloadQualities = playbackQualities.filter(
-  option => option.value !== 'auto'
-)
 const supported = isNativeStorageSupported()
 // 响应式状态
 const state = reactive({
@@ -188,21 +184,21 @@ onMounted(refresh)
     <div class="set-card rounded-[16px] border border-transparent p-[14px]">
       <div class="flex flex-wrap items-center gap-[12px]">
         <div class="min-w-0 flex-1 basis-[165px]">
-          <b class="text-[12px]">默认下载音质</b>
+          <b class="text-[12px]">网易云音乐下载音质</b>
           <p
             id="download-quality-help"
             class="mt-[5px] mb-0 text-[11px] leading-[1.6] text-white/55"
           >
-            网易云支持请求指定音质，其余平台沿用原有资源。实际格式、试听与权限以上游本次返回为准。
+            下载网易云音乐时优先请求此档位，实际音质及可下载内容由平台返回。
           </p>
         </div>
         <!-- 下载音质下拉框只更新设置草稿，应用或保存后提交。 -->
         <BaseChoiceMenu
           variant="field"
-          label="默认下载音质"
+          label="网易云音乐下载音质"
           description-id="download-quality-help"
           :value="settings.downloadQuality"
-          :options="downloadQualities"
+          :options="neteaseDownloadQualities"
           :motion="settings.motion"
           @select="player.setSetting('downloadQuality', $event)"
         />

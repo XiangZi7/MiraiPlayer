@@ -36,6 +36,7 @@ import PlayerNowPlaying from '@/components/player/PlayerNowPlaying.vue'
 import PlayerBar from '@/components/player/PlayerBar.vue'
 import TrackCommentsPanel from '@/components/player/comments/track-comments-panel.vue'
 import { playerKey, type PlayerController } from '@/composables/usePlayer'
+import { useActiveMusicPlatform } from '@/composables/useActiveMusicPlatform'
 import {
   usePlayerStore,
   type PlayerPage,
@@ -59,7 +60,7 @@ import {
 import { notify } from '@/services/notification'
 import type { SourceAction, SourceSnapshot } from '@/types/prototype'
 import { getStorageInfo } from '@/services/storage'
-import { emptyTrack } from '@/constants/music'
+import { emptyTrack, playbackQualityKeys } from '@/constants/music'
 import { tuneWeaveAccounts } from '@/services/player/tuneweave-session'
 import {
   clearPlaybackGrant,
@@ -76,6 +77,7 @@ const route = useRoute()
 const router = useRouter()
 const { state, tracks, saveIslandPreferences, savePreferences, refreshFavorites, toggleFavorite } =
   usePlayerStore()
+const qualityPlatform = useActiveMusicPlatform()
 const unlisteners: UnlistenFn[] = []
 const player = shallowRef<PlayerController>()
 const trackComments = reactive({
@@ -212,9 +214,24 @@ useIntervalFn(() => {
   if (state.playing) recordListeningSeconds(10)
 }, 10_000)
 // 设置窗与底栏选音质共用重新取源流程，暂停时只让旧音源失效。
-watch(() => state.settings.quality, () => player.value?.reloadPlayback())
+watch(() => {
+  const platform = tracks[state.idx]?.catalog?.platform
+  return [state.idx, platform, platform && state.settings[playbackQualityKeys[platform]]] as const
+}, ([index, platform, quality], [previousIndex, previousPlatform, previousQuality]) => {
+  if (platform && index === previousIndex && platform === previousPlatform && quality !== previousQuality)
+    player.value?.reloadPlayback()
+})
 // 登录切换或撤销后立即释放属于上一身份的音源。
-watch(playbackRevision, () => player.value?.reloadPlayback(false), { flush: 'sync' })
+watch(playbackRevision, () => {
+  if (tracks[state.idx]?.catalog?.platform === 'netease') player.value?.reloadPlayback(false)
+}, { flush: 'sync' })
+for (const platform of ['kugou', 'kuwo'] as const) {
+  // 退出或换号后丢弃旧身份的播放；首次连上时可按已保存的档位继续点播。
+  watch(() => tuneWeaveAccounts[platform], (_account, previous) => {
+    if (tracks[state.idx]?.catalog?.platform === platform && state.settings[playbackQualityKeys[platform]] !== 'auto')
+      player.value?.reloadPlayback(!previous)
+  }, { flush: 'sync' })
+}
 // 主动解除关联或改绑其他 UID 时丢弃本次扫码的会员凭证。
 watch(() => state.linkedProfiles.netease?.userId, (userId, previous) => {
   if ((previous || playbackAccount.value) && (!userId || userId !== playbackAccount.value?.userId)) clearPlaybackGrant()
@@ -233,6 +250,7 @@ async function prepareStage(signal: AbortSignal): Promise<void> {
 provide(playerKey, {
   state,
   tracks,
+  qualityPlatform,
   controller: () => player.value,
   setSetting,
   setNowPlaying,
@@ -263,6 +281,7 @@ function publishSettings(): void {
     npOpen: state.npOpen,
     equalizerStatus: state.equalizerStatus,
     track: { ...(tracks[state.idx] || emptyTrack) },
+    qualityPlatform: qualityPlatform.value,
   }
   void emitTo('settings', 'settings-snapshot', snapshot)
   void emitTo('tray', 'settings-snapshot', snapshot)
@@ -321,7 +340,7 @@ function openSettings(): void {
 }
 
 watch(
-  () => [state.settings, state.npOpen, state.idx, state.equalizerStatus],
+  () => [state.settings, state.npOpen, state.idx, state.equalizerStatus, qualityPlatform.value],
   publishSettings,
   {
     deep: true,
