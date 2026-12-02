@@ -1,3 +1,4 @@
+import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import type { MusicPlatform } from '@/api'
 import type { ContextMenuEntry } from '@/components/ui/BaseContextMenu.vue'
@@ -13,6 +14,8 @@ const icons = {
   heart:
     'M20.8 5.6a5.2 5.2 0 0 0-7.4 0L12 7l-1.4-1.4a5.2 5.2 0 1 0-7.4 7.4L12 22l8.8-9a5.2 5.2 0 0 0 0-7.4Z',
   video: 'M4 5h16v14H4zm6 4 5 3-5 3z',
+  up: 'M12 20V4m-6 6 6-6 6 6',
+  down: 'M12 4v16m-6-6 6 6 6-6',
   remove: 'M4 6h16M9 6V4h6v2M6 6l1 14h10l1-14',
 }
 
@@ -57,6 +60,48 @@ export function useTrackContext() {
         coverUrl: track.cover || null,
       },
     ])[0]
+  }
+
+  // 队列菜单始终按歌曲在原队列的实时位置排序，替换队列后旧菜单失效。
+  function queueEdits(index: number): ContextMenuEntry[] {
+    const queue = state.queue
+    if (!queue) return []
+    const position = computed(() => state.queue === queue ? queue.indexOf(index) : -1)
+
+    // 拖放接口使用移除前的插槽，向下移动一首需插到下一首之后。
+    const move = (step: -1 | 1): void => {
+      const from = position.value
+      const destination = from + step
+      if (from < 0 || destination < 0 || destination >= queue.length) return
+      controller()?.moveQueue(from, step > 0 ? destination + 1 : destination)
+    }
+
+    return [
+      {
+        id: 'move-up',
+        label: '上移一位',
+        icon: icons.up,
+        get disabled() { return position.value <= 0 },
+        action: () => move(-1),
+      },
+      {
+        id: 'move-down',
+        label: '下移一位',
+        icon: icons.down,
+        get disabled() { return position.value < 0 || position.value >= queue.length - 1 },
+        action: () => move(1),
+      },
+      {
+        id: 'remove',
+        label: '移出队列',
+        icon: icons.remove,
+        danger: true,
+        get disabled() { return position.value < 0 || index === state.idx },
+        action: () => {
+          if (position.value >= 0) controller()?.removeQueue(index)
+        },
+      },
+    ]
   }
 
   // 用列表中的 MV 编号显示观看入口，其余操作仍引用打开菜单时的歌曲。
@@ -122,20 +167,7 @@ export function useTrackContext() {
         action: () => openMv(source.platform, id),
       })
     }
-    const remove: ContextMenuEntry[] =
-      queueIndex === undefined
-        ? []
-        : [
-            {
-              id: 'remove',
-              label: '移出队列',
-              icon: icons.remove,
-              danger: true,
-              disabled: queueIndex === state.idx,
-              action: () => controller()?.removeQueue(queueIndex),
-            },
-          ]
-    return [playback, info, remove]
+    return [playback, info, queueIndex === undefined ? [] : queueEdits(queueIndex)]
   }
 
   return { sections }

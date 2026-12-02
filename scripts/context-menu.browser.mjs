@@ -21,6 +21,8 @@ const playlist = {
   pageNum: 1, pageSize: 100, total: tracks.length, coverUrl: null,
   sourceUrl: 'https://music.163.com/playlist?id=10002',
 }
+const longQueueArtist = '巡演合唱组'
+const guestPositions = [3, 421, 732]
 const capability = { search: true, detail: true, playback: true, related: false, comments: false }
 const cover = {
   platform: 'netease', id: '9001', title: '测试 MV', artists: ['测试歌手'],
@@ -36,6 +38,7 @@ let origin = testOrigin || 'http://127.0.0.1:1420'
 let lookupCount = 0
 let capabilityCount = 0
 let playbackCount = 0
+let playlistTracks = tracks
 const pending = new Map()
 const exceptions = []
 
@@ -57,11 +60,16 @@ function send(method, params = {}, target = session) {
 
 // 模拟列表字段及播放页，记录不应由歌曲菜单发起的关联请求。
 async function respond({ requestId, request }) {
-  const path = new URL(request.url).pathname
+  const url = new URL(request.url)
+  const path = url.pathname
   let body
   let code = request.method === 'OPTIONS' ? 204 : 404
   if (code !== 204) {
-    if (path.endsWith('/netease/playlists/10002')) body = playlist
+    if (path.endsWith('/netease/playlists/10002')) {
+      const pageNum = Number(url.searchParams.get('pageNum') || 1)
+      const start = (pageNum - 1) * playlist.pageSize
+      body = { ...playlist, pageNum, total: playlistTracks.length, tracks: playlistTracks.slice(start, start + playlist.pageSize) }
+    }
     if (path.endsWith('/platforms/mv')) {
       capabilityCount++
       body = { netease: capability }
@@ -99,29 +107,45 @@ async function respond({ requestId, request }) {
 
 // 脚本只观察和初始化页面。菜单行为由真实键鼠事件触发。
 async function evaluate(expression) {
-  const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, returnByValue: true })
+  const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })
   if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
   return result.value
 }
 
-async function wait(label, expression) {
-  for (const end = Date.now() + 10000; Date.now() < end;) {
+// 首次加载允许路由和资源就绪，后续交互沿用较短的检查时间。
+async function wait(label, expression, timeout = 10000) {
+  for (const end = Date.now() + timeout; Date.now() < end;) {
     if (await evaluate(expression)) return
     await delay(45)
   }
-  throw new Error(label + '\n' + await evaluate('location.href + "\\n" + document.body.innerText.slice(-700)') + '\n' + exceptions.join('\n'))
+  throw new Error(label + '\n' + await evaluate('location.href + "\\n" + (document.body.innerText.trim() || document.body.outerHTML).slice(-1000)') + '\n' + exceptions.join('\n'))
 }
 
+// 等布局稳定且控件能命中，再把真实鼠标事件发送到该位置。
 async function pointer(selector, button = 'left') {
-  const point = await evaluate('(() => { const rect = (' + selector + ').getBoundingClientRect(); return {' +
-    ' x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }; })()')
+  let point
+  for (const end = Date.now() + 10000; Date.now() < end && !point;) {
+    point = await evaluate(`(async () => {
+      const target = ${selector}
+      if (!target) return null
+      const before = target.getBoundingClientRect()
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      const rect = target.getBoundingClientRect()
+      const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2
+      return rect.width && Math.abs(rect.x - before.x) < 0.5 && Math.abs(rect.y - before.y) < 0.5 &&
+        target.contains(document.elementFromPoint(x, y)) ? { x, y } : null
+    })()`)
+    if (!point) await delay(30)
+  }
+  assert.ok(point, '控件未能稳定接收点击 ' + selector)
   await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
   for (const type of ['mousePressed', 'mouseReleased'])
     await send('Input.dispatchMouseEvent', { type, ...point, button, clickCount: 1 })
 }
 
+// 发送完整按键，以真实焦点验证菜单、队列翻页与退出顺序。
 async function key(name, shift = false) {
-  const codes = { ArrowDown: 40, ArrowUp: 38, End: 35, Home: 36, Escape: 27, Enter: 13, F10: 121 }
+  const codes = { ArrowDown: 40, ArrowUp: 38, End: 35, Home: 36, PageDown: 34, PageUp: 33, Escape: 27, Enter: 13, Backspace: 8, F10: 121 }
   const options = { key: name, code: name, modifiers: shift ? 8 : 0, windowsVirtualKeyCode: codes[name],
     ...(name === 'Enter' ? { text: '\r' } : {}) }
   await send('Input.dispatchKeyEvent', { type: 'keyDown', ...options })
@@ -144,6 +168,97 @@ const menu = select('.context-menu:not(.context-menu-leave-active)')
 const action = id => select('.context-menu:not(.context-menu-leave-active) [data-action="' + id + '"]')
 const active = 'document.activeElement.dataset.action'
 const queueMore = (rows, index) => rows + '[' + index + '].querySelector("[data-queue-more]")'
+const stageTrigger = select('.win-bottom [data-stage-toggle]')
+const topQueueTrigger = select('.fs-top [data-fsq-toggle]')
+const dockQueueTrigger = select('.dock-right [data-fsq-toggle]')
+const closeQueue = select('.fs-queue [aria-label*="关闭"]')
+const fullscreenQueue = select('.fs-queue')
+const fullscreenRows = '[...document.querySelectorAll(".fs-queue .qrow")]'
+const stageOpen = '!!' + select('[data-player].fs-open')
+
+// 每个队列入口拥有独立的工具栏、搜索值与列表。
+const queueControl = (panel, name) => panel + '.querySelector("[data-queue-' + name + ']")'
+
+// 在搜索框内选中旧词并输入查询，Home、End 应只移动输入光标。
+async function setQueueSearch(panel, text) {
+  const input = queueControl(panel, 'search')
+  await pointer(input)
+  await key('Home')
+  await key('End', true)
+  assert.ok(await evaluate(`document.activeElement === ${input} && ${input}.selectionStart === 0 &&
+    ${input}.selectionEnd === ${input}.value.length`), '搜索框保留文本选择快捷键')
+  if (text) await send('Input.insertText', { text })
+  else await key('Backspace')
+  await wait('搜索框接收查询', `${input}.value === ${JSON.stringify(text)}`)
+}
+
+// 按屏幕顺序核对筛选结果的真实队列位置和曲名，并检查工具栏的匹配数。
+async function assertQueueMatches(panel, positions) {
+  const expected = positions.map(position => [position, playlistTracks[position].title])
+  await wait('按队列位置匹配 ' + positions.join(', '), `(() => {
+    const rows = Array.from(${panel}.querySelectorAll('.qrow'), row => [
+      Number(row.dataset.qpos), row.querySelector('.qt b').textContent
+    ])
+    return JSON.stringify(rows) === ${JSON.stringify(JSON.stringify(expected))} &&
+      /\\b${positions.length}\\b/.test(${queueControl(panel, 'results')}?.textContent)
+  })()`)
+}
+
+// 从顶部或底栏进入时，两处按钮的展开状态和键盘焦点必须一致。
+async function assertQueueOpen() {
+  await wait('焦点进入队列，两个入口同步展开', `${stageOpen} && !${fullscreenQueue}.inert &&
+    ${fullscreenQueue}.contains(document.activeElement) &&
+    ${topQueueTrigger}.getAttribute('aria-expanded') === 'true' && ${dockQueueTrigger}.getAttribute('aria-expanded') === 'true'`)
+}
+
+// 检查指定入口收回焦点，且退出的只有队列。
+async function assertQueueClosed(trigger) {
+  await wait('队列关闭并还原实际入口的焦点', `${stageOpen} && ${fullscreenQueue}.inert &&
+    document.activeElement === ${trigger} && ${topQueueTrigger}.getAttribute('aria-expanded') === 'false' &&
+    ${dockQueueTrigger}.getAttribute('aria-expanded') === 'false'`)
+}
+
+// 在两种材质下用真实键鼠逐层关闭菜单、队列和舞台，再尝试连续切换入口。
+async function assertStageQueue(glass) {
+  await pointer(stageTrigger)
+  await pointer(topQueueTrigger)
+  await assertQueueOpen()
+  const material = await evaluate('getComputedStyle(' + fullscreenQueue + ').backdropFilter')
+  await setQueueSearch(fullscreenQueue, titles[0])
+  await wait('按歌名显示一条匹配曲目', `${fullscreenRows}.length === 1 && ${fullscreenRows}[0].textContent.includes(${JSON.stringify(titles[0])})`)
+  await screenshot('queue-search-' + glass)
+  await setQueueSearch(fullscreenQueue, '这首歌不在队列里')
+  await wait('当前材质下显示搜索空态', `${queueControl(fullscreenQueue, 'no-match')}?.getClientRects().length > 0`)
+  await pointer(queueControl(fullscreenQueue, 'clear'))
+  await wait('清除后恢复队列', `${fullscreenRows}.length > 0 && ${queueControl(fullscreenQueue, 'search')}.value === ''`)
+  await pointer(closeQueue)
+  await assertQueueClosed(topQueueTrigger)
+  await key('End')
+  await assertQueueOpen()
+  await wait('从入口按 End 直接浏览末首', `document.activeElement === ${fullscreenRows}.at(-1)`)
+  await key('Escape')
+  await assertQueueClosed(topQueueTrigger)
+  await pointer(dockQueueTrigger)
+  await assertQueueOpen()
+  if (glass === 'liquid') await assertQueueMore(fullscreenRows, select('.fs-queue-head > span:first-child'), glass)
+  const more = queueMore(fullscreenRows, 1)
+  await pointer(more)
+  await wait('队列子菜单已聚焦', `${active} === 'play'`)
+  await key('Escape')
+  await wait('第一个 Esc 只收起更多菜单', `!${menu} && !${fullscreenQueue}.inert && document.activeElement === ${more}`)
+  await key('Escape')
+  await assertQueueClosed(dockQueueTrigger)
+
+  await pointer(topQueueTrigger)
+  await pointer(topQueueTrigger)
+  await pointer(dockQueueTrigger)
+  await assertQueueOpen()
+  await key('Escape')
+  await assertQueueClosed(dockQueueTrigger)
+  await key('Escape')
+  await wait('队列关闭后下一次 Esc 才退出舞台', `!(${stageOpen}) && document.activeElement === ${stageTrigger}`)
+  return material
+}
 
 // 从真实更多按钮验证重复点击、连续切换和外部关闭，避免窗口级监听器抢先重开。
 async function assertQueueMore(rows, outside, glass) {
@@ -212,6 +327,314 @@ async function assertScrollableMenu() {
   }
 }
 
+// 对照真实曲名和滚动边界，以活动视口的高度约束已挂载的虚拟行数。
+async function assertFocusedTrack(panel, position) {
+  await wait('虚拟焦点到达队列位置 ' + position, `(() => {
+    const viewport = ${panel}.querySelector('.queue-viewport')
+    const row = document.activeElement
+    if (!row?.matches('.qrow') || !viewport.contains(row)) return false
+    const box = row.getBoundingClientRect()
+    const bounds = viewport.getBoundingClientRect()
+    const count = viewport.querySelectorAll('.qrow').length
+    return Number(row.dataset.qpos) === ${position} &&
+      row.querySelector('.qt b').textContent === ${JSON.stringify(playlistTracks[position].title)} &&
+      box.top >= bounds.top - 1 && box.bottom <= bounds.bottom + 1 &&
+      count <= Math.ceil(viewport.clientHeight / box.height) + 10
+  })()`)
+}
+
+// 在首页、末尾和翻页后确认焦点对应实际队列位置，浏览期间当前曲目及音量保持一致。
+async function assertLongNavigation(panel) {
+  const last = playlistTracks.length - 1
+  const volume = select('.win-bottom .vol') + '.value'
+  const initialVolume = await evaluate(volume)
+  await key('Home')
+  await assertFocusedTrack(panel, 0)
+  assert.equal(await evaluate('document.activeElement.getAttribute("aria-current")'), 'true')
+  const { pageSize, pageHeight } = await evaluate(`(() => {
+    const viewport = ${panel}.querySelector('.queue-viewport')
+    const rows = viewport.querySelectorAll('.qrow')
+    const step = rows[1].getBoundingClientRect().top - rows[0].getBoundingClientRect().top
+    const pageSize = Math.max(1, Math.floor(viewport.clientHeight / step))
+    return { pageSize, pageHeight: pageSize * step }
+  })()`)
+  await key('PageDown')
+  await assertFocusedTrack(panel, pageSize)
+  const { scrollAfterPage, mounted } = await evaluate(`(() => {
+    const viewport = ${panel}.querySelector('.queue-viewport')
+    return { scrollAfterPage: viewport.scrollTop, mounted: viewport.querySelectorAll('.qrow').length }
+  })()`)
+  assert.ok(Math.abs(scrollAfterPage - pageHeight) <= pageHeight / pageSize,
+    `翻页应滚动约 ${pageHeight}px，实测 ${scrollAfterPage}px`)
+  await key('PageUp')
+  await assertFocusedTrack(panel, 0)
+  assert.equal(await evaluate(panel + '.querySelector(".queue-viewport").scrollTop'), 0)
+  await key('End')
+  await assertFocusedTrack(panel, last)
+  await key('PageDown')
+  await assertFocusedTrack(panel, last)
+  assert.ok(await evaluate(`(() => {
+    const viewport = ${panel}.querySelector('.queue-viewport')
+    return viewport.scrollTop > 0 && Math.abs(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop) <= 1
+  })()`), 'End 到达实际滚动边界')
+  await key('Home')
+  await assertFocusedTrack(panel, 0)
+  assert.equal(await evaluate(panel + '.querySelector(".queue-viewport").scrollTop'), 0)
+  assert.equal(await evaluate('document.activeElement.getAttribute("aria-current")'), 'true')
+  assert.equal(await evaluate(volume), initialVolume)
+  return mounted
+}
+
+// 同一浏览器任务先滚动再派发菜单键，使开菜单前产生的 scroll 在菜单已显示时送达。
+async function checkPendingQueueScroll(panel) {
+  const viewport = panel + '.querySelector(".queue-viewport")'
+  await evaluate(`(async () => {
+    const view = ${viewport}
+    const row = document.activeElement
+    if (row.dataset.qpos !== '0' || !view.contains(row) || view.scrollTop !== 0)
+      throw new Error('预期首行已聚焦且队列在顶部')
+    view.scrollTop = 1
+    row.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'F10', code: 'F10', shiftKey: true, bubbles: true, cancelable: true
+    }))
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  })()`)
+  await wait('打开菜单前发起的 1px 滚动不会收起刚打开的菜单',
+    `${viewport}.scrollTop === 1 && ${menu}?.contains(document.activeElement)`)
+  await evaluate(`(() => {
+    const view = ${viewport}
+    const [first, second] = view.querySelectorAll('.qrow')
+    view.scrollTop += second.getBoundingClientRect().top - first.getBoundingClientRect().top
+  })()`)
+  await wait('菜单打开后实际滚动一行会收起菜单', `!${menu} && ${viewport}.scrollTop > 1`)
+  await key('Home')
+  await assertFocusedTrack(panel, 0)
+}
+
+// 从队列首尾及筛选出的单首歌打开菜单，按真实队列边界移动并移除目标。
+async function editLongQueue(panel) {
+  const last = guestPositions.at(-1)
+  const middle = guestPositions[1]
+  const title = playlistTracks[middle].title
+  const rows = panel + '.querySelectorAll(".qrow")'
+  const playbackBefore = playbackCount
+  await key('F10', true)
+  await wait('队首禁止上移和移除当前歌曲', `${action('move-up')}?.disabled && ${action('remove')}?.disabled`)
+  await key('Escape')
+  await setQueueSearch(panel, longQueueArtist)
+  await assertQueueMatches(panel, guestPositions)
+  await key('ArrowDown')
+  await assertFocusedTrack(panel, guestPositions[0])
+  await key('End')
+  await assertFocusedTrack(panel, last)
+  await key('F10', true)
+  await wait('筛选结果中的实际队尾不可下移', `${action('move-down')}?.disabled && ${action('move-up')}?.matches(':enabled')`)
+  await key('Escape')
+
+  await setQueueSearch(panel, title)
+  await assertQueueMatches(panel, [middle])
+  const more = queueMore(rows, 0)
+  await pointer(more)
+  await wait('单条匹配仍可上移', `${action('move-up')}?.matches(':enabled')`)
+  const choices = await evaluate(`${menu}.querySelectorAll('button:enabled').length`)
+  for (let step = 0; step < choices && await evaluate(active) !== 'move-up'; step++)
+    await key('ArrowDown')
+  assert.equal(await evaluate(active), 'move-up', '方向键可到达上移操作')
+  await key('Enter')
+  await wait('目标上移一位并保留筛选', `!${menu} && ${rows}.length === 1 &&
+    Number(${rows}[0].dataset.qpos) === ${middle - 1} && ${rows}[0].querySelector('.qt b').textContent === ${JSON.stringify(title)}`)
+  await pointer(more)
+  await wait('上移后可下移还原', `${action('move-down')}?.matches(':enabled')`)
+  await pointer(action('move-down'))
+  await assertQueueMatches(panel, [middle])
+  await pointer(more)
+  await wait('定位到要移除的曲目', `${menu}?.getAttribute('aria-label').includes(${JSON.stringify(title)})`)
+  await pointer(action('remove'))
+  await wait('移除唯一匹配后可撤销', `${rows}.length === 0 && ${queueControl(panel, 'no-match')}?.getClientRects().length &&
+    ${queueControl(panel, 'undo')}?.matches(':enabled') && ${queueControl(panel, 'search')}.value === ${JSON.stringify(title)}`)
+  assert.equal(playbackCount, playbackBefore, '整理队列不会发起播放')
+}
+
+// 从另一个入口恢复上次移除的歌，再用与当前曲目无关的查询检验「定位当前播放」。
+async function checkQueueRestoreAndLocate(panel) {
+  const middle = guestPositions[1]
+  const undo = queueControl(panel, 'undo')
+  await setQueueSearch(panel, playlistTracks[middle].title)
+  await wait('全屏队列同步底栏的移除记录', `${queueControl(panel, 'no-match')}?.getClientRects().length && ${undo}?.matches(':enabled')`)
+  await pointer(undo)
+  await assertQueueMatches(panel, [middle])
+  await assertFocusedTrack(panel, middle)
+  await wait('上次移除只能撤销一次', `!${undo} || ${undo}.disabled || !${undo}.getClientRects().length`)
+  await key('Enter')
+  await wait('从筛选结果选择了正确的当前歌曲', `document.activeElement.dataset.qpos === '${middle}' &&
+    document.activeElement.getAttribute('aria-current') === 'true'`)
+  await setQueueSearch(panel, '没有这位歌手')
+  await wait('搜索结果为空', `${queueControl(panel, 'no-match')}?.getClientRects().length > 0`)
+  await pointer(queueControl(panel, 'current'))
+  await assertFocusedTrack(panel, middle)
+  assert.ok(await evaluate(`${queueControl(panel, 'search')}.value === '' && document.activeElement.getAttribute('aria-current') === 'true'`),
+    '清除过滤后聚焦到实际选中的歌曲')
+}
+
+// 保持侧栏筛选，检查底栏可独立移出曲目；重新点播整份歌单后旧撤销记录作废。
+async function checkQueueReplacement(side, panel, bottom) {
+  await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false })
+  await evaluate(`${queueControl(side, 'search')}.scrollIntoView({block:'center', behavior:'instant'})`)
+  await setQueueSearch(side, longQueueArtist)
+  await assertQueueMatches(side, guestPositions)
+  await pointer(bottom)
+  await wait('侧栏搜索不会改变主队列筛选', `${queueControl(panel, 'search')}.value === '' && ${panel}.querySelectorAll('.qrow').length > 3`)
+  await key('End')
+  await assertFocusedTrack(panel, guestPositions.at(-1))
+  await key('F10', true)
+  await wait('末首允许移出', `${action('remove')}?.matches(':enabled')`)
+  await pointer(action('remove'))
+  await assertQueueMatches(side, guestPositions.slice(0, -1))
+  assert.ok(await evaluate(`${queueControl(side, 'undo')}.matches(':enabled')`))
+  await key('Escape')
+  await pointer(songPlay(1))
+  await assertQueueMatches(side, guestPositions)
+  assert.ok(await evaluate(`${queueControl(side, 'undo')}.disabled`), '整份替换后不能用旧撤销写回')
+}
+
+// 在低矮窗口核对工具栏可命中、末行和头部仍在窗口内，再实际执行定位。
+async function checkNarrowQueue(panel, bottom) {
+  await send('Emulation.setDeviceMetricsOverride', { width: 580, height: 560, deviceScaleFactor: 1, mobile: false })
+  await pointer(bottom)
+  await key('End')
+  await assertFocusedTrack(panel, playlistTracks.length - 1)
+  assert.ok(await evaluate(`(() => {
+    const box = ${panel}.getBoundingClientRect()
+    const controls = [${queueControl(panel, 'search')}, ${queueControl(panel, 'current')}, ${queueControl(panel, 'undo')}, ${panel}.querySelector('header button')]
+    return box.left >= 0 && box.top >= 0 && box.right <= innerWidth + 1 && box.bottom <= innerHeight + 1 &&
+      controls.every(control => {
+        const r = control.getBoundingClientRect()
+        return r.width > 0 && r.height > 0 && r.left >= box.left && r.right <= box.right &&
+          r.top >= box.top && r.bottom <= box.bottom
+      })
+  })()`), '窄窗中的输入框和工具按钮都能完整显示')
+  await pointer(queueControl(panel, 'current'))
+  await assertFocusedTrack(panel, 1)
+  const input = queueControl(panel, 'search')
+  const inputTop = await evaluate(input + '.getBoundingClientRect().top')
+  await setQueueSearch(panel, playlistTracks[guestPositions[1]].title)
+  await assertQueueMatches(panel, [guestPositions[1]])
+  assert.ok(Math.abs(await evaluate(input + '.getBoundingClientRect().top') - inputTop) <= 1,
+    '缩减到单条结果时窄窗搜索框保持原位')
+  await setQueueSearch(panel, '窄窗无匹配验证')
+  await wait('窄窗搜索空态可见', `${queueControl(panel, 'no-match')}?.getClientRects().length > 0`)
+  assert.ok(Math.abs(await evaluate(input + '.getBoundingClientRect().top') - inputTop) <= 1,
+    '搜索空态与完整队列的输入框位置相差不超过 1px')
+  await key('Escape')
+}
+
+// 在真实浏览器中用合成拖放事件移动两个不相邻的匹配项，清除搜索后核对真实相邻歌曲。
+async function checkFilteredDrop(side) {
+  await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false })
+  await assertQueueMatches(side, guestPositions)
+  await evaluate(`(() => {
+    const rows = ${side}.querySelectorAll('.qrow')
+    const source = rows[2], target = rows[0]
+    const transfer = new DataTransfer()
+    const options = { bubbles: true, cancelable: true, dataTransfer: transfer, clientY: target.getBoundingClientRect().top + 1 }
+    source.dispatchEvent(new DragEvent('dragstart', options))
+    target.dispatchEvent(new DragEvent('dragover', options))
+    target.dispatchEvent(new DragEvent('drop', options))
+    source.dispatchEvent(new DragEvent('dragend', options))
+  })()`)
+  const query = queueControl(side, 'clear')
+  await evaluate(`${query}.scrollIntoView({block:'center', behavior:'instant'})`)
+  await pointer(query)
+  await wait('过滤下拖放只移动目标歌曲，当前曲目仍是第二首', `(() => {
+    const rows = Array.from(${side}.querySelectorAll('.qrow'))
+    return rows.find(row => row.dataset.qpos === '1')?.getAttribute('aria-current') === 'true' &&
+      [2, 3, 4].map(position => rows.find(row => Number(row.dataset.qpos) === position)?.querySelector('.qt b').textContent).join('|') ===
+        ${JSON.stringify([2, 732, 3].map(index => playlistTracks[index].title).join('|'))}
+  })()`)
+}
+
+// 刷新后用已保存的稳定曲目标识核对全部顺序，撤销记录只存在于原先的播放会话。
+async function checkQueueReload(side, mainQueue, bottom) {
+  const more = side + '.querySelector(\'.qrow[data-qpos="2"] [data-queue-more]\')'
+  await evaluate(`${more}.scrollIntoView({ block: 'center', behavior: 'instant' })`)
+  await pointer(more)
+  await wait('刷新前可移出第三首', `${action('remove')}?.matches(':enabled')`)
+  await pointer(action('remove'))
+  const expected = playlistTracks.map(track => 'netease:' + track.id)
+  expected.splice(3, 0, expected.pop())
+  expected.splice(2, 1)
+  const preferences = `JSON.parse(localStorage.getItem('miraiMusic.preferences.v1'))`
+  await wait('当前可撤销，偏好中已保存剩下的 732 首', `${queueControl(side, 'undo')}?.matches(':enabled') && ${preferences}.queue.length === 732`)
+  assert.deepEqual(await evaluate(`${preferences}.queue`), expected)
+  const beforeReload = playbackCount
+  const started = await evaluate('performance.timeOrigin')
+  await send('Page.reload')
+  await wait('新页面已从保存的偏好恢复', `performance.timeOrigin !== ${started} && !!${bottom} && !!${song(0)}`, 40000)
+  await pointer(bottom)
+  await wait('刷新后恢复同一队列、当前曲目和暂停状态', `
+    ${mainQueue}?.textContent.includes('732 首') && ${queueControl(mainQueue, 'undo')}?.disabled &&
+    ${mainQueue}.querySelector('.qrow[aria-current="true"] .qt b')?.textContent === ${JSON.stringify(playlistTracks[1].title)} &&
+    ${mainQueue}.querySelector('.qrow[data-qpos="2"] .qt b')?.textContent === ${JSON.stringify(playlistTracks[732].title)} &&
+    ${select('.win-bottom [data-play]')}?.getAttribute('aria-label') === '播放' &&
+    Array.from(document.querySelectorAll('audio')).every(audio => audio.paused)`)
+  assert.deepEqual(await evaluate(`${preferences}.queue`), expected)
+  assert.equal(playbackCount, beforeReload, '重新载入不会主动申请音频')
+  await key('Escape')
+}
+
+// 正常分页读取 733 首模拟歌曲，分别从底栏和全屏入口检查关闭应用动效时的键盘浏览。
+async function assertLongQueue() {
+  playlistTracks = Array.from({ length: 733 }, (_, index) => {
+    const id = String(50001 + index)
+    const performers = guestPositions.includes(index) ? [{ id: '904', name: longQueueArtist }] : artistRefs
+    return { ...tracks[0], id, title: '长队列歌曲 ' + (index + 1), artists: performers.map(artist => artist.name),
+      artistRefs: performers, sourceUrl: 'https://music.163.com/song?id=' + id }
+  })
+  await send('Emulation.setDeviceMetricsOverride', { width: 1080, height: 740, deviceScaleFactor: 1, mobile: false })
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] })
+  const motionSeed = await send('Page.addScriptToEvaluateOnNewDocument', {
+    source: `if (location.hostname === '127.0.0.1') {
+      const key = 'miraiMusic.preferences.v1'
+      const prefs = JSON.parse(localStorage.getItem(key))
+      prefs.settings.motion = false
+      localStorage.setItem(key, JSON.stringify(prefs))
+    }`,
+  })
+  await send('Page.reload')
+  await wait('733 首歌单完成分页同步', `${select('[data-pl-meta]')}?.textContent.includes('733')`)
+  await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: motionSeed.identifier })
+  await pointer(song(0))
+  const bottom = select('[data-bottom-queue-toggle]')
+  await pointer(bottom)
+  const mainQueue = select('.main-queue')
+  await wait('底栏显示长队列并获得焦点', `${mainQueue}?.contains(document.activeElement) && ${mainQueue}.textContent.includes('733 首')`)
+  const mainRows = await assertLongNavigation(mainQueue)
+  await checkPendingQueueScroll(mainQueue)
+  await editLongQueue(mainQueue)
+  await key('Escape')
+  await wait('主队列关闭', `!${mainQueue} && document.activeElement === ${bottom}`)
+  await pointer(stageTrigger)
+  await pointer(dockQueueTrigger)
+  await assertQueueOpen()
+  assert.equal(await evaluate('getComputedStyle(' + fullscreenQueue + ').transitionDuration'), '0s')
+  await checkQueueRestoreAndLocate(fullscreenQueue)
+  await key('Home')
+  await assertFocusedTrack(fullscreenQueue, 0)
+  await key('Enter')
+  await wait('使用首曲继续全屏翻页回归', "document.activeElement.getAttribute('aria-current') === 'true'")
+  const stageRows = await assertLongNavigation(fullscreenQueue)
+  await key('Escape')
+  await assertQueueClosed(dockQueueTrigger)
+  await key('Escape')
+  await wait('离开全屏后继续操作侧栏', `!(${stageOpen}) && document.activeElement === ${stageTrigger}`)
+  const side = select('.win-body > .right')
+  await checkQueueReplacement(side, mainQueue, bottom)
+  await checkNarrowQueue(mainQueue, bottom)
+  await checkFilteredDrop(side)
+  await checkQueueReload(side, mainQueue, bottom)
+  console.log(`733 首队列翻页后，底栏挂载 ${mainRows} 行，全屏挂载 ${stageRows} 行。`)
+}
+
 try {
   if (!testOrigin && (process.env.MIRAI_CONTEXT_ISOLATE === '1' ||
       !await fetch(origin + '/@vite/client', { signal: AbortSignal.timeout(1400) }).then(response => response.ok, () => false))) {
@@ -235,7 +658,8 @@ try {
       const packet = JSON.parse(raw)
       pending.get(packet.id)?.(packet)
       if (packet.method === 'Fetch.requestPaused') void respond(packet.params).catch(error => exceptions.push(error.message))
-      if (packet.method === 'Runtime.exceptionThrown') exceptions.push(packet.params.exceptionDetails.text)
+      if (packet.method === 'Runtime.exceptionThrown')
+        exceptions.push(packet.params.exceptionDetails.exception?.description ?? packet.params.exceptionDetails.text)
     }
   })
   const closed = once(browser, 'close')
@@ -251,9 +675,16 @@ try {
       "localStorage.setItem('miraiMusic.publicPlaylists.v1', " + JSON.stringify(JSON.stringify([playlist])) + ");" +
       "if (!localStorage.getItem('miraiMusic.preferences.v1')) localStorage.setItem('miraiMusic.preferences.v1', " +
       "JSON.stringify({version:1, settings:{glassStyle:'frosted', weather:false, autoUpdate:false}})); }"
-    await send('Page.addScriptToEvaluateOnNewDocument', { source })
+    const initialSeed = await send('Page.addScriptToEvaluateOnNewDocument', { source })
     await send('Page.navigate', { url: origin + '/#/playlist?playlist=netease%3A10002' })
-    await wait('导入歌单载入', song(2) + '?.textContent.includes(' + JSON.stringify(titles[2]) + ')')
+    await wait('导入歌单载入', song(2) + '?.textContent.includes(' + JSON.stringify(titles[2]) + ')', 40000)
+    await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: initialSeed.identifier })
+    const bottomQueue = select('[data-bottom-queue-toggle]')
+    await pointer(bottomQueue)
+    await wait('首次启动的队列提供空态', `!!${select('.main-queue [data-empty-state][aria-label="播放队列为空"]')}`)
+    await key('End')
+    await key('Escape')
+    await wait('空队列也能用键盘收起', `!${select('.main-queue')} && document.activeElement === ${bottomQueue}`)
 
     const backing = select('[data-nav-back]')
     const artist = song(0) + '.querySelectorAll(".track-row-artists a")[1]'
@@ -291,16 +722,12 @@ try {
     await pointer(action('mv'))
     await wait('按真实 MV 标识进入播放页', "location.hash.includes('/mv/netease/9001')")
     await evaluate('history.back()')
-    await wait('返回原来的歌单', '!!' + song(2))
+    await wait('返回歌单并等右栏展开', `location.hash.startsWith('#/playlist?') && !!${song(2)} &&
+      !!${select('.win-body:not(.mv-layout)')} && !${select('.win-body')}.getAnimations().length`)
 
     const openedCapabilities = capabilityCount
     for (const index of [1, 2]) {
       const more = song(index) + '.parentElement.querySelector("[aria-haspopup=menu]")'
-      await wait('歌单返回后更多操作可点击', `(() => {
-        const trigger = ${more}
-        const box = trigger?.getBoundingClientRect()
-        return box && box.width > 0 && trigger.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
-      })()`)
       await pointer(more)
       await wait('更多操作打开歌曲菜单', '!!' + action('play'))
       assert.equal(await evaluate('!!' + action('mv')), false)
@@ -346,12 +773,14 @@ try {
       '.every(row => !row.textContent.includes(' + JSON.stringify(titles[1]) + '))')
     await key('Escape')
 
-    await send('Page.addScriptToEvaluateOnNewDocument', {
+    const frostedQueue = await assertStageQueue('frosted')
+    const materialSeed = await send('Page.addScriptToEvaluateOnNewDocument', {
       source: "if (location.hostname === '127.0.0.1') { const key = 'miraiMusic.preferences.v1'; const prefs = JSON.parse(localStorage.getItem(key));" +
         "prefs.settings.glassStyle = 'liquid'; localStorage.setItem(key, JSON.stringify(prefs)); }",
     })
     await send('Page.reload')
     await wait('液态玻璃配置应用', '!!' + select('.liquid-win [data-player]') + ' && !!' + song(0))
+    await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: materialSeed.identifier })
     await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
     await pointer(song(0), 'right')
     await wait('液态菜单立即获得可用焦点', active + ' === "play"')
@@ -362,15 +791,7 @@ try {
     await key('Escape')
     await wait('关闭曲目菜单后可操作全屏播放器', '!' + menu)
     await pointer(song(0))
-    await pointer(select('.win-bottom [data-stage-toggle]'))
-    const fullscreenQueue = select('.fs-queue')
-    const fullscreenRows = '[...document.querySelectorAll(".fs-queue .qrow")]'
-    await wait('全屏舞台已准备', `${select('[data-fs] [data-fsq-toggle]')}?.getBoundingClientRect().width > 0`)
-    await pointer(select('[data-fs] [data-fsq-toggle]'))
-    await wait('全屏队列已展开', `!${fullscreenQueue}.inert && ${fullscreenRows}.length === 4`)
-    await assertQueueMore(fullscreenRows, select('.fs-queue-head > span:first-child'), 'liquid')
-    await pointer(select('.fs-queue [data-fsq-toggle]'))
-    await pointer(select('[data-fs] [data-stage-toggle]'))
+    assert.notEqual(await assertStageQueue('liquid'), frostedQueue, '同一队列应随窗口切换材质')
     await wait('返回曲目界面', `${song(0)}?.getBoundingClientRect().width > 0`)
     await pointer(song(0), 'right')
     await wait('曲目菜单重新展开', active + ' === "play"')
@@ -378,8 +799,10 @@ try {
     assert.ok(await evaluate('(() => { const r = ' + menu + '.getBoundingClientRect(); return r.right <= innerWidth && r.bottom <= innerHeight; })()'),
       '缩窄后菜单仍能在当前窗口内访问')
     await assertScrollableMenu()
+    await key('Escape')
+    await assertLongQueue()
     assert.deepEqual(exceptions, [])
-    console.log('Chromium 右键回归通过：双材质、菜单边距与滚动、键盘返回、按列表字段显示 MV、队列操作和减少动效。')
+    console.log('Chromium 回归通过：双材质队列搜索、窄窗与长队列导航、按真实位置整理、跨入口单步撤销。筛选下拖放使用合成 DragEvent。')
   } finally {
     if (browser.exitCode === null) {
       await Promise.race([send('Browser.close', {}, null).catch(() => {}), delay(500)])

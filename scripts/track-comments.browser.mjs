@@ -1019,6 +1019,16 @@ try {
       '关闭按钮也让全屏舞台继续显示',
       `!${visible(panel)} && ${visible(stage)}`
     )
+    const queueButton = select('[data-fs] .dock-right [data-fsq-toggle]')
+    const queue = select('[data-fs] .fs-queue')
+    await click(queueButton)
+    await wait('全屏队列获得焦点', `!${queue}.inert && ${queue}.contains(document.activeElement)`)
+    await click(full)
+    await wait('从队列上方打开评论', `${visible(panel)} && !${queue}.inert`)
+    await escape()
+    await wait('Esc 先关闭评论并保留队列', `!${visible(panel)} && !${queue}.inert && document.activeElement === ${full}`)
+    await escape()
+    await wait('再次 Esc 返回队列入口', `${queue}.inert && ${visible(stage)} && document.activeElement === ${queueButton}`)
     const narrowPositions = await dockControlPositions()
     const next = select('[data-fs] [data-next]')
     for (const track of tracks) {

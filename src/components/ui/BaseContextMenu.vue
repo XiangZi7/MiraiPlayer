@@ -50,6 +50,7 @@ const activeToggleTrigger = computed(() =>
   state.shown ? state.request?.toggleTrigger : null
 )
 let revision = 0
+let triggerBounds: DOMRectReadOnly | undefined
 
 // 编辑控件、视频和选中的正文保留系统自己的右键行为。
 function handles(event: MouseEvent | KeyboardEvent): boolean {
@@ -131,7 +132,7 @@ function focusEntry(entry?: HTMLButtonElement): void {
     panel.scrollTop = top + height - panel.clientHeight
 }
 
-// 同一个更多按钮再次点击时收起菜单，其他入口使用最新的条目快照。
+// 同一更多按钮再次点击时收起菜单，新的菜单记录此刻的入口位置。
 function open(
   event: MouseEvent | KeyboardEvent,
   request: ContextMenuRequest
@@ -157,6 +158,7 @@ function open(
     return false
 
   const trigger = request.trigger.getBoundingClientRect()
+  triggerBounds = trigger
   const pointer =
     event instanceof MouseEvent &&
     (event.type === 'contextmenu' || event.detail !== 0)
@@ -223,6 +225,7 @@ function release(): void {
   if (state.shown) return
   state.request = null
   state.host = null
+  triggerBounds = undefined
 }
 
 // 关闭弹层后提交真实业务操作，失败通过应用通知反馈。
@@ -264,7 +267,7 @@ function keydown(event: KeyboardEvent): void {
   focusEntry(entries[next])
 }
 
-// 外侧点击和列表滚动收起菜单，原按钮自身交给点击处理器完成切换。
+// 外侧点击或滚动移开入口时收起菜单，忽略打开前发起、稍后才送达的滚动事件。
 function closeOutside(event: Event): void {
   if (
     !state.shown ||
@@ -273,6 +276,10 @@ function closeOutside(event: Event): void {
     (event.type !== 'scroll' && activeToggleTrigger.value?.contains(event.target))
   )
     return
+  if (event.type === 'scroll' && triggerBounds && state.request?.trigger.isConnected) {
+    const bounds = state.request.trigger.getBoundingClientRect()
+    if (bounds.left === triggerBounds.left && bounds.top === triggerBounds.top) return
+  }
   const focusInMenu = menu.value?.contains(document.activeElement) ?? false
   close(event.type === 'scroll' && focusInMenu)
 }

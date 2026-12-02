@@ -1,4 +1,4 @@
-import { reactive, shallowRef } from 'vue'
+import { reactive, shallowRef, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { useLocalStorage } from '@vueuse/core'
 import type { SourceTrack } from '@/types/prototype'
@@ -37,6 +37,17 @@ export interface Playlist {
   count: number
   cover?: string
   trackIndices?: number[]
+}
+
+interface QueueRemoval {
+  /** 本次移除曲目的会话内稳定索引。 */
+  index: number
+  /** 原队列位置，两个相邻曲目都已移走时使用。 */
+  position: number
+  /** 原前一首，后一首已移走时用它恢复相对顺序。 */
+  previous?: number
+  /** 原后一首，优先恢复到它之前。 */
+  next?: number
 }
 
 const importedKey = 'miraiMusic.publicPlaylists.v1'
@@ -280,7 +291,9 @@ export const usePlayerStore = defineStore('player', () => {
     upMsg: '',
     /** 各列表的分页及排序。 */ pg: {} as Record<string, number>,
     sorts: {} as Record<string, SortMode>,
-    /** 播放队列和电台种子。 */ queue: null as number[] | null,
+    /** 按实际播放顺序排列的曲库索引。 */ queue: null as number[] | null,
+    /** 当前队列最近一次可撤销的移除，仅在本次会话保留。 */
+    queueRemoval: null as QueueRemoval | null,
     radioOn: false,
     radioSeed: null as number | null,
     smartOpen: null as string | null,
@@ -298,6 +311,11 @@ export const usePlayerStore = defineStore('player', () => {
     _plSeq: 0,
     _lyrHoldUntil: 0,
   })
+
+  // 点播其他列表或重建电台会替换整个队列，立即丢弃上一队列的撤销记录。
+  watch(() => state.queue, () => {
+    state.queueRemoval = null
+  }, { flush: 'sync' })
 
   // 已知专辑曲目编号只属于其自身；缺编号的旧记录在同一文件有多个版本时保留歧义。
   function recordKugouVersion(index: number, declared?: string | null): void {

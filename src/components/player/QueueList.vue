@@ -1,3 +1,14 @@
+<script lang="ts">
+// 一行含底部间距，用于虚拟滚动及搜索面板的可见高度估算。
+export const queueRowHeight = 53
+const navigationKeys = new Set(['ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'])
+
+// 队列入口和已展开的列表使用相同的导航按键。
+export function isQueueNavigationKey(key: string): boolean {
+  return navigationKeys.has(key)
+}
+</script>
+
 <script setup lang="ts">
 import {
   computed,
@@ -17,68 +28,154 @@ import { useTrackContext } from '@/components/player/track-context'
 import { usePlayer } from '@/composables/usePlayer'
 import { formatTime } from '@/utils/format'
 
-const props = defineProps<{ compact?: boolean; showCurrent?: boolean }>()
+const props = defineProps<{
+  compact?: boolean
+  showCurrent?: boolean
+  search?: string
+}>()
 const { state, tracks, controller } = usePlayer()
 const menu = useTemplateRef<InstanceType<typeof BaseContextMenu>>('menu')
 const { sections } = useTrackContext()
-const rowHeight = 53
-const indices = computed(() => [...(state.queue ?? [])])
+const queueRows = computed(() =>
+  (state.queue ?? []).map((index, position) => ({ index, position }))
+)
+const keyword = computed(() =>
+  (props.search ?? '').normalize('NFKC').trim().toLowerCase()
+)
+// 第一次搜索时建立歌名与歌手索引，连续输入只筛选缓存好的文字。
+const searchText = computed(() =>
+  queueRows.value.map(({ index }) => {
+    const track = tracks[index]!
+    return (track.title + ' ' + track.artist).normalize('NFKC').toLowerCase()
+  })
+)
+const results = computed(() => {
+  if (!keyword.value) return queueRows.value
+  const terms = keyword.value.split(/\s+/)
+  const text = searchText.value
+  return queueRows.value.filter(({ position }) =>
+    terms.every(term => text[position]!.includes(term))
+  )
+})
+const resultCount = computed(() => results.value.length)
 const { list, wrapperProps, containerProps, scrollTo } = useVirtualList(
-  indices,
+  results,
   {
-    itemHeight: rowHeight,
+    itemHeight: queueRowHeight,
     overscan: 4,
   }
 )
-// 根据真实队列位置滚动，再将焦点交给已挂载行。
-async function reveal(position: number, focus = false): Promise<void> {
+// 滚动按结果中的行号计算，下一帧根据曲目身份聚焦，以免筛选或重排后指向另一首歌。
+async function reveal(
+  position: number,
+  focus: boolean | 'more' = true
+): Promise<boolean> {
+  const row = results.value[position]
   const viewport = containerProps.ref.value
-  if (!viewport || position < 0 || position >= indices.value.length) return
-  const top = position * rowHeight
+  if (!viewport || !row) return false
+  const top = position * queueRowHeight
   if (
     top < viewport.scrollTop ||
-    top + rowHeight > viewport.scrollTop + viewport.clientHeight
+    top + queueRowHeight > viewport.scrollTop + viewport.clientHeight
   )
     scrollTo(position, { block: 'nearest', behavior: 'instant' })
   await nextTick()
-  if (focus)
-    viewport
-      .querySelector<HTMLElement>(`[data-qpos="${position}"]`)
-      ?.focus({ preventScroll: true })
+  const attribute = focus === 'more' ? 'data-queue-more' : 'data-ti'
+  const element = viewport.querySelector<HTMLElement>(`[${attribute}="${row.index}"]`)
+  if (!element?.getClientRects().length) return false
+  if (focus) element.focus({ preventScroll: true })
+  return !focus || document.activeElement === element
 }
+// 工具栏和撤销操作按真实曲目定位；被当前条件筛掉时交给调用方处理焦点。
+function revealTrack(index: number, focus = true): Promise<boolean> {
+  return reveal(results.value.findIndex(row => row.index === index), focus)
+}
+// 用户点击定位时聚焦当前行，首次打开弹层时只调整可见区域。
+function revealCurrent(focus = true): Promise<boolean> {
+  return revealTrack(state.idx, focus)
+}
+// 排序后继续操作原曲目；移除后接续原位置的相邻曲目，保留行或更多按钮的焦点。
+watch(queueRows, async rows => {
+  const viewport = containerProps.ref.value
+  const focused = document.activeElement
+  const row = focused?.closest<HTMLElement>('[data-view-pos]')
+  if (!viewport || !row || !viewport.contains(row)) return
+  const index = Number(row.dataset.ti)
+  const oldPosition = Number(row.dataset.viewPos)
+  const focus = focused?.hasAttribute('data-queue-more') ? 'more' : true
+  await nextTick()
+  const active = document.activeElement
+  if (
+    queueRows.value !== rows || !viewport.isConnected ||
+    (active !== focused && active !== document.body && active !== viewport)
+  ) return
+  if (!resultCount.value) {
+    viewport.focus({ preventScroll: true })
+    return
+  }
+  const newPosition = results.value.findIndex(item => item.index === index)
+  const position = newPosition >= 0
+    ? newPosition
+    : Math.min(oldPosition, resultCount.value - 1)
+  await reveal(position, focus)
+})
 // 弹出队列直接显示当前曲目，侧栏保持自己的滚动位置。
 onMounted(() => {
-  if (props.compact) void reveal(indices.value.indexOf(state.idx))
+  if (props.compact) void revealCurrent(false)
 })
-// 用绝对队列位置导航，Home 和 End 也能访问屏幕以外的曲目。
+// 键盘在匹配的曲目间移动；每次翻页使用当前窗口可完整显示的行数。
 function browse(event: KeyboardEvent): void {
-  if (!['Home', 'End', 'ArrowUp', 'ArrowDown'].includes(event.key)) return
+  if (!isQueueNavigationKey(event.key)) return
   event.stopPropagation()
   event.preventDefault()
-  const length = indices.value.length
-  if (!length) return
+  const length = resultCount.value
+  const viewport = containerProps.ref.value
+  if (!viewport || !length) return
   const position = Number(
-    (event.target as HTMLElement)?.closest?.<HTMLElement>('[data-qpos]')
-      ?.dataset.qpos ?? -1
+    (event.target as HTMLElement)?.closest?.<HTMLElement>('[data-view-pos]')
+      ?.dataset.viewPos ?? -1
   )
-  const target =
-    event.key === 'Home'
-      ? 0
-      : event.key === 'End'
-        ? length - 1
-        : event.key === 'ArrowUp'
-          ? position <= 0
-            ? length - 1
-            : position - 1
-          : (position + 1) % length
-  void reveal(target, true)
+  let target: number
+  switch (event.key) {
+    case 'Home':
+      target = 0
+      break
+    case 'End':
+      target = length - 1
+      break
+    case 'ArrowUp':
+      target = position <= 0 ? length - 1 : position - 1
+      break
+    case 'ArrowDown':
+      target = (position + 1) % length
+      break
+    default: {
+      const page = Math.max(1, Math.floor(viewport.clientHeight / queueRowHeight))
+      const firstVisible = Math.floor(viewport.scrollTop / queueRowHeight)
+      const anchor = position < 0 ? firstVisible : position
+      const offset = event.key === 'PageUp' ? -page : page
+      target = Math.max(0, Math.min(anchor + offset, length - 1))
+      if (target !== anchor)
+        scrollTo(Math.max(0, firstVisible + target - anchor), { behavior: 'instant' })
+    }
+  }
+  void reveal(target)
 }
+// 修改搜索条件后从结果首行展示，输入框继续接收键盘输入。
+watch(keyword, () => {
+  menu.value?.close()
+  end()
+  scrollTo(0, { behavior: 'instant' })
+}, { flush: 'post' })
 // 全屏气泡的离场期间保留内容，下次展开时重新定位。
 watch(
   () => props.showCurrent,
   visible => {
-    if (visible) void reveal(indices.value.indexOf(state.idx))
-    else menu.value?.close()
+    if (visible) void revealCurrent(false)
+    else {
+      menu.value?.close()
+      end()
+    }
   },
   { flush: 'post' }
 )
@@ -86,51 +183,55 @@ watch(
 function containsMenu(target: EventTarget | null): boolean {
   return menu.value?.contains(target) ?? false
 }
-defineExpose({ browse, containsMenu })
+defineExpose({ browse, containsMenu, resultCount, revealCurrent, revealTrack })
 const drag = reactive({
-  /** 正在拖拽的队列位置。 */ from: null as number | null,
-  /** 放置位置。 */ over: null as number | null,
+  /** 正在拖动的曲目索引。 */ source: null as number | null,
+  /** 拖放指针所在的曲目索引。 */ over: null as number | null,
   /** 是否放到目标之后。 */ after: false,
 })
 
-// 拖拽只改变原稿队列顺序，不改变正在播放的曲目。
-function start(event: DragEvent, position: number): void {
-  drag.from = position
+// 记录拖动曲目的身份，放置时再读取它在真实队列中的位置。
+function start(event: DragEvent, index: number, position: number): void {
+  drag.source = index
   if (event.dataTransfer) {
     event.dataTransfer.effectAllowed = 'move'
     event.dataTransfer.setData('text/plain', String(position))
   }
 }
 
-// 按原稿目标行中线判断前插或后插。
-function hover(event: DragEvent, position: number): void {
-  if (drag.from === null || drag.from === position) return
+// 根据目标行的中线标记前插或后插，筛选结果仍按曲目身份高亮。
+function hover(event: DragEvent, index: number): void {
+  if (drag.source === null || drag.source === index) return
   event.preventDefault()
   if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
-  drag.over = position
+  drag.over = index
   drag.after = event.clientY - rect.top > rect.height / 2
 }
 
 // 结束拖拽后清除拖放标记，防止残留高亮。
 function end(): void {
-  drag.from = null
+  drag.source = null
   drag.over = null
+  drag.after = false
 }
 
-// 放置位置统一交给播放器队列方法，两个队列面板同步更新。
-async function drop(event: DragEvent, position: number): Promise<void> {
-  event.preventDefault()
-  const viewport = containerProps.ref.value
-  const focused = viewport?.contains(document.activeElement)
-    ? document.activeElement?.closest<HTMLElement>('[data-ti]')?.dataset.ti
-    : undefined
-  if (drag.from !== null)
-    controller()?.moveQueue(drag.from, position + (drag.after ? 1 : 0))
+// 整份队列替换时放弃旧队列上仍在进行的拖动与曲目菜单。
+watch(() => state.queue, () => {
   end()
-  await nextTick()
-  if (focused !== undefined && document.activeElement === document.body)
-    void reveal(indices.value.indexOf(Number(focused)), true)
+  menu.value?.close(true)
+})
+
+// 把筛选视图中的源曲目和目标曲目映射回完整队列，保留其他歌曲的相对顺序。
+function drop(event: DragEvent, index: number): void {
+  event.preventDefault()
+  const queue = state.queue
+  if (drag.source !== null && drag.source !== index && queue) {
+    const from = queue.indexOf(drag.source)
+    const to = queue.indexOf(index)
+    if (from >= 0 && to >= 0) controller()?.moveQueue(from, to + (drag.after ? 1 : 0))
+  }
+  end()
 }
 const { idx } = toRefs(state)
 
@@ -174,20 +275,21 @@ function openMenu(event: MouseEvent | KeyboardEvent, index: number): void {
       :class="compact ? 'fsq-list' : 'queue'"
     >
       <div
-        v-for="{ data: index, index: position } in list"
+        v-for="{ data: { index, position }, index: viewPosition } in list"
         :key="index"
         class="qrow cursor-pointer"
         :class="[
           compact ? 'fsq-item' : 'qitem',
           {
             on: index === idx,
-            dragging: drag.from === position,
-            'drop-before': drag.over === position && !drag.after,
-            'drop-after': drag.over === position && drag.after,
+            dragging: drag.source === index,
+            'drop-before': drag.over === index && !drag.after,
+            'drop-after': drag.over === index && drag.after,
           },
         ]"
         :data-ti="index"
         :data-qpos="position"
+        :data-view-pos="viewPosition"
         draggable="true"
         role="button"
         tabindex="0"
@@ -201,11 +303,11 @@ function openMenu(event: MouseEvent | KeyboardEvent, index: number): void {
         @keydown.space.self.stop.prevent="
           controller()?.selectTrack(index, true)
         "
-        @dragstart="start($event, position)"
-        @dragover="hover($event, position)"
+        @dragstart="start($event, index, position)"
+        @dragover="hover($event, index)"
         @dragleave="drag.over = null"
         @dragend="end"
-        @drop="drop($event, position)"
+        @drop="drop($event, index)"
       >
         <span
           class="qdrag grid w-[13px] flex-none cursor-grab place-items-center opacity-[.35]"

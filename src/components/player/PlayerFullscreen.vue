@@ -3,6 +3,7 @@ import {
   computed,
   reactive,
   toRefs,
+  useId,
   useTemplateRef,
   watch,
   nextTick,
@@ -20,7 +21,8 @@ import SlidingTabs from '@/components/ui/SlidingTabs.vue'
 import PlayerPlayButton from '@/components/player/PlayerPlayButton.vue'
 import PlayerTrackMetadata from '@/components/player/PlayerTrackMetadata.vue'
 import FullscreenScenery from '@/components/player/FullscreenScenery.vue'
-import QueueList from '@/components/player/QueueList.vue'
+import { isQueueNavigationKey } from '@/components/player/QueueList.vue'
+import QueuePanelContent from '@/components/player/QueuePanelContent.vue'
 import LocalWeather from '@/components/player/LocalWeather.vue'
 import { usePlayer } from '@/composables/usePlayer'
 
@@ -30,6 +32,11 @@ const player = usePlayer()
 const { settings, stage, playing, audioLoading, fsQ } = toRefs(player.state)
 // 首次展开队列才挂载虚拟列表，本次舞台内保留它完成退场，下次进场再按需创建。
 const queueMounted = computed<boolean>(previous => stage.value && (fsQ.value || previous === true))
+const queueId = useId()
+const queuePanel = useTemplateRef<HTMLElement>('queuePanel')
+const queueContent = useTemplateRef<InstanceType<typeof QueuePanelContent>>('queueContent')
+const queueCount = computed(() => player.state.queue?.length ?? 0)
+let queueOpening: { trigger: HTMLButtonElement } | undefined
 const lyrics = useTemplateRef<HTMLElement>('lyrics')
 const fullscreen = useTemplateRef<HTMLElement>('fullscreen')
 const themes = [
@@ -202,6 +209,45 @@ function focusTheme(event: KeyboardEvent): void {
   buttons[next]?.focus()
 }
 
+// 关闭队列并将焦点交回这次使用的入口，舞台退出时由播放器恢复主窗口焦点。
+function closeQueue(): void {
+  fsQ.value = false
+  if (stage.value) queueOpening?.trigger.focus({ preventScroll: true })
+  queueOpening = undefined
+}
+
+// 点击入口切换队列，用导航键打开时在虚拟行挂载后执行本次按键。
+async function handleQueueTrigger(event: MouseEvent | KeyboardEvent): Promise<void> {
+  const trigger = event.currentTarget
+  if (!stage.value || !(trigger instanceof HTMLButtonElement)) return
+  if (event instanceof KeyboardEvent) {
+    if (!isQueueNavigationKey(event.key)) return
+    event.preventDefault()
+    event.stopPropagation()
+  } else if (fsQ.value) {
+    closeQueue()
+    return
+  }
+  const opening = { trigger }
+  queueOpening = opening
+  fsQ.value = true
+  await nextTick()
+  if (!stage.value || !fsQ.value || queueOpening !== opening) return
+  queuePanel.value?.focus({ preventScroll: true })
+  if (event instanceof KeyboardEvent) queueContent.value?.browse(event)
+}
+
+// 子菜单和评论先处理 Escape，剩余事件只收起队列，下一次才退出舞台。
+useEventListener(document, 'keydown', event => {
+  if (
+    event.key !== 'Escape' || !stage.value || !fsQ.value ||
+    event.defaultPrevented || event.isComposing || event.keyCode === 229 || document.querySelector('dialog[open]')
+  ) return
+  event.preventDefault()
+  event.stopPropagation()
+  closeQueue()
+}, { capture: true })
+
 // 非必要动效随系统偏好即时关闭，保留用户已请求的阅读方式。
 useEventListener(reducedMotion, 'change', () => {
   if (reducedMotion.matches) stopLyricsSwitch(true)
@@ -288,6 +334,7 @@ const dust = [
     :data-lyric-theme="theme"
     :style="{ '--chat-cover': chatCover }"
     :class="{
+      qopen: fsQ,
       'fs-reading': reading,
       'fs-no-translation': !showTranslation,
       'fs-paused': !playing && !audioLoading,
@@ -423,8 +470,13 @@ const dust = [
         <BaseButton
           class="fs-topbtn grid h-[38px] w-[38px] flex-none place-items-center rounded-full text-white"
           data-fsq-toggle
+          :class="{ on: fsQ }"
           aria-label="播放队列"
+          aria-haspopup="dialog"
+          :aria-controls="queueId"
           :aria-expanded="fsQ"
+          @click="handleQueueTrigger"
+          @keydown="handleQueueTrigger"
           ><svg
             viewBox="0 0 24 24"
             fill="none"
@@ -720,8 +772,13 @@ const dust = [
           <BaseButton
             class="ctl small grid h-[36px] w-[36px] flex-none place-items-center rounded-full border-none bg-transparent text-inherit"
             data-fsq-toggle
+            :class="{ on: fsQ }"
+            aria-haspopup="dialog"
+            :aria-controls="queueId"
             :aria-expanded="fsQ"
             aria-label="播放队列"
+            @click="handleQueueTrigger"
+            @keydown="handleQueueTrigger"
             ><svg
               viewBox="0 0 24 24"
               fill="none"
@@ -790,23 +847,33 @@ const dust = [
         </div>
       </div>
     </div>
-    <div
+    <section
+      :id="queueId"
+      ref="queuePanel"
       class="fs-queue absolute top-[66px] right-[16px] z-[4] flex max-h-[calc(100%_-_86px)] w-[302px] max-w-[calc(100%_-_32px)] flex-col rounded-[18px] p-[12px]"
+      aria-label="播放队列"
+      role="dialog"
+      tabindex="-1"
       :inert="!fsQ"
+      @keydown.stop="queueContent?.browse($event)"
     >
       <div
-        class="fs-queue-head m-[2px_4px_10px] flex items-center justify-between text-[12px] font-extrabold tracking-[.1em]"
+        class="fs-queue-head m-[2px_4px_10px] flex shrink-0 items-center gap-2 text-[12px] font-extrabold tracking-[.1em]"
       >
-        <span>播放队列 · QUEUE</span
-        ><span
+        <span>播放队列 · QUEUE</span>
+        <span
           class="q-radio-chip rounded-full p-[3px_8px] text-[9.5px] font-extrabold tracking-[.06em] whitespace-nowrap text-white"
           data-radio-chip
           hidden
-          >电台续播中</span
-        ><BaseButton
+        >电台续播中</span>
+        <span class="ml-auto shrink-0 font-mono text-[10.5px] font-bold tracking-[.02em] whitespace-nowrap text-white/55">
+          {{ queueCount }} 首
+        </span>
+        <BaseButton
           class="fs-topbtn grid h-[38px] w-[38px] flex-none place-items-center rounded-full text-white"
           data-fsq-toggle
           aria-label="关闭队列"
+          @click="closeQueue"
           ><svg
             viewBox="0 0 24 24"
             fill="none"
@@ -817,12 +884,13 @@ const dust = [
             <path d="M6 6l12 12M18 6L6 18" /></svg
         ></BaseButton>
       </div>
-      <QueueList
+      <QueuePanelContent
         v-if="queueMounted"
+        ref="queueContent"
         :show-current="fsQ"
         compact
       />
-    </div>
+    </section>
   </div>
 </template>
 
@@ -857,6 +925,11 @@ const dust = [
 .fs :deep(button:focus-visible) {
   outline: 2px solid rgb(255 255 255 / 0.78);
   outline-offset: 3px;
+}
+.fs-queue:focus-visible,
+.fs-queue :deep(.qrow:focus-visible) {
+  outline: 2px solid rgb(255 255 255 / 0.78);
+  outline-offset: -2px;
 }
 .fs-lyrreturn {
   border-color: rgb(255 255 255 / 0.14);

@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import { isTauri } from '@tauri-apps/api/core'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import BaseButton from '@/components/ui/BaseButton.vue'
-import QueueList from '@/components/player/QueueList.vue'
+import QueuePanelContent from '@/components/player/QueuePanelContent.vue'
 import { usePlayer } from '@/composables/usePlayer'
 import { notify } from '@/services/notification'
 
@@ -112,7 +112,7 @@ async function openSource(event: MouseEvent): Promise<void> {
         >开启电台</BaseButton
       >
     </div>
-    <QueueList />
+    <QueuePanelContent />
   </aside>
 </template>
 

@@ -19,6 +19,7 @@ export interface PlayerController extends SourcePlayer {
   playNext(index: number): void
   moveQueue(from: number, to: number): void
   removeQueue(index: number): void
+  undoQueueRemoval(): number | undefined
   render(): void
   addUploadToLibrary(index: number): void
 }

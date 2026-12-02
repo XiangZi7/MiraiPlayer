@@ -10,9 +10,9 @@ import {
   watch,
 } from 'vue'
 import { useEventListener } from '@vueuse/core'
-import QueueList from '@/components/player/QueueList.vue'
+import { isQueueNavigationKey } from '@/components/player/QueueList.vue'
+import QueuePanelContent from '@/components/player/QueuePanelContent.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
-import EmptyState from '@/components/ui/EmptyState.vue'
 import { usePlayer } from '@/composables/usePlayer'
 
 const player = usePlayer()
@@ -20,7 +20,7 @@ const { settings, radioOn } = toRefs(player.state)
 const root = useTemplateRef<HTMLElement>('root')
 const panel = useTemplateRef<HTMLElement>('panel')
 const trigger = useTemplateRef<HTMLButtonElement>('trigger')
-const queueList = useTemplateRef<InstanceType<typeof QueueList>>('queueList')
+const content = useTemplateRef<InstanceType<typeof QueuePanelContent>>('content')
 const menuId = useId()
 const count = computed(() => player.state.queue?.length || 0)
 // 响应式状态
@@ -36,34 +36,34 @@ function close(restoreFocus = false): void {
   if (restoreFocus) trigger.value?.focus()
 }
 
-// 将焦点交给已展开的非模态面板，并让当前曲目进入可见范围。
+// 焦点随队列展开进入面板，内部虚拟列表负责定位当前曲目。
 async function toggle(): Promise<void> {
   state.open = !state.open
   if (!state.open) return
   await nextTick()
   if (!state.open) return
   panel.value?.focus({ preventScroll: true })
-  panel.value
-    ?.querySelector<HTMLElement>('.qrow.on')
-    ?.scrollIntoView({ block: 'nearest', behavior: 'instant' })
 }
 
-// 队列内方向键浏览曲目，阻断背景音量快捷键；不强制困住非模态 Tab 焦点。
+// 从触发键或面板逐首、逐页浏览队列，Tab 仍能离开面板。
 async function keydown(event: KeyboardEvent): Promise<void> {
+  if (event.isComposing || event.keyCode === 229) return
   if (event.key === 'Escape' && state.open) {
     event.preventDefault()
     event.stopPropagation()
     close(true)
     return
   }
-  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+  if (!isQueueNavigationKey(event.key)) return
   event.preventDefault()
   event.stopPropagation()
   if (!state.open) {
     state.open = true
     await nextTick()
+    if (!state.open) return
+    panel.value?.focus({ preventScroll: true })
   }
-  queueList.value?.browse(event)
+  content.value?.browse(event)
 }
 
 // 按钮和面板位于不同的 DOM 容器，两个区域之间移动焦点时保持打开。
@@ -73,7 +73,7 @@ function containsTarget(target: EventTarget | null): boolean {
     !!(
       root.value?.contains(target) ||
       panel.value?.contains(target) ||
-      queueList.value?.containsMenu(target)
+      content.value?.containsMenu(target)
     )
   )
 }
@@ -93,7 +93,7 @@ useEventListener(
     if (
       state.open &&
       event.key === 'Escape' &&
-      !queueList.value?.containsMenu(event.target)
+      !content.value?.containsMenu(event.target)
     )
       void keydown(event)
   },
@@ -207,17 +207,7 @@ onBeforeUnmount(() => close())
             </BaseButton>
           </header>
           <!-- 气泡列表区：复用真实队列与下一首播放操作，空态不展示演示曲目。 -->
-          <QueueList
-            ref="queueList"
-            v-if="count"
-            compact
-          />
-          <EmptyState
-            v-else
-            class="min-h-[140px]"
-            icon="playlist"
-            label="播放队列为空"
-          />
+          <QueuePanelContent ref="content" compact />
         </section>
       </Transition>
     </Teleport>

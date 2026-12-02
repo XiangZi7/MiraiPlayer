@@ -475,11 +475,10 @@ export function mountSourcePlayer(root, options = {}) {
     return TRACKS[current]?.catalog ? [current] : []
   }
 
-  // 首次播放时建立默认队列，显式选中的歌单队列由播放入口维护。
+  // 首次使用时建立队列，保留未选歌时的空队列及其待撤销记录。
   function ensureQueue() {
-    if (!state.queue || !state.queue.length) {
-      state.queue = defaultQueue()
-    }
+    if (!state.queue) state.queue = defaultQueue()
+    else if (!state.queue.length && TRACKS[state.idx]?.catalog) state.queue.push(state.idx)
   }
   // 原稿交互：保留 qpos 对应的界面行为与调用规则。
   function qpos() {
@@ -594,6 +593,7 @@ export function mountSourcePlayer(root, options = {}) {
     if (cur > -1) q.splice(cur, 1)
     if (cur > -1 && cur < p) p--
     q.splice(p + 1, 0, ti)
+    if (state.queueRemoval?.index === ti) state.queueRemoval = null
     buildLists()
     render()
   }
@@ -608,13 +608,37 @@ export function mountSourcePlayer(root, options = {}) {
     buildLists()
     render()
   }
-  // 按曲目身份移出非当前歌曲，菜单打开后重新排序也不会删错队列项。
+  // 按曲目身份移除非当前歌曲，并记录相邻曲目供本队列撤销。
   function removeQueue(index) {
-    if (index === state.idx) return
-    const position = state.queue?.indexOf(index) ?? -1
+    const queue = state.queue
+    if (!queue || index === state.idx) return
+    const position = queue.indexOf(index)
     if (position < 0) return
-    state.queue.splice(position, 1)
+    state.queueRemoval = {
+      index,
+      position,
+      previous: queue[position - 1],
+      next: queue[position + 1],
+    }
+    queue.splice(position, 1)
     render()
+  }
+
+  // 将刚移除的歌曲放回原下一首之前，缺少后邻时按前邻或原位置还原。
+  function undoQueueRemoval() {
+    const removal = state.queueRemoval
+    const queue = state.queue
+    if (!removal || !queue) return
+    state.queueRemoval = null
+    if (!TRACKS[removal.index]?.catalog || queue.includes(removal.index)) return
+    let position = queue.indexOf(removal.next)
+    if (position < 0) {
+      const previous = queue.indexOf(removal.previous)
+      position = previous < 0 ? removal.position : previous + 1
+    }
+    queue.splice(position, 0, removal.index)
+    render()
+    return removal.index
   }
   // 将原稿桌面功能入口接入对应的 Tauri 独立窗口。
   function handleUtil(u) {
@@ -1186,11 +1210,6 @@ export function mountSourcePlayer(root, options = {}) {
         el.classList.toggle('on', state.npOpen)
         el.setAttribute('aria-checked', state.npOpen ? 'true' : 'false')
       })
-      var fsx = p.querySelector('[data-fs]')
-      if (fsx) fsx.classList.toggle('qopen', state.fsQ)
-      p.querySelectorAll('[data-fsq-toggle]').forEach(function (el) {
-        el.classList.toggle('on', state.fsQ)
-      })
       p.style.setProperty('--glow', tr.glow)
       if (av) {
         var ambEl = p.querySelector('.fs-amb')
@@ -1568,12 +1587,6 @@ export function mountSourcePlayer(root, options = {}) {
       listenElement(el, 'click', function () {
         if (state.stage) closeStage()
         else void openStage(el)
-      })
-    })
-    p.querySelectorAll('[data-fsq-toggle]').forEach(function (el) {
-      listenElement(el, 'click', function () {
-        state.fsQ = !state.fsQ
-        render()
       })
     })
     p.querySelectorAll('[data-np-toggle],[data-np-switch]').forEach(
@@ -2496,6 +2509,7 @@ export function mountSourcePlayer(root, options = {}) {
     playNext,
     moveQueue,
     removeQueue,
+    undoQueueRemoval,
     render,
     addUploadToLibrary,
   }
