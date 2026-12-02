@@ -7,6 +7,13 @@ on:
         description: '已推送的版本标签（填写后发布该版本）；留空只构建开发包'
         required: false
         type: string
+      macos_arm64_runner:
+        description: 'Apple Silicon 包的运行器（旧标签请选择 macos-15）'
+        type: choice
+        default: macos-15
+        options:
+          - macos-15
+          - macos-15-intel
   push:
     branches: [main]
     tags: ['v*']
@@ -36,10 +43,14 @@ jobs:
         include:
           - { platform: windows_x64, runner: windows-2025, bundler_tools: '~/AppData/Local/tauri' }
           - { platform: macos_x64, runner: macos-15-intel }
-          - { platform: macos_arm64, runner: macos-15 }
+          # 推送时用 Intel runner 交叉构建，避免等待 ARM64 runner；旧标签可手动选原生构建。
+          - platform: macos_arm64
+            runner: ${{ inputs.macos_arm64_runner || 'macos-15-intel' }}
+            rust_target: ${{ inputs.macos_arm64_runner != 'macos-15' && 'aarch64-apple-darwin' || '' }}
           - { platform: linux_x64, runner: ubuntu-22.04, bundler_tools: '~/.cache/tauri' }
     env:
       RELEASE_TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+      RELEASE_BUILD_TARGET: ${{ matrix.rust_target }}
       APPIMAGE_EXTRACT_AND_RUN: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -51,6 +62,14 @@ jobs:
           node-version: '22.22.2'
           package-manager-cache: false
       - run: node scripts/check-release.mjs
+      - name: Check Apple Silicon cross-build support
+        if: matrix.rust_target != ''
+        shell: bash
+        run: |
+          if ! node --input-type=module -e 'import { releaseBuildTarget } from "./scripts/release-targets.mjs"; releaseBuildTarget(process.env)'; then
+            echo '::error::当前版本缺少交叉打包脚本。手动重建旧标签时请选择 macos-15。'
+            exit 1
+          fi
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
         with:
           run_install: false
@@ -67,10 +86,13 @@ jobs:
         run: |
           rustup toolchain install 1.96.0 --profile minimal
           rustup override set 1.96.0
+          if [[ -n "$RELEASE_BUILD_TARGET" ]]; then
+            rustup target add "$RELEASE_BUILD_TARGET"
+          fi
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: src-tauri -> target
-          key: ${{ matrix.platform }}
+          key: ${{ matrix.rust_target && format('{0}-{1}', matrix.platform, matrix.rust_target) || matrix.platform }}
       - name: Cache Tauri bundler tools
         if: matrix.bundler_tools != ''
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

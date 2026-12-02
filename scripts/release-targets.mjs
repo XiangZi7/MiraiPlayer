@@ -25,6 +25,14 @@ export const updaterTargets = {
   linux_x64: { key: 'linux-x86_64', extension: 'AppImage' },
 }
 
+// 读取 CI 指定的交叉编译目标，确保打包和归档使用同一个架构。
+export function releaseBuildTarget(environment) {
+  const triple = environment.RELEASE_BUILD_TARGET
+  if (!triple) return
+  if (triple !== 'aarch64-apple-darwin') throw new Error('不支持的发行构建目标 ' + triple)
+  return { triple, arch: 'arm64' }
+}
+
 // 按平台拼出用户下载的文件名。
 export function assetName(version, platform, { extension }) {
   const separator = platform === 'windows_x64' ? '_' : '.'

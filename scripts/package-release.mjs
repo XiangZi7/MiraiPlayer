@@ -4,20 +4,34 @@ import { copyFile, mkdir, readdir, readFile, rename, stat, writeFile } from 'nod
 import { join, resolve } from 'node:path'
 import './check-release.mjs'
 import { parseReleaseTag } from './release-version.mjs'
-import { assetName, checksum, createWindowsPortableZip, releaseTargets, updaterTargets } from './release-targets.mjs'
+import { assetName, checksum, createWindowsPortableZip, releaseBuildTarget, releaseTargets, updaterTargets } from './release-targets.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const { version } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
 const systems = { win32: 'windows', darwin: 'macos', linux: 'linux' }
-const platform = systems[process.platform] + '_' + process.arch
+const buildTarget = releaseBuildTarget(process.env)
+if (buildTarget && process.platform !== 'darwin') throw new Error('Apple Silicon 安装包需要在 macOS 上打包')
+const arch = buildTarget?.arch ?? process.arch
+const platform = systems[process.platform] + '_' + arch
 const targets = releaseTargets[platform]
 if (!targets) throw new Error('未配置发行目标 ' + platform)
 const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
 const metadata = {
   name: 'MiraiPlayer', ...parseReleaseTag('v' + version), commit,
-  platform: systems[process.platform], arch: process.arch,
+  platform: systems[process.platform], arch,
 }
-const release = join(root, 'src-tauri/target/release')
+const release = join(root, 'src-tauri', 'target', buildTarget?.triple ?? '', 'release')
+if (buildTarget) {
+  // 校验 DMG 和更新归档所用的应用二进制，防止把 Intel 包标为 Apple Silicon。
+  const contents = join(release, 'bundle', 'macos', 'MiraiPlayer.app', 'Contents')
+  const executable = execFileSync('plutil', [
+    '-extract', 'CFBundleExecutable', 'raw', '-o', '-', join(contents, 'Info.plist'),
+  ], { encoding: 'utf8' }).trim()
+  const actualArch = execFileSync('xcrun', [
+    'lipo', '-archs', join(contents, 'MacOS', executable),
+  ], { encoding: 'utf8' }).trim()
+  if (actualArch !== arch) throw new Error(`macOS 应用架构应为 ${arch}，实际为 ${actualArch}`)
+}
 const output = join(root, 'src-tauri/target/distribution', version, platform)
 await mkdir(output, { recursive: true })
 const names = []

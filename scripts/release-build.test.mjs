@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { releaseBuildArgs } from './release-build.mjs'
+import { releaseBuildTarget } from './release-targets.mjs'
 
 const config = JSON.parse(
   readFileSync(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8')
@@ -44,4 +45,21 @@ test('普通构建内置更新公钥且无需签名私钥', () => {
     '--',
     '--locked',
   ])
+})
+
+test('Intel 上构建和重试 Apple Silicon 包时使用一致的 Tauri 目标与归档架构', () => {
+  const environment = { RELEASE_BUILD_TARGET: 'aarch64-apple-darwin' }
+  const targetArgs = ['--target', 'aarch64-apple-darwin']
+  assert.deepEqual(releaseBuildTarget(environment), { triple: 'aarch64-apple-darwin', arch: 'arm64' })
+  assert.deepEqual(releaseBuildArgs(environment), ['build', ...targetArgs, '--', '--locked'])
+  const signing = {
+    ...environment,
+    RELEASE_TAG: 'v0.1.17',
+    TAURI_UPDATER_PUBLIC_KEY: pubkey,
+    TAURI_SIGNING_PRIVATE_KEY: 'test-private-key',
+  }
+  const config = JSON.stringify({ bundle: { createUpdaterArtifacts: true } })
+  assert.deepEqual(releaseBuildArgs(signing), ['build', '--config', config, ...targetArgs, '--', '--locked'])
+  assert.deepEqual(releaseBuildArgs(signing, true), ['bundle', '--config', config, ...targetArgs])
+  assert.throws(() => releaseBuildArgs({ RELEASE_BUILD_TARGET: '../release' }), /不支持的发行构建目标/)
 })

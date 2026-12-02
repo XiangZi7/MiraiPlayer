@@ -4,9 +4,9 @@
 
 ## 平台与产物
 
-GitHub Actions 使用四个原生构建任务，生成六个面向用户的文件。文件名以 `MiraiPlayer_<版本>_` 开头，后缀如下。
+GitHub Actions 使用四个构建任务，生成六个面向用户的文件。文件名以 `MiraiPlayer_<版本>_` 开头，后缀如下。
 
-| 构建环境 | 文件后缀 | 用途 |
+| 目标平台 | 文件后缀 | 用途 |
 | --- | --- | --- |
 | Windows x64 | `windows_x64_setup.exe` | 中英文可选的 NSIS 当前用户安装包 |
 | Windows x64 | `windows_x64_portable.zip` | 含独立的 `miraiplayer.exe`，配置和歌单仍保存在系统应用数据目录 |
@@ -15,6 +15,8 @@ GitHub Actions 使用四个原生构建任务，生成六个面向用户的文�
 | Ubuntu 22.04 x64 | `linux_x64.deb` | 由包管理器安装并处理运行依赖 |
 | Ubuntu 22.04 x64 | `linux_x64.AppImage` | 独立运行，包含播放音频所需的 GStreamer 框架 |
 
+推送触发的两个 macOS 任务都使用 `macos-15-intel`。Intel 包按本机架构构建，Apple Silicon 包通过 Tauri 的 `aarch64-apple-darwin` 目标交叉编译并生成 DMG。
+
 Windows 免安装版需要系统具备 WebView2 Runtime，安装版可在缺少运行时时下载。当前流程生成的 Windows 文件没有 Authenticode 签名。macOS 包使用 ad-hoc 签名，未做 Developer ID 公证，Gatekeeper 可能要求用户确认来源。Linux AppImage 的兼容范围取决于目标系统的 glibc、FUSE 和桌面环境。Linux 音频依赖配置依据 [Tauri 的 AppImage 多媒体说明](https://v2.tauri.app/distribute/appimage/#multimedia-support-via-gstreamer)。
 
 ## 构建开发包
@@ -22,7 +24,7 @@ Windows 免安装版需要系统具备 WebView2 Runtime，安装版可在缺少�
 包含源码或构建配置的普通推送到达 `main` 时会自动打包并保留 Actions 附件。`pnpm release` 同时推送版本提交和标签时，由标签负责四个平台的构建，分支任务跳过。其他分支也可以手动触发同一流程。
 
 1. 将源码、锁文件和工作流提交到 GitHub。手动运行按钮需要该工作流已存在于仓库默认分支。
-2. 打开 **Actions → Desktop packages → Run workflow**，选择要打包的分支。
+2. 打开 **Actions → Desktop packages → Run workflow**，选择要打包的分支。`macos_arm64_runner` 默认使用 `macos-15` 做 Apple Silicon 原生构建。要使用 `macos-15-intel` 交叉编译，所选分支或标签需包含支持交叉编译的发布脚本。
 3. 在完成的运行页面展开 **Artifacts**。四个按平台命名的归档保留 14 天，每个归档包含本平台安装文件和校验清单。
 
 各平台先核对发行版本和元数据，再由 Tauri 执行前端类型检查、生产构建和原生打包。可在失败的任务日志中定位对应步骤。[发行工作流](../.github/workflows/release.yml)
@@ -52,7 +54,7 @@ Windows 免安装版需要系统具备 WebView2 Runtime，安装版可在缺少�
 
 版本标签触发四个构建任务。发布任务核对每个平台的源提交、版本、架构和 SHA-256，根据上次公开版本以来的提交生成中文更新日志与安装包直链。全部附件上传完成后公开 Release。预发布标签会标为 *Pre-release*。
 
-构建环境临时故障时可重跑失败任务，或在工作流手动运行时填写已推送的版本标签。如果修复涉及源码或工作流，先提交修复，再运行 `pnpm release` 创建指向新提交的标签。已有草稿可继续上传。普通主分支推送和留空标签的手动运行只产生开发包。
+构建环境临时故障时可重跑失败任务，或在工作流手动运行时填写已推送的版本标签。手动重建 `v0.1.17` 等早于交叉编译改动的标签时，选择 `macos-15`，因为构建会读取对应标签中的原生打包脚本。如果修复涉及标签中的应用源码或发布脚本，先提交修复，再运行 `pnpm release` 创建指向新提交的标签。已有草稿可继续上传。普通主分支推送和留空标签的手动运行只产生开发包。
 
 ### 启用应用内更新
 
@@ -74,6 +76,7 @@ Windows 免安装版需要系统具备 WebView2 Runtime，安装版可在缺少�
 
 | 现象 | 核对位置 | 处理 |
 | --- | --- | --- |
+| `Build macos_arm64` 排队后取消，未执行任何步骤 | 任务的 Annotations 出现 `The job was not acquired by Runner of type hosted` | 在原运行中选择 **Re-run failed jobs**，沿用已推送的标签和仍可用的成功产物 |
 | 版本校验失败 | 标签、`package.json`、Rust manifest 与 lock 中的本项目条目 | 将目标版本同步后重新运行本地校验 |
 | Linux 打包缺少桌面库或媒体组件 | apt 安装步骤、WebKitGTK 4.1、GStreamer | 使用工作流列出的依赖和构建发行版 |
 | Windows 打包工具临时下载失败 | `Build desktop packages` 的 NSIS 下载日志 | 确认上游恢复后重试失败任务 |
@@ -101,7 +104,7 @@ Windows 的 NSIS 安装包位于 `src-tauri/target/release/bundle/nsis/`。普�
 | `version.json` | 应用版本、对应标签名、Git 提交、平台和架构 |
 | `SHA256SUMS.txt` | 两个分发包和版本信息的 SHA-256 |
 
-`release-output/` 按 MiraiHub 的约定由 Git 忽略。按版本与平台归档的副本位于 `src-tauri/target/distribution/<版本>/<平台>/`。本机只构建当前系统的包，GitHub Actions 在四个原生环境分别构建。在线曲库使用构建时配置的后端，自建服务可在打包前设置 `VITE_APP_BASE_API`。
+`release-output/` 按 MiraiHub 的约定由 Git 忽略。按版本与平台归档的副本位于 `src-tauri/target/distribution/<版本>/<平台>/`。本机打包默认使用当前系统和架构。在线曲库使用构建时配置的后端，自建服务可在打包前设置 `VITE_APP_BASE_API`。
 
 ## 核验下载
 

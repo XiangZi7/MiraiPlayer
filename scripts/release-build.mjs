@@ -3,10 +3,12 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { releaseBuildTarget } from './release-targets.mjs'
 import { parseReleaseTag } from './release-version.mjs'
 
 // 配置正式版签名；macOS 重试沿用 app 和 dmg 两种目标以生成更新归档。
 export function releaseBuildArgs(environment, bundleOnly = false) {
+  const target = releaseBuildTarget(environment)
   const pubkey = environment.TAURI_UPDATER_PUBLIC_KEY?.trim()
   const hasPrivateKey = Boolean(environment.TAURI_SIGNING_PRIVATE_KEY?.trim())
   const tag = environment.RELEASE_TAG
@@ -26,6 +28,7 @@ export function releaseBuildArgs(environment, bundleOnly = false) {
     }
     config.push('--config', JSON.stringify({ bundle: { createUpdaterArtifacts: true } }))
   }
+  if (target) config.push('--target', target.triple)
   return bundleOnly ? ['bundle', ...config] : ['build', ...config, '--', '--locked']
 }
 
