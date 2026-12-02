@@ -1,41 +1,36 @@
 <script setup lang="ts">
-withDefaults(
+import { computed } from 'vue'
+import { Icon } from '@iconify/vue/offline'
+import { uiIcons, type UiIconName } from '@/components/ui/icon-data'
+
+const props = withDefaults(
   defineProps<{
     type?: 'button' | 'submit' | 'reset'
     loading?: boolean
     disabled?: boolean
+    icon?: UiIconName
   }>(),
   { type: 'button', loading: false, disabled: false }
 )
+
+// 等待时在图标原位显示加载状态，按钮文字和可访问名称继续由调用处提供。
+const displayedIcon = computed(() => props.loading ? uiIcons['loader-circle'] : props.icon && uiIcons[props.icon])
 </script>
 
 <template>
-  <!-- 视觉类名、SVG 与数据钩子由原稿传入，公共组件只统一按钮语义和状态。 -->
+  <!-- 公共按钮统一图标、加载和禁用语义，保留调用处的视觉类名与数据钩子。 -->
   <button
     :type="type"
     :disabled="disabled || loading"
     :aria-busy="loading || undefined"
   >
-    <svg
-      v-if="loading"
-      class="base-button-spinner inline-block size-3.5 shrink-0 align-middle motion-safe:animate-spin"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      stroke-width="1.75"
+    <Icon
+      v-if="displayedIcon"
+      :icon="displayedIcon"
+      class="inline-block shrink-0 align-middle"
+      :class="[icon ? 'size-4' : 'size-3.5', { 'base-button-spinner motion-safe:animate-spin': loading }]"
       aria-hidden="true"
-    >
-      <circle
-        cx="8"
-        cy="8"
-        r="5.5"
-        opacity=".2"
-      />
-      <path
-        d="M8 2.5A5.5 5.5 0 0 1 13.5 8"
-        stroke-linecap="round"
-      />
-    </svg>
+    />
     <slot />
   </button>
 </template>

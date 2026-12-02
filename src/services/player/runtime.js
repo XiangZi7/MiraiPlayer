@@ -244,7 +244,8 @@ export function mountSourcePlayer(root, options = {}) {
       if (request.signal.aborted) return
       if (lines.length) {
         catalogLyrics = lines
-        hasTimedLyrics = lines.some(line => line.words || line.trWords)
+        hasTimedLyrics = lines.some(line => line.words || line.trWords || line.romanizedWords)
+        state.hasRomanization = lines.some(line => line.romanized)
         render()
       }
     } catch {
@@ -323,10 +324,10 @@ export function mountSourcePlayer(root, options = {}) {
       wordCue = undefined
     } else {
       const line = lines[index]
-      const row = line?.words || line?.trWords ? lyricRow(viewport, index) : undefined
+      const row = line?.words || line?.trWords || line?.romanizedWords ? lyricRow(viewport, index) : undefined
       const parts = row && row === wordCue?.row ? wordCue.parts : []
       if (row && row !== wordCue?.row) {
-        const timings = [...(line.words ?? []), ...(line.trWords ?? [])]
+        const timings = [...(line.words ?? []), ...(line.romanizedWords ?? []), ...(line.trWords ?? [])]
         row.querySelectorAll('.fl-word').forEach((node, wordIndex) => {
           parts.push({ node, word: timings[wordIndex], percent: -1 })
         })
@@ -356,7 +357,7 @@ export function mountSourcePlayer(root, options = {}) {
   // 只有当前句需要逐字填色；移出高亮后合并词段，保留按钮、键盘焦点和行高。
   function setWordSpans(row, line, active) {
     if (!row || !line) return
-    for (const [selector, words] of [['.fl-o', line.words], ['.fl-tr', line.trWords]]) {
+    for (const [selector, words] of [['.fl-o', line.words], ['.fl-romanized', line.romanizedWords], ['.fl-tr', line.trWords]]) {
       if (!words?.length) continue
       const text = row.querySelector(selector)
       if (!text) continue
@@ -512,16 +513,17 @@ export function mountSourcePlayer(root, options = {}) {
     if (!state.queue) state.queue = defaultQueue()
     else if (!state.queue.length && isPlayableTrack(TRACKS[state.idx])) state.queue.push(state.idx)
   }
-  // 原稿交互：保留 qpos 对应的界面行为与调用规则。
+  // 同一首歌可以占据多个队列位置，播放和编辑都以正在播放的那一项为准。
   function qpos() {
     ensureQueue()
-    return state.queue.indexOf(state.idx)
+    const position = state.queuePosition
+    return state.queue[position] === state.idx ? position : state.queue.indexOf(state.idx)
   }
   // 原稿交互：保留 queueNextTi 对应的界面行为与调用规则。
   function queueNextTi() {
     ensureQueue()
     var q = state.queue,
-      p = q.indexOf(state.idx)
+      p = qpos()
     if (state.repeat === 2) return state.idx
     if (p < q.length - 1) return q[p + 1]
     if (state.repeat === 1 || state.radioOn) return q[0] ?? null
@@ -560,16 +562,19 @@ export function mountSourcePlayer(root, options = {}) {
   }
   /* queue editing : play-next + drag reorder */
   // 把有效曲目放到当前歌曲之后，未选歌时放在队首。
-  function playNext(ti) {
+  function playNext(ti, position) {
     if (!isPlayableTrack(TRACKS[ti])) return
+    if (position === undefined && ti === state.idx) return
     ensureQueue()
-    if (ti === state.idx) return
     var q = state.queue,
-      p = q.indexOf(state.idx),
-      cur = q.indexOf(ti)
+      p = qpos(),
+      cur = position ?? q.indexOf(ti)
+    if (position !== undefined && q[position] !== ti) return
+    if (cur >= 0 && cur === p) return
     if (cur > -1) q.splice(cur, 1)
     if (cur > -1 && cur < p) p--
     q.splice(p + 1, 0, ti)
+    state.queuePosition = p
     radio.editedQueue(ti)
     if (state.queueRemoval?.index === ti) state.queueRemoval = null
     buildLists()
@@ -579,20 +584,25 @@ export function mountSourcePlayer(root, options = {}) {
   function moveQueue(from, to) {
     var q = state.queue
     if (!q || from < 0 || from >= q.length) return
+    const current = qpos()
     var it = q.splice(from, 1)[0]
     if (to > from) to--
     to = Math.max(0, Math.min(q.length, to))
     q.splice(to, 0, it)
+    if (current === from) state.queuePosition = to
+    else if (current >= 0) {
+      const afterRemoval = current - Number(from < current)
+      state.queuePosition = afterRemoval + Number(to <= afterRemoval)
+    }
     radio.editedQueue()
     buildLists()
     render()
   }
-  // 按曲目身份移除非当前歌曲，并记录相邻曲目供本队列撤销。
-  function removeQueue(index) {
+  // 只移除指定的队列项，保留正在播放的那次出现及撤销位置。
+  function removeQueue(index, position = state.queue?.indexOf(index)) {
     const queue = state.queue
-    if (!queue || index === state.idx) return
-    const position = queue.indexOf(index)
-    if (position < 0) return
+    const current = qpos()
+    if (!queue || queue[position] !== index || position === current) return
     state.queueRemoval = {
       index,
       position,
@@ -600,26 +610,31 @@ export function mountSourcePlayer(root, options = {}) {
       next: queue[position + 1],
     }
     queue.splice(position, 1)
+    state.queuePosition = current - Number(position < current)
     radio.editedQueue(index, true)
     render()
   }
 
-  // 将刚移除的歌曲放回原下一首之前，缺少后邻时按前邻或原位置还原。
+  // 还原被移除的那一次出现，优先保持原位置及相邻次序。
   function undoQueueRemoval() {
     const removal = state.queueRemoval
     const queue = state.queue
     if (!removal || !queue) return
     state.queueRemoval = null
-    if (!isPlayableTrack(TRACKS[removal.index]) || queue.includes(removal.index)) return
-    let position = queue.indexOf(removal.next)
-    if (position < 0) {
-      const previous = queue.indexOf(removal.previous)
-      position = previous < 0 ? removal.position : previous + 1
+    if (!isPlayableTrack(TRACKS[removal.index])) return
+    const current = qpos()
+    let position = Math.min(removal.position, queue.length)
+    if (queue[position] !== removal.next && queue[position - 1] !== removal.previous) {
+      const next = queue.indexOf(removal.next)
+      const previous = queue.lastIndexOf(removal.previous)
+      if (next >= 0) position = next
+      else if (previous >= 0) position = previous + 1
     }
     queue.splice(position, 0, removal.index)
+    state.queuePosition = current + Number(current >= 0 && position <= current)
     radio.editedQueue(removal.index)
     render()
-    return removal.index
+    return position
   }
   // 将原稿桌面功能入口接入对应的 Tauri 独立窗口。
   function handleUtil(u) {
@@ -1048,6 +1063,7 @@ export function mountSourcePlayer(root, options = {}) {
           return '<' + tag + (reading ? '' : ' type="button"') + ' class="fl-line" tabindex="-1" aria-current="false" data-lj="' +
             i + '" style="' + chatLineStyle(state.idx, i) + '">' +
             lyricMarkup('fl-o', line.o, line.words) +
+            (line.romanized ? lyricMarkup('fl-romanized', line.romanized, line.romanizedWords) : '') +
             (line.tr ? lyricMarkup('fl-tr', line.tr, line.trWords) : '') + '</' + tag + '>'
         }).join('')
         for (let i = start; i < end; i++) {
@@ -1131,6 +1147,7 @@ export function mountSourcePlayer(root, options = {}) {
       preamp: state.settings.eqPreamp,
       gains: parseEqualizerGains(state.settings.eqGains),
       autoHeadroom: state.settings.eqAutoHeadroom,
+      normalize: state.settings.normalize,
     })
     audio.setSpectrumMotion(state.settings.motion && !state.stage)
     const npOpen = state[nowPlayingKey()]
@@ -1377,7 +1394,7 @@ export function mountSourcePlayer(root, options = {}) {
     }
     const track = TRACKS[state.idx]
     if (!track) {
-      if (v && state.queue?.length) selectTrack(state.queue[0], true)
+      if (v && state.queue?.length) selectQueuePosition(0)
       return
     }
     const source = track.catalog
@@ -1461,7 +1478,7 @@ export function mountSourcePlayer(root, options = {}) {
   // 保留原稿全屏切歌的分层交叉入场动画。
 
   // 按原稿时序切歌，选中队列外的曲目时清理电台请求和旧队列。
-  function selectTrack(i, autoplay, dir) {
+  function selectTrack(i, autoplay, dir, position) {
     if (!isPlayableTrack(TRACKS[i])) return
     var old = state.idx
     nativeDirection = dir || (i > old ? 1 : -1)
@@ -1480,8 +1497,10 @@ export function mountSourcePlayer(root, options = {}) {
     lyricRequest = undefined
     catalogLyrics = null
     hasTimedLyrics = false
+    state.hasRomanization = false
     state.resumeTime = 0
     state.idx = i
+    state.queuePosition = state.queue[position] === i ? position : state.queue.indexOf(i)
     state.t = 0
     render()
     if (autoplay) setPlaying(true)
@@ -1499,34 +1518,57 @@ export function mountSourcePlayer(root, options = {}) {
     state.queue = [...new Set(indices.filter(index => isPlayableTrack(TRACKS[index])))]
     selectTrack(index, true)
   }
+  // 按实际位置开始播放，保留交换歌单里的重复项与顺序。
+  function playOrderedTracks(indices, position) {
+    if (!isPlayableTrack(TRACKS[indices[position]])) return
+    const playable = index => isPlayableTrack(TRACKS[index])
+    radio.reset()
+    state.queue = indices.filter(playable)
+    selectQueuePosition(indices.slice(0, position).filter(playable).length)
+  }
+  // 在保留当前播放的情况下，把交换歌单的可播放项按顺序追加到末尾。
+  function appendTracks(indices) {
+    const playable = indices.filter(index => isPlayableTrack(TRACKS[index]))
+    if (!playable.length) return
+    const current = qpos()
+    radio.reset()
+    state.queue = [...state.queue, ...playable]
+    state.queuePosition = current
+    render()
+  }
+  // 点击、键盘和循环切歌都选择实际队列位置。
+  function selectQueuePosition(position, direction) {
+    const index = state.queue?.[position]
+    if (index !== undefined) selectTrack(index, true, direction, position)
+  }
   // 下一首先读真实队列，电台到达队尾时合并重复的续播请求。
   function nextTrack() {
     ensureQueue()
     var q = state.queue,
-      p = q.indexOf(state.idx)
+      p = qpos()
     if (p === -1) {
-      selectTrack(q[0], true, 1)
+      selectQueuePosition(0, 1)
       return
     }
     if (state.shuffle) {
       if (q.length > 1) {
-        var n = p
-        while (n === p) n = Math.floor(Math.random() * q.length)
-        selectTrack(q[n], true, 1)
+        const choice = Math.floor(Math.random() * (q.length - 1))
+        const n = choice + Number(choice >= p)
+        selectQueuePosition(n, 1)
       } else if (state.radioOn) radio.advanceAtTail(false)
       return
     }
     if (p > -1 && p < q.length - 1) {
-      selectTrack(q[p + 1], true, 1)
+      selectQueuePosition(p + 1, 1)
       return
     }
     if (state.radioOn) {
       radio.advanceAtTail(false)
       return
     }
-    selectTrack(q[0], true, 1)
+    selectQueuePosition(0, 1)
   }
-  // 原稿交互：保留 prevTrack 对应的界面行为与调用规则。
+  // 返回真实队列位置上的上一首，已经播放超过三秒时先回到歌曲开头。
   function prevTrack() {
     if (state.t > 3) {
       seekTo(0)
@@ -1534,8 +1576,8 @@ export function mountSourcePlayer(root, options = {}) {
     }
     ensureQueue()
     var q = state.queue,
-      p = q.indexOf(state.idx)
-    selectTrack(p === -1 ? q[q.length - 1] : q[(p - 1 + q.length) % q.length], true, -1)
+      p = qpos()
+    selectQueuePosition(p === -1 ? q.length - 1 : (p - 1 + q.length) % q.length, -1)
   }
 
   function bindPlayer(p) {
@@ -2464,11 +2506,14 @@ export function mountSourcePlayer(root, options = {}) {
     refresh,
     navigate: setPage,
     selectTrack,
+    selectQueuePosition,
     reloadPlayback,
     setOutputDevice: audio.setOutputDevice,
     openStage,
     closeStage,
     playTracks,
+    playOrderedTracks,
+    appendTracks,
     startRadio: radio.start,
     startPrivateFm,
     toggleRadio,

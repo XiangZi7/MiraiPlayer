@@ -9,6 +9,7 @@ export const platformNames: Record<MusicPlatform, string> = {
   kuwo: '酷我音乐',
   qq: 'QQ 音乐',
   bilibili: 'B 站音频',
+  migu: '咪咕音乐',
 }
 
 export { defaultCover }

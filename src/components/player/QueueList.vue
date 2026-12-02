@@ -15,7 +15,6 @@ import {
   nextTick,
   onMounted,
   reactive,
-  toRefs,
   useTemplateRef,
   watch,
 } from 'vue'
@@ -36,9 +35,16 @@ const props = defineProps<{
 const { state, tracks, controller } = usePlayer()
 const menu = useTemplateRef<InstanceType<typeof BaseContextMenu>>('menu')
 const { sections } = useTrackContext()
-const queueRows = computed(() =>
-  (state.queue ?? []).map((index, position) => ({ index, position }))
-)
+const queueRows = computed(() => {
+  const seen = new Map<number, number>()
+  return (state.queue ?? []).map((index, position) => {
+    const occurrence = seen.get(index) ?? 0
+    seen.set(index, occurrence + 1)
+    return { index, position, key: `${index}:${occurrence}` }
+  })
+})
+const currentPosition = computed(() => state.queue?.[state.queuePosition] === state.idx
+  ? state.queuePosition : state.queue?.indexOf(state.idx) ?? -1)
 const keyword = computed(() =>
   (props.search ?? '').normalize('NFKC').trim().toLowerCase()
 )
@@ -65,7 +71,7 @@ const { list, wrapperProps, containerProps, scrollTo } = useVirtualList(
     overscan: 4,
   }
 )
-// 滚动按结果中的行号计算，下一帧根据曲目身份聚焦，以免筛选或重排后指向另一首歌。
+// 按筛选结果滚动，下一帧为实际队列项恢复焦点。
 async function reveal(
   position: number,
   focus: boolean | 'more' = true
@@ -80,27 +86,27 @@ async function reveal(
   )
     scrollTo(position, { block: 'nearest', behavior: 'instant' })
   await nextTick()
-  const attribute = focus === 'more' ? 'data-queue-more' : 'data-ti'
-  const element = viewport.querySelector<HTMLElement>(`[${attribute}="${row.index}"]`)
+  const selector = `[data-qpos="${row.position}"]` + (focus === 'more' ? ' [data-queue-more]' : '')
+  const element = viewport.querySelector<HTMLElement>(selector)
   if (!element?.getClientRects().length) return false
   if (focus) element.focus({ preventScroll: true })
   return !focus || document.activeElement === element
 }
-// 工具栏和撤销操作按真实曲目定位；被当前条件筛掉时交给调用方处理焦点。
-function revealTrack(index: number, focus = true): Promise<boolean> {
-  return reveal(results.value.findIndex(row => row.index === index), focus)
+// 队列工具按实际位置定位，被当前条件筛掉时交给调用方处理焦点。
+function revealPosition(position: number, focus = true): Promise<boolean> {
+  return reveal(results.value.findIndex(row => row.position === position), focus)
 }
 // 用户点击定位时聚焦当前行，首次打开弹层时只调整可见区域。
 function revealCurrent(focus = true): Promise<boolean> {
-  return revealTrack(state.idx, focus)
+  return revealPosition(currentPosition.value, focus)
 }
 // 排序后继续操作原曲目；移除后接续原位置的相邻曲目，保留行或更多按钮的焦点。
-watch(queueRows, async rows => {
+watch(queueRows, async (rows, previous) => {
   const viewport = containerProps.ref.value
   const focused = document.activeElement
   const row = focused?.closest<HTMLElement>('[data-view-pos]')
   if (!viewport || !row || !viewport.contains(row)) return
-  const index = Number(row.dataset.ti)
+  const oldRow = previous[Number(row.dataset.qpos)]
   const oldPosition = Number(row.dataset.viewPos)
   const focus = focused?.hasAttribute('data-queue-more') ? 'more' : true
   await nextTick()
@@ -113,7 +119,9 @@ watch(queueRows, async rows => {
     viewport.focus({ preventScroll: true })
     return
   }
-  const newPosition = results.value.findIndex(item => item.index === index)
+  const removed = state.queueRemoval
+  const newPosition = removed?.position === oldRow?.position && removed?.index === oldRow?.index
+    ? -1 : results.value.findIndex(item => item.key === oldRow?.key)
   const position = newPosition >= 0
     ? newPosition
     : Math.min(oldPosition, resultCount.value - 1)
@@ -183,29 +191,29 @@ watch(
 function containsMenu(target: EventTarget | null): boolean {
   return menu.value?.contains(target) ?? false
 }
-defineExpose({ browse, containsMenu, resultCount, revealCurrent, revealTrack })
+defineExpose({ browse, containsMenu, resultCount, revealCurrent, revealPosition })
 const drag = reactive({
-  /** 正在拖动的曲目索引。 */ source: null as number | null,
-  /** 拖放指针所在的曲目索引。 */ over: null as number | null,
+  /** 正在拖动的真实队列位置。 */ source: null as number | null,
+  /** 拖放指针所在的真实队列位置。 */ over: null as number | null,
   /** 是否放到目标之后。 */ after: false,
 })
 
-// 记录拖动曲目的身份，放置时再读取它在真实队列中的位置。
-function start(event: DragEvent, index: number, position: number): void {
-  drag.source = index
+// 记录真实队列位置，使重复曲目也能单独拖动。
+function start(event: DragEvent, position: number): void {
+  drag.source = position
   if (event.dataTransfer) {
     event.dataTransfer.effectAllowed = 'move'
     event.dataTransfer.setData('text/plain', String(position))
   }
 }
 
-// 根据目标行的中线标记前插或后插，筛选结果仍按曲目身份高亮。
-function hover(event: DragEvent, index: number): void {
-  if (drag.source === null || drag.source === index) return
+// 根据目标行的中线标记前插或后插，筛选后仍使用原队列位置。
+function hover(event: DragEvent, position: number): void {
+  if (drag.source === null || drag.source === position) return
   event.preventDefault()
   if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
-  drag.over = index
+  drag.over = position
   drag.after = event.clientY - rect.top > rect.height / 2
 }
 
@@ -222,21 +230,16 @@ watch(() => state.queue, () => {
   menu.value?.close(true)
 })
 
-// 把筛选视图中的源曲目和目标曲目映射回完整队列，保留其他歌曲的相对顺序。
-function drop(event: DragEvent, index: number): void {
+// 在原队列内移动一个位置上的曲目，保留其他歌曲的相对顺序。
+function drop(event: DragEvent, position: number): void {
   event.preventDefault()
-  const queue = state.queue
-  if (drag.source !== null && drag.source !== index && queue) {
-    const from = queue.indexOf(drag.source)
-    const to = queue.indexOf(index)
-    if (from >= 0 && to >= 0) controller()?.moveQueue(from, to + (drag.after ? 1 : 0))
-  }
+  if (drag.source !== null && drag.source !== position && drag.over === position)
+    controller()?.moveQueue(drag.source, position + Number(drag.after))
   end()
 }
-const { idx } = toRefs(state)
 
-// 每个队列共用一个浮层，打开时记录真实曲目索引，虚拟位置变化后仍操作原曲目。
-function openMenu(event: MouseEvent | KeyboardEvent, index: number): void {
+// 菜单接收当前项在完整队列的位置，让重复歌曲各自保留一套操作。
+function openMenu(event: MouseEvent | KeyboardEvent, index: number, position: number): void {
   if (!menu.value?.handles(event)) return
   const track = tracks[index]
   const entry = event.currentTarget
@@ -252,8 +255,9 @@ function openMenu(event: MouseEvent | KeyboardEvent, index: number): void {
     label: `《${track.title}》的队列操作`,
     sections: sections(
       track,
-      () => controller()?.selectTrack(index, true),
-      index
+      () => { if (state.queue?.[position] === index) controller()?.selectQueuePosition(position) },
+      index,
+      position
     ),
     trigger,
     toggleTrigger,
@@ -275,16 +279,16 @@ function openMenu(event: MouseEvent | KeyboardEvent, index: number): void {
       :class="compact ? 'fsq-list' : 'queue'"
     >
       <div
-        v-for="{ data: { index, position }, index: viewPosition } in list"
-        :key="index"
+        v-for="{ data: { index, position, key }, index: viewPosition } in list"
+        :key="key"
         class="qrow cursor-pointer"
         :class="[
           compact ? 'fsq-item' : 'qitem',
           {
-            on: index === idx,
-            dragging: drag.source === index,
-            'drop-before': drag.over === index && !drag.after,
-            'drop-after': drag.over === index && drag.after,
+            on: position === currentPosition,
+            dragging: drag.source === position,
+            'drop-before': drag.over === position && !drag.after,
+            'drop-after': drag.over === position && drag.after,
           },
         ]"
         :data-ti="index"
@@ -293,21 +297,21 @@ function openMenu(event: MouseEvent | KeyboardEvent, index: number): void {
         draggable="true"
         role="button"
         tabindex="0"
-        @click="controller()?.selectTrack(index, true)"
-        @contextmenu="openMenu($event, index)"
-        @keydown="openMenu($event, index)"
-        :aria-current="index === idx ? 'true' : undefined"
+        @click="controller()?.selectQueuePosition(position)"
+        @contextmenu="openMenu($event, index, position)"
+        @keydown="openMenu($event, index, position)"
+        :aria-current="position === currentPosition ? 'true' : undefined"
         @keydown.enter.self.stop.prevent="
-          controller()?.selectTrack(index, true)
+          controller()?.selectQueuePosition(position)
         "
         @keydown.space.self.stop.prevent="
-          controller()?.selectTrack(index, true)
+          controller()?.selectQueuePosition(position)
         "
-        @dragstart="start($event, index, position)"
-        @dragover="hover($event, index)"
+        @dragstart="start($event, position)"
+        @dragover="hover($event, position)"
         @dragleave="drag.over = null"
         @dragend="end"
-        @drop="drop($event, index)"
+        @drop="drop($event, position)"
       >
         <span
           class="qdrag grid w-[13px] flex-none cursor-grab place-items-center opacity-[.35]"
@@ -362,8 +366,8 @@ function openMenu(event: MouseEvent | KeyboardEvent, index: number): void {
           title="更多操作"
           :aria-label="`《${tracks[index]!.title}》的更多操作`"
           aria-haspopup="menu"
-          :aria-expanded="menu?.activeToggleTrigger?.dataset.queueMore === String(index)"
-          @click.stop="openMenu($event, index)"
+          :aria-expanded="menu?.activeToggleTrigger?.closest('[data-qpos]')?.getAttribute('data-qpos') === String(position)"
+          @click.stop="openMenu($event, index, position)"
           ><svg
             viewBox="0 0 24 24"
             fill="currentColor"
@@ -386,7 +390,7 @@ function openMenu(event: MouseEvent | KeyboardEvent, index: number): void {
             /></svg
         ></BaseButton>
         <span class="qd">{{ formatTime(tracks[index]!.dur) }}</span>
-        <TrackPlaybackBars :active="index === idx" />
+        <TrackPlaybackBars :active="position === currentPosition" />
       </div>
     </div>
     <BaseContextMenu

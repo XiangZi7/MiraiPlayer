@@ -54,13 +54,15 @@ const savedTheme = useLocalStorage<string>('miraiMusic.lyricTheme', themes[0].va
 const state = reactive({
   // 原文与译文是否同时显示，仅影响当前全屏页的阅读方式。
   showTranslation: true,
+  // 罗马音单独显示，避免覆盖平台提供的译文。
+  showRomanization: false,
   // 阅读模式将歌词放到舞台中央，不改变播放或全局布局设置。
   reading: false,
   // 全屏歌词的样式，跨会话保留。
   theme:
     themes.find(option => option.value === savedTheme.value)?.value ?? themes[0].value,
 })
-const { showTranslation, reading, theme } = toRefs(state)
+const { showTranslation, showRomanization, reading, theme } = toRefs(state)
 // 对话主题用当前曲目封面作为来信头像，切歌时同步替换。
 const chatCover = computed(() => {
   const cover = player.tracks[player.state.idx]?.cover
@@ -179,8 +181,8 @@ async function applyLyricsView(
   }
 }
 
-// 阅读与译文沿用原来的两个独立开关。
-function toggleLyricsView(kind: 'reading' | 'showTranslation'): void {
+// 阅读、译文和罗马音都可以独立开关，连续切换以后一次为准。
+function toggleLyricsView(kind: 'reading' | 'showTranslation' | 'showRomanization'): void {
   void applyLyricsView({ [kind]: !requested[kind] }, kind === 'reading')
 }
 
@@ -273,7 +275,7 @@ function alignLyrics(): void {
 }
 
 // 歌词显示方式变化后等待 Vue 完成布局，再交还原有歌词跟随逻辑。
-watch(() => [state.showTranslation, state.reading, state.theme], alignLyrics, {
+watch(() => [state.showTranslation, state.showRomanization, state.reading, state.theme], alignLyrics, {
   flush: 'post',
 })
 // 首次挂载也写回有效主题，将旧版微光偏好迁移到时尚。
@@ -339,6 +341,7 @@ const dust = [
       qopen: fsQ,
       'fs-reading': reading,
       'fs-no-translation': !showTranslation,
+      'fs-no-romanization': !showRomanization,
       'fs-paused': !playing && !audioLoading,
       'fs-calm': !settings.motion,
       'fs-nocover': noCover,
@@ -423,6 +426,13 @@ const dust = [
         data-tauri-drag-region
       >
         <!-- 译文与阅读操作收进顶栏，歌词列留给对话与定位。 -->
+        <Transition name="romanization-control" :css="settings.motion">
+          <BaseButton v-if="player.state.hasRomanization"
+            class="fs-tool inline-flex h-[30px] shrink-0 items-center rounded-[9px] px-2 text-xs font-semibold"
+            :aria-pressed="showRomanization" aria-label="显示罗马音"
+            :title="showRomanization ? '隐藏罗马音' : '显示罗马音'"
+            @click="toggleLyricsView('showRomanization')">罗马音</BaseButton>
+        </Transition>
         <BaseButton
           class="fs-tool grid size-[30px] flex-none place-items-center rounded-[9px]"
           :aria-pressed="showTranslation"
@@ -951,7 +961,8 @@ const dust = [
   letter-spacing: -0.025em;
   overflow-wrap: anywhere;
 }
-.fs .fs-main :deep(.fl-line .fl-tr) {
+.fs .fs-main :deep(.fl-line .fl-tr),
+.fs .fs-main :deep(.fl-line .fl-romanized) {
   font-size: clamp(12px, 1.2vw, 16px);
   line-height: 1.4;
   margin-top: 6px;
@@ -970,7 +981,8 @@ const dust = [
 .fs .fs-main :deep(.fl-line.on .fl-o) {
   text-shadow: 0 3px 22px rgb(255 255 255 / 14%);
 }
-.fs .fs-main :deep(.fl-line.on .fl-tr) {
+.fs .fs-main :deep(.fl-line.on .fl-tr),
+.fs .fs-main :deep(.fl-line.on .fl-romanized) {
   opacity: 1;
 }
 .fs .fs-main :deep(.fl-timed) {
@@ -999,8 +1011,15 @@ const dust = [
   outline-offset: -2px;
   transition: none;
 }
-.fs-no-translation :deep(.fl-tr) {
+.fs :deep(.fl-romanized) { display: block; }
+.fs-no-translation :deep(.fl-tr),
+.fs-no-romanization :deep(.fl-romanized) {
   display: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .romanization-control-enter-active, .romanization-control-leave-active { transition: opacity 160ms ease; }
+  .romanization-control-enter-from, .romanization-control-leave-to { opacity: 0; }
+  .romanization-control-leave-active { pointer-events: none; }
 }
 .fs .fs-main .fs-lyrics {
   position: relative;

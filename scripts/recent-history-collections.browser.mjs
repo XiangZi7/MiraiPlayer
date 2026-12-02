@@ -62,7 +62,8 @@ async function respond(sessionId, { requestId, request }) {
     } else if (path.endsWith('playlists')) {
       if (fixture.failPlaylist) {
         fixture.failPlaylist = false
-        [status, data] = [502, { detail: { code: 'upstream_error' } }]
+        status = 502
+        data = { detail: { code: 'upstream_error' } }
       } else [status, data] = [200, { platform: 'netease', items: [playlist] }]
     } else [status, data] = [200, { platform: 'netease', items: [{ track: song, playedAt: null }] }]
   }
@@ -93,8 +94,9 @@ async function open(modern, glassStyle, width = 940) {
   fixtures.set(sessionId, fixture)
   const call = (method, params) => send(method, params, sessionId)
   await call('Fetch.enable', { patterns: [{ urlPattern: '*/api/v1/*' }] })
-  await call('Page.enable')
   await call('Runtime.enable')
+  await call('Page.enable')
+  await call('Page.bringToFront')
   await call('Emulation.setDeviceMetricsOverride', { width, height: 580, deviceScaleFactor: 1, mobile: false })
   await call('Page.addScriptToEvaluateOnNewDocument', { source: `
     if (location.hostname === '127.0.0.1')
@@ -115,7 +117,9 @@ async function open(modern, glassStyle, width = 940) {
       if (await evaluate(expression)) return
       await delay(50)
     }
-    throw new Error(expression + '\n' + await evaluate('location.hash + " " + document.body.innerText.slice(-800)'))
+    const calls = requests.slice(-8).map(request => request.path).join(', ')
+    throw new Error(expression + '\n' + calls + '\n' + failures.join('\n') + '\n' +
+      await evaluate('location.hash + " " + document.body.innerText.slice(-800)'))
   }
   // 普通按钮的点击和键盘激活通过浏览器事件触发。
   async function click(selector) {
@@ -153,7 +157,11 @@ async function inspectModern(glassStyle, width) {
   await authorize(page)
   await page.wait("document.querySelector('[data-netease-recent]')?.innerText.includes('账号歌曲样本')")
 
-  await page.click(group + ' [data-slide-value="album"]')
+  const albumButton = group + ' [data-slide-value="album"]'
+  await page.evaluate(`document.querySelector(${JSON.stringify(albumButton)}).focus()`)
+  const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 }
+  await page.call('Input.dispatchKeyEvent', { type: 'keyDown', ...enter, text: '\r', unmodifiedText: '\r' })
+  await page.call('Input.dispatchKeyEvent', { type: 'keyUp', ...enter })
   await page.wait(`${rowList}.length === 2`)
   const rows = await page.evaluate(`${rowList}.map(row => ({
     href: row.getAttribute('href'), text: row.innerText, date: row.querySelector('time')?.dateTime
@@ -174,6 +182,7 @@ async function inspectModern(glassStyle, width) {
     await Promise.race([started, delay(8000).then(() => { throw new Error('未发出专辑请求') })])
     page.fixture.failPlaylist = true
     await page.click(group + ' [data-slide-value="playlist"]')
+    releaseAlbum()
     await page.wait("document.querySelector('[data-netease-recent]')?.innerText.includes('暂时无法读取')")
     await page.evaluate("[...document.querySelectorAll('[data-netease-recent] button')].find(button => button.textContent === '重新读取').click()")
     await page.wait(`${rowList}[0]?.innerText.includes('账号歌单样本')`)
@@ -204,7 +213,8 @@ try {
   const profile = await mkdtemp(resolve('.tmp/recent-history-edge-'))
   browser = spawn(process.env.MIRAI_TEST_BROWSER || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', [
     '--headless=new', '--no-first-run', '--disable-background-networking', '--disable-gpu',
-    '--remote-debugging-pipe', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
+    '--disable-features=SpareRendererForSitePerProcess', '--remote-debugging-pipe',
+    '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
     '--user-data-dir=' + profile, 'about:blank',
   ], { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] })
   exited = once(browser, 'exit').catch(error => failures.push(error.message))
@@ -217,8 +227,13 @@ try {
       pending.get(packet.id)?.(packet)
       if (packet.method === 'Fetch.requestPaused')
         void respond(packet.sessionId, packet.params).catch(error => failures.push(error.message))
-      if (packet.method === 'Runtime.exceptionThrown')
-        failures.push(packet.params.exceptionDetails.exception?.description || packet.params.exceptionDetails.text)
+      if (packet.method === 'Runtime.exceptionThrown') {
+        const error = packet.params.exceptionDetails
+        failures.push([
+          error.exception?.description || error.text,
+          ...error.stackTrace?.callFrames.map(frame => `${frame.functionName} ${frame.url}:${frame.lineNumber + 1}`) ?? [],
+        ].join('\n'))
+      }
     }
   })
   const frosted = await inspectModern('frosted', 940)

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useId, useTemplateRef, watch } from 'vue'
+import { Icon, type IconifyIcon } from '@iconify/vue/offline'
 import { useEventListener, useResizeObserver } from '@vueuse/core'
 import BaseButton from '@/components/ui/BaseButton.vue'
 
@@ -24,7 +25,7 @@ const props = withDefaults(
     enabled?: boolean
     busy?: boolean
     variant?: 'compact' | 'field' | 'icon'
-    triggerIcon?: string
+    triggerIcon?: IconifyIcon
     descriptionId?: string
   }>(),
   { motion: true, enabled: true, variant: 'compact' }
@@ -259,8 +260,9 @@ watch(() => props.options, alignMenu, { flush: 'post' })
       :disabled="!canOpen"
       @click.stop="toggle"
     >
+      <Icon v-if="triggerIcon" :icon="triggerIcon" class="size-[18px]" aria-hidden="true" />
       <svg
-        v-if="triggerIcon || visibleOption?.icon"
+        v-else-if="visibleOption?.icon"
         viewBox="0 0 24 24"
         :class="variant === 'icon' ? 'size-[18px]' : 'size-3.5 shrink-0'"
         fill="none"
@@ -270,7 +272,7 @@ watch(() => props.options, alignMenu, { flush: 'post' })
         stroke-linejoin="round"
         aria-hidden="true"
       >
-        <path :d="triggerIcon || visibleOption?.icon" />
+        <path :d="visibleOption.icon" />
       </svg>
       <span v-if="variant !== 'icon'" class="min-w-0 truncate">{{ visibleValue }}</span>
       <svg

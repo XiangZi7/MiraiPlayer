@@ -3,6 +3,7 @@ import { useRouter } from 'vue-router'
 import type { MusicPlatform } from '@/api'
 import { getTrackMv } from '@/api/mv'
 import type { ContextMenuEntry } from '@/components/ui/BaseContextMenu.vue'
+import { useLocalAudioLocation } from '@/components/player/local-audio-location'
 import { catalogMvCapabilities } from '@/composables/useCatalogCapabilities'
 import { usePlayer } from '@/composables/usePlayer'
 import { notify } from '@/services/notification'
@@ -32,6 +33,7 @@ export function useTrackContext() {
   const { state, tracks, controller } = usePlayer()
   const { registerCatalogTracks, toggleFavorite } = usePlayerStore()
   const router = useRouter()
+  const { location, canRelocate, relocate } = useLocalAudioLocation()
   let ownedMvLookup: AbortController | undefined
   onScopeDispose(() => ownedMvLookup?.abort())
 
@@ -143,11 +145,17 @@ export function useTrackContext() {
     ])[0]
   }
 
-  // 队列菜单始终按歌曲在原队列的实时位置排序，替换队列后旧菜单失效。
-  function queueEdits(index: number): ContextMenuEntry[] {
+  // 队列菜单绑定一个真实位置，曲目移走或队列替换后旧操作失效。
+  function queueEdits(index: number, queuePosition?: number): ContextMenuEntry[] {
     const queue = state.queue
     if (!queue) return []
-    const position = computed(() => state.queue === queue ? queue.indexOf(index) : -1)
+    const position = computed(() => {
+      if (state.queue !== queue) return -1
+      if (queuePosition === undefined) return queue.indexOf(index)
+      return queue[queuePosition] === index ? queuePosition : -1
+    })
+    const playingPosition = computed(() => queue[state.queuePosition] === state.idx
+      ? state.queuePosition : queue.indexOf(state.idx))
 
     // 拖放接口使用移除前的插槽，向下移动一首需插到下一首之后。
     const move = (step: -1 | 1): void => {
@@ -177,9 +185,9 @@ export function useTrackContext() {
         label: '移出队列',
         icon: icons.remove,
         danger: true,
-        get disabled() { return position.value < 0 || index === state.idx },
+        get disabled() { return position.value < 0 || position.value === playingPosition.value },
         action: () => {
-          if (position.value >= 0) controller()?.removeQueue(index)
+          if (position.value >= 0) controller()?.removeQueue(index, position.value)
         },
       },
     ]
@@ -189,7 +197,8 @@ export function useTrackContext() {
   function sections(
     track: SourceTrack,
     play: () => void,
-    queueIndex?: number
+    queueIndex?: number,
+    queuePosition?: number
   ): ContextMenuEntry[][] {
     activeMvLookup?.abort()
     const index = findTrack(track)
@@ -206,14 +215,24 @@ export function useTrackContext() {
         id: 'play-next',
         label: '下一首播放',
         icon: icons.next,
-        disabled: !canPlay || (index >= 0 && index === state.idx),
+        disabled: !canPlay || (index >= 0 && index === state.idx && (
+          queuePosition === undefined || queuePosition === state.queuePosition
+        )),
         action: () => {
           const target = resolveTrack(track)
-          if (target !== undefined) controller()?.playNext(target)
+          if (target !== undefined) controller()?.playNext(target, queuePosition)
         },
       },
     ]
     const source = track.catalog
+    if (canRelocate(track)) {
+      playback.push({
+        id: 'relocate-local',
+        label: '重新定位文件',
+        get disabled() { return location.activeId !== null },
+        action: () => relocate(track),
+      })
+    }
     if (source && queueIndex === undefined) {
       playback.push({
         id: 'radio',
@@ -251,7 +270,7 @@ export function useTrackContext() {
         action: () => findAndOpenMv(track, queueIndex),
       })
     }
-    return [playback, info, queueIndex === undefined ? [] : queueEdits(queueIndex)]
+    return [playback, info, queueIndex === undefined ? [] : queueEdits(queueIndex, queuePosition)]
   }
 
   return { sections }

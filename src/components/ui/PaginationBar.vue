@@ -9,7 +9,7 @@ const props = withDefaults(
     pageCount?: number
     slots?: (number | string)[]
     pageSize?: number
-    unit?: '首' | '个歌单' | '位歌手' | '张专辑' | '个 MV' | '条评论' | '条回复'
+    unit?: '首' | '个歌单' | '位歌手' | '张专辑' | '个 MV' | '条评论' | '条回复' | '部播客' | '条节目'
     mode?: 'numbered' | 'cursor' | 'load-more'
     hasNext?: boolean
     continues?: boolean
@@ -40,6 +40,8 @@ const pageLabel = computed(
       '个 MV': 'MV 分页',
       条评论: '评论分页',
       条回复: '回复分页',
+      部播客: '播客分页',
+      条节目: '节目分页',
     })[props.unit]
 )
 const visible = computed(() =>

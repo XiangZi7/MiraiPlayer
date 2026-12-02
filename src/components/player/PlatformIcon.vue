@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { Icon, type IconifyIcon } from '@iconify/vue/offline'
-import type { MusicPlatform } from '@/api'
+import type { LinkedMusicPlatform, MusicPlatform } from '@/api'
+import { uiIcons } from '@/components/ui/icon-data'
+import { isLinkedMusicPlatform } from '@/constants/music'
 
 defineProps<{ platform: MusicPlatform }>()
 
-const icons: Record<MusicPlatform, IconifyIcon> = {
+const logos: Record<LinkedMusicPlatform, IconifyIcon> = {
   netease: {
     width: 40,
     height: 40,
@@ -34,26 +36,25 @@ const icons: Record<MusicPlatform, IconifyIcon> = {
       '<path fill="#18c5ec" d="M11.3 3.1c.7-.45 1.2 0 1 .7-.32 1.12-1.4 2.27-2 2.9 1.84.3 2.41 1.2 2.3 2.34-.12 1.17-1.1 2.04-2.29 1.96-1.7-.12-2.63-1.57-2.3-3.09.49-2.13 2.31-4.19 3.29-4.81Z"/>',
     ].join(''),
   },
-  qq: {
-    width: 40,
-    height: 40,
-    body: '<rect width="40" height="40" rx="11" fill="#16875b"/><path fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M17 27V12l13-3v14M17 27a4 3 0 1 1-4-3h4m13-1a4 3 0 1 1-4-3h4"/>',
-  },
-  bilibili: {
-    width: 40,
-    height: 40,
-    body: '<rect width="40" height="40" rx="11" fill="#087da1"/><path fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M15 28V12l13-3v14M15 28a4 3 0 1 1-4-3h4m13-2a4 3 0 1 1-4-3h4"/>',
-  },
+}
+const catalogIcons = {
+  qq: { icon: uiIcons.music, color: '#16875b' },
+  bilibili: { icon: uiIcons['tv-minimal-play'], color: '#087da1' },
+  migu: { icon: uiIcons['audio-lines'], color: '#5766b5' },
 }
 </script>
 
 <template>
-  <!-- 平台图标直接渲染本地 SVG，旁边的平台名称负责可读标签。 -->
   <Icon
-    :icon="icons[platform]"
+    v-if="isLinkedMusicPlatform(platform)"
+    :icon="logos[platform]"
     width="40"
     height="40"
     class="plat-logo size-[40px] flex-none"
     aria-hidden="true"
   />
+  <span v-else class="plat-logo grid size-10 flex-none place-items-center rounded-[11px] text-white"
+    :style="{ backgroundColor: catalogIcons[platform].color }" aria-hidden="true">
+    <Icon :icon="catalogIcons[platform].icon" class="size-[22px]" />
+  </span>
 </template>

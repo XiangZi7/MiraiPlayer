@@ -240,6 +240,8 @@ function fallbackCover(event: Event): void {
                 :[hooks.play]="''" :disabled="!remote.songs.length || !list" @click="list?.playFirst()">
                 <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" /></svg>播放全部
               </BaseButton>
+              <!-- 仅将已由目录响应核实的来源和资源编号交给页面操作。 -->
+              <slot v-if="remote.metadata" name="actions" :platform="remote.metadata.platform" :resource-id="remote.metadata.id" />
               <span :[hooks.meta]="''">{{ meta }}</span>
             </div>
           </div>

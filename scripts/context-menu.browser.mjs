@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
-// node scripts/context-menu.browser.mjs 使用真实浏览器、应用路由和队列，平台响应由测试提供。
+// node scripts/context-menu.browser.mjs 使用真实浏览器和模拟平台；--uni-only 单独验证交换歌单。
 const titles = ['测试歌曲壹', '测试歌曲贰', '测试歌曲叁', '测试歌曲肆']
 const mvFields = [{ mvid: 9001 }, { mvid: 0 }, {}, { mvId: '9001' }]
 const artistRefs = [{ id: '901', name: '测试歌手' }, { id: '902', name: '合作歌手' }]
@@ -38,6 +38,7 @@ let origin = testOrigin || 'http://127.0.0.1:1420'
 let lookupCount = 0
 let capabilityCount = 0
 let playbackCount = 0
+const playbackPaths = []
 let playlistTracks = tracks
 const pending = new Map()
 const exceptions = []
@@ -84,6 +85,7 @@ async function respond({ requestId, request }) {
     }
     if (path.endsWith('/playback')) {
       playbackCount++
+      playbackPaths.push(path)
       body = { status: 'unavailable', url: null, quality: null, sourceUrl: cover.sourceUrl }
     }
     if (path.endsWith('/lyrics')) body = { lrc: '', translatedLrc: '' }
@@ -635,6 +637,118 @@ async function assertLongQueue() {
   console.log(`733 首队列翻页后，底栏挂载 ${mainRows} 行，全屏挂载 ${stageRows} 行。`)
 }
 
+// 在正式页面导入同一首歌两次，验证按位置播放、编辑、导出和重载。
+async function checkUniPlaylist() {
+  const refs = ['netease:301', 'netease:302', 'netease:301', 'netease:303']
+  const playlistDoc = {
+    format: 'tuneweave_uni_playlist_v1', id: 'portable-document-1', name: '测试交换合辑', description: '保留重复曲目',
+    item_count: refs.length, created_at_ms: 1, updated_at_ms: 2, extensions: { duplicates_preserved: true },
+    items: refs.map((source_ref, position) => ({
+      id: `portable-entry-0${position}`, position, kind: 'track', source_ref, added_at_ms: 2, extensions: {},
+      snapshot: { title: '互通歌曲 ' + source_ref, artists: ['测试歌手'], album: null, duration_ms: 120000,
+        isrc: null, cover_url: 'https://untrusted.example/cover?signature=volatile', version_tags: [],
+        extensions: { available_qualities: [], playable: true } },
+    })),
+  }
+  const opener = 'Array.from(document.querySelectorAll(\'[data-panel="connect"] button\')).find(button => button.textContent.trim() === "导入 Uni Playlist")'
+  const save = select('dialog[open] [data-uni-save-playlist]')
+  const add = select('dialog[open] [data-uni-add-queue]')
+  const queue = select('.main-queue')
+  const positions = ids => `JSON.stringify(Array.from(${queue}?.querySelectorAll('.qrow .qt b') ?? [], row => Number(row.textContent.split(':').at(-1)))) === ${JSON.stringify(JSON.stringify(ids))}`
+  const current = position => `${queue}?.querySelector('.qrow[aria-current="true"]')?.dataset.qpos === '${position}'`
+  const row = position => select(`.main-queue .qrow[data-qpos="${position}"]`)
+
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+  await send('Page.navigate', { url: origin + '/#/connect' })
+  await wait('平台页显示交换歌单入口', `!!(${opener})`, 40000)
+  // 用测试 File 模拟系统选取文件，保存和队列动作依旧通过页面控件。
+  const scan = async file => {
+    await evaluate(`(${opener}).scrollIntoView({ block: 'center' })`)
+    await pointer(opener)
+    await wait('确认浮层出现', `!!${save}`)
+    await evaluate(`(() => {
+      const field = document.querySelector('dialog[open] input[type=file]')
+      const files = new DataTransfer()
+      files.items.add(new File([${JSON.stringify(JSON.stringify(file))}], 'transfer.json', { type: 'application/json' }))
+      field.files = files.files
+      field.dispatchEvent(new Event('change', { bubbles: true }))
+    })()`)
+  }
+  await scan({ ...playlistDoc, format: 'unknown' })
+  await wait('错误版本阻止导入', `${save}.disabled && document.body.textContent.includes('请选择 TuneWeave Uni Playlist v1 文件')`)
+  await key('Escape')
+  await wait('按 Escape 后关闭并回到导入入口', `!${save} && document.activeElement === (${opener})`)
+  await scan(playlistDoc)
+  await wait('可保存通过验证的文档', `${save}?.matches(':enabled')`)
+  await pointer(save)
+  await wait('打开已保存的本地歌单', `location.hash.includes('/playlist?playlist=uni') && ${select('[data-pl-name]')}?.textContent === '测试交换合辑'`)
+  assert.equal(playbackCount, 0)
+  await evaluate(`(() => {
+    const create = URL.createObjectURL
+    URL.createObjectURL = file => { window.testUniBlob = file; return create.call(URL, file) }
+    document.addEventListener('click', event => {
+      if (event.target.matches('a[download$=".uni-playlist.json"]')) event.preventDefault()
+    }, { capture: true })
+  })()`)
+  await pointer(select('[data-uni-export-playlist]'))
+  const exported = await evaluate('window.testUniBlob.text()')
+  assert.deepEqual(JSON.parse(exported).items.map(item => item.source_ref), refs)
+  assert.doesNotMatch(exported, /signature|untrusted|\"playable\"/)
+
+  await pointer(select('[data-panel="playlist"] .banner-play'))
+  await wait('播放歌单使用同一目录授权接口', `${select('[data-panel="playlist"] .trow.on')}?.textContent.includes('301')`)
+  await wait('页面发起了播放权限查询', `${select('.win-bottom [data-play]')}?.getAttribute('aria-busy') === 'false'`)
+  assert.ok(playbackPaths.some(path => path.endsWith('/netease/tracks/301/playback')))
+  await pointer(select('[data-bottom-queue-toggle]'))
+  await wait('完整队列保留重复歌曲', positions([301, 302, 301, 303]))
+  await evaluate(`${row(1)}.focus()`)
+  await key('ArrowDown')
+  await wait('方向键选中第二次出现的歌曲', `document.activeElement === ${row(2)}`)
+  await key('Enter')
+  await wait('第二次出现的歌曲独立高亮', current(2))
+  await pointer(select('.win-bottom [data-next]'))
+  await wait('下一首沿真实位置向后播放', current(3))
+  await pointer(select('.win-bottom [data-prev]'))
+  await wait('上一首保持相同重复位置', current(2))
+  await pointer(row(0) + '.querySelector("[data-queue-more]")')
+  await wait('第一份重复项可独立移除', `${action('remove')}?.matches(':enabled')`)
+  await pointer(action('remove'))
+  await wait('只移除一次并重新定位当前项', `${positions([302, 301, 303])} && ${current(1)}`)
+  await pointer(queueControl(queue, 'undo'))
+  await wait('撤销恢复原位与原焦点', `${positions([301, 302, 301, 303])} && ${current(2)} && document.activeElement === ${row(0)}`)
+  const shuffle = select('.win-bottom [data-shuffle]')
+  await evaluate('window.testUniRandom = Math.random; Math.random = () => 0')
+  await pointer(shuffle)
+  await pointer(select('.win-bottom [data-next]'))
+  await evaluate('Math.random = window.testUniRandom')
+  await wait('随机下一首允许抽到同一歌曲的另一次出现', current(0))
+  await pointer(shuffle)
+  await pointer(row(2))
+  await pointer(row(2) + '.querySelector("[data-queue-more]")')
+  await wait('当前项可下移且仍受移除保护', `${action('move-down')}?.matches(':enabled') && ${action('remove')}?.disabled`)
+  await pointer(action('move-down'))
+  await wait('移动后保持当前播放的那次出现', `${positions([301, 302, 303, 301])} && ${current(3)}`)
+  await pointer(select('.main-queue [data-uni-export-queue]'))
+  assert.deepEqual(JSON.parse(await evaluate('window.testUniBlob.text()')).items.map(item => item.source_ref),
+    ['netease:301', 'netease:302', 'netease:303', 'netease:301'])
+  const beforeReload = playbackCount
+  await send('Page.reload')
+  await wait('重载后可打开本地歌单', `${select('[data-pl-name]')}?.textContent === '测试交换合辑'`, 30000)
+  await pointer(select('[data-bottom-queue-toggle]'))
+  await wait('重启保留队列顺序、重复项与当前项', `${positions([301, 302, 303, 301])} && ${current(3)}`)
+  assert.equal(playbackCount, beforeReload)
+  await key('Escape')
+  await pointer(select('[data-nav="connect"]'))
+  await wait('回到内容导入页', `!!(${opener})`)
+  await scan(playlistDoc)
+  await wait('可追加通过验证的文档', `${add}?.matches(':enabled')`)
+  await pointer(add)
+  await pointer(select('[data-bottom-queue-toggle]'))
+  await wait('追加不打断当前项并保留批次顺序', `${positions([301, 302, 303, 301, 301, 302, 301, 303])} && ${current(3)}`)
+  assert.equal(playbackCount, beforeReload)
+  console.log('Chromium 交换歌单通过：导入验证、重复项键盘播放、逐项移除与撤销、排序、导出、恢复和追加。')
+}
+
 try {
   if (!testOrigin && (process.env.MIRAI_CONTEXT_ISOLATE === '1' ||
       !await fetch(origin + '/@vite/client', { signal: AbortSignal.timeout(1400) }).then(response => response.ok, () => false))) {
@@ -671,6 +785,10 @@ try {
     await send('Page.bringToFront')
     await send('Fetch.enable', { patterns: [{ urlPattern: '*/api/v1/*' }] })
     await send('Emulation.setDeviceMetricsOverride', { width: 1080, height: 740, deviceScaleFactor: 1, mobile: false })
+    if (process.argv.includes('--uni-only')) {
+      await checkUniPlaylist()
+      assert.deepEqual(exceptions, [])
+    } else {
     const source = "if (location.hostname === '127.0.0.1') {" +
       "localStorage.setItem('miraiMusic.publicPlaylists.v1', " + JSON.stringify(JSON.stringify([playlist])) + ");" +
       "if (!localStorage.getItem('miraiMusic.preferences.v1')) localStorage.setItem('miraiMusic.preferences.v1', " +
@@ -803,6 +921,7 @@ try {
     await assertLongQueue()
     assert.deepEqual(exceptions, [])
     console.log('Chromium 回归通过：双材质队列搜索、窄窗与长队列导航、按真实位置整理、跨入口单步撤销。筛选下拖放使用合成 DragEvent。')
+    }
   } finally {
     if (browser.exitCode === null) {
       await Promise.race([send('Browser.close', {}, null).catch(() => {}), delay(500)])

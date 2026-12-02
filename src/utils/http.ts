@@ -20,6 +20,8 @@ const errorMessages: Readonly<Record<string, string>> = {
   auth_expired: '扫码流程已过期，请重新生成二维码。',
   playback_session_expired: '网易云播放授权已过期，请重新扫码。',
   favorites_scope_required: '请重新扫码登录网易云，授权同步喜欢的歌曲。',
+  library_scope_required: '请重新扫码登录网易云，单独授权账号歌单。',
+  playlist_order_conflict: '平台歌单顺序已变化，正在刷新，请重新核对移动位置。',
   playback_store_unavailable:
     '服务端暂时无法读写已保存的播放授权，请稍后重试。',
   auth_identity_invalid: '音乐平台未能确认有效账号，请重新扫码。',

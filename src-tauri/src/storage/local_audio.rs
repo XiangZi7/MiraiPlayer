@@ -14,13 +14,15 @@ use tauri::{AppHandle, Manager, UriSchemeContext, UriSchemeResponder, WebviewWin
 use tauri_plugin_dialog::DialogExt;
 use tokio::sync::Semaphore;
 
+mod replay_gain;
+
 const INDEX_NAME: &str = "local-audio-v1.json";
 const INDEX_LIMIT: u64 = 32 * 1024 * 1024;
 const FORMATS: &[&str] = &["mp3", "flac", "aac", "m4a", "wav", "ogg", "opus"];
 const MAX_FULL_RESPONSE: u64 = 64 * 1024 * 1024;
 const TICKET_LIMIT: usize = 16;
 const TICKET_IDLE: Duration = Duration::from_secs(6 * 60 * 60);
-const AUDIO_UNAVAILABLE: &str = "本地音频不可用，请检查文件位置或重新选择。";
+const AUDIO_UNAVAILABLE: &str = "本机音频不可用，请检查文件位置或重新定位。";
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -57,6 +59,14 @@ pub(crate) struct LocalAudioTrack {
     artist: Option<String>,
     album: Option<String>,
     status: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct OpenedLocalAudio {
+    ticket: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    replay_gain: Option<replay_gain::ReplayGain>,
 }
 
 #[derive(Deserialize)]
@@ -102,6 +112,15 @@ impl Drop for PickerGuard<'_> {
     fn drop(&mut self) {
         self.0.store(false, Ordering::Release);
     }
+}
+
+// 文件、文件夹和重新定位共用唯一原生对话框，退出后立即释放占用。
+fn claim_picker(state: &LocalAudioState) -> Result<PickerGuard<'_>, String> {
+    state
+        .picking
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .map_err(|_| "已有本地音频选择窗口打开。")?;
+    Ok(PickerGuard(&state.picking))
 }
 
 // 只允许使用主播放器窗口中的本地音频功能。
@@ -499,6 +518,51 @@ fn register(root: &Path, selected: Vec<AudioRecord>) -> Result<Vec<LocalAudioTra
     Ok(entries)
 }
 
+// 只允许修复不可用的既有条目，双重检查覆盖打开选择器期间文件又恢复的情况。
+fn unavailable_record(records: &[AudioRecord], id: &str) -> Result<usize, String> {
+    let position = records
+        .iter()
+        .position(|record| record.id == id)
+        .ok_or("这首本机曲目不在索引中，请重新导入。")?;
+    if verified_audio(&records[position]).is_some() {
+        return Err("原音频文件仍可访问，无法重新定位。".into());
+    }
+    Ok(position)
+}
+
+// 按同一个索引锁提交新授权与票据撤销，曲目 ID 和展示资料保持不变。
+fn replace_unavailable(
+    root: &Path,
+    id: &str,
+    replacement: AudioRecord,
+    state: &LocalAudioState,
+) -> Result<LocalAudioTrack, String> {
+    let _lock = lock_index(root)?;
+    let mut records = load_index(root)?;
+    let position = unavailable_record(&records, id)?;
+    if records
+        .iter()
+        .any(|record| record.id != id && record.path == replacement.path)
+    {
+        return Err("这个文件已经作为另一首本机曲目导入。".into());
+    }
+    verified_audio(&replacement).ok_or(AUDIO_UNAVAILABLE)?;
+    let previous = &mut records[position];
+    // 新选文件只有标识和指纹一致时才继承平台下载的整曲或试听范围。
+    if previous.status.is_some() && previous.stamp != replacement.stamp {
+        previous.status = Some("unknown".into());
+    }
+    previous.path = replacement.path;
+    previous.stamp = replacement.stamp;
+    previous.file_name = replacement.file_name;
+    previous.format = replacement.format;
+    let result = track(previous, true);
+    let mut tickets = state.tickets.lock().map_err(|_| AUDIO_UNAVAILABLE)?;
+    save_index(root, &records)?;
+    tickets.retain(|_, ticket| ticket.record.id != id);
+    Ok(result)
+}
+
 // 只递归扫描系统选择的目录，目录链接与边界外文件均不进入索引。
 fn collect_folder(
     path: &Path,
@@ -574,11 +638,7 @@ pub(crate) async fn pick_local_audio_tracks(
     require_main(&window)?;
     spawn_blocking(move || {
         let state = app.state::<LocalAudioState>();
-        state
-            .picking
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .map_err(|_| "已有本地音频选择窗口打开。")?;
-        let _picker = PickerGuard(&state.picking);
+        let _picker = claim_picker(&state)?;
         let dialog = app.dialog().file().set_parent(&window);
         let mut selected = Vec::new();
         let mut skipped = 0;
@@ -621,6 +681,43 @@ pub(crate) async fn pick_local_audio_tracks(
     })
     .await
     .map_err(|_| "无法导入本地音频。")?
+}
+
+// 只有原生单文件选择器能给失效条目补充授权，取消不修改索引。
+#[tauri::command]
+pub(crate) async fn relocate_local_audio_track(
+    app: AppHandle,
+    window: WebviewWindow,
+    id: String,
+) -> Result<Option<LocalAudioTrack>, String> {
+    require_main(&window)?;
+    if !valid_id(&id) {
+        return Err(AUDIO_UNAVAILABLE.into());
+    }
+    spawn_blocking(move || {
+        let root = index_root(&app)?;
+        unavailable_record(&load_index(&root)?, &id)?;
+        let state = app.state::<LocalAudioState>();
+        let _picker = claim_picker(&state)?;
+        let selected = app
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("选择重新定位的本机音频")
+            .add_filter("音频文件", FORMATS)
+            .blocking_pick_file();
+        let Some(selected) = selected else {
+            return Ok(None);
+        };
+        let replacement = selected
+            .into_path()
+            .ok()
+            .and_then(|path| prepare(&path, None))
+            .ok_or("选择的文件不是可访问的受支持音频。")?;
+        replace_unavailable(&root, &id, replacement, &state).map(Some)
+    })
+    .await
+    .map_err(|_| "无法重新定位本机音频。")?
 }
 
 // 下载页只通过真实完成记录的键授权同一文件，保留整曲或试听标记。
@@ -668,17 +765,32 @@ pub(crate) async fn open_local_audio(
     app: AppHandle,
     window: WebviewWindow,
     id: String,
-) -> Result<String, String> {
+) -> Result<Option<OpenedLocalAudio>, String> {
     require_main(&window)?;
     if !valid_id(&id) {
         return Err(AUDIO_UNAVAILABLE.into());
     }
     spawn_blocking(move || {
-        let record = load_index(&index_root(&app)?)?
+        let root = index_root(&app)?;
+        let _lock = lock_index(&root)?;
+        let Some(record) = load_index(&root)?
             .into_iter()
             .find(|record| record.id == id)
-            .ok_or(AUDIO_UNAVAILABLE)?;
-        verified_audio(&record).ok_or(AUDIO_UNAVAILABLE)?;
+        else {
+            return Ok(None);
+        };
+        let Some(mut file) = verified_audio(&record) else {
+            return Ok(None);
+        };
+        let replay_gain = if record.format == "flac" {
+            let tags = replay_gain::read_flac_replay_gain(&mut file, record.stamp.bytes);
+            if stamp(&file).ok().as_ref() != Some(&record.stamp) {
+                return Ok(None);
+            }
+            tags
+        } else {
+            None
+        };
         let state = app.state::<LocalAudioState>();
         let mut tickets = state.tickets.lock().map_err(|_| AUDIO_UNAVAILABLE)?;
         let now = Instant::now();
@@ -703,7 +815,10 @@ pub(crate) async fn open_local_audio(
                 used_at: now,
             },
         );
-        Ok(ticket)
+        Ok(Some(OpenedLocalAudio {
+            ticket,
+            replay_gain,
+        }))
     })
     .await
     .map_err(|_| AUDIO_UNAVAILABLE)?
@@ -897,6 +1012,86 @@ mod tests {
         let json = serde_json::to_value(track(&missing, false)).unwrap();
         assert!(json.get("path").is_none());
         assert_eq!(json["fileName"], "测试.WAV");
+    }
+
+    #[test]
+    // 重新定位同一份音频后仍是同一条曲目，同时令原路径的媒体票据失效。
+    fn relocates_moved_audio_and_preserves_id_metadata_and_unrelated_tickets() {
+        let fx = Fixture::new();
+        let mut input = prepare(&fx.song, None).unwrap();
+        input.title = "已导入音频".into();
+        input.artist = Some("测试作者".into());
+        input.status = Some("preview".into());
+        let before = register(&fx.root, vec![input]).unwrap().pop().unwrap();
+        let state = LocalAudioState::default();
+        let old = load_index(&fx.root).unwrap().pop().unwrap();
+        let mut other = old.clone();
+        other.id = "a".repeat(32);
+        state.tickets.lock().unwrap().extend([
+            (
+                "previous".into(),
+                Ticket {
+                    record: old,
+                    used_at: Instant::now(),
+                },
+            ),
+            (
+                "unrelated".into(),
+                Ticket {
+                    record: other,
+                    used_at: Instant::now(),
+                },
+            ),
+        ]);
+        let moved = fx.music.join("moved.wav");
+        fs::rename(&fx.song, &moved).unwrap();
+        let after =
+            replace_unavailable(&fx.root, &before.id, prepare(&moved, None).unwrap(), &state)
+                .unwrap();
+        assert!(after.available);
+        assert_eq!(after.id, before.id);
+        assert_eq!(after.title, before.title);
+        assert_eq!(after.artist, before.artist);
+        assert_eq!(after.status.as_deref(), Some("preview"));
+        assert_eq!(after.file_name, "moved.wav");
+        let index = load_index(&fx.root).unwrap();
+        assert_eq!(index.len(), 1);
+        assert!(verified_audio(&index[0]).is_some());
+        let tickets = state.tickets.lock().unwrap();
+        assert!(!tickets.contains_key("previous"));
+        assert!(tickets.contains_key("unrelated"));
+        assert!(serde_json::to_value(after).unwrap().get("path").is_none());
+    }
+
+    #[test]
+    // 禁止覆盖已恢复或已被导入的条目，新文件不能继承未经确认的下载范围。
+    fn relocation_rechecks_original_duplicate_and_replacement() {
+        let fx = Fixture::new();
+        let mut input = prepare(&fx.song, None).unwrap();
+        input.status = Some("full".into());
+        let before = register(&fx.root, vec![input]).unwrap().pop().unwrap();
+        let state = LocalAudioState::default();
+        let other = fx.music.join("alias.wav");
+        fs::write(&other, wav(32)).unwrap();
+        let duplicate = prepare(&other, None).unwrap();
+        register(&fx.root, vec![duplicate.clone()]).unwrap();
+        let replacement = fx.music.join("moved.wav");
+        fs::write(&replacement, wav(48)).unwrap();
+        let candidate = prepare(&replacement, None).unwrap();
+        assert!(replace_unavailable(&fx.root, &before.id, candidate.clone(), &state).is_err());
+        fs::remove_file(&fx.song).unwrap();
+        assert!(replace_unavailable(&fx.root, &before.id, duplicate, &state).is_err());
+        fs::write(&replacement, wav(64)).unwrap();
+        assert!(replace_unavailable(&fx.root, &before.id, candidate, &state).is_err());
+        let selected = prepare(&replacement, None).unwrap();
+        let after = replace_unavailable(&fx.root, &before.id, selected, &state).unwrap();
+        assert_eq!(after.status.as_deref(), Some("unknown"));
+        assert_eq!(after.id, before.id);
+        assert_eq!(load_index(&fx.root).unwrap().len(), 2);
+        let picker = claim_picker(&state).unwrap();
+        assert!(claim_picker(&state).is_err());
+        drop(picker);
+        assert!(claim_picker(&state).is_ok());
     }
 
     #[test]

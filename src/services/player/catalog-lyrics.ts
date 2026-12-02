@@ -12,6 +12,8 @@ interface LyricLine {
   tr: string
   words?: LyricWord[]
   trWords?: LyricWord[]
+  romanized?: string
+  romanizedWords?: LyricWord[]
 }
 
 const lyricCacheDatabase = 'mirai_music_lyrics'
@@ -25,7 +27,7 @@ interface LyricCacheEntry {
   key: string
   /** 从音乐服务取得歌词的时间，用于过期与容量淘汰。 */
   savedAt: number
-  /** 四条歌词文本的 UTF-8 字节数。 */
+  /** 所有歌词轨道文本的 UTF-8 字节数。 */
   bytes: number
 }
 
@@ -67,6 +69,8 @@ function lyricTracks(value: CatalogLyrics | undefined): LyricTracks {
     translatedLrc: typeof value?.translatedLrc === 'string' ? value.translatedLrc : '',
     yrc: typeof value?.yrc === 'string' ? value.yrc : '',
     ytlrc: typeof value?.ytlrc === 'string' ? value.ytlrc : '',
+    romanizedLrc: typeof value?.romanizedLrc === 'string' ? value.romanizedLrc : '',
+    yrlrc: typeof value?.yrlrc === 'string' ? value.yrlrc : '',
   }
 }
 
@@ -109,7 +113,7 @@ function openLyricDatabase(): Promise<IDBDatabase> {
 }
 
 // 使用有效期内的歌词快照，损坏或空白数据仍交给在线请求恢复。
-async function readCachedLyrics(key: string): Promise<LyricLine[] | undefined> {
+async function readCachedLyrics(key: string): Promise<{ lines: LyricLine[]; includesRomanization: boolean } | undefined> {
   const database = await openLyricDatabase()
   return new Promise((resolve, reject) => {
     const request = database.transaction('lyrics').objectStore('lyrics').get(key)
@@ -125,7 +129,7 @@ async function readCachedLyrics(key: string): Promise<LyricLine[] | undefined> {
         return
       }
       const lines = parseCatalogLyrics(lyricTracks(item.lyrics))
-      resolve(lines.length ? lines : undefined)
+      resolve(lines.length ? { lines, includesRomanization: typeof item.lyrics?.romanizedLrc === 'string' } : undefined)
     }
   })
 }
@@ -202,14 +206,20 @@ export async function loadCachedCatalogLyrics(
     ? await readCachedLyrics(key).catch(() => undefined)
     : undefined
   signal.throwIfAborted()
-  if (cached) return cached
+  if (cached && (!trackKey.startsWith('netease:') || cached.includesRomanization)) return cached.lines
 
-  const lyrics = lyricTracks(await requestLyrics(signal))
+  let lyrics: LyricTracks
+  try {
+    lyrics = lyricTracks(await requestLyrics(signal))
+  } catch (error) {
+    signal.throwIfAborted()
+    if (cached) return cached.lines
+    throw error
+  }
   signal.throwIfAborted()
   const lines = parseCatalogLyrics(lyrics)
   if (key && lines.length) {
-    const combined =
-      lyrics.lrc + lyrics.translatedLrc + lyrics.yrc + lyrics.ytlrc
+    const combined = Object.values(lyrics).join('')
     if (combined.length <= maxCachedLyricBytes) {
       const bytes = new TextEncoder().encode(combined).byteLength
       if (bytes <= maxCachedLyricBytes)
@@ -217,7 +227,7 @@ export async function loadCachedCatalogLyrics(
     }
   }
   signal.throwIfAborted()
-  return lines
+  return lines.length ? lines : cached?.lines ?? []
 }
 
 // 读取同一句的多个 LRC 时间戳，忽略没有时间的元数据和空行。
@@ -273,13 +283,16 @@ function parseYrc(yrc: string): Map<number, LyricWord[]> {
   return lines
 }
 
-// 合并逐字和整句版本，按时间配对译文，并保留未配对的普通歌词。
+// 合并逐字和整句版本，按时间独立配对译文与罗马音。
 export function parseCatalogLyrics(lyrics: CatalogLyrics): LyricLine[] {
   const plain = parseLrc(lyrics.lrc)
   const translated = parseLrc(lyrics.translatedLrc)
   const timed = parseYrc(lyrics.yrc ?? '')
   const translatedByYrc = parseLrc(lyrics.ytlrc ?? '')
   const timedTranslation = parseYrc(lyrics.ytlrc ?? '')
+  const romanized = parseLrc(lyrics.romanizedLrc ?? '')
+  const alignedRomanization = parseLrc(lyrics.yrlrc ?? '')
+  const timedRomanization = parseYrc(lyrics.yrlrc ?? '')
 
   // 译文优先与 YRC 句时间对应，只有译文自己的词段才进行逐字填色。
   function translationAt(
@@ -304,6 +317,14 @@ export function parseCatalogLyrics(lyrics: CatalogLyrics): LyricLine[] {
         '',
     }
   }
+  // 有逐字时间时保留独立词段，逐行版本只使用上游给出的行时间。
+  function romanizationAt(ms: number, fallback = ms): Pick<LyricLine, 'romanized' | 'romanizedWords'> {
+    const words = timedRomanization.get(ms) ?? timedRomanization.get(fallback)
+    if (words)
+      return { romanized: words.map(word => word.text).join('').trim(), romanizedWords: words }
+    const romanizedText = alignedRomanization.get(ms) ?? alignedRomanization.get(fallback) ?? romanized.get(ms) ?? romanized.get(fallback)
+    return romanizedText ? { romanized: romanizedText } : {}
+  }
   const lines: LyricLine[] = []
   for (const [ms, words] of timed) {
     const o = words
@@ -325,10 +346,11 @@ export function parseCatalogLyrics(lyrics: CatalogLyrics): LyricLine[] {
       t: ms / 1000,
       o,
       ...translationAt(ms, match),
+      ...romanizationAt(ms, match),
       words,
     })
   }
   for (const [ms, o] of plain)
-    lines.push({ t: ms / 1000, o, ...translationAt(ms) })
+    lines.push({ t: ms / 1000, o, ...translationAt(ms), ...romanizationAt(ms) })
   return lines.sort((a, b) => a.t - b.t)
 }

@@ -3,6 +3,8 @@ export interface EqualizerConfig {
   preamp: number
   gains: number[]
   autoHeadroom: boolean
+  /** 用户是否对带标签的本机曲目开启响度调整。 */
+  normalize?: boolean
 }
 
 export type EqualizerStatus = 'active' | 'bypassed' | 'pending' | 'unavailable'
@@ -162,6 +164,7 @@ export function normalizeEqualizerConfig(
     preamp: decibels(config?.preamp),
     gains: equalizerBands.map((_, index) => decibels(config?.gains?.[index])),
     autoHeadroom: config?.autoHeadroom !== false,
+    normalize: config?.normalize === true,
   }
 }
 
@@ -244,6 +247,8 @@ export function createEqualizer(
   let supported: boolean | null = null
   let context: AudioContext | undefined
   let source: MediaElementAudioSourceNode | undefined
+  let normalization: GainNode | undefined
+  let replayGain = 1
   let preamp: GainNode | undefined
   let dry: GainNode | undefined
   let wet: GainNode | undefined
@@ -253,6 +258,16 @@ export function createEqualizer(
   let version = 0
   let destroyed = false
   let failed = false
+
+  // 标签响度和 EQ 共用一个已验证音源，响度节点独立于 EQ 的干湿混音。
+  function requestedGain(): number {
+    return config.normalize ? replayGain : 1
+  }
+
+  // 任一真实处理启用才需要接管原声，普通曲目可以维持媒体元素路径。
+  function processingRequested(): boolean {
+    return config.enabled || requestedGain() !== 1
+  }
 
   // 状态只在离散变化时发布，连续拖动和播放器刷新不重复触发 UI 动画。
   function publish(next: EqualizerStatus): void {
@@ -299,9 +314,11 @@ export function createEqualizer(
     param.linearRampToValueAtTime(value, now + seconds)
   }
 
-  // 在既有干湿路径上更新曲线与余量；关闭时干声增益为 1，不受用户前级设置影响。
+  // 标准化先处理整条音轨，EQ 在独立干湿路径更新曲线与余量。
   function apply(): void {
-    if (!context || !preamp || !dry || !wet) return
+    if (!context || !normalization || !preamp || !dry || !wet) return
+    const level = requestedGain()
+    ramp(normalization.gain, level, level < normalization.gain.value ? 0.03 : 0.07)
     const gain = 10 ** (equalizerHeadroom(config, context.sampleRate) / 20)
     ramp(preamp.gain, gain, gain < preamp.gain.value ? 0.02 : 0.06)
     filters.forEach((filter, index) => ramp(filter.gain, config.gains[index]!))
@@ -317,14 +334,14 @@ export function createEqualizer(
       unavailable()
       return Promise.resolve(false)
     }
-    if (!config.enabled) return Promise.resolve(false)
+    if (!processingRequested()) return Promise.resolve(false)
     if (supported === false) {
-      publish('unavailable')
+      publish(config.enabled ? 'unavailable' : 'bypassed')
       return Promise.resolve(false)
     }
     if (context?.state === 'running') return Promise.resolve(true)
     if (preparing) return preparing
-    publish('pending')
+    publish(config.enabled ? 'pending' : 'bypassed')
     const requestVersion = version
     let candidate: AudioContext
     try {
@@ -361,7 +378,7 @@ export function createEqualizer(
     }
     const operation = Promise.race([resumed, cancelled])
       .then(success => {
-        if (destroyed || version !== requestVersion || !config.enabled)
+        if (destroyed || version !== requestVersion || !processingRequested())
           return false
         if (!success || candidate.state !== 'running') {
           unavailable()
@@ -384,7 +401,7 @@ export function createEqualizer(
   async function connect(): Promise<void> {
     if (
       destroyed ||
-      !config.enabled ||
+      !processingRequested() ||
       failed ||
       supported !== true ||
       audio.paused ||
@@ -396,7 +413,7 @@ export function createEqualizer(
       !(await prepare()) ||
       destroyed ||
       requestVersion !== version ||
-      !config.enabled ||
+      !processingRequested() ||
       supported !== true ||
       audio.paused
     )
@@ -416,7 +433,7 @@ export function createEqualizer(
     const candidate = context
     if (events.prepareOutput) {
       const ready = await events.prepareOutput(candidate)
-      if (destroyed || requestVersion !== version || context !== candidate || audio.paused || !config.enabled || supported !== true) return
+      if (destroyed || requestVersion !== version || context !== candidate || audio.paused || !processingRequested() || supported !== true) return
       if (!ready || candidate.state !== 'running') {
         unavailable()
         return
@@ -424,6 +441,7 @@ export function createEqualizer(
       if (source) return
     }
     try {
+      normalization = context.createGain()
       preamp = context.createGain()
       dry = context.createGain()
       wet = context.createGain()
@@ -450,10 +468,11 @@ export function createEqualizer(
       tail.connect(wet)
       dry.connect(context.destination)
       wet.connect(context.destination)
+      normalization.connect(dry)
+      normalization.connect(preamp)
       // 接管之后立即连上干声，即使后续连接失败也由 recover 恢复原声元素。
       source = context.createMediaElementSource(audio)
-      source.connect(dry)
-      source.connect(preamp)
+      source.connect(normalization)
       apply()
     } catch {
       unavailable()
@@ -488,28 +507,45 @@ export function createEqualizer(
       )
       return
     }
-    if (config.enabled) void connect()
+    if (processingRequested()) void connect()
+  }
+
+  // 应用开关或新标签后更新同一条音轨，图不可用时始终保持原声可播放。
+  function reconcile(): void {
+    if (!processingRequested()) {
+      cancel()
+      if (source && context?.state === 'running') apply()
+      else publish('bypassed')
+    } else if (supported === false) publish(config.enabled ? 'unavailable' : 'bypassed')
+    else if (source && context?.state === 'running' && supported === true)
+      apply()
+    else {
+      publish(config.enabled ? 'pending' : 'bypassed')
+      if (supported === true) void connect()
+    }
+  }
+
+  // 切曲时立即更新已接管元素的专属增益，旧曲目的斜坡不会流入后续媒体。
+  function setReplayGain(value = 1): void {
+    if (destroyed || replayGain === value) return
+    replayGain = value
+    if (supported === null && context && normalization) {
+      const now = context.currentTime
+      normalization.gain.cancelScheduledValues(now)
+      normalization.gain.setValueAtTime(requestedGain(), now)
+    }
+    reconcile()
   }
 
   // 设置相同配置时不重复调度斜坡；默认关闭的设置恢复不创建任何音频 Context。
   function setConfig(value: EqualizerConfig): void {
     if (destroyed) return
     const next = normalizeEqualizerConfig(value)
-    const nextSignature = `${next.enabled}|${next.preamp}|${next.gains.join(',')}|${next.autoHeadroom}`
+    const nextSignature = `${next.enabled}|${next.preamp}|${next.gains.join(',')}|${next.autoHeadroom}|${next.normalize}`
     if (signature === nextSignature) return
     signature = nextSignature
     config = next
-    if (!config.enabled) {
-      cancel()
-      if (source && context?.state === 'running') apply()
-      else publish('bypassed')
-    } else if (supported === false) publish('unavailable')
-    else if (source && context?.state === 'running' && supported === true)
-      apply()
-    else {
-      publish('pending')
-      if (supported === true) void connect()
-    }
+    reconcile()
   }
 
   // 所属媒体已停止后断开所有图节点并关闭 Context，迟到的激活不会恢复旧音频。
@@ -518,7 +554,7 @@ export function createEqualizer(
     destroyed = true
     cancel()
     context?.removeEventListener('statechange', contextChanged)
-    for (const node of [source, preamp, dry, wet, ...filters]) {
+    for (const node of [source, normalization, preamp, dry, wet, ...filters]) {
       try {
         node?.disconnect()
       } catch {
@@ -535,6 +571,7 @@ export function createEqualizer(
   events.status(status)
   return {
     setConfig,
+    setReplayGain,
     setSourceSupported,
     prepare,
     connect,

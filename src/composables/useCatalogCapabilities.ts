@@ -12,6 +12,9 @@ import { getSearchDiscoveryCapabilities, type SearchDiscoveryCapabilities } from
 import { getAccountRecommendationModes, type AccountRecommendationMode } from '@/api/netease-home'
 import { getRecentHistoryPlatforms } from '@/api/recent-history'
 import { getTrackCatalogCapabilities, type TrackCatalogCapability } from '@/api/catalog-capabilities'
+import { getPodcastPlatforms } from '@/api/podcasts'
+import { getAccountLibraryCapabilities, type AccountLibraryCapability } from '@/api/account-library'
+import { getAccountCollectionsCapabilities, type AccountCollectionsCapability } from '@/api/account-collections'
 import type { PlayerState } from '@/stores/player'
 
 const discovery = reactive({
@@ -31,8 +34,14 @@ const discovery = reactive({
   recentHistory: null as MusicPlatform[] | null,
   // 单曲能力与歌单、榜单和账号无关，QQ 试听只在服务明确公布时开放。
   trackCatalog: null as Partial<Record<MusicPlatform, TrackCatalogCapability>> | null,
+  // 播客目录有独立的公开能力，不影响歌曲电台。
+  podcasts: null as MusicPlatform[] | null,
+  // 仅服务明确公布时开放账号歌单管理和扫码授权选项。
+  accountLibrary: null as AccountLibraryCapability[] | null,
+  // 账号艺人关注与专辑收藏使用独立能力。
+  accountCollections: null as AccountCollectionsCapability[] | null,
 })
-type Feature = 'platforms' | 'playlistSearch' | 'mvs' | 'searchDiscovery' | 'accountRecommendations' | 'recentHistory' | 'trackCatalog'
+type Feature = Exclude<keyof typeof discovery, 'platformCheckFinished'>
 const requests = new Map<Feature, Promise<void>>()
 
 export const onlineCatalogPlatforms = computed(() =>
@@ -47,6 +56,9 @@ export const onlineTrackPlatforms = computed<MusicPlatform[]>(() => {
   if (discovery.platformCheckFinished && discovery.platforms?.includes('bilibili') && bilibili?.trackSearch === true &&
     bilibili.trackDetail === true && bilibili.lyrics === true && bilibili.playback === 'standard' &&
     bilibili.queryMode === 'identifier') platforms.push('bilibili')
+  const migu = discovery.trackCatalog?.migu
+  if (discovery.platformCheckFinished && discovery.platforms?.includes('migu') && migu?.trackSearch === true &&
+    migu.trackDetail === true && migu.lyrics === true && migu.playback === 'standard') platforms.push('migu')
   return platforms
 })
 export const catalogPlatformsReady = computed(() => discovery.platformCheckFinished)
@@ -55,6 +67,11 @@ export const catalogMvCapabilities = computed(() => discovery.mvs)
 export const catalogSearchDiscovery = computed(() => discovery.searchDiscovery)
 export const accountRecommendationModes = computed(() => discovery.accountRecommendations ?? [])
 export const recentHistoryPlatforms = computed(() => discovery.recentHistory ?? [])
+export const podcastPlatforms = computed(() => discovery.podcasts ?? [])
+export const accountLibraryCapability = computed(() => discovery.accountLibrary?.find(item => item?.platform === 'netease' && item.playlistRead === true))
+export const accountCollectionsCapability = computed(() => discovery.accountCollections?.find(
+  item => item?.platform === 'netease' && (item.albumRead === true || item.artistRead === true)
+))
 
 // 保留实际公布且客户端能够处理的标识，维持既有的标签顺序。
 function supportedPlatforms(value: unknown): MusicPlatform[] | null {
@@ -89,6 +106,16 @@ function discoverFeature(feature: Feature): void {
     else if (feature === 'mvs') rememberCatalogMvCapabilities(await getMvCapabilities(signal))
     else if (feature === 'recentHistory')
       discovery.recentHistory = supportedPlatforms(await getRecentHistoryPlatforms(signal))
+    else if (feature === 'podcasts')
+      discovery.podcasts = supportedPlatforms(await getPodcastPlatforms(signal))
+    else if (feature === 'accountLibrary') {
+      const capabilities = await getAccountLibraryCapabilities(signal)
+      if (Array.isArray(capabilities)) discovery.accountLibrary = capabilities
+    }
+    else if (feature === 'accountCollections') {
+      const capabilities = await getAccountCollectionsCapabilities(signal)
+      if (Array.isArray(capabilities)) discovery.accountCollections = capabilities
+    }
     else if (feature === 'trackCatalog') {
       const capabilities = await getTrackCatalogCapabilities(signal)
       if (capabilities && typeof capabilities === 'object' && !Array.isArray(capabilities))

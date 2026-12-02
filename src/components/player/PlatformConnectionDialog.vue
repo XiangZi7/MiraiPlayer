@@ -33,6 +33,10 @@ const props = withDefaults(
     loginProfile?: QrLoginProfile | null
     historySupported?: boolean
     historyOptIn?: boolean
+    librarySupported?: boolean
+    libraryOptIn?: boolean
+    collectionsSupported?: boolean
+    collectionsOptIn?: boolean
   }>(),
   {
     busy: false,
@@ -52,6 +56,8 @@ const emit = defineEmits<{
   login: []
   modeChange: [mode: Mode]
   'update:historyOptIn': [enabled: boolean]
+  'update:libraryOptIn': [enabled: boolean]
+  'update:collectionsOptIn': [enabled: boolean]
   clearError: []
 }>()
 const id = useId()
@@ -327,6 +333,27 @@ function submitProfile(): void {
               @change="emit('update:historyOptIn', ($event.target as HTMLInputElement).checked)"
             />
             允许在音乐库读取网易云最近播放
+          </label>
+          <label v-if="librarySupported" class="mt-2 flex min-h-9 cursor-pointer items-center gap-2 px-1 text-[13px] text-white/80">
+            <input
+              type="checkbox"
+              class="size-4 shrink-0 accent-white focus-visible:outline-2 focus-visible:outline-white"
+              :checked="libraryOptIn"
+              :disabled="busy || loginStatus === 'authorized'"
+              @change="emit('update:libraryOptIn', ($event.target as HTMLInputElement).checked)"
+            />
+            允许查看账号歌单和修改自己创建的歌单
+          </label>
+          <!-- 专辑收藏和艺人关注需要单独勾选，本次二维码只申请已选范围。 -->
+          <label v-if="collectionsSupported" class="mt-2 flex min-h-9 cursor-pointer items-center gap-2 px-1 text-[13px] text-white/80">
+            <input
+              type="checkbox"
+              class="size-4 shrink-0 accent-white focus-visible:outline-2 focus-visible:outline-white"
+              :checked="collectionsOptIn"
+              :disabled="busy || loginStatus === 'authorized'"
+              @change="emit('update:collectionsOptIn', ($event.target as HTMLInputElement).checked)"
+            />
+            允许管理网易云专辑收藏和艺人关注
           </label>
           <PlatformQrLogin
             :platform="platform"

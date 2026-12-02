@@ -228,7 +228,7 @@ function playHistory(index: number, order: number[]): void {
         <div v-if="showPlatform" key="netease" class="flex min-h-0 flex-1 flex-col" data-netease-recent>
           <!-- 类别切换淡出旧内容，账号授权变化时直接移除原视图。 -->
           <Transition :key="historyScope" name="recent-source" mode="out-in" :css="state.settings.motion">
-            <div v-if="phase !== 'idle'" :key="phase" class="grid min-h-0 flex-1 place-items-center px-4 text-center text-[13px]">
+            <div v-if="phase !== 'idle'" key="status" class="grid min-h-0 flex-1 place-items-center px-4 text-center text-[13px]">
               <p v-if="phase === 'loading'" role="status">正在读取网易云最近播放…</p>
               <div v-else-if="phase === 'permission'" class="grid justify-items-center gap-3">
                 <p class="text-white/70">扫码时勾选最近播放权限，即可查看网易云账号的记录。</p>

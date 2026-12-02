@@ -101,7 +101,7 @@ function setup() {
     calls: [],
     audio: null,
     createEqualizer: () => ({
-      prepare() {}, setConfig() {}, cancel() {}, destroy() {},
+      prepare() {}, setConfig() {}, setReplayGain() {}, cancel() {}, destroy() {},
       setSourceSupported: supported => fixture.calls.push(['equalizer', supported]),
     }),
     normalizeEqualizerConfig: config => config,

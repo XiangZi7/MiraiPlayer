@@ -1,21 +1,26 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onDeactivated, reactive, toRefs, watch } from 'vue'
 import type { LinkedMusicPlatform } from '@/api'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseDialog from '@/components/ui/BaseDialog.vue'
 import PlayerTabs from '@/components/player/PlayerTabs.vue'
 import PlatformIcon from '@/components/player/PlatformIcon.vue'
 import PlatformConnectionDialog from '@/components/player/PlatformConnectionDialog.vue'
+import UniPlaylistDialog from '@/components/player/UniPlaylistDialog.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import { usePlatformImport } from '@/composables/usePlatformImport'
 import { usePlatformQrLogin } from '@/composables/usePlatformQrLogin'
-import { recentHistoryPlatforms, useCatalogCapabilities } from '@/composables/useCatalogCapabilities'
+import { accountCollectionsCapability, accountLibraryCapability, recentHistoryPlatforms, useCatalogCapabilities } from '@/composables/useCatalogCapabilities'
 import { defaultCover, platformNames } from '@/services/player/catalog'
+import { playbackAccount, playbackRevision } from '@/services/player/playback-session'
 import { kugouEditionNames, tuneWeaveAccounts, tuneWeaveDesktop, type TuneWeavePlatform } from '@/services/player/tuneweave-session'
 
 const KugouAccountPlaylists = defineAsyncComponent(() => import('@/pages/connect-account-playlists.vue'))
+const NeteaseAccountPlaylists = defineAsyncComponent(() => import('@/pages/connect-netease-playlists.vue'))
+const NeteaseAccountCollections = defineAsyncComponent(() => import('@/components/player/NeteaseAccountCollections.vue'))
 const route = useRoute()
+const router = useRouter()
 const importer = usePlatformImport()
 const {
   active,
@@ -56,16 +61,38 @@ const state = reactive({
   selectionOpen: false,
   // 每次打开连接弹窗时单独选择，本次扫码才会申请平台最近播放权限。
   historyOptIn: false,
+  // 当前网易云二维码是否额外申请账号歌单权限。
+  libraryOptIn: false,
+  // 当前二维码是否单独申请收藏专辑和关注艺人的权限。
+  collectionsOptIn: false,
+  // 本账号授权下的网易云歌单管理弹窗。
+  neteaseLibraryOpen: false,
+  // 当前已授权账号的收藏目录是否打开。
+  neteaseCollectionsOpen: false,
   // 原生酷狗账号目录按已登录版型独立打开。
   accountPlaylistsOpen: false,
+  // 跨平台歌单文件选择与确认弹窗。
+  uniPlaylistOpen: false,
 })
 const { dialogOpen, dialogPlatform, dialogMode, selectionOpen } = toRefs(state)
-useCatalogCapabilities('recentHistory')
+useCatalogCapabilities('recentHistory', 'accountLibrary', 'accountCollections')
 const historySupported = computed(() => state.dialogPlatform === 'netease' && recentHistoryPlatforms.value.includes('netease'))
+const librarySupported = computed(() => state.dialogPlatform === 'netease' && !!accountLibraryCapability.value)
+const collectionsSupported = computed(() => state.dialogPlatform === 'netease' && !!accountCollectionsCapability.value)
+// 新授权或退出时收起旧目录，重新打开时读取当前身份的数据。
+watch(playbackRevision, () => {
+  state.neteaseLibraryOpen = false
+  state.neteaseCollectionsOpen = false
+}, { flush: 'sync' })
 const loginEnabled = computed(
   () => state.dialogOpen && state.dialogMode === 'login'
 )
-const login = usePlatformQrLogin(dialogPlatform, loginEnabled, computed(() => historySupported.value && state.historyOptIn))
+const login = usePlatformQrLogin(
+  dialogPlatform, loginEnabled,
+  computed(() => historySupported.value && state.historyOptIn),
+  computed(() => librarySupported.value && state.libraryOptIn),
+  computed(() => collectionsSupported.value && state.collectionsOptIn),
+)
 const {
   status: loginStatus,
   qrCodeUrl: loginQrCodeUrl,
@@ -121,6 +148,10 @@ function openConnectionDialog(
   state.selectionOpen = false
   state.accountPlaylistsOpen = false
   state.historyOptIn = false
+  state.libraryOptIn = false
+  state.collectionsOptIn = false
+  state.neteaseLibraryOpen = false
+  state.neteaseCollectionsOpen = false
   state.dialogMode = mode
   state.dialogPlatform = platform
   clearProfileError()
@@ -215,7 +246,15 @@ function unlinkProfile(): void {
 onDeactivated(() => {
   state.dialogOpen = false
   state.selectionOpen = false
+  state.neteaseLibraryOpen = false
+  state.neteaseCollectionsOpen = false
+  state.uniPlaylistOpen = false
 })
+
+// 保存跨平台歌单副本后进入该副本的正常歌单详情。
+function openImportedUniPlaylist(id: string): void {
+  void router.push({ path: '/playlist', query: { playlist: id } })
+}
 </script>
 
 <template>
@@ -307,6 +346,19 @@ onDeactivated(() => {
           aria-haspopup="dialog"
           @click="state.accountPlaylistsOpen = true"
         >打开酷狗账号歌单</BaseButton>
+        <BaseButton
+          v-if="card.id === 'netease' && accountLibraryCapability"
+          class="mt-2 min-h-8 rounded-full border border-white/20 px-3 text-xs font-bold text-white hover:bg-white/10"
+          aria-haspopup="dialog"
+          @click="playbackAccount?.library ? (state.neteaseLibraryOpen = true) : openConnectionDialog('netease', 'login')"
+        >{{ playbackAccount?.library ? '管理网易云账号歌单' : '授权网易云账号歌单' }}</BaseButton>
+        <!-- 账号收藏入口独立于歌单授权，只在网关明确提供时显示。 -->
+        <BaseButton
+          v-if="card.id === 'netease' && accountCollectionsCapability"
+          class="mt-2 mr-2 min-h-8 rounded-full border border-white/20 px-3 text-xs font-bold text-white hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2"
+          aria-haspopup="dialog"
+          @click="playbackAccount?.collections ? (state.neteaseCollectionsOpen = true) : openConnectionDialog('netease', 'login')"
+        >{{ playbackAccount?.collections ? '查看网易云收藏与关注' : '授权网易云收藏与关注' }}</BaseButton>
         <!-- 卡片按钮展开连接表单，或读取已关联的公开歌单。 -->
         <BaseButton
           class="plat-btn min-h-[36px] rounded-full text-[12.5px] font-extrabold"
@@ -576,7 +628,18 @@ onDeactivated(() => {
         >重试未完成项（{{ retryTasks.length }}）</BaseButton
       >
     </div>
+    <BaseButton class="imp-pick mt-4 inline-flex min-h-9 items-center gap-2 rounded-full px-3 text-xs font-semibold"
+      icon="file-up" aria-haspopup="dialog" @click="state.uniPlaylistOpen = true">
+      导入 Uni Playlist
+    </BaseButton>
+    <UniPlaylistDialog v-model:open="state.uniPlaylistOpen" @imported="openImportedUniPlaylist" />
     <KugouAccountPlaylists v-if="tuneWeaveDesktop && tuneWeaveAccounts.kugou?.edition" v-model="state.accountPlaylistsOpen" />
+    <NeteaseAccountPlaylists v-if="accountLibraryCapability && playbackAccount?.library"
+      v-model="state.neteaseLibraryOpen" :capability="accountLibraryCapability" />
+    <!-- 收藏目录只供已授权账号查看，退出时随原目录一并卸载。 -->
+    <NeteaseAccountCollections v-if="accountCollectionsCapability && playbackAccount?.collections"
+      v-model="state.neteaseCollectionsOpen" :capability="accountCollectionsCapability"
+      @authorize="openConnectionDialog('netease', 'login')" />
     <!-- 平台连接区：公共弹窗提供扫码确认身份或主页链接关联。 -->
     <PlatformConnectionDialog
       v-model="dialogOpen"
@@ -593,6 +656,12 @@ onDeactivated(() => {
       :history-supported="historySupported"
       :history-opt-in="state.historyOptIn"
       @update:history-opt-in="state.historyOptIn = $event"
+      :library-supported="librarySupported"
+      :library-opt-in="state.libraryOptIn"
+      @update:library-opt-in="state.libraryOptIn = $event"
+      :collections-supported="collectionsSupported"
+      :collections-opt-in="state.collectionsOptIn"
+      @update:collections-opt-in="state.collectionsOptIn = $event"
       @mode-change="dialogMode = $event"
       @login="refreshLogin"
       @profile="submitProfile"

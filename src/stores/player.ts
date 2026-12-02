@@ -33,6 +33,7 @@ import { isPlayableTrack, listLocalAudio, toLocalSourceTrack, type LocalAudioTra
 import { trackArtistNames } from '@/services/player/library'
 import type { AudioOutputState } from '@/services/player/audio-output'
 import { notify } from '@/services/notification'
+import { normalizeUniPlaylist, uniPlaylistTracks, type UniPlaylistDocument } from '@/services/player/uni-playlist'
 
 export interface Playlist {
   id?: string
@@ -41,6 +42,7 @@ export interface Playlist {
   count: number
   cover?: string
   trackIndices?: number[]
+  description?: string
 }
 
 interface QueueRemoval {
@@ -56,6 +58,24 @@ interface QueueRemoval {
 
 const importedKey = 'miraiMusic.publicPlaylists.v1'
 const profilesKey = 'miraiMusic.publicPlatformProfiles.v1'
+const uniPlaylistsKey = 'miraiMusic.uniPlaylists.v1'
+
+interface SavedUniPlaylist {
+  id: string
+  document: UniPlaylistDocument
+}
+
+// 独立恢复 Uni 歌单。旧版本外部歌单的同步规则和存储键保持原样。
+function readUniPlaylists(): SavedUniPlaylist[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(uniPlaylistsKey) || '[]')
+    if (!Array.isArray(saved)) return []
+    return saved.flatMap((record): SavedUniPlaylist[] => {
+      if (typeof record?.id !== 'string' || !/^uni:[\da-f-]{36}$/.test(record.id)) return []
+      try { return [{ id: record.id, document: normalizeUniPlaylist(record.document) }] } catch { return [] }
+    })
+  } catch { return [] }
+}
 
 interface ProfilePosition {
   userId: string
@@ -153,6 +173,7 @@ export type PlayerPage =
   | 'downloads'
   | 'hub'
   | 'radio'
+  | 'podcasts'
 export type SortMode = 'def' | 'title' | 'artist' | 'dur'
 
 // 设置弹窗重置和播放器首次启动共用原稿默认值，每次返回独立对象。
@@ -235,6 +256,7 @@ export const usePlayerStore = defineStore('player', () => {
   const kugouVersions = new Map<string, { known?: string | null; unresolved: Set<number> }>()
   const profilePages = new Map<string, Map<string, number>>()
   const savedPlaylists = shallowRef(readImportedPlaylists())
+  const savedUniPlaylists = shallowRef(readUniPlaylists())
   const linkedProfiles = shallowRef(readLinkedProfiles())
   const favorites = useTrackFavorites(tracks, preferences.liked, linkedProfiles, savedPlaylists, updateImportedFavorite, registerCatalogTracks)
   const state = reactive({
@@ -272,6 +294,7 @@ export const usePlayerStore = defineStore('player', () => {
     /** 平台对接和歌曲电台默认使用整行内容宽度。 */
     npWideOpen: false,
     stage: false,
+    /** 当前歌词是否有平台提供的罗马音。 */ hasRomanization: false,
     /** 首次打开全屏时正在加载舞台组件，可再次点击或按 Escape 取消。 */ stageLoading: false,
     /** 当前页面和选中的歌单、专辑或歌手。 */ page: 'home' as PlayerPage,
     playlistIdx: 0,
@@ -308,6 +331,7 @@ export const usePlayerStore = defineStore('player', () => {
     /** 各列表的分页及排序。 */ pg: {} as Record<string, number>,
     sorts: {} as Record<string, SortMode>,
     /** 按实际播放顺序排列的曲库索引。 */ queue: null as number[] | null,
+    /** 当前歌曲在队列中的出现位置，同一首可出现多次。 */ queuePosition: -1,
     /** 当前队列最近一次可撤销的移除，仅在本次会话保留。 */
     queueRemoval: null as QueueRemoval | null,
     /** 电台是否拥有当前播放队列。 */ radioOn: false,
@@ -402,6 +426,38 @@ export const usePlayerStore = defineStore('player', () => {
     }
   }
 
+  // Uni 文档只为新身份提供显示资料，已经从平台取得过的元数据优先。
+  function registerUniTracks(document: UniPlaylistDocument): number[] {
+    return uniPlaylistTracks(document).map(track =>
+      catalogIndices.get(catalogPlaybackKey(track)) ?? registerCatalogTracks([track])[0]!
+    )
+  }
+
+  // 在用户自己的导入列表中展示 Uni 合辑，项目序列逐项保留。
+  function buildUniPlaylist(record: SavedUniPlaylist): Playlist {
+    return {
+      id: record.id, name: record.document.name, description: record.document.description,
+      source: 'Uni Playlist', count: record.document.item_count,
+      trackIndices: registerUniTracks(record.document),
+    }
+  }
+
+  // 为每次导入创建独立的本机副本，持久化成功后才发布到歌单栏。
+  function saveUniPlaylist(document: UniPlaylistDocument): Playlist {
+    const record = { id: `uni:${crypto.randomUUID()}`, document }
+    const next = [...savedUniPlaylists.value, record]
+    localStorage.setItem(uniPlaylistsKey, JSON.stringify(next))
+    savedUniPlaylists.value = next
+    const view = buildUniPlaylist(record)
+    state.imported = [...state.imported, view]
+    return view
+  }
+
+  // 再次导出已导入的文档时沿用交换身份和每个项目的编号。
+  function getUniPlaylistDocument(id: string | undefined): UniPlaylistDocument | undefined {
+    return savedUniPlaylists.value.find(record => record.id === id)?.document
+  }
+
   // 原生清单用稳定曲目 ID 合并，索引保持不动，已有队列和红心仍指向同一文件。
   function registerLocalTracks(items: LocalAudioTrack[]): number[] {
     localLibraryRevision++
@@ -451,7 +507,10 @@ export const usePlayerStore = defineStore('player', () => {
       views.set(list.id, list)
       if (state.customPl?.id === list.id) state.customPl = list
     }
-    state.imported = sorted.map(item => views.get(catalogKey(item))!)
+    state.imported = [
+      ...sorted.map(item => views.get(catalogKey(item))!),
+      ...savedUniPlaylists.value.map(item => views.get(item.id)!),
+    ]
   }
 
   // 平台确认红心后更新该账号已导入的系统喜欢歌单，普通歌单和当前队列保留原序。
@@ -633,6 +692,7 @@ export const usePlayerStore = defineStore('player', () => {
     recordKugouVersion(index, track.catalog.kugouAlbumAudioId)
     restoredIndices.set(preferenceTrackKey(track), index)
   }
+  state.imported.push(...savedUniPlaylists.value.map(buildUniPlaylist))
   for (const track of preferences.localTracks ?? []) {
     const id = track.localAudio?.localId
     if (!id || localIndices.has(id)) continue
@@ -654,7 +714,13 @@ export const usePlayerStore = defineStore('player', () => {
   const queued = preferences.queue
     .map(key => restoredIndices.get(key))
     .filter((index): index is number => index != null)
-  if (queued.length) state.queue = queued
+  if (queued.length) {
+    state.queue = queued
+    const position = preferences.current?.queuePosition
+    if (position !== undefined && preferences.queue[position] === preferences.current?.key && state.idx === currentIndex) {
+      state.queuePosition = preferences.queue.slice(0, position).filter(key => restoredIndices.has(key)).length
+    } else state.queuePosition = queued.indexOf(state.idx)
+  }
   state.recent = preferences.recent
     .map(key => restoredIndices.get(key))
     .filter((index): index is number => index != null)
@@ -680,7 +746,12 @@ export const usePlayerStore = defineStore('player', () => {
       panelOpen: state.npOpen,
       current:
         current && state.settings.rememberPlayback
-          ? { key: playbackPreferenceKey(current), time: state.t }
+          ? {
+              key: playbackPreferenceKey(current),
+              time: state.t,
+              queuePosition: state.queue?.[state.queuePosition] === state.idx
+                ? state.queuePosition : undefined,
+            }
           : null,
       queue: (state.queue || []).map(keyFor).filter(Boolean),
       liked: [...favorites.localKeys],
@@ -697,6 +768,9 @@ export const usePlayerStore = defineStore('player', () => {
     state,
     tracks,
     registerCatalogTracks,
+    registerUniTracks,
+    saveUniPlaylist,
+    getUniPlaylistDocument,
     registerLocalTracks,
     loadLocalAudioLibrary,
     refreshFavorites: favorites.refreshFavorites,

@@ -39,6 +39,7 @@ const qualityValue = computed(() => {
 const qualityLabel = computed(() =>
   current.value?.catalog?.platform === 'qq' ? 'QQ 音乐试听' :
     current.value?.catalog?.platform === 'bilibili' ? 'B 站公开音频' :
+    current.value?.catalog?.platform === 'migu' ? '咪咕音乐公开音频' :
     qualityPlatformName.value ? `${qualityPlatformName.value}播放音质` : '本地音频音质'
 )
 const qualityContext = computed(() => {
@@ -55,6 +56,7 @@ const qualityDisplay = computed(() => {
   if (state.catalogStatus === 'unavailable' || state.catalogStatus === 'error') return '不可用'
   if (current.value?.catalog?.platform === 'qq') return '试听'
   if (current.value?.catalog?.platform === 'bilibili') return '公开音频'
+  if (current.value?.catalog?.platform === 'migu') return '公开音频'
   if (!supportsQuality.value) return '本地音频'
   if (current.value && state.catalogStatus) return '未确认'
 })

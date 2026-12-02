@@ -10,7 +10,7 @@ export * from '@/api/mv'
 
 export const linkedMusicPlatforms = ['netease', 'kugou', 'kuwo'] as const
 export type LinkedMusicPlatform = (typeof linkedMusicPlatforms)[number]
-export const musicPlatforms = [...linkedMusicPlatforms, 'qq', 'bilibili'] as const
+export const musicPlatforms = [...linkedMusicPlatforms, 'qq', 'bilibili', 'migu'] as const
 export type MusicPlatform = (typeof musicPlatforms)[number]
 export type PublicProfilePlatform = Exclude<LinkedMusicPlatform, 'kugou'>
 export type CatalogCollectionKind = 'artist' | 'album'
@@ -58,6 +58,7 @@ export interface CatalogPage {
   pageNum: number
   pageSize: number
   total: number | null
+  hasMore?: boolean
   tracks: CatalogTrack[]
 }
 
@@ -85,6 +86,8 @@ export interface CatalogLyrics {
   translatedLrc: string
   yrc?: string
   ytlrc?: string
+  romanizedLrc?: string
+  yrlrc?: string
 }
 
 export interface PublicPlaylistSummary {

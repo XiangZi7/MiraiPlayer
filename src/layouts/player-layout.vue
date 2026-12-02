@@ -550,6 +550,7 @@ watch(
     () => state.vol,
     () => state.muted,
     () => state.idx,
+    () => state.queuePosition,
     () => Math.floor(state.t / 5),
     () => state.npOpen,
   ],
@@ -680,12 +681,13 @@ onMounted(async () => {
   })
   await syncRoute()
   if (!isTauri()) return
-  void restoreGlobalShortcuts()
+  const shortcutRestore = restoreGlobalShortcuts()
   void loadLocalAudioLibrary().then(() => player.value?.refresh()).catch(() => {})
   void setTrayMini(state.settings.trayMini)
   await setCloseToTray(state.settings.closeToTray).catch(() => {
     notify('无法恢复窗口关闭设置，请重试', 'error')
   })
+  await shortcutRestore
   const callbacks = await Promise.all([
     getCurrentWindow().onFocusChanged(({ payload: focused }) => {
       if (focused) onPlaybackWindowOpened()

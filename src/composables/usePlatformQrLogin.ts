@@ -18,14 +18,16 @@ import {
 export function usePlatformQrLogin(
   platform: Ref<MusicPlatform | null>,
   enabled: Ref<boolean>,
-  historyOptIn: Ref<boolean>
+  historyOptIn: Ref<boolean>,
+  libraryOptIn: Ref<boolean>,
+  collectionsOptIn: Ref<boolean>
 ) {
   // 响应式状态：所有字段只用于当前弹窗，不保存账号凭证。
   const state = reactive(createPlatformLoginState())
   const flow = createPlatformLoginFlow(state, {
     ...qrLoginApi,
     // 二维码绑定创建时的读权限，勾选状态变化时由下面的监听重新生成。
-    create: (platform, signal) => createQrLogin(platform, signal, historyOptIn.value),
+    create: (platform, signal) => createQrLogin(platform, signal, historyOptIn.value, libraryOptIn.value, collectionsOptIn.value),
   })
   const supported = computed(
     () => platform.value === 'netease' || platform.value === 'kugou'
@@ -36,7 +38,7 @@ export function usePlatformQrLogin(
       void flow.start(platform.value)
   }
   watch(
-    [enabled, platform, historyOptIn],
+    [enabled, platform, historyOptIn, libraryOptIn, collectionsOptIn],
     ([visible]) => {
       if (visible && supported.value) refresh()
       else flow.cancel()

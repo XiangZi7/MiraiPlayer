@@ -6,7 +6,7 @@ import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createServer } from 'vite'
 
-// 运行 node scripts/library-playlists.browser.mjs；可用 --song-tables-only、--kugou-only 或 --local-only 单独执行。
+// 运行 node scripts/library-playlists.browser.mjs，可用 --local-only 或 --replay-gain-only 单独验证本地音频。
 // MIRAI_TEST_BROWSER 可指定 Chromium 浏览器，MIRAI_TEST_OUTPUT_DIR 可指定截图目录。
 const platforms = { netease: '网易云音乐', kugou: '酷狗音乐', kuwo: '酷我音乐' }
 const publicIds = { netease: ['3779629', '3778678'], kugou: ['9095716', '9183003'], kuwo: ['1082685104', '2952464073'] }
@@ -42,6 +42,8 @@ const slowSearch = Promise.withResolvers()
 const delayedFm = Promise.withResolvers()
 let delayPrivateFm = false
 let allowRecentHistory = false
+let allowPodcasts = false
+let accountLibraryFixture
 let failedSearch = false
 let legacyNeteaseHome = false
 
@@ -54,7 +56,7 @@ function playlist(platform, id, title, pageNum = 1, pageSize = 100) {
 }
 
 // 模拟一次平台失败和一个可控的迟到响应，保留真实路由、Axios 和 Pinia。
-async function mockPlatform(method, url, headers) {
+async function mockPlatform(method, url, headers, postData) {
   const [, platform, api, first, last, mode] = url.pathname.replace('/api/v1', '').split('/')
   if (method === 'OPTIONS') return [204]
   const pageNum = Number(url.searchParams.get('pageNum') || 1)
@@ -64,12 +66,59 @@ async function mockPlatform(method, url, headers) {
   const order = url.searchParams.get('order') || 'hot'
   const hasAuthorization = Object.keys(headers).some(name => name.toLowerCase() === 'authorization')
   const historyOptIn = url.searchParams.get('history') === 'true'
-  requests.push({ method, platform, api, first, last, mode, pageNum, pageSize, query, category, order, hasAuthorization, historyOptIn })
+  const libraryOptIn = url.searchParams.get('library') === 'true'
+  const payload = first === 'library' && postData ? JSON.parse(postData) : undefined
+  requests.push({ method, platform, api, first, last, mode, pageNum, pageSize, query, category, order, hasAuthorization, historyOptIn, libraryOptIn, payload })
   if (platform === 'platforms' && api === 'account-recommendations')
     return [200, { netease: ['heartbeat', 'private-fm'] }]
   if (platform === 'platforms' && api === 'recent-history')
     return allowRecentHistory ? [200, ['netease']] : [404, { detail: 'Not Found' }]
+  if (platform === 'platforms' && api === 'podcasts')
+    return allowPodcasts ? [200, ['netease']] : [404, { detail: 'Not Found' }]
+  if (platform === 'platforms' && api === 'account-library')
+    return accountLibraryFixture ? [200, [{ platform: 'netease', playlistRead: true, playlistCreate: true,
+      playlistRename: true, playlistTrackAdd: true, playlistTrackRemove: true, playlistTrackReorder: true }]] : [404, { detail: 'Not Found' }]
   if (platform === 'platforms') return [200, Object.keys(platforms)]
+  if (platform === 'netease' && api === 'auth' && first === 'library') {
+    if (!hasAuthorization || !accountLibraryFixture) return [401, { detail: { code: 'login_required' } }]
+    const { playlists, tracks } = accountLibraryFixture
+    if (!mode && method === 'GET') return [200, { platform, pageNum, pageSize, hasMore: false, playlists }]
+    if (!mode && method === 'POST') {
+      const created = { id: '87012', title: payload.title, coverUrl: null, trackCount: 0, owned: true, editable: true, visibility: payload.visibility }
+      playlists.push(created)
+      return [201, { playlist: created, changed: true }]
+    }
+    const item = playlists.find(playlist => playlist.id === mode)
+    if (!item) return [404, { detail: { code: 'not_found' } }]
+    if (method === 'GET') {
+      const items = tracks.get(mode) ?? []
+      return [200, { platform, playlist: item, pageNum, pageSize, total: items.length, hasMore: false,
+        orderRevision: (accountLibraryFixture.orderChanged && pageSize === 100 ? 'b' : 'a').repeat(64),
+        trackIds: items.map(track => track.id), tracks: items }]
+    }
+    if (url.pathname.endsWith('/rename')) item.title = payload.title
+    else if (url.pathname.endsWith('/tracks/order')) {
+      const items = tracks.get(mode) ?? []
+      const byId = new Map(items.map(track => [track.id, track]))
+      tracks.set(mode, payload.trackIds.map(id => byId.get(id)))
+    }
+    else if (url.pathname.endsWith('/tracks')) {
+      const items = tracks.get(mode) ?? []
+      tracks.set(mode, items.filter(track => !payload.trackIds.includes(track.id)))
+      item.trackCount = tracks.get(mode).length
+      if (accountLibraryFixture.uncertainWrite) return [502, { detail: { code: 'playlist_write_unconfirmed' } }]
+    }
+    return [200, { playlist: item, changed: true }]
+  }
+  if (platform === 'netease' && api === 'podcasts') {
+    const podcast = { id: '411', title: '公开播客样本', creator: '播客主播', category: '音乐',
+      programCount: 21, sourceUrl: 'https://music.163.com/djradio?id=411', description: '节目样本', coverUrl: null }
+    if (!first) return [200, { platform, pageNum, pageSize, hasMore: false, items: [podcast] }]
+    const program = { id: pageNum === 1 ? '41101' : '41102', title: pageNum === 1 ? '播客第一期' : '下一页节目',
+      publishedAt: 1769000000000, durationMs: 127000, sourceUrl: 'https://music.163.com/program?id=41101',
+      track: playlist(platform, '91000', '节目音源').tracks[0] }
+    return [200, { platform, pageNum, pageSize, podcast, hasMore: pageNum === 1, total: 21, items: [program] }]
+  }
   if (platform === 'netease' && api === 'auth' && first === 'qr' && method === 'POST') {
     if (last === 'cancel') return [204]
     if (last === 'status') return [200, { platform, status: 'waiting' }]
@@ -157,7 +206,12 @@ async function mockPlatform(method, url, headers) {
     return [200, { status: 'unavailable', url: null, quality: null,
       sourceUrl: 'https://music.163.com/song?id=' + first }]
   }
-  if (api === 'tracks' && last === 'lyrics') return [200, { lrc: '', translatedLrc: '' }]
+  if (api === 'tracks' && last === 'lyrics') {
+    if (platform === 'netease' && first === '865101')
+      return [200, { lrc: '[00:00.00]原文样本', translatedLrc: '[00:00.00]译文样本',
+        yrc: '[0,3000](0,3000,0)原文样本', yrlrc: '[00:00.00]romanized sample' }]
+    return [200, { lrc: '', translatedLrc: '' }]
+  }
   return [404, { detail: 'Not Found' }]
 }
 
@@ -185,37 +239,154 @@ localAudioWav.writeUInt16LE(2, 32)
 localAudioWav.writeUInt16LE(16, 34)
 localAudioWav.write('data', 36)
 localAudioWav.writeUInt32LE(localAudioWav.length - 44, 40)
+for (let i = 0; i < (localAudioWav.length - 44) / 2; i++)
+  localAudioWav.writeInt16LE(Math.round(7000 * Math.sin(i * Math.PI * 2 * 440 / 8000)), 44 + i * 2)
 
-function installLocalAudioIpc() {
-  const track = { id: 'a'.repeat(32), title: '本机测试 WAV', artist: null, album: null, fileName: 'test.wav',
-    format: 'wav', bytes: 480044, available: true, status: null }
-  const preview = { ...track, id: 'b'.repeat(32), title: '试听下载样本', status: 'preview' }
+// 用确定的 PCM 和校验位构造标准 FLAC，让 Chromium 验证真实媒体和增益节点。
+function replayGainFlac() {
+  const rate = 8000
+  const blockSize = 256
+  const blocks = 320
+  const stream = Buffer.alloc(34)
+  stream.writeUInt16BE(blockSize, 0)
+  stream.writeUInt16BE(blockSize, 2)
+  stream.writeBigUInt64BE((BigInt(rate) << 44n) | (15n << 36n) | BigInt(blockSize * blocks), 10)
+  const littleEndian = value => Buffer.from([value & 255, value >> 8 & 255, value >> 16 & 255, value >> 24 & 255])
+  const text = value => Buffer.concat([littleEndian(Buffer.byteLength(value)), Buffer.from(value)])
+  const comment = Buffer.concat([text('Mirai'), littleEndian(2), text('REPLAYGAIN_TRACK_GAIN=-6 dB'), text('REPLAYGAIN_TRACK_PEAK=0.22')])
+  const frames = [Buffer.from([0x66, 0x4c, 0x61, 0x43, 0, 0, 0, 34]), stream,
+    Buffer.from([0x84, comment.length >> 16, comment.length >> 8 & 255, comment.length & 255]), comment]
+  const crc = (bytes, bits, polynomial) => {
+    let value = 0
+    const topBit = 1 << (bits - 1)
+    const mask = (1 << bits) - 1
+    for (const byte of bytes) {
+      value ^= byte << (bits - 8)
+      for (let bit = 0; bit < 8; bit++) value = ((value << 1) ^ (value & topBit ? polynomial : 0)) & mask
+    }
+    return value
+  }
+  for (let frame = 0; frame < blocks; frame++) {
+    const number = frame < 128 ? [frame] : [0xc0 | frame >> 6, 0x80 | frame & 63]
+    const header = Buffer.from([0xff, 0xf8, 0x60, 0x08, ...number, blockSize - 1])
+    const data = Buffer.alloc(1 + blockSize * 2)
+    data[0] = 2
+    for (let offset = 0; offset < blockSize; offset++) {
+      const sample = frame * blockSize + offset
+      data.writeInt16BE(Math.round(7000 * Math.sin(sample * Math.PI * 2 * 440 / rate)), 1 + offset * 2)
+    }
+    const payload = Buffer.concat([header, Buffer.from([crc(header, 8, 0x07)]), data])
+    const end = crc(payload, 16, 0x8005)
+    frames.push(payload, Buffer.from([end >> 8, end & 255]))
+  }
+  return Buffer.concat(frames)
+}
+let localAudioFlac
+
+// 读取进入与离开响度 GainNode 的真实 Web Audio 样本，分析输出保持静音。
+function installReplayGainProbe() {
+  const originalSource = AudioContext.prototype.createMediaElementSource
+  window.replayGainProbe = null
+  AudioContext.prototype.createMediaElementSource = function (element) {
+    const source = originalSource.call(this, element)
+    const connect = source.connect.bind(source)
+    source.connect = (output, ...args) => {
+      if (output instanceof GainNode && !window.replayGainProbe) {
+        const before = this.createAnalyser()
+        const after = this.createAnalyser()
+        const mute = this.createGain()
+        before.fftSize = after.fftSize = 512
+        mute.gain.value = 0
+        connect(before)
+        output.connect(after)
+        before.connect(mute)
+        after.connect(mute)
+        mute.connect(this.destination)
+        const rms = analyzer => {
+          const samples = new Float32Array(analyzer.fftSize)
+          analyzer.getFloatTimeDomainData(samples)
+          return Math.sqrt(samples.reduce((sum, sample) => sum + sample * sample, 0) / samples.length)
+        }
+        window.replayGainProbe = { output, ratio: () => rms(before) > 0.01 ? rms(after) / rms(before) : 0 }
+      }
+      return connect(output, ...args)
+    }
+    return source
+  }
+}
+
+function installLocalAudioIpc(format = 'wav') {
+  const track = { id: 'a'.repeat(32), title: '本机测试 ' + format.toUpperCase(), artist: null, album: null, fileName: 'test.' + format,
+    format, bytes: 480044, available: true, status: null }
+  const current = () => ({ ...track, available: !sessionStorage.getItem('test-local-moved'),
+    fileName: sessionStorage.getItem('test-local-relocated') ? 'relocated.wav' : track.fileName })
+  const preview = { ...track, id: 'b'.repeat(32), title: '试听下载样本', format: 'wav', status: 'preview' }
   const downloaded = { key: 'test-preview', platform: 'netease', id: '6681', title: preview.title,
     artist: '测试歌手', album: '', fileName: 'download.wav', bytes: track.bytes, status: 'preview', quality: null }
+  const callbacks = new Map()
+  let callbackId = 0
   window.isTauri = true
-  window.localAudioIpc = { opens: [], picks: [] }
+  window.localAudioIpc = { opens: [], picks: [], downloads: [], relocations: [], cancelRelocation: true, moveBeforeNextOpen: false }
   window.__TAURI_INTERNALS__ = {
     metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
-    transformCallback() { return 1 },
+    transformCallback(callback) {
+      if (format !== 'flac') return 1
+      callbacks.set(++callbackId, callback)
+      return callbackId
+    },
     convertFileSrc(ticket, protocol) {
       if (protocol !== 'mirai-local-audio' || !/^[ab]{32}$/.test(ticket)) throw new Error('无效测试票据')
       return location.origin + '/mirai-test-local-audio/' + ticket
     },
     async invoke(command, args) {
-      if (command === 'plugin:event|listen') return args.handler
+      if (command === 'plugin:event|listen') {
+        if (format === 'flac' && args.event === 'settings-change') {
+          window.localAudioIpc.setNormalize = value => callbacks.get(args.handler)?.({
+            payload: { kind: 'setting', key: 'normalize', value },
+          })
+        }
+        return args.handler
+      }
       if (command === 'list_local_audio_tracks')
-        return sessionStorage.getItem('test-local-picked') ? [track] : []
+        return sessionStorage.getItem('test-local-picked') ? [current()] : []
       if (command === 'pick_local_audio_tracks') {
         window.localAudioIpc.picks.push(args.kind)
         if (args.kind === 'folder') return { tracks: [], skippedCount: 0 }
         sessionStorage.setItem('test-local-picked', 'true')
         return { tracks: [track], skippedCount: 0 }
       }
+      if (command === 'relocate_local_audio_track') {
+        window.localAudioIpc.relocations.push(args)
+        if (args.id !== track.id || current().available) throw new Error('不可重新定位该曲目')
+        if (window.localAudioIpc.cancelRelocation) return null
+        sessionStorage.removeItem('test-local-moved')
+        sessionStorage.setItem('test-local-relocated', 'true')
+        return current()
+      }
       if (command === 'list_downloads') return [downloaded]
+      if (command === 'download_catalog_track') {
+        const ticket = Promise.withResolvers()
+        window.localAudioIpc.downloads.push({ id: args.taskId, ticket, input: args.input })
+        args.onProgress.onmessage({ receivedBytes: 0, totalBytes: null })
+        args.onProgress.onmessage({ receivedBytes: 512, totalBytes: 1024 })
+        return ticket.promise
+      }
+      if (command === 'cancel_catalog_download') {
+        const task = window.localAudioIpc.downloads.find(item => item.id === args.taskId)
+        task?.ticket.reject('原生下载已取消')
+        return !!task
+      }
       if (command === 'register_downloaded_local_audio' && args.key === downloaded.key) return preview
       if (command !== 'open_local_audio') return null
       if (args.id !== track.id && args.id !== preview.id) throw new Error('本机清单没有这份音频')
       window.localAudioIpc.opens.push(args.id)
+      if (args.id === track.id && window.localAudioIpc.moveBeforeNextOpen) {
+        window.localAudioIpc.moveBeforeNextOpen = false
+        sessionStorage.setItem('test-local-moved', 'true')
+      }
+      if (args.id === track.id && !current().available) return null
+      if (args.id === track.id && format === 'flac')
+        return { ticket: args.id, replayGain: { gainDb: -6, peak: 0.22 } }
       return args.id
     },
   }
@@ -286,21 +457,23 @@ async function open(width, height, theme, profiles, imports = [playlist('kuwo', 
   interceptors.set(sessionId, async ({ requestId, request }) => {
     try {
       if (request.url.includes('/mirai-test-local-audio/')) {
+        const flac = native.startsWith('local-replaygain') && request.url.endsWith('/' + 'a'.repeat(32))
+        const payload = flac ? (localAudioFlac ??= replayGainFlac()) : localAudioWav
         const range = Object.entries(request.headers).find(([name]) => name.toLowerCase() === 'range')?.[1]
         const span = /^bytes=(\d+)-(\d*)$/.exec(range ?? '')
         const start = span ? Number(span[1]) : 0
-        const end = span?.[2] ? Math.min(Number(span[2]), localAudioWav.length - 1) : localAudioWav.length - 1
-        const bytes = localAudioWav.subarray(start, end + 1)
+        const end = span?.[2] ? Math.min(Number(span[2]), payload.length - 1) : payload.length - 1
+        const bytes = payload.subarray(start, end + 1)
         await call('Fetch.fulfillRequest', { requestId, responseCode: span ? 206 : 200,
           responseHeaders: [
-            { name: 'Content-Type', value: 'audio/wav' }, { name: 'Accept-Ranges', value: 'bytes' },
+            { name: 'Content-Type', value: flac ? 'audio/flac' : 'audio/wav' }, { name: 'Accept-Ranges', value: 'bytes' },
             { name: 'Content-Length', value: String(bytes.length) },
-            ...(span ? [{ name: 'Content-Range', value: `bytes ${start}-${end}/${localAudioWav.length}` }] : []),
+            ...(span ? [{ name: 'Content-Range', value: `bytes ${start}-${end}/${payload.length}` }] : []),
           ],
           body: bytes.toString('base64') })
         return
       }
-      const [responseCode, body] = await mockPlatform(request.method, new URL(request.url), request.headers)
+      const [responseCode, body] = await mockPlatform(request.method, new URL(request.url), request.headers, request.postData)
       await call('Fetch.fulfillRequest', {
         requestId, responseCode,
         responseHeaders: Object.entries({ 'access-control-allow-origin': '*',
@@ -329,14 +502,16 @@ async function open(width, height, theme, profiles, imports = [playlist('kuwo', 
     return call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
   }
   const setup = {
-    'miraiMusic.preferences.v1': { version: 1, settings: { glassStyle: theme, autoUpdate: false, weather: false } },
+    'miraiMusic.preferences.v1': { version: 1, settings: { glassStyle: theme, autoUpdate: false, weather: false, normalize: native === 'local-replaygain' } },
     'miraiMusic.publicPlatformProfiles.v1': profiles,
     'miraiMusic.publicPlaylists.v1': imports,
   }
   const source = "if (location.hostname === '127.0.0.1') { for (const [name, data] of Object.entries(" +
     JSON.stringify(setup) + ")) if (!localStorage.getItem(name)) localStorage.setItem(name, JSON.stringify(data)); }"
   await call('Page.addScriptToEvaluateOnNewDocument', {
-    source: source + (native ? '\n(' + (native === 'local' ? installLocalAudioIpc : installKugouPlaylistIpc).toString() + ')()' : ''),
+    source: source + (native.startsWith('local-replaygain')
+      ? `\n(${installLocalAudioIpc})('flac');\n(${installReplayGainProbe})()`
+      : native ? '\n(' + (native === 'local' ? installLocalAudioIpc : installKugouPlaylistIpc).toString() + ')()' : ''),
   })
   // 同一会话切换到指定应用路由，保留当前曲库与播放队列。
   function navigate(path) {
@@ -631,8 +806,13 @@ try {
     }
   })
 
-  if (process.argv.includes('--language-only')) await checkLanguage()
+  if (process.argv.includes('--podcast-only')) await checkPodcasts()
+  else if (process.argv.includes('--romanization-only')) await checkRomanization()
+  else if (process.argv.includes('--account-library-only')) await checkAccountLibrary()
+  else if (process.argv.includes('--download-only')) await checkDownloadQueue()
+  else if (process.argv.includes('--language-only')) await checkLanguage()
   else if (process.argv.includes('--local-only')) await checkLocalAudio()
+  else if (process.argv.includes('--replay-gain-only')) await checkReplayGain()
   else if (process.argv.includes('--kugou-only')) await checkKugouAccountPlaylists()
   else {
     await checkSongTables()
@@ -640,7 +820,12 @@ try {
       await checkLibraryPlaylists()
       await checkKugouAccountPlaylists()
       await checkLocalAudio()
+      await checkReplayGain()
+      await checkDownloadQueue()
       await checkLanguage()
+      await checkPodcasts()
+      await checkRomanization()
+      await checkAccountLibrary()
     }
   }
   assert.deepEqual(errors, [])
@@ -960,12 +1145,15 @@ async function checkKugouAccountPlaylists() {
   console.log('通过酷狗原生账号歌单的 IPC 分页、快照校验和本机完整副本')
 }
 
-// 从选择或取消文件开始，通过音频元素确认真实播放及重启后只恢复队列。
+// 从选择文件开始检查真实解码、文件移走和重新定位后的队列恢复。
 async function checkLocalAudio() {
   const native = await open(920, 650, 'liquid', {}, [], 'local')
   const media = select('audio[src]')
   const localTrack = control('播放《本机测试 WAV》')
   const bottomPlay = select('.win-bottom [data-play]')
+  const localMenu = control('《本机测试 WAV》的更多操作')
+  const relocateMenu = select('[data-action="relocate-local"]')
+  const localId = 'a'.repeat(32)
   await native.evaluate('location.hash = "/upload"')
   await native.click(control('选择文件夹'))
   await native.wait('取消系统目录选择后未加入曲目', 'window.localAudioIpc.picks[0] === "folder"')
@@ -981,22 +1169,75 @@ async function checkLocalAudio() {
     seek.dispatchEvent(new Event('input', { bubbles: true }))
   })()`)
   await native.wait('本机音频使用播放器的拖动进度', `${media}?.currentTime >= 8.9`)
+  await native.click(select('.win-bottom [data-like]'))
   await native.click(bottomPlay)
   await native.wait('暂停后保存本机曲目标识', `${media}?.paused &&
     (() => {
-      const current = JSON.parse(localStorage.getItem('miraiMusic.preferences.v1')).current
-      return current?.key === 'local:' + 'a'.repeat(32) && current.time >= 8.9
+      const prefs = JSON.parse(localStorage.getItem('miraiMusic.preferences.v1'))
+      const current = prefs.current
+      return current?.key === 'local:' + 'a'.repeat(32) && current.time >= 8.9 && prefs.liked.includes(current.key)
     })()`)
   await native.reload()
   await native.wait('重新载入找到上次的本机音频', `!!(${localTrack}) && !!${bottomPlay} && !${bottomPlay}.disabled`)
   assert.deepEqual(await native.evaluate('window.localAudioIpc.opens'), [])
+  await native.evaluate('window.localAudioIpc.moveBeforeNextOpen = true')
   await native.click(bottomPlay)
-  await native.wait('重启后手动继续并恢复上一次实际进度', `${media}?.currentTime >= 8.9 && !${media}.paused`)
+  await native.wait('文件移动后重新点播被原生确认不可用', `(${localTrack}).disabled && window.localAudioIpc.opens.length === 1`)
+  await native.click(localMenu)
+  await native.click(relocateMenu)
+  await native.wait('取消重新定位保留失效条目', `window.localAudioIpc.relocations.length === 1 && (${localTrack}).disabled`)
+  await native.evaluate('window.localAudioIpc.cancelRelocation = false')
+  await native.click(localMenu)
+  await native.click(relocateMenu)
+  await native.wait('选中新位置后原曲目恢复并等待主动播放', `!(${localTrack}).disabled && !${bottomPlay}.disabled && !${media}`)
+  assert.deepEqual(await native.evaluate('window.localAudioIpc.relocations'), [{ id: localId }, { id: localId }])
+  assert.equal(await native.evaluate(`(() => {
+    const prefs = JSON.parse(localStorage.getItem('miraiMusic.preferences.v1'))
+    const key = 'local:' + 'a'.repeat(32)
+    return prefs.current.key === key && prefs.current.time >= 8.9 && prefs.queue.includes(key) && prefs.liked.includes(key)
+  })()`), true)
+  await native.click(bottomPlay)
+  await native.wait('重新定位后手动继续并恢复进度', `${media}?.currentTime >= 8.9 && !${media}.paused`)
   await native.evaluate('location.hash = "/downloads"')
   await native.click(control('播放试听《试听下载样本》'))
   await native.wait('试听下载仍由同一音频元素播放', `${media}?.src.endsWith('/' + 'b'.repeat(32)) && !${media}.paused`)
-  assert.deepEqual(await native.evaluate('window.localAudioIpc.opens'), ['a'.repeat(32), 'b'.repeat(32)])
-  console.log('通过本机真实 WAV 解码、系统选择取消、保持播放恢复和试听下载原生 IPC')
+  assert.deepEqual(await native.evaluate('window.localAudioIpc.opens'), [localId, localId, 'b'.repeat(32)])
+  console.log('通过本机 WAV 解码、授权选择取消、重新定位、队列收藏进度保持和试听下载原生 IPC')
+}
+
+// 用真实 FLAC 波形核对标签开启、切到无标签媒体和原声回退三条路径。
+async function checkReplayGain() {
+  const media = select('audio[src]')
+  // 同一测试媒体在每个独立上下文打开，只有明确启用的设置请求响度增益。
+  async function openTagged(mode, noWebAudio = false) {
+    const page = await open(920, 650, 'liquid', {}, [], mode)
+    if (noWebAudio) await page.evaluate('window.AudioContext = undefined; null')
+    await page.evaluate('location.hash = "/upload"')
+    await page.click(select('[data-native-local-pick]'))
+    await page.click(control('播放《本机测试 FLAC》'))
+    await page.wait('真实 FLAC 媒体成功解码', `${media}?.currentTime > 0.2 && ${media}?.duration > 10`)
+    return page
+  }
+
+  const processed = await openTagged('local-replaygain')
+  await processed.wait('关闭 EQ 时独立 ReplayGain 实际衰减波形',
+    'Math.abs(window.replayGainProbe?.ratio() - 0.5012) < 0.05 && Math.abs(window.replayGainProbe.output.gain.value - 0.5012) < 0.01')
+  await processed.evaluate('window.localAudioIpc.setNormalize(false); null')
+  await processed.wait('播放中关闭立即渐回原声', 'Math.abs(window.replayGainProbe?.ratio() - 1) < 0.04')
+  await processed.evaluate(`window.localAudioIpc.setNormalize(true); window.localAudioIpc.setNormalize(false);
+    window.localAudioIpc.setNormalize(true); null`)
+  await processed.wait('快速切换保留最后一次设置且播放进度继续',
+    `${media}.currentTime > 0.3 && Math.abs(window.replayGainProbe?.ratio() - 0.5012) < 0.05`)
+  await processed.evaluate('location.hash = "/downloads"')
+  await processed.click(control('播放试听《试听下载样本》'))
+  await processed.wait('切到无标签 WAV 后真实波形恢复到原始音量',
+    `${media}?.src.endsWith('/' + 'b'.repeat(32)) && ${media}.currentTime > 0.2 && Math.abs(window.replayGainProbe?.ratio() - 1) < 0.04`)
+
+  const disabled = await openTagged('local-replaygain-off')
+  assert.equal(await disabled.evaluate('window.replayGainProbe'), null)
+  const fallback = await openTagged('local-replaygain', true)
+  assert.equal(await fallback.evaluate('window.replayGainProbe'), null)
+  console.log('通过真实 FLAC 和 Web Audio 样本对照，验证 ReplayGain、无标签切换、默认关闭和原声回退')
 }
 
 // 通过首批界面控件真实选择语言，验证即时更新、取消和重载后的保存。
@@ -1024,4 +1265,179 @@ async function checkLanguage() {
   await page.wait('重载恢复语言并保留本机曲库', `document.documentElement.lang === 'en' &&
     ${homeTitle}?.textContent.trim() === 'Home' && document.body.innerText.includes('本地导入样本')`)
   console.log('通过语言切换、取消草稿、保存和重载后保持本机曲库')
+}
+
+// 使用原生回调夹具验证实际下载按钮、字节进度与取消后的任务行。
+async function checkDownloadQueue() {
+  const native = await open(980, 720, 'frosted', {}, [playlist('netease', '80191', '队列测试')], 'local')
+  await native.evaluate('location.hash = "/library"')
+  await native.click(control('播放《歌曲 队列测试》'))
+  await native.evaluate('location.hash = "/downloads"')
+  await native.click(control('下载当前歌曲'))
+  const task = select('[data-download-task]')
+  await native.wait('进度来自原生实际写入回调', `${task}?.querySelector('progress')?.value === 512 &&
+    ${task}?.querySelector('progress')?.max === 1024`)
+  await native.click(control('暂停队列'))
+  await native.click(control('取消下载《歌曲 队列测试》'))
+  await native.wait('原生确认取消后保留可重试的任务', `${task}?.innerText.includes('已取消')`)
+  await native.click(control('重新下载《歌曲 队列测试》'))
+  assert.equal(await native.evaluate('window.localAudioIpc.downloads.length'), 1)
+  await native.click(control('继续队列'))
+  await native.wait('继续队列从头启动新的任务标识', 'window.localAudioIpc.downloads.length === 2')
+  assert.ok(await native.evaluate('window.localAudioIpc.downloads[0].id !== window.localAudioIpc.downloads[1].id'))
+  await native.evaluate(`window.localAudioIpc.downloads[1].ticket.resolve({
+    key: 'download-fixture-new', platform: 'netease', id: '801911', title: '队列测试完成记录',
+    artist: '测试歌手', album: '', fileName: 'queue.wav', bytes: 1024, status: 'full', quality: null,
+  })`)
+  await native.wait('只在原生提交完成后加入下载记录', `!${task} && document.body.innerText.includes('队列测试完成记录')`)
+  console.log('通过下载队列真实回调字节显示、取消、暂停接续、重试和完成记录')
+}
+
+// 通过能力发现进入公开播客，按上游节目原序点播并保留目录返回路径。
+async function checkPodcasts() {
+  allowPodcasts = true
+  const page = await open(960, 700, 'liquid', {})
+  const podcastNav = select('[data-nav="podcasts"]')
+  const podcastCard = select('[data-panel="podcasts"] button[title="公开播客样本"]')
+  await page.wait('离线播客图标可见且沿用侧栏尺寸', `(() => {
+    const svg = ${podcastNav}?.querySelector('svg[aria-hidden="true"]')
+    return !!svg?.firstElementChild && svg.getBoundingClientRect().width === 17
+  })()`)
+  await page.click(podcastNav)
+  await page.click(podcastCard)
+  await page.wait('节目详情按源播客编号打开', `location.hash === '#/podcasts/411' && document.body.innerText.includes('播客第一期')`)
+  await page.click(control('播放节目《播客第一期》'))
+  await page.wait('点播时交给原播放器，而非把节目编号当作音频', queueMatches(['910001']))
+  await page.click(control('下一页', select('[aria-label="节目分页"]')))
+  await page.wait('节目真实分页接续', `document.body.innerText.includes('下一页节目')`)
+  assert.ok(requests.some(item => item.api === 'podcasts' && item.first === '411' && item.pageNum === 2))
+  await page.click(control('返回播客目录'))
+  await page.wait('返回公开播客目录', `location.hash === '#/podcasts' && !!${podcastCard}`)
+  console.log('通过公开播客能力、真实节目编号、点播音源和分页返回')
+}
+
+// 经过普通播放和全屏入口验证原文、译文、罗马音的独立显示。
+async function checkRomanization() {
+  const page = await open(970, 680, 'frosted', {}, [playlist('netease', '86510', '罗马音测试'), playlist('netease', '86511', '普通歌词测试')])
+  await page.navigate('/library')
+  await page.click(control('播放《歌曲 罗马音测试》'))
+  const trigger = select('.win-bottom [data-stage-toggle]')
+  await page.click(trigger)
+  const stage = select('[data-fs]')
+  const romanButton = control('显示罗马音', stage)
+  const translate = control('显示译文', stage)
+  const row = `${stage}?.querySelector('.fl-line.on')`
+  const roman = `${row}?.querySelector('.fl-romanized')`
+  const translation = `${row}?.querySelector('.fl-tr')`
+  await page.wait('默认保留译文并隐藏罗马音行', `!!(${romanButton}) && ${row}?.innerText.includes('译文样本') && ${roman}?.getClientRects().length === 0`)
+  await page.click(romanButton)
+  await page.wait('罗马音单独显示且保留译文', `${roman}?.getClientRects().length > 0 && ${translation}?.getClientRects().length > 0`)
+  await page.reduceMotion()
+  await page.click(translate)
+  await page.wait('隐藏译文后罗马音和原文仍可读', `${translation}?.getClientRects().length === 0 && ${roman}?.innerText.includes('romanized sample')`)
+  await page.evaluate(`(${romanButton}).focus()`)
+  await page.key('Enter')
+  await page.wait('键盘可关闭罗马音', `(${romanButton})?.getAttribute('aria-pressed') === 'false' && ${roman}?.getClientRects().length === 0`)
+  await page.click(select('[data-fs] [data-stage-toggle]'))
+  await page.click(control('播放《歌曲 普通歌词测试》'))
+  await page.click(trigger)
+  await page.wait('切换曲目立即收起旧罗马音入口', `!(${romanButton}) && !${stage}?.innerText.includes('romanized sample')`)
+  console.log('通过原文、译文与罗马音独立渲染、键盘切换和减少动态效果')
+}
+
+// 使用正常扫码授权入口和模拟网关，验证目录、写入确认、读回、撤销和旧服务。
+async function checkAccountLibrary() {
+  const libraryButton = control('授权网易云账号歌单')
+  const manage = control('管理网易云账号歌单')
+  const page = await open(760, 620, 'liquid', {})
+  await page.navigate('/connect')
+  await page.wait('旧网关的内容导入页面可用', `!!${select('#public-playlist-link')}`)
+  assert.equal(await page.evaluate(`!!(${libraryButton})`), false)
+  accountLibraryFixture = {
+    playlists: [
+      { id: '87010', title: '自己的私密歌单', coverUrl: null, trackCount: 2, owned: true, editable: true, visibility: 'private' },
+      { id: '87011', title: '收藏的公开歌单', coverUrl: null, trackCount: 0, owned: false, editable: false, visibility: 'public' },
+    ],
+    tracks: new Map([['87010', [...playlist('netease', '88110', '写回样本').tracks, ...playlist('netease', '88111', '重新排列样本').tracks]]]),
+  }
+  await page.reload()
+  await page.click(libraryButton)
+  const consent = `([...${loginDialog}.querySelectorAll('label')].find(label => label.textContent.includes('允许查看账号歌单'))?.querySelector('input'))`
+  await page.wait('歌单授权默认为关闭', `${consent}?.checked === false`)
+  const firstRequest = requests.length
+  await page.click(consent)
+  for (const end = Date.now() + 8000; !requests.slice(firstRequest).some(request => request.libraryOptIn) && Date.now() < end;)
+    await delay(30)
+  assert.ok(requests.slice(firstRequest).some(request => request.first === 'qr' && request.last === undefined && request.libraryOptIn && !request.historyOptIn))
+  assert.equal(requests.filter(request => request.first === 'library').length, 0)
+  await page.evaluate(`(async () => {
+    const { acceptPlaybackGrant } = await import('/src/services/player/playback-session.ts')
+    await acceptPlaybackGrant({ userId: '801', displayName: '写回测试账号', avatarUrl: null }, {
+      token: 'L'.repeat(43), expiresAt: new Date(Date.now() + 90000).toISOString(), isVip: false, vipLevel: null, library: true,
+    })
+  })()`)
+  await page.key('Escape')
+  await page.wait('扫码弹窗已关闭', `!${loginDialog}`)
+  await page.click(manage)
+  await page.wait('私密歌单目录显示已授权的账号', `${loginDialog}?.innerText.includes('UID 801') && ${loginDialog}?.innerText.includes('自己的私密歌单')`)
+  assert.equal(await page.evaluate(`${loginDialog}.getBoundingClientRect().bottom <= innerHeight`), true)
+  await page.click(control('查看 收藏的公开歌单', loginDialog))
+  await page.wait('收藏歌单只读', `${loginDialog}?.innerText.includes('当前页没有可显示的歌曲')`)
+  assert.equal(await page.evaluate(`!!${select('[aria-label="歌单新名称"]')}`), false)
+  await page.click(control('返回歌单', loginDialog))
+  await page.click(control('查看 自己的私密歌单', loginDialog))
+  const nameInput = select('[aria-label="歌单新名称"]')
+  await page.wait('自建歌单支持改名和按行移除', `!!${nameInput} && ${loginDialog}?.innerText.includes('写回样本')`)
+  await page.evaluate(`${nameInput}.value = '刷新后的歌单'; ${nameInput}.dispatchEvent(new InputEvent('input', { bubbles: true }))`)
+  await page.click(control('改名', loginDialog))
+  assert.ok(!requests.some(request => request.first === 'library' && request.method === 'POST'))
+  await page.click(control('取消', loginDialog))
+  assert.ok(!requests.some(request => request.first === 'library' && request.method === 'POST'))
+  await page.click(control('改名', loginDialog))
+  await page.click(control('确认写入网易云', loginDialog))
+  await page.wait('改名读回后更新标题', `${loginDialog}?.querySelector('h2')?.textContent.trim() === '刷新后的歌单' && ${loginDialog}?.innerText.includes('写回样本')`)
+  const moveInput = select('[aria-label="移动到的位置"]')
+  async function moveFirstTrack() {
+    await page.click(control('移动第 1 首歌', loginDialog))
+    await page.wait('显示移动位置表单', `!!${moveInput}`)
+    await page.evaluate(`${moveInput}.value = '2'; ${moveInput}.dispatchEvent(new InputEvent('input', { bubbles: true }))`)
+    await page.click(control('核对位置', loginDialog))
+    await page.wait('确认精确的源和目标位置', `${loginDialog}?.innerText.includes('第 1 首歌移到第 2 位')`)
+    await page.click(control('确认写入网易云', loginDialog))
+  }
+  accountLibraryFixture.orderChanged = true
+  await moveFirstTrack()
+  await page.wait('移动前检出新版本并刷新', `document.body.innerText.includes('歌单顺序已变化') && !!(${control('移动第 1 首歌', loginDialog)})`)
+  assert.equal(requests.filter(request => request.first === 'library' && request.method === 'POST').length, 1)
+  accountLibraryFixture.orderChanged = false
+  await moveFirstTrack()
+  await page.wait('写入后从真实读取顺序显示移动结果', `${loginDialog}?.querySelector('li:first-child')?.innerText.includes('重新排列样本') &&
+    !${loginDialog}?.innerText.includes('确认将')`)
+  accountLibraryFixture.uncertainWrite = true
+  await page.click(control('移除 歌曲 写回样本', loginDialog))
+  await page.wait('移除确认显示目标曲目和歌单', `${loginDialog}?.innerText.includes('确认从《刷新后的歌单》移除《歌曲 写回样本》')`)
+  await page.click(control('确认写入网易云', loginDialog))
+  await page.wait('写入不明时重新读取且没有自动重试', `${loginDialog}?.innerText.includes('重新排列样本') && !${loginDialog}?.innerText.includes('写回样本')`).catch(error => {
+    throw new Error(error.message + '\n' + JSON.stringify(requests.filter(request => request.first === 'library').slice(-7)))
+  })
+  await page.click(control('返回歌单', loginDialog))
+  const createInput = select('[aria-label="新建私密歌单名称"]')
+  await page.wait('新建私密歌单表单可用', `!!${createInput} && ${loginDialog}?.innerText.includes('刷新后的歌单')`)
+  await page.evaluate(`${createInput}.value = '新歌单样本'; ${createInput}.dispatchEvent(new InputEvent('input', { bubbles: true }))`)
+  await page.click(control('创建私密歌单', loginDialog))
+  await page.click(control('确认写入网易云', loginDialog))
+  await page.wait('创建后从目录读回新私密歌单', `${loginDialog}?.innerText.includes('新歌单样本')`)
+  const writes = requests.filter(request => request.first === 'library' && request.method === 'POST')
+  assert.deepEqual(writes.map(request => request.payload), [
+    { title: '刷新后的歌单' }, { trackIds: ['881111', '881101'], orderRevision: 'a'.repeat(64) },
+    { action: 'remove', trackIds: ['881101'] }, { title: '新歌单样本', visibility: 'private' },
+  ])
+  assert.ok(writes.every(request => request.hasAuthorization))
+  await page.evaluate(`(async () => {
+    const { clearPlaybackGrant } = await import('/src/services/player/playback-session.ts')
+    clearPlaybackGrant()
+  })()`)
+  await page.wait('退出账号立即清除私密目录', `!${loginDialog} && !document.body.innerText.includes('新歌单样本') && !!(${libraryButton})`)
+  assert.equal(await page.evaluate(`Object.values(localStorage).some(entry => entry.includes('新歌单样本') || entry.includes('自己的私密歌单'))`), false)
+  console.log('通过网易云歌单独立授权、只读收藏、写入确认与读回、未确认刷新和撤销清屏')
 }

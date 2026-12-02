@@ -1,5 +1,6 @@
 import { convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core'
 import { defaultCover } from '@/constants/music'
+import { replayGainScale } from '@/services/player/replay-gain'
 import type { LocalAudioSource, SourceTrack } from '@/types/prototype'
 
 export interface LocalAudioTrack {
@@ -35,7 +36,7 @@ export function toLocalSourceTrack(track: LocalAudioTrack): SourceTrack {
     title: track.title,
     artist: track.artist || '未知歌手',
     album: track.album || '—',
-    subtitle: track.available ? null : '文件不可用，可重新选择原始音频',
+    subtitle: track.available ? null : '文件不可用，可重新定位',
     cover: defaultCover,
     q: track.format.toUpperCase() + ' · 本机音频',
     dur: 0,
@@ -65,17 +66,27 @@ export function pickLocalAudio(kind: 'files' | 'folder'): Promise<LocalAudioImpo
   return callLocal('pick_local_audio_tracks', { kind })
 }
 
+// 让原生单文件选择器补充授权，网页只提交曲目标识，取消返回空值。
+export function relocateLocalAudio(localId: string): Promise<LocalAudioTrack | null> {
+  return callLocal('relocate_local_audio_track', { id: localId })
+}
+
 // 以应用自己的完成记录加入本机曲库，临时下载或任意路径不能通过这个入口。
 export function registerDownloadedLocalAudio(key: string): Promise<LocalAudioTrack> {
   return callLocal('register_downloaded_local_audio', { key })
 }
 
 // 点播时换取短期的原生媒体票据，统一交给当前音频元素读取。
-export async function openLocalAudio(source: LocalAudioSource, signal: AbortSignal): Promise<string> {
+export async function openLocalAudio(source: LocalAudioSource, signal: AbortSignal): Promise<{ url: string; gain: number } | null> {
   signal.throwIfAborted()
-  const ticket = await callLocal<string>('open_local_audio', { id: source.localId })
+  const result = await callLocal<string | { ticket: string; replayGain?: unknown } | null>('open_local_audio', { id: source.localId })
   signal.throwIfAborted()
+  if (result === null) return null
+  const ticket = typeof result === 'string' ? result : result?.ticket
   if (typeof ticket !== 'string' || !/^[\da-f]{32}$/.test(ticket))
     throw new Error('系统未返回有效的本机音频入口。')
-  return convertFileSrc(ticket, 'mirai-local-audio')
+  return {
+    url: convertFileSrc(ticket, 'mirai-local-audio'),
+    gain: replayGainScale(typeof result === 'object' ? result.replayGain : undefined),
+  }
 }

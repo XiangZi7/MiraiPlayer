@@ -329,6 +329,7 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     events.quality?.('', null)
     events.loading?.(false)
     equalizer.setSourceSupported(null)
+    equalizer.setReplayGain()
     spectrum?.reset()
     audio.pause()
     audio.removeAttribute('src')
@@ -371,7 +372,10 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     const failedCache = loaded === key && audio.error ? cachedPlayback : undefined
     const failedCachePosition = failedCache ? audio.currentTime || failedCache.position : undefined
     events.loading?.(needsLoad || audio.readyState < 3)
-    if (needsLoad) equalizer.setSourceSupported(null)
+    if (needsLoad) {
+      equalizer.setSourceSupported(null)
+      equalizer.setReplayGain()
+    }
     void equalizer.prepare()
     // 每次取源、缓存查询或更换媒体后，核对当前操作是否仍拥有音频元素。
     const current = (element = audio) =>
@@ -381,15 +385,22 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
         cachedPlayback = undefined
         events.status('loading')
         if (local) {
-          const url = await openLocalAudio(track, operation.signal)
+          const playback = await openLocalAudio(track, operation.signal)
           if (!current()) return
+          if (!playback) {
+            track.available = false
+            fail('本机音频文件不可用，可在曲目菜单重新定位。')
+            return
+          }
           spectrum?.reset()
           loaded = key
           nativeFallback = false
           events.status(track.status ?? 'full')
           events.quality?.('', null)
           audio.crossOrigin = 'anonymous'
-          audio.src = url
+          audio.src = playback.url
+          equalizer.setReplayGain(playback.gain)
+          void equalizer.prepare()
           await playElement(audio, current)
           return
         }

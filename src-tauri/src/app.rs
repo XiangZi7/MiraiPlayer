@@ -1,4 +1,4 @@
-use crate::desktop::{appearance, global_shortcuts, settings, tray, tray_menu, windows};
+use crate::desktop::{appearance, autostart, global_shortcuts, settings, tray, tray_menu, windows};
 use crate::storage;
 #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 use std::sync::{
@@ -46,7 +46,8 @@ pub fn run() {
     #[cfg(target_os = "windows")]
     let builder = builder
         .manage(global_shortcuts::ShortcutState::default())
-        .plugin(global_shortcuts::plugin());
+        .plugin(global_shortcuts::plugin())
+        .plugin(tauri_plugin_autostart::Builder::new().build());
     builder
         .manage(tray::TrayPreferences::default())
         .manage(tray_menu::TrayMenuState::default())
@@ -98,6 +99,8 @@ pub fn run() {
             settings::open_settings_window,
             global_shortcuts::global_shortcuts_supported,
             global_shortcuts::configure_global_shortcuts,
+            autostart::windows_autostart_status,
+            autostart::set_windows_autostart,
             #[cfg(target_os = "windows")]
             crate::desktop::media_session::update_system_media_session,
             crate::desktop::location::reset_location_permission,
@@ -110,6 +113,7 @@ pub fn run() {
             storage::playback_cache::cache_playback_audio,
             storage::local_audio::list_local_audio_tracks,
             storage::local_audio::pick_local_audio_tracks,
+            storage::local_audio::relocate_local_audio_track,
             storage::local_audio::register_downloaded_local_audio,
             storage::local_audio::open_local_audio,
             storage::list_downloads,

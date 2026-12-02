@@ -17,7 +17,7 @@ export const i18n = createI18n({
         liked: '我喜欢的', recent: '最近播放', smart: '智能歌单', playlist: '歌单', settings: '设置',
         connect: '内容导入', upload: '内容导入', downloads: '内容导入', hub: '功能全景', radio: '歌曲电台',
         myPlaylists: '我的歌单', allSongs: '全部歌曲', catalogSearch: '搜索曲库', back: '后退', forward: '前进',
-        openSettings: '打开设置', newPlaylist: '新建',
+        openSettings: '打开设置', newPlaylist: '新建', podcasts: '播客',
       },
       playback: { play: '播放', pause: '暂停', cancelLoad: '正在获取音频，点击取消' },
       settings: {
@@ -42,7 +42,7 @@ export const i18n = createI18n({
         artist: 'Artist', liked: 'Liked songs', recent: 'Recently played', smart: 'Smart playlists', playlist: 'Playlist',
         settings: 'Settings', connect: 'Import', upload: 'Import', downloads: 'Import', hub: 'Discover features',
         radio: 'Song radio', myPlaylists: 'My playlists', allSongs: 'All songs', catalogSearch: 'Search music',
-        back: 'Back', forward: 'Forward', openSettings: 'Open settings', newPlaylist: 'New',
+        back: 'Back', forward: 'Forward', openSettings: 'Open settings', newPlaylist: 'New', podcasts: 'Podcasts',
       },
       playback: { play: 'Play', pause: 'Pause', cancelLoad: 'Loading audio. Click to cancel' },
       settings: {

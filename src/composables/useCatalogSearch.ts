@@ -19,6 +19,7 @@ import {
   useSearchCatalogPlatform,
 } from '@/composables/useCatalogCapabilities'
 import type { PlayerState } from '@/stores/player'
+import { isLinkedMusicPlatform } from '@/constants/music'
 import { notify } from '@/services/notification'
 import { HttpError } from '@/utils/http'
 
@@ -68,7 +69,7 @@ export function useCatalogSearch(player: PlayerState) {
   })
   const supportedKinds = computed(() => {
     const choices: CatalogSearchKind[] = ['tracks']
-    if (platform.value === 'qq' || platform.value === 'bilibili') return choices
+    if (platform.value !== 'local' && !isLinkedMusicPlatform(platform.value)) return choices
     if (supportsPlaylists.value) choices.push('playlists')
     if (platform.value !== 'local') {
       const discovery = catalogSearchDiscovery.value?.[platform.value]

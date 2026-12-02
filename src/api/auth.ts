@@ -32,6 +32,8 @@ export interface QrLoginResult {
 export interface PlaybackGrant {
   favorites?: boolean
   history?: boolean
+  library?: boolean
+  collections?: boolean
   remembered?: boolean
   token: string
   expiresAt: string
@@ -39,8 +41,8 @@ export interface PlaybackGrant {
   vipLevel: number | null
 }
 
-// 网易云扫码同期申请点播和红心权限，最近播放授权仅在用户主动选中时加入。
-export async function createQrLogin(platform: MusicPlatform, signal: AbortSignal, history = false) {
+// 网易云扫码同期申请点播和红心权限，账号历史、歌单及收藏分别按主动选择申请。
+export async function createQrLogin(platform: MusicPlatform, signal: AbortSignal, history = false, library = false, collections = false) {
   const netease = platform === 'netease'
   const previous = netease ? await previousPlaybackToken() : ''
   return httpPost<QrLoginSession>(`/${platform}/auth/qr`, undefined, {
@@ -50,6 +52,8 @@ export async function createQrLogin(platform: MusicPlatform, signal: AbortSignal
       favorites: true,
       remember: rememberPlayback || undefined,
       history: history || undefined,
+      library: library || undefined,
+      collections: collections || undefined,
     } : undefined,
     headers: previous ? { Authorization: `Bearer ${previous}` } : undefined,
   })

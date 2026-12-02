@@ -41,10 +41,12 @@ async function loadLookup() {
     vue: import.meta.resolve('vue'),
     'vue-router': dataModule(`export const useRouter = () => ${fixture}.router`),
     '@/api/mv': api,
+    '@/components/player/local-audio-location': dataModule('export const useLocalAudioLocation = () => ({ location: {}, canRelocate: () => false })'),
     '@/composables/useCatalogCapabilities': dataModule(`export const catalogMvCapabilities = { get value() { return ${fixture}.capabilities } }`),
     '@/composables/usePlayer': dataModule(`export const usePlayer = () => ${fixture}.player`),
     '@/services/notification': dataModule(`export const notify = (...args) => ${fixture}.notices.push(args)`),
     '@/services/player/catalog': dataModule('export const catalogMvId = ({ mvId }) => /^[1-9]\\d{0,19}$/.test(mvId) ? mvId : undefined'),
+    '@/services/player/local-audio': dataModule('export const isPlayableTrack = track => !!track?.catalog || track?.localAudio?.available === true'),
     '@/services/player/preferences': dataModule('export const catalogPlaybackKey = song => [song.platform, song.id, song.kugouAlbumAudioId].join(":")'),
     '@/stores/player': dataModule('export const usePlayerStore = () => ({})'),
   })

@@ -24,14 +24,24 @@ import { openUrl } from '@tauri-apps/plugin-opener'
 import { notify } from '@/services/notification'
 import { sleepTimerOptions } from '@/services/player/sleep-timer'
 import { audioOutputOptions } from '@/services/player/audio-output'
+import type { AutostartDraft } from '@/services/player/autostart'
 
-defineProps<{ section: SettingsSection }>()
+const props = defineProps<{ section: SettingsSection; autostart: AutostartDraft; autostartSaving: boolean }>()
+const emit = defineEmits<{ 'toggle-autostart': [] }>()
 const { state, qualityPlatform, setSetting, setNowPlaying } = usePlayer()
 const { t } = useI18n()
 const { settings, npOpen } = toRefs(state)
 const appInfo = __APP_INFO__
 const qualityDescriptionId = useId()
 const outputDescriptionId = useId()
+const autostartDescriptionId = useId()
+const autostartDescription = computed(() => {
+  if (props.autostartSaving) return '正在应用 Windows 开机启动设置。'
+  if (props.autostart.status === 'loading') return '正在读取 Windows 开机启动状态。'
+  if (props.autostart.status === 'error') return '无法读取 Windows 开机启动状态。'
+  if (props.autostart.status === 'unavailable') return 'Windows 安装版支持在当前用户登录时启动。'
+  return `Windows 当前${props.autostart.active ? '已开启' : '已关闭'}。点击应用后更新登录时的启动设置。`
+})
 const languageDescriptionId = useId()
 const outputOptions = computed(() => audioOutputOptions(state.audioOutput.devices))
 const outputDescription = computed(() => {
@@ -222,7 +232,7 @@ function pickBannerCharacter(value: string): void {
           </div>
           <div class="set-row flex items-center gap-[14px] p-[12px_0]">
             <div class="set-txt min-w-[0] flex-1">
-              <b>音量标准化</b><span>预留选项，尚未接入真实响度标准化</span>
+              <b>音量标准化</b><span>按 ReplayGain 曲目增益与峰值标签调整本地 FLAC 的响度。</span>
             </div>
             <!-- 页面操作按钮：复用公共按钮的点击、禁用与加载语义。 -->
             <BaseButton
@@ -628,6 +638,22 @@ function pickBannerCharacter(value: string): void {
               aria-label="托盘迷你播放器"
               ><i></i
             ></BaseButton>
+          </div>
+          <div class="set-row flex items-center gap-[14px] py-3">
+            <div class="set-txt min-w-0 flex-1">
+              <b>开机启动</b><span :id="autostartDescriptionId" aria-live="polite">{{ autostartDescription }}</span>
+            </div>
+            <BaseButton
+              class="switch relative h-[25px] w-[42px] flex-none rounded-full p-0"
+              :class="{ on: autostart.selected === true }"
+              role="switch"
+              :aria-checked="autostart.selected === true"
+              aria-label="开机启动"
+              :aria-describedby="autostartDescriptionId"
+              :disabled="autostart.status !== 'ready'"
+              :loading="autostartSaving || autostart.status === 'loading'"
+              @click="emit('toggle-autostart')"
+            ><i /></BaseButton>
           </div>
         </div></section
     ></template>

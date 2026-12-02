@@ -130,7 +130,7 @@ async function importPlaylist(item: KugouAccountPlaylist): Promise<void> {
         <p :id="helpId" class="mt-1 mb-0 truncate text-xs text-white/65" :title="accountLabel">{{ accountLabel }}</p>
       </div>
       <BaseButton class="grid size-8 shrink-0 place-items-center rounded-[10px] bg-white/5 text-lg hover:bg-white/10"
-        aria-label="关闭酷狗账号歌单" @click="open = false">×</BaseButton>
+        icon="x" aria-label="关闭酷狗账号歌单" @click="open = false" />
     </header>
     <div data-kugou-account-playlists class="panel-scroll min-h-24 flex-1 overflow-y-auto px-4 py-3" :aria-busy="view.loading">
       <div v-if="view.loading || view.error || !view.items.length" class="grid min-h-[150px] place-items-center text-center text-[13px] text-white/70" role="status">

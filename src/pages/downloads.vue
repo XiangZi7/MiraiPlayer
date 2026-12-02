@@ -198,8 +198,8 @@ onMounted(refresh)
       {{
         current?.catalog?.platform === 'qq'
           ? 'QQ 音乐当前仅提供在线播放试听。'
-          : current?.catalog?.platform === 'bilibili'
-            ? 'B 站音频通过公开来源播放。'
+          : current?.catalog && !isLinkedMusicPlatform(current.catalog.platform)
+            ? '当前曲目通过公开来源在线播放。'
           : current?.catalog
           ? `当前歌曲：${current.title}`
           : '请选择已导入或搜索到的在线歌曲。'

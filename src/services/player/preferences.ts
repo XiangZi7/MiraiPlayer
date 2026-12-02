@@ -10,7 +10,7 @@ export interface PlayerPreferences<T extends Record<string, SettingValue>> {
   volume: number
   muted: boolean
   panelOpen: boolean
-  current: { key: string; time: number } | null
+  current: { key: string; time: number; queuePosition?: number } | null
   queue: string[]
   liked: string[]
   recent: string[]
@@ -19,7 +19,7 @@ export interface PlayerPreferences<T extends Record<string, SettingValue>> {
   localTracks?: SourceTrack[]
 }
 export const preferencesKey = 'miraiMusic.preferences.v1'
-const maxSavedTracks = 3000
+export const maxSavedTracks = 3000
 const maxPreferenceLength = 4 * 1024 * 1024
 
 // 整理搜索历史，过滤无效值并保留最近使用的十二个不同关键词。
@@ -105,7 +105,7 @@ function publicTrack(value: unknown): SourceTrack | undefined {
   const row = object(value),
     catalog = object(row.catalog)
   if (
-    !['netease', 'kugou', 'kuwo', 'qq', 'bilibili'].includes(String(catalog.platform)) ||
+    !['netease', 'kugou', 'kuwo', 'qq', 'bilibili', 'migu'].includes(String(catalog.platform)) ||
     typeof catalog.id !== 'string' ||
     catalog.id.length > 40 ||
     !catalog.id.length
@@ -169,17 +169,13 @@ function publicTrack(value: unknown): SourceTrack | undefined {
 }
 
 // 限制缓存中的键数量和长度，恢复缺失曲目时由 store 忽略而不是伪造曲库。
-function keys(value: unknown): string[] {
-  return Array.isArray(value)
-    ? [
-        ...new Set(
-          value.filter(
-            (item): item is string =>
-              typeof item === 'string' && item.length > 0 && item.length <= 2000
-          )
-        ),
-      ].slice(0, maxSavedTracks)
-    : []
+function keys(value: unknown, ordered = false): string[] {
+  if (!Array.isArray(value)) return []
+  const valid = value.filter(
+    (item): item is string =>
+      typeof item === 'string' && item.length > 0 && item.length <= 2000
+  )
+  return (ordered ? valid : [...new Set(valid)]).slice(0, maxSavedTracks)
 }
 
 // 使用显式默认值白名单恢复偏好；类型不匹配、损坏或过大缓存不会阻止启动。
@@ -239,8 +235,11 @@ export function readPlayerPreferences<T extends Record<string, SettingValue>>(
       result.current = {
         key: current.key,
         time: Math.max(0, Math.min(86400, current.time)),
+        queuePosition: typeof current.queuePosition === 'number' &&
+          Number.isSafeInteger(current.queuePosition) && current.queuePosition >= 0
+          ? current.queuePosition : undefined,
       }
-    result.queue = keys(saved.queue)
+    result.queue = keys(saved.queue, true)
     result.liked = keys(saved.liked)
     result.recent = keys(saved.recent)
     result.searchHistory = recentSearches(saved.searchHistory)
@@ -313,9 +312,13 @@ export function writePlayerPreferences<T extends Record<string, SettingValue>>(
       muted: preferences.muted,
       panelOpen: preferences.panelOpen,
       current: preferences.current
-        ? { key: preferences.current.key, time: preferences.current.time }
+        ? {
+            key: preferences.current.key,
+            time: preferences.current.time,
+            queuePosition: preferences.current.queuePosition,
+          }
         : null,
-      queue: keys(preferences.queue),
+      queue: keys(preferences.queue, true),
       liked: keys(preferences.liked),
       recent: keys(preferences.recent),
       searchHistory: recentSearches(preferences.searchHistory),

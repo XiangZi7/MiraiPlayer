@@ -5,11 +5,14 @@ import { openUrl } from '@tauri-apps/plugin-opener'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import QueuePanelContent from '@/components/player/QueuePanelContent.vue'
 import PlayerOutputMenu from '@/components/player/PlayerOutputMenu.vue'
+import { useLocalAudioLocation } from '@/components/player/local-audio-location'
 import { usePlayer } from '@/composables/usePlayer'
 import { notify } from '@/services/notification'
 
 const { state, tracks } = usePlayer()
 const source = computed(() => tracks[state.idx]?.catalog)
+const currentTrack = computed(() => tracks[state.idx])
+const { location, canRelocate, relocate } = useLocalAudioLocation()
 const playbackLabel = computed(() => {
   if (state.catalogStatus === 'loading') return '正在获取音频…'
   if (state.catalogStatus === 'preview') return '试听'
@@ -92,6 +95,15 @@ async function openSource(event: MouseEvent): Promise<void> {
         @click="openSource"
         >打开原平台</a
       >
+    </div>
+    <div v-if="canRelocate(currentTrack)" class="mt-[10px] flex flex-wrap items-center gap-2 text-xs">
+      <span>本机音频不可用</span>
+      <BaseButton
+        class="rounded-md border border-white/20 bg-white/5 px-2 py-1.5 font-semibold hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2"
+        :loading="location.activeId === currentTrack?.localAudio?.localId"
+        :disabled="location.activeId !== null"
+        @click="relocate(currentTrack)"
+      >重新定位文件</BaseButton>
     </div>
     <div
       class="lyricbox mt-[12px] hidden p-[13px_14px] text-[13px] leading-[1.95] font-semibold"

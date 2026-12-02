@@ -101,9 +101,11 @@ try {
     return loadCachedCatalogLyrics('https://music-source.test/api/v1', 'netease:1', signals.signal, async () => ({
       lrc: '[00:01.00]原文', translatedLrc: '[00:01.00]译文',
       yrc: '[1000,700](1000,700,0)原文', ytlrc: '[1000,700](1000,700,0)译文',
+      romanizedLrc: '[00:01.00]romanized line', yrlrc: '[00:01.00]aligned romanization',
     }))
   })
-  assert.deepEqual(seeded, [{ t: 1, o: '原文', tr: '译文', words: [{ start: 1, duration: 0.7, text: '原文' }], trWords: [{ start: 1, duration: 0.7, text: '译文' }] }])
+  assert.deepEqual(seeded, [{ t: 1, o: '原文', tr: '译文', romanized: 'aligned romanization',
+    words: [{ start: 1, duration: 0.7, text: '原文' }], trWords: [{ start: 1, duration: 0.7, text: '译文' }] }])
 
   // 重启后验证命中、来源隔离、过期刷新、错误后重试与迟到请求取消。
   const verified = await runBrowser(async () => {
@@ -117,6 +119,23 @@ try {
     const otherPlatform = await load('kuwo:1', '酷我')
     const otherSource = await load('netease:1', '其他服务器', 'https://another-source.test/api/v1')
     const otherPath = await load('netease:1', '同域不同目录', 'https://music-source.test/alternate/api/v1')
+    // 用旧客户端的存储形状验证离线仍可用，在线补齐后重播只读缓存。
+    await new Promise((resolve, reject) => {
+      const request = indexedDB.open('mirai_music_lyrics', 1)
+      request.onerror = () => reject(request.error)
+      request.onsuccess = () => {
+        const db = request.result
+        const transaction = db.transaction('lyrics', 'readwrite')
+        transaction.objectStore('lyrics').put({ key: JSON.stringify([base, 'netease:900']), lyrics: lyrics('旧缓存'), savedAt: Date.now() })
+        transaction.oncomplete = () => { db.close(); resolve() }
+        transaction.onerror = () => { db.close(); reject(transaction.error) }
+      }
+    })
+    const legacyOffline = await loadCachedCatalogLyrics(base, 'netease:900', signal, offline)
+    const upgraded = await loadCachedCatalogLyrics(base, 'netease:900', signal, async () => ({
+      ...lyrics('旧缓存'), yrlrc: '[1000,500](1000,500,0)romanized',
+    }))
+    const upgradedOffline = await loadCachedCatalogLyrics(base, 'netease:900', signal, offline)
     const empty = await loadCachedCatalogLyrics(base, 'netease:2', signal, async () => lyrics(''))
     const recovered = await load('netease:2', '空歌词恢复')
     const failed = await loadCachedCatalogLyrics(base, 'netease:3', signal, offline).catch(error => error.message)
@@ -171,6 +190,7 @@ try {
 
     return {
       restored, otherPlatform: otherPlatform[0].o, otherSource: otherSource[0].o, otherPath: otherPath[0].o,
+      legacyOffline, upgraded, upgradedOffline,
       empty, recovered: recovered[0].o, failed, retried: retried[0].o, aborted, afterAbort: afterAbort[0].o,
       expiry: expiry[0].o, unsupported: unsupported[0].o, countEvicted, recent: recent[0].o,
       bytesEvicted, largeRecent: largeRecent[0].o.length, oversize,
@@ -178,6 +198,9 @@ try {
   })
   assert.deepEqual(verified, {
     restored: seeded, otherPlatform: '酷我', otherSource: '其他服务器', otherPath: '同域不同目录',
+    legacyOffline: [{ t: 1, o: '旧缓存', tr: '' }],
+    upgraded: [{ t: 1, o: '旧缓存', tr: '', romanized: 'romanized', romanizedWords: [{ start: 1, duration: 0.5, text: 'romanized' }] }],
+    upgradedOffline: [{ t: 1, o: '旧缓存', tr: '', romanized: 'romanized', romanizedWords: [{ start: 1, duration: 0.5, text: 'romanized' }] }],
     empty: [], recovered: '空歌词恢复', failed: '模拟断网', retried: '失败后重试', aborted: 'AbortError',
     afterAbort: '最新响应', expiry: '过期后更新', unsupported: '存储不可用仍可读歌词',
     countEvicted: '模拟断网', recent: '第 501 首', bytesEvicted: '模拟断网', largeRecent: 85_000, oversize: '模拟断网',

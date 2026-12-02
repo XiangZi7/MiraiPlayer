@@ -25,6 +25,7 @@ const props = defineProps<{
     | 'heart'
     | 'history'
   playAsQueue?: boolean
+  preserveOccurrences?: boolean
   numberByPosition?: boolean
   fitHeight?: boolean
   sourceTracks?: SourceTrack[]
@@ -71,17 +72,27 @@ const visible = computed(() =>
     current.value * pageSize.value
   )
 )
+const selectedPosition = computed(() => {
+  if (!props.preserveOccurrences) return -1
+  const queue = state.queue
+  if (queue?.[state.queuePosition] === state.idx &&
+    queue.length === sorted.value.length && queue.every((index, i) => index === sorted.value[i]))
+    return state.queuePosition
+  return sorted.value.indexOf(state.idx)
+})
 
 // 选择曲目回到同一播放器，保留原稿自动播放与切歌动画的顺序。
-function play(index: number): void {
+function play(index: number, position = 0): void {
   if (props.sourceTracks) emit('playSource', index, sorted.value)
+  else if (props.preserveOccurrences) controller()?.playOrderedTracks(sorted.value, position)
   else if (props.playAsQueue) controller()?.playTracks(sorted.value, index)
   else controller()?.selectTrack(index, true)
 }
 
 const { idx } = toRefs(state)
 // 外部列表按平台及发行版本高亮当前行，酷狗同 hash 的其他专辑保持未选中。
-function isCurrent(index: number): boolean {
+function isCurrent(index: number, position: number): boolean {
+  if (props.preserveOccurrences) return selectedPosition.value === position
   if (!props.sourceTracks) return index === idx.value
   const song = rows.value[index]?.catalog
   const current = tracks[idx.value]?.catalog
@@ -101,6 +112,7 @@ function playShuffled(): void {
   const first = order[0]
   if (first === undefined) return
   if (props.sourceTracks) emit('playSource', first, order)
+  else if (props.preserveOccurrences) controller()?.playOrderedTracks(order, 0)
   else if (props.playAsQueue) controller()?.playTracks(order, first)
   else controller()?.selectTrack(first, true)
 }
@@ -126,8 +138,8 @@ defineExpose({ playFirst, playShuffled })
               ? (current - 1) * pageSize + position + 1
               : index + 1
           "
-          :active="isCurrent(index)"
-          @play="play(index)"
+          :active="isCurrent(index, (current - 1) * pageSize + position)"
+          @play="play(index, (current - 1) * pageSize + position)"
         />
         <!-- 空态波普贴纸：页面传入插画时以 framed 贴纸图加文案呈现，未传时沿用原图标空态。 -->
         <div

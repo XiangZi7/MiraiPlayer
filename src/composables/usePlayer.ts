@@ -8,20 +8,23 @@ export interface PlayerController extends SourcePlayer {
   refresh(): void
   navigate(page: PlayerPage, index?: number, fromRoute?: boolean, path?: string): void
   selectTrack(index: number, autoplay?: boolean, direction?: number): void
+  selectQueuePosition(position: number, direction?: number): void
   openStage(trigger?: HTMLElement): void
   closeStage(): void
   reloadPlayback(resume?: boolean): void
   setOutputDevice(device: string): Promise<boolean>
   playTracks(indices: number[], index: number): void
+  playOrderedTracks(indices: number[], position: number): void
+  appendTracks(indices: number[]): void
   startRadio(index?: number): void
   startPrivateFm(songs: CatalogTrack[]): boolean
   toggleRadio(): void
   setQuery(query: string, songPlatform?: MusicPlatform | 'local'): void
   playSmart(): void
   smartList(day?: string): number[]
-  playNext(index: number): void
+  playNext(index: number, position?: number): void
   moveQueue(from: number, to: number): void
-  removeQueue(index: number): void
+  removeQueue(index: number, position?: number): void
   undoQueueRemoval(): number | undefined
   render(): void
   addUploadToLibrary(index: number): void

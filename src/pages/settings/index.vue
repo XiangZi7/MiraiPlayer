@@ -32,6 +32,7 @@ import { notify } from '@/services/notification'
 import { sleepDeadlineFor } from '@/services/player/sleep-timer'
 import { audioOutputSupport, listAudioOutputs } from '@/services/player/audio-output'
 import { canConfigureGlobalShortcuts, readGlobalShortcuts, registerGlobalShortcuts } from '@/services/player/global-shortcuts'
+import { mergeAutostartStatus, readWindowsAutostart, setWindowsAutostart, type AutostartDraft } from '@/services/player/autostart'
 import { isValidUpdateProxy } from '@/services/update-preferences'
 import { useAppUpdaterStore } from '@/stores/app-updater'
 import { setCloseToTray } from '@/services/desktop'
@@ -113,6 +114,8 @@ const state = reactive({
   },
   /** 已应用的正在播放面板展开状态。 */ baselinePanel: playerState.npOpen,
   /** 已提交给桌面主窗口、等待对应回执的输出选择。 */ pendingOutput: null as { request: string; device: string } | null,
+  /** Windows 当前用户的登录启动状态和草稿，独立于播放器持久化偏好。 */
+  autostart: { status: isTauri() ? 'loading' : 'unavailable', active: null, selected: null } as AutostartDraft,
 })
 const { ready, saving, cover } = toRefs(state)
 const section = computed(() => state.history[state.historyIndex]!)
@@ -124,15 +127,18 @@ const glassStyle = computed(() => playerState.settings.glassStyle)
 const qualityPlatform = computed(() =>
   state.qualityPlatform ?? activeMusicPlatform.value
 )
-const hasChanges = computed(
+const autostartChanged = computed(() => state.autostart.status === 'ready' && state.autostart.selected !== state.autostart.active)
+const hasPlayerChanges = computed(
   () =>
     playerState.npOpen !== state.baselinePanel ||
     (Object.keys(state.baseline) as (keyof PlayerSettings)[]).some(
       key => playerState.settings[key] !== state.baseline[key]
     )
 )
+const hasChanges = computed(() => hasPlayerChanges.value || autostartChanged.value)
 let disposed = false
 let stopSnapshot: UnlistenFn | undefined
+let autostartRead = 0
 
 provide(playerKey, {
   state: playerState,
@@ -175,11 +181,31 @@ function setNowPlaying(open: boolean): void {
 function resetSettings(): void {
   Object.assign(playerState.settings, createDefaultSettings())
   playerState.npOpen = true
+  if (state.autostart.status === 'ready') state.autostart.selected = false
+}
+
+// 编辑本窗口草稿，等待应用或保存才改变系统登录项。
+function toggleAutostart(): void {
+  if (state.autostart.status === 'ready' && !state.saving)
+    state.autostart.selected = !state.autostart.selected
+}
+
+// 窗口恢复焦点时读取 Windows 的现状，忽略已经开始提交的旧查询。
+async function refreshAutostart(): Promise<void> {
+  if (!isTauri() || state.saving) return
+  const request = ++autostartRead
+  try {
+    const active = await readWindowsAutostart()
+    if (!disposed && !state.saving && request === autostartRead)
+      Object.assign(state.autostart, mergeAutostartStatus(state.autostart, active))
+  } catch {
+    if (!disposed && !state.saving && request === autostartRead) state.autostart.status = 'error'
+  }
 }
 
 // 主窗口持续更新背景和已应用快照，保留用户尚未提交的表单内容。
 function applySnapshot(snapshot: SettingsSnapshot): void {
-  const keepDraft = state.ready && hasChanges.value && !state.saving
+  const keepDraft = state.ready && hasPlayerChanges.value && !state.saving
   const keepSleepDraft = keepDraft && playerState.settings.sleep !== state.baseline.sleep
   const outputDraft = playerState.settings.output
   const keepOutputDraft = state.pendingOutput === null && keepDraft && outputDraft !== state.baseline.output
@@ -218,6 +244,7 @@ async function applySettings(): Promise<boolean> {
   }
   playerState.settings.updateDownloadProxy = isValidUpdateProxy(proxy) ? proxy : ''
   state.saving = true
+  autostartRead++
   const outputChanged = playerState.settings.output !== state.baseline.output
   const previousShortcuts = state.baseline.globalShortcuts
   const shortcutsChanged = playerState.settings.globalShortcuts !== previousShortcuts
@@ -245,6 +272,17 @@ async function applySettings(): Promise<boolean> {
       }
       if (action.settings.closeToTray !== state.baseline.closeToTray) {
         await setCloseToTray(action.settings.closeToTray)
+      }
+      if (autostartChanged.value && state.autostart.selected !== null) {
+        try {
+          const active = await setWindowsAutostart(state.autostart.selected)
+          Object.assign(state.autostart, { active, selected: active })
+        } catch (error) {
+          selectSection('desktop')
+          notify(typeof error === 'string' ? error : '无法应用 Windows 开机启动。', 'error')
+          queueMicrotask(() => void refreshAutostart())
+          return false
+        }
       }
       if (shortcutsChanged) {
         try {
@@ -340,6 +378,7 @@ async function refreshLocalOutputs(): Promise<void> {
 }
 
 useEventListener(navigator.mediaDevices, 'devicechange', refreshLocalOutputs)
+useEventListener(window, 'focus', refreshAutostart)
 
 // 先建立快照订阅再通知主窗口，避免新窗口错过首帧设置。
 onMounted(async () => {
@@ -347,6 +386,7 @@ onMounted(async () => {
     void refreshLocalOutputs()
     return
   }
+  void refreshAutostart()
   try {
     const stop = await listen<SettingsSnapshot>('settings-snapshot', event =>
       applySnapshot(event.payload)
@@ -537,7 +577,13 @@ onUnmounted(() => {
           <!-- 当前分类的设置表单：原有卡片、开关和标签控件保持原样。 -->
           <div v-if="ready" class="p-[18px_20px_24px]">
             <Transition name="settings-section" mode="out-in" @before-enter="resetSectionScroll">
-              <SettingsPanel :key="section" :section="section" />
+              <SettingsPanel
+                :key="section"
+                :section="section"
+                :autostart="state.autostart"
+                :autostart-saving="saving && autostartChanged"
+                @toggle-autostart="toggleAutostart"
+              />
             </Transition>
           </div>
         </div>

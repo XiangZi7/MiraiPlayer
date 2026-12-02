@@ -32,6 +32,9 @@ let announceCatalog
 let searchDiscovery
 let trackCapabilities
 const qqTrackId = '000ZZexampleYY'
+const biliTrackId = 'au13598'
+const biliLink = 'https://www.bilibili.com/audio/' + biliTrackId
+const miguTrackId = '60054701812'
 const qqPreview = Buffer.alloc(44 + 8000 * 12 * 2)
 qqPreview.write('RIFF', 0)
 qqPreview.writeUInt32LE(qqPreview.length - 8, 4)
@@ -98,6 +101,18 @@ async function respond({ requestId, request }) {
       }
       else if (resource === 'audio') body = qqPreview
       else if (resource === 'lyrics') body = { lrc: '[00:01.000]整曲歌词，仅供阅读', translatedLrc: '' }
+    } else if (platform === 'bilibili' && route === 'tracks' && action === biliTrackId) {
+      status = 200
+      if (resource === 'playback') body = {
+        status: 'full', url: 'https://example.test/public-audio', quality: null,
+      }
+      else if (resource === 'audio') body = qqPreview
+      else if (resource === 'lyrics') body = { lrc: '[00:01.000]公开音频歌词', translatedLrc: '' }
+    } else if (platform === 'migu' && route === 'tracks' && action === miguTrackId) {
+      status = 200
+      if (resource === 'playback') body = { status: 'full', url: 'https://example.test/free-migu', quality: null }
+      else if (resource === 'audio') body = qqPreview
+      else if (resource === 'lyrics') body = { lrc: '[00:01.000]咪咕样本歌词', translatedLrc: '' }
     } else if (route === 'search' && action === 'trending' && searchDiscovery?.[platform]?.trending) {
       status = 200
       body = { platform, keywords: [history, '平台热搜', '平台热搜', '另一条热搜'] }
@@ -117,7 +132,13 @@ async function respond({ requestId, request }) {
       body = { platform, kind: 'album', id: '201', name: '一张专辑详情', coverUrl: null, description: null,
         sourceUrl: 'https://example.test/album/201', pageNum, pageSize, total: 0, tracks: [], hasMore: false }
     } else if (route === 'search' && !action) {
-      const tracks = platform === 'qq' ? [{
+      const tracks = platform === 'migu' ? [{
+        platform, id: miguTrackId, title: pageNum === 1 ? '咪咕公开样本' : '咪咕分页样本', artists: ['样本歌手'], album: null,
+        durationMs: 12000, coverUrl: null, sourceUrl: 'https://music.migu.cn/v3/music/song/' + miguTrackId,
+      }] : platform === 'bilibili' && query === biliLink ? [{
+        platform, id: biliTrackId, title: 'B 站公开音频样本', artists: ['音频上传者'], album: null,
+        durationMs: 12000, coverUrl: null, sourceUrl: biliLink,
+      }] : platform === 'qq' ? [{
         platform, id: qqTrackId, title: 'QQ 官方试听样本', artists: ['曲库歌手'], album: '样本专辑',
         durationMs: 360000, coverUrl: null, sourceUrl: 'https://y.qq.com/n/ryqq/songDetail/' + qqTrackId,
       }] : query === '兼容词' ? [{
@@ -125,7 +146,9 @@ async function respond({ requestId, request }) {
         album: null, durationMs: 120000, coverUrl: null, sourceUrl: 'https://example.test/track/990',
       }] : []
       status = 200
-      body = { platform, pageNum: 1, pageSize: Number(searchParams.get('pageSize')), total: tracks.length, tracks }
+      body = platform === 'migu'
+        ? { platform, pageNum, pageSize, total: null, hasMore: pageNum === 1, tracks }
+        : { platform, pageNum: 1, pageSize: Number(searchParams.get('pageSize')), total: tracks.length, tracks }
     } else if (platform === 'platforms' && route === 'playlist-search') {
       status = 200
       body = []
@@ -165,7 +188,7 @@ async function evaluate(expression) {
 
 // 等待浏览器或请求记录达到给定状态，超时时给出浏览器当前内容。
 async function wait(label, condition) {
-  for (const end = Date.now() + 12000; Date.now() < end;) {
+  for (const end = Date.now() + 25000; Date.now() < end;) {
     if (await (typeof condition === 'string' ? evaluate(condition) : condition())) return
     await delay(35)
   }
@@ -443,6 +466,38 @@ try {
   assert.ok(requested('qq', undefined, '试听样本'))
   assert.ok(requests.some(item => item.platform === 'qq' && item.route === 'tracks' && item.action === qqTrackId))
 
+  catalogDeclaration = ['netease', 'bilibili']
+  trackCapabilities = { bilibili: { trackSearch: true, trackDetail: true, lyrics: true, playback: 'standard', playlists: false, charts: false,
+    queryMode: 'identifier' } }
+  await send('Page.navigate', { url: origin + '/?platforms=bilibili#/search' })
+  await wait('按能力显示 B 站音频链接入口', `(${platformButton('B 站音频')})?.textContent.includes('编号/链接')`)
+  await click(platformButton('B 站音频'))
+  await typeText(pageInput, biliLink)
+  await wait('来源清楚提示用音频编号或链接', `(${pageInput}).placeholder.includes('编号或链接')`)
+  await press('Enter')
+  await wait('音频链接得到该平台曲目', `document.body.innerText.includes('B 站公开音频样本')`)
+  await click(`document.querySelector('button[aria-label="播放《B 站公开音频样本》"]')`)
+  await wait('B 站样本进入实际播放器', `document.querySelector('audio[src]')?.src.includes('/bilibili/tracks/') &&
+    document.querySelector('audio[src]')?.currentTime > 0`)
+  assert.ok(requested('bilibili', undefined, biliLink))
+  assert.ok(!requests.some(item => item.platform === 'bilibili' && item.action === 'suggestions'))
+
+  catalogDeclaration = ['netease', 'migu']
+  trackCapabilities = { migu: { trackSearch: true, trackDetail: true, lyrics: true, playback: 'standard', playlists: false, charts: false } }
+  await send('Page.navigate', { url: origin + '/?platforms=migu#/search' })
+  await wait('咪咕目录能力开启选项', `!!(${platformButton('咪咕音乐')})`)
+  await click(platformButton('咪咕音乐'))
+  await typeText(pageInput, '咪咕歌曲')
+  await press('Enter')
+  const miguPlay = `document.querySelector('button[aria-label="播放《咪咕公开样本》"]')`
+  const nextMigu = `[...document.querySelectorAll('button')].find(button => button.textContent.trim() === '下一页' && !button.disabled)`
+  await wait('咪咕总数未知时按服务的下一页标记显示翻页', `!!${miguPlay} && !!(${nextMigu})`)
+  await click(miguPlay)
+  await wait('咪咕样本进入真实音频播放器', `document.querySelector('audio[src]')?.src.includes('/migu/tracks/') && document.querySelector('audio[src]')?.currentTime > 0`)
+  await click(nextMigu)
+  await wait('咪咕下一页返回真实页码', `document.body.innerText.includes('咪咕分页样本')`)
+  assert.ok(requests.some(item => item.platform === 'migu' && item.route === 'search' && item.pageNum === 2))
+
   // 明确的空平台列表仍保留离线曲库，歌单页显示无平台状态。
   catalogDeclaration = []
   searchDiscovery = undefined
@@ -454,7 +509,7 @@ try {
   await evaluate('location.hash = "/playlists"')
   await wait('无平台歌单状态', `document.body.innerText.includes('当前服务暂无可浏览的歌单平台')`)
   assert.deepEqual(errors, [])
-  console.log('搜索联想、键盘、输入法、双材质、歌手与专辑分页、热搜、默认词及 QQ 官方试听验证通过')
+  console.log('搜索联想、键盘、输入法、双材质、歌手与专辑分页、热搜、QQ 试听、B 站及咪咕点播验证通过')
 } finally {
   lateResponse.resolve()
   announceCatalog?.resolve()

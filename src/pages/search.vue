@@ -42,6 +42,7 @@ const {
   supportedKinds,
 } = useCatalogSearch(state)
 const sources = computed(() => [...onlineTrackPlatforms.value, 'local' as const])
+const sourceNames = { ...platformNames, local: '本地曲库', qq: 'QQ 音乐 · 试听', bilibili: 'B 站音频 · 编号/链接', migu: '咪咕音乐 · 公开曲目' }
 const sourceButtons = useTemplateRef<HTMLElement>('sourceButtons')
 // 后端移除已聚焦的平台时，把焦点交给当前有效曲库。
 watch(sources, async options => {
@@ -80,7 +81,7 @@ const mvPage = computed(() =>
 const collectionPage = computed(() =>
   result.value && 'items' in result.value ? result.value : null
 )
-const hasMore = computed(() => mvPage.value?.hasMore || collectionPage.value?.hasMore || false)
+const hasMore = computed(() => songPage.value?.hasMore || mvPage.value?.hasMore || collectionPage.value?.hasMore || false)
 const units = { tracks: '首', playlists: '个歌单', artists: '位歌手', albums: '张专辑', mvs: '个 MV' } as const
 const unit = computed(() => units[activeKind.value])
 const emptyMessage = computed(() => `没有找到匹配的${activeKind.value === 'mvs' ? ' ' : ''}${resultLabel.value}`)
@@ -203,7 +204,7 @@ const searchLabel = computed(() =>
           :class="{ on: platform === key }"
           :aria-pressed="platform === key"
           @click="platform = key"
-          >{{ key === 'local' ? '本地曲库' : key === 'qq' ? 'QQ 音乐 · 试听' : key === 'bilibili' ? 'B 站音频 · 编号/链接' : platformNames[key]
+          >{{ sourceNames[key]
           }}<span
             v-if="key === 'netease'"
             class="pop-hot-tag pop-sticker"
@@ -430,7 +431,7 @@ const searchLabel = computed(() =>
           :unit="unit"
         />
         <nav
-          v-else-if="(mvPage || collectionPage) && (pageNum > 1 || hasMore)"
+          v-else-if="(mvPage || collectionPage || songPage?.hasMore !== undefined) && (pageNum > 1 || hasMore)"
           class="mt-4 flex items-center justify-center gap-3 text-xs"
           :aria-label="resultLabel + ' 分页'"
         >
