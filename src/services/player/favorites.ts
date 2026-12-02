@@ -448,15 +448,18 @@ export function useTrackFavorites(
   async function toggleFavorite(index: number): Promise<void> {
     const track = tracks[index]
     if (!track) return
-    if (track.catalog && !isLinkedMusicPlatform(track.catalog.platform)) {
-      notify(favoriteHint(track))
-      return
-    }
-    if (track.catalog)
-      return accounts[track.catalog.platform].toggle(
+    const source = track.catalog
+    if (source) {
+      const platform = source.platform
+      if (!isLinkedMusicPlatform(platform)) {
+        notify(favoriteHint(track))
+        return
+      }
+      return accounts[platform].toggle(
         track,
-        playlistKeys.value.has(favoriteKey(track.catalog))
+        playlistKeys.value.has(favoriteKey(source))
       )
+    }
     const key = preferenceTrackKey(track)
     if (localKeys.has(key)) localKeys.delete(key)
     else localKeys.add(key)

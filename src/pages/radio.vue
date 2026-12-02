@@ -445,8 +445,7 @@ watch(
           </div>
           <!-- 关于这个电台：三种来源的实时计数与种子来源说明，只在有种子时出现。 -->
           <section
-            v-if="track"
-            v-if="!privateFmPlaying"
+            v-if="track && !privateFmPlaying"
             class="radio-about"
           >
             <div class="radio-secttl">关于这个电台</div>
