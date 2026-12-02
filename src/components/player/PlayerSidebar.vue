@@ -5,9 +5,11 @@ import { computed, nextTick, watch, useTemplateRef } from 'vue'
 import { useRouter } from 'vue-router'
 import type { Playlist } from '@/stores/player'
 import { usePlayer } from '@/composables/usePlayer'
+import { useI18n } from 'vue-i18n'
 import { defaultCover } from '@/constants/music'
 import { firstTrackIndices } from '@/services/player/library'
 const { state, tracks, controller } = usePlayer()
+const { t } = useI18n()
 const router = useRouter()
 const sidebarRoot = useTemplateRef<HTMLElement>('sidebarRoot')
 const albums = computed(() => firstTrackIndices(tracks, 'album', true))
@@ -125,7 +127,7 @@ const {
         stroke-width="2"
       >
         <path d="M3 10.5L12 3l9 7.5V21h-6v-6H9v6H3z" /></svg
-      >首页</BaseButton
+      >{{ t('nav.home') }}</BaseButton
     >
     <BaseButton
       class="navitem flex min-h-[38px] w-full items-center gap-[10px] rounded-[11px] border-none bg-transparent p-[9px_10px] text-left text-[13.5px] font-bold text-inherit"
@@ -142,7 +144,7 @@ const {
           r="7"
         />
         <path d="M20 20l-3.5-3.5" /></svg
-      >搜索</BaseButton
+      >{{ t('nav.search') }}</BaseButton
     >
     <BaseButton
       class="navitem flex min-h-[38px] w-full items-center gap-[10px] rounded-[11px] border-none bg-transparent p-[9px_10px] text-left text-[13.5px] font-bold text-inherit"
@@ -155,7 +157,7 @@ const {
         stroke-width="2"
       >
         <path d="M4 6h16M4 12h16M4 18h10" /></svg
-      >音乐库<span class="count">{{ tracks.length }}</span></BaseButton
+      >{{ t('nav.library') }}<span class="count">{{ tracks.length }}</span></BaseButton
     >
     <BaseButton
       class="navitem flex min-h-[38px] w-full items-center gap-[10px] rounded-[11px] border-none bg-transparent p-[9px_10px] text-left text-[13.5px] font-bold text-inherit"
@@ -170,7 +172,7 @@ const {
       >
         <path d="M10 14a5 5 0 007.1 0l2.4-2.4a5 5 0 00-7.1-7.1L11 5.9" />
         <path d="M14 10a5 5 0 00-7.1 0L4.5 12.4a5 5 0 007.1 7.1L13 18.1" /></svg
-      >内容导入<span class="count"
+      >{{ t('nav.connect') }}<span class="count"
         >{{ Object.keys(linkedProfiles).length }}/3</span
       ></BaseButton
     >
@@ -194,7 +196,7 @@ const {
         <path
           d="M8.5 15.5a5 5 0 010-7M15.5 8.5a5 5 0 010 7M5.6 18.4a9.4 9.4 0 010-12.8M18.4 5.6a9.4 9.4 0 010 12.8"
         /></svg
-      >歌曲电台<span
+      >{{ t('nav.radio') }}<span
         class="count"
         data-radio-count
       ></span
@@ -202,12 +204,12 @@ const {
     <div
       class="side-label side-mini-label flex items-center justify-between p-[12px_10px_6px] pr-[6px] text-[10.5px] font-extrabold tracking-[.12em] opacity-[.55]"
     >
-      <span>我的歌单</span
+      <span>{{ t('nav.myPlaylists') }}</span
       ><BaseButton
         class="newpl-btn min-h-[22px] rounded-full p-[3px_9px] text-[10.5px] font-extrabold"
         data-newpl
         type="button"
-        >＋ 新建</BaseButton
+        >＋ {{ t('nav.newPlaylist') }}</BaseButton
       >
     </div>
     <div data-sidebar-lists>

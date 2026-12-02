@@ -8,7 +8,7 @@ import { metaSeed } from '@/utils/stable-seed'
 import { createLyricWindow, lyricRow, mountedLyricRows } from '@/services/player/lyric-window'
 import { getCatalogLyrics } from '@/api'
 import { getNeteaseAccountMode } from '@/api/netease-home'
-import { defaultCover, emptyTrack, playbackQualityKeys } from '@/constants/music'
+import { defaultCover, emptyTrack, isLinkedMusicPlatform, playbackQualityKeys } from '@/constants/music'
 import { notify } from '@/services/notification'
 import { catalogPlaybackKey, playbackPreferenceKey, recentSearches } from '@/services/player/preferences'
 import { isPlayableTrack } from '@/services/player/local-audio'
@@ -683,30 +683,6 @@ export function mountSourcePlayer(root, options = {}) {
     setPage(f.page, f.playlistIdx, true)
     options.onNavigate(f.page, f.playlistIdx, f.path)
   }
-  var PAGE_NAMES = {
-    home: '首页',
-    daily: '每日推荐',
-    charts: '榜单',
-    discovery: '发现歌单',
-    search: '搜索',
-    mv: 'MV 播放',
-    library: '音乐库',
-    playlists: '歌单',
-    albums: '专辑',
-    artists: '歌手',
-    album: '专辑',
-    artist: '歌手',
-    liked: '我喜欢的',
-    recent: '最近播放',
-    smart: '智能歌单',
-    playlist: '歌单',
-    settings: '设置',
-    connect: '内容导入',
-    upload: '内容导入',
-    downloads: '内容导入',
-    hub: '功能全景',
-    radio: '歌曲电台',
-  }
   /* grouped navigation : album/artist detail + 专辑/歌手/喜欢/最近 all belong to the 音乐库 hub item;
    upload/downloads belong to the 内容导入 hub item — the sliding pill targets the hub item */
   var NAVKEY = {
@@ -807,14 +783,6 @@ export function mountSourcePlayer(root, options = {}) {
     players().forEach(function (p) {
       var main = p.querySelector('.main')
       if (main) main.classList.toggle('show-page', state.page !== 'home')
-      p.querySelectorAll('[data-chrome-title]').forEach(function (el) {
-        var dt = TRACKS[state.playlistIdx]
-        var name = state.page === 'artist' || state.page === 'album'
-          ? options.detailName?.() ?? (state.page === 'artist' ? dt?.artist : dt?.album)
-          : dt?.album
-        var detail = ['playlist', 'album', 'artist'].includes(state.page)
-        el.textContent = PAGE_NAMES[state.page] + (detail && name ? ' · ' + name : '')
-      })
       p.querySelectorAll('[data-nav-back]').forEach(function (el) {
         el.disabled = !state._hist.length
       })
@@ -1026,9 +994,10 @@ export function mountSourcePlayer(root, options = {}) {
   function updateSidebarLyrics(box, lines, index) {
     if (!box?.classList.contains('show')) return
     if (box._lines !== lines) {
+      const reading = TRACKS[state.idx]?.catalog?.platform === 'qq'
       box.classList.toggle('long-lyrics', lines.length >= 96)
       box.innerHTML = lines.map((line, i) =>
-        '<div class="' + (i === index ? '' : 'dim') + '">' + escHtml(line.o) + '</div>'
+        '<div class="' + (reading || i === index ? '' : 'dim') + '">' + escHtml(line.o) + '</div>'
       ).join('')
       box._lines = lines
     } else if (box._activeLine !== index) {
@@ -1065,22 +1034,25 @@ export function mountSourcePlayer(root, options = {}) {
     const previous = fl._activeLine ?? -1
     if (!rebuilt && previous === index && !realign) return
     if (rebuilt) {
+      const reading = TRACKS[state.idx]?.catalog?.platform === 'qq'
       fl._lines = lines
       fl._track = state.idx
       resetLyricBrowsing(fl)
       fl.classList.toggle('lyrics-unavailable', !catalogLyrics)
+      fl.classList.toggle('lyrics-preview-text', reading)
       fl._activeLine = -1
       fl._window = createLyricWindow(fl, lines.length, (group, start, end) => {
         group.innerHTML = lines.slice(start, end).map((line, offset) => {
           const i = start + offset
-          return '<button type="button" class="fl-line" tabindex="-1" aria-current="false" data-lj="' +
+          const tag = reading ? 'div' : 'button'
+          return '<' + tag + (reading ? '' : ' type="button"') + ' class="fl-line" tabindex="-1" aria-current="false" data-lj="' +
             i + '" style="' + chatLineStyle(state.idx, i) + '">' +
             lyricMarkup('fl-o', line.o, line.words) +
-            (line.tr ? lyricMarkup('fl-tr', line.tr, line.trWords) : '') + '</button>'
+            (line.tr ? lyricMarkup('fl-tr', line.tr, line.trWords) : '') + '</' + tag + '>'
         }).join('')
         for (let i = start; i < end; i++) {
           const row = group.children[i - start]
-          row.setAttribute('aria-label', fmt(lines[i].t) + ' ' + lines[i].o)
+          row.setAttribute('aria-label', reading ? lines[i].o : fmt(lines[i].t) + ' ' + lines[i].o)
           row.classList.toggle('d1', Math.abs(i - fl._activeLine) === 1)
         }
       })
@@ -1121,8 +1093,8 @@ export function mountSourcePlayer(root, options = {}) {
     const duration = currentDuration()
     const ratio = duration ? state.t / duration : 0
     const lines = fsLinesFor(state.idx)
-    const index = lyricIndexAt(lines, state.t)
     const current = TRACKS[state.idx]
+    const index = current?.catalog?.platform === 'qq' ? -1 : lyricIndexAt(lines, state.t)
     state.capsuleLyric = current ? lines[index]?.o || current.title : ''
     const key = state.idx + ':' + !!catalogLyrics + ':' + index
     if (!state.stage) audio.setSpectrumPlayback({
@@ -1413,7 +1385,7 @@ export function mountSourcePlayer(root, options = {}) {
     if (!isPlayableTrack(track)) return
     if (source) {
       if (!catalogLyrics && !lyricRequest) void loadCatalogLyrics(source)
-      void audio.play(source, state.settings[playbackQualityKeys[source.platform]])
+      void audio.play(source, isLinkedMusicPlatform(source.platform) ? state.settings[playbackQualityKeys[source.platform]] : 'auto')
     } else if (local) void audio.play(local)
   }
   // 点击加载中的播放按钮也可取消取源，键盘和桌面控制沿用同一行为。
@@ -1697,6 +1669,7 @@ export function mountSourcePlayer(root, options = {}) {
       }
       // 行按钮的点击与回车都用真实音频的媒体时钟定位。
       function seekLine(j) {
+        if (TRACKS[state.idx]?.catalog?.platform === 'qq') return
         var lines = fsLinesFor(state.idx)
         if (!lines[j]) return
         resumeFollowing()
@@ -1720,6 +1693,7 @@ export function mountSourcePlayer(root, options = {}) {
       }
       // 手动滚动暂停跟随并显示回到当前入口；键盘焦点停留期间不抢读词位置。
       function browse() {
+        if (TRACKS[state.idx]?.catalog?.platform === 'qq') return
         state._lyrHoldUntil = Date.now() + 3200
         if (returnButton) returnButton.hidden = false
         var j = centreLine()
@@ -2344,7 +2318,7 @@ export function mountSourcePlayer(root, options = {}) {
   // 小窗只接收当前句及相邻歌词，以绝对行号定位动画，避免每次时钟广播整首文本。
   function getSnapshot() {
     const track = { ...(TRACKS[state.idx] || emptyTrack), dur: currentDuration() }
-    const lines = fsLinesFor(state.idx)
+    const lines = track.catalog?.platform === 'qq' ? [] : fsLinesFor(state.idx)
     const lyricIndex = Math.max(0, lyricIndexAt(lines, state.t))
     const lyricOffset = Math.max(0, lyricIndex - 1)
     return {
@@ -2505,7 +2479,4 @@ export function mountSourcePlayer(root, options = {}) {
     moveQueue,
     removeQueue,
     undoQueueRemoval,
-    render,
-    addUploadToLibrary,
-  }
-}
+    rende

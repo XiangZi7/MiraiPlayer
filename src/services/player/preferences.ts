@@ -105,7 +105,7 @@ function publicTrack(value: unknown): SourceTrack | undefined {
   const row = object(value),
     catalog = object(row.catalog)
   if (
-    !['netease', 'kugou', 'kuwo'].includes(String(catalog.platform)) ||
+    !['netease', 'kugou', 'kuwo', 'qq', 'bilibili'].includes(String(catalog.platform)) ||
     typeof catalog.id !== 'string' ||
     catalog.id.length > 40 ||
     !catalog.id.length
@@ -154,7 +154,7 @@ function publicTrack(value: unknown): SourceTrack | undefined {
         ? row.glow
         : 'rgba(110,140,255,.55)',
     catalog: {
-      platform: catalog.platform as 'netease' | 'kugou' | 'kuwo',
+      platform: catalog.platform as CatalogSource['platform'],
       id: catalog.id,
       sourceUrl: catalog.sourceUrl,
       artistRefs: Array.isArray(catalog.artistRefs) ? catalog.artistRefs.slice(0, 100)
@@ -209,6 +209,7 @@ export function readPlayerPreferences<T extends Record<string, SettingValue>>(
       // 睡眠定时和音频设备均从会话缺省值开始，忽略旧版写入的展示名称。
       if (key === 'sleep' || key === 'output') continue
       const value = settings[key]
+      if (key === 'language' && value !== 'zh-CN' && value !== 'en') continue
       if (
         typeof value !== typeof defaults[key] ||
         (typeof value === 'number' && !Number.isFinite(value)) ||
@@ -327,4 +328,6 @@ export function writePlayerPreferences<T extends Record<string, SettingValue>>(
     localStorage.setItem(preferencesKey, serialized)
     return true
   } catch {
- 
+    return false
+  }
+}

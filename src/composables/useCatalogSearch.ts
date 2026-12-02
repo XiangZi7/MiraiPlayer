@@ -68,6 +68,7 @@ export function useCatalogSearch(player: PlayerState) {
   })
   const supportedKinds = computed(() => {
     const choices: CatalogSearchKind[] = ['tracks']
+    if (platform.value === 'qq' || platform.value === 'bilibili') return choices
     if (supportsPlaylists.value) choices.push('playlists')
     if (platform.value !== 'local') {
       const discovery = catalogSearchDiscovery.value?.[platform.value]

@@ -105,7 +105,7 @@ watch([day, () => discovery.retry, catalogPlatformsReady, onlineCatalogPlatforms
   const request = new AbortController()
   onCleanup(() => request.abort())
   discovery.loading = true
-  discovery.playlists = discovery.playlists.filter(playlist => platforms.includes(playlist.platform))
+  discovery.playlists = discovery.playlists.filter(playlist => platforms.some(platform => platform === playlist.platform))
   const result = await loadPublicPlaylists(today, request.signal, undefined, platforms)
   if (request.signal.aborted) return
   discovery.playlists = result.playlists

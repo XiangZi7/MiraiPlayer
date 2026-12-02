@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { toRefs, watch } from 'vue'
+import { computed, toRefs, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { isTauri } from '@tauri-apps/api/core'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { getPublicUserPlaylists, type MusicPlatform } from '@/api'
 import { usePlayer } from '@/composables/usePlayer'
 import { openSettingsWindow } from '@/services/desktop'
@@ -14,10 +15,22 @@ import AccountMenu from '@/components/player/AccountMenu.vue'
 import LocalWeather from '@/components/player/LocalWeather.vue'
 import WindowControls from '@/components/ui/WindowControls.vue'
 
-const { state } = usePlayer()
+const { state, tracks } = usePlayer()
+const { t } = useI18n()
 const { settings, linkedProfiles } = toRefs(state)
 const router = useRouter()
+const route = useRoute()
 const { setLinkedProfile } = usePlayerStore()
+const title = computed(() => {
+  const pageTitle = t('nav.' + state.page)
+  if (!['album', 'artist', 'playlist'].includes(state.page)) return pageTitle
+  const track = tracks[state.playlistIdx]
+  const catalogName = typeof route.query.name === 'string' ? route.query.name.trim() :
+    route.query.platform !== undefined ? '' : typeof route.query.artist === 'string' ? route.query.artist.trim() : undefined
+  const detail = state.page === 'playlist' ? state.customPl?.name ?? track?.album :
+    catalogName ?? (state.page === 'artist' ? track?.artist : track?.album)
+  return detail ? pageTitle + ' · ' + detail : pageTitle
+})
 
 // 旧公开关联缺少头像时，按原 UID 补齐一次；取消关联或切换账号后丢弃旧响应。
 watch(
@@ -73,7 +86,7 @@ function openSettings(): void {
     <div class="chrome-nav flex flex-none items-center gap-[4px]">
       <BaseButton
         data-nav-back
-        aria-label="后退"
+        :aria-label="t('nav.back')"
         ><svg
           viewBox="0 0 24 24"
           fill="none"
@@ -86,7 +99,7 @@ function openSettings(): void {
       ></BaseButton>
       <BaseButton
         data-nav-fwd
-        aria-label="前进"
+        :aria-label="t('nav.forward')"
         ><svg
           viewBox="0 0 24 24"
           fill="none"
@@ -103,21 +116,21 @@ function openSettings(): void {
       class="h-3.5 w-px shrink-0 bg-white/10"
     ></span>
     <div
-      class="chrome-title flex-1 text-center text-[12.5px] font-bold tracking-[.02em] opacity-[.85]"
+      class="chrome-title min-w-0 flex-1 truncate text-center text-[12.5px] font-bold tracking-[.02em] opacity-[.85]"
       data-chrome-title
       data-tauri-drag-region
     >
-      首页
+      {{ title }}
     </div>
-    <PlayerSearchBox variant="titlebar" />
+    <PlayerSearchBox variant="titlebar" :label="t('nav.catalogSearch')" />
     <LocalWeather :enabled="settings.weather" :motion="settings.motion" />
     <div class="titlebar-account-actions flex flex-none items-center gap-1">
       <PlayerUpdateControl :motion="settings.motion" />
       <BaseButton
         type="button"
         class="titlebar-settings grid size-9 place-items-center rounded-[10px] bg-transparent text-white/65 transition-colors duration-150 hover:bg-white/8 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/75"
-        aria-label="打开设置"
-        title="设置"
+        :aria-label="t('nav.openSettings')"
+        :title="t('nav.settings')"
         data-titlebar-settings
         @click.stop="openSettings"
       >

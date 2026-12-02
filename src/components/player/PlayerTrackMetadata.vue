@@ -20,11 +20,11 @@ function detailLink(kind: 'artist' | 'album', name: string) {
   }
 }
 const artistLinks = computed(() =>
-  trackArtistNames(current.value).map(name => detailLink('artist', name))
+  current.value?.catalog?.platform === 'qq' ? [] : trackArtistNames(current.value).map(name => detailLink('artist', name))
 )
 const albumLink = computed(() => {
   const name = current.value?.album.trim()
-  if (!name || name === '—' || name === '未知专辑') return
+  if (current.value?.catalog?.platform === 'qq' || !name || name === '—' || name === '未知专辑') return
   return detailLink('album', name)
 })
 

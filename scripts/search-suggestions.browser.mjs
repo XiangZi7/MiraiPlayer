@@ -30,6 +30,21 @@ let browserError
 let catalogDeclaration
 let announceCatalog
 let searchDiscovery
+let trackCapabilities
+const qqTrackId = '000ZZexampleYY'
+const qqPreview = Buffer.alloc(44 + 8000 * 12 * 2)
+qqPreview.write('RIFF', 0)
+qqPreview.writeUInt32LE(qqPreview.length - 8, 4)
+qqPreview.write('WAVEfmt ', 8)
+qqPreview.writeUInt32LE(16, 16)
+qqPreview.writeUInt16LE(1, 20)
+qqPreview.writeUInt16LE(1, 22)
+qqPreview.writeUInt32LE(8000, 24)
+qqPreview.writeUInt32LE(16000, 28)
+qqPreview.writeUInt16LE(2, 32)
+qqPreview.writeUInt16LE(16, 34)
+qqPreview.write('data', 36)
+qqPreview.writeUInt32LE(qqPreview.length - 44, 40)
 
 // 用独立浏览器的调试管道交互，每条命令都有独立超时。
 function send(method, params = {}, target = session) {
@@ -53,7 +68,7 @@ function send(method, params = {}, target = session) {
 // 保留 Axios 和三平台搜索接口的真实路径，仅替换网络响应并控制迟到请求。
 async function respond({ requestId, request }) {
   const { pathname, searchParams } = new URL(request.url)
-  const [, , , platform, route, action] = pathname.split('/')
+  const [, , , platform, route, action, resource] = pathname.split('/')
   const query = searchParams.get('q')
   const pageNum = Number(searchParams.get('pageNum')) || 1
   const pageSize = Number(searchParams.get('pageSize')) || 10
@@ -73,6 +88,16 @@ async function respond({ requestId, request }) {
     } else if (platform === 'platforms' && route === 'search-discovery' && searchDiscovery) {
       status = 200
       body = searchDiscovery
+    } else if (platform === 'platforms' && route === 'catalog' && trackCapabilities) {
+      status = 200
+      body = trackCapabilities
+    } else if (platform === 'qq' && route === 'tracks' && action === qqTrackId) {
+      status = 200
+      if (resource === 'playback') body = {
+        status: 'preview', url: 'https://example.test/official-preview', quality: null, previewSizeBytes: qqPreview.length,
+      }
+      else if (resource === 'audio') body = qqPreview
+      else if (resource === 'lyrics') body = { lrc: '[00:01.000]整曲歌词，仅供阅读', translatedLrc: '' }
     } else if (route === 'search' && action === 'trending' && searchDiscovery?.[platform]?.trending) {
       status = 200
       body = { platform, keywords: [history, '平台热搜', '平台热搜', '另一条热搜'] }
@@ -92,7 +117,10 @@ async function respond({ requestId, request }) {
       body = { platform, kind: 'album', id: '201', name: '一张专辑详情', coverUrl: null, description: null,
         sourceUrl: 'https://example.test/album/201', pageNum, pageSize, total: 0, tracks: [], hasMore: false }
     } else if (route === 'search' && !action) {
-      const tracks = query === '兼容词' ? [{
+      const tracks = platform === 'qq' ? [{
+        platform, id: qqTrackId, title: 'QQ 官方试听样本', artists: ['曲库歌手'], album: '样本专辑',
+        durationMs: 360000, coverUrl: null, sourceUrl: 'https://y.qq.com/n/ryqq/songDetail/' + qqTrackId,
+      }] : query === '兼容词' ? [{
         platform, id: '990', title: compatibilityWord, artists: ['歌手'],
         album: null, durationMs: 120000, coverUrl: null, sourceUrl: 'https://example.test/track/990',
       }] : []
@@ -117,9 +145,9 @@ async function respond({ requestId, request }) {
       requestId, responseCode: status,
       responseHeaders: [
         { name: 'access-control-allow-origin', value: '*' },
-        { name: 'content-type', value: 'application/json' },
+        { name: 'content-type', value: Buffer.isBuffer(body) ? 'audio/wav' : 'application/json' },
       ],
-      ...(status !== 204 ? { body: Buffer.from(JSON.stringify(body)).toString('base64') } : {}),
+      ...(status !== 204 ? { body: (Buffer.isBuffer(body) ? body : Buffer.from(JSON.stringify(body))).toString('base64') } : {}),
     })
   } catch (error) {
     if (!/Invalid InterceptionId|No resource with given identifier|Invalid state/.test(error.message)) throw error
@@ -395,9 +423,30 @@ try {
   await press('Enter')
   await wait('从下拉框提交平台默认词', () => requested('netease', undefined, '平台默认词'))
 
+  // 只有曲库和试听能力均已声明时才出现 QQ，使用实际媒体时长显示并保留试听标记。
+  catalogDeclaration = ['netease', 'qq']
+  searchDiscovery = undefined
+  await send('Page.navigate', { url: origin + '/?platforms=qq-unconfirmed#/search' })
+  await wait('只有平台列表不能开启 QQ', `!!(${platformButton('网易云')}) && !(${platformButton('QQ 音乐')})`)
+  trackCapabilities = { qq: { trackSearch: true, trackDetail: true, lyrics: true, playback: 'preview-only', playlists: false, charts: false } }
+  await send('Page.navigate', { url: origin + '/?platforms=qq#/search' })
+  await wait('服务声明后显示 QQ 试听入口', `(${platformButton('QQ 音乐')})?.textContent.includes('试听')`)
+  await click(platformButton('QQ 音乐'))
+  await typeText(pageInput, '试听样本')
+  await press('Enter')
+  const qqPlay = `document.querySelector('button[aria-label="播放《QQ 官方试听样本》"]')`
+  await wait('QQ 歌曲搜索结果不开放未支持的目录类型', `!!${qqPlay} && !(${kindButton('歌单')}) && !(${kindButton('专辑')})`)
+  await click(qqPlay)
+  await wait('真实试听媒体时长与界面标志', `document.querySelector('audio[src]')?.duration === 12 &&
+    document.querySelector('audio[src]')?.currentTime > 0 &&
+    document.querySelector('[aria-label^="QQ 音乐试听"]')`)
+  assert.ok(requested('qq', undefined, '试听样本'))
+  assert.ok(requests.some(item => item.platform === 'qq' && item.route === 'tracks' && item.action === qqTrackId))
+
   // 明确的空平台列表仍保留离线曲库，歌单页显示无平台状态。
   catalogDeclaration = []
   searchDiscovery = undefined
+  trackCapabilities = undefined
   await send('Page.navigate', { url: origin + '/?platforms=empty#/search' })
   await wait('服务无在线平台时只显示本地曲库',
     `document.querySelectorAll('[data-search-source]').length === 1 &&
@@ -405,7 +454,7 @@ try {
   await evaluate('location.hash = "/playlists"')
   await wait('无平台歌单状态', `document.body.innerText.includes('当前服务暂无可浏览的歌单平台')`)
   assert.deepEqual(errors, [])
-  console.log('搜索联想、键盘、输入法、双材质、平台能力、歌手与专辑分页、热搜和默认词验证通过')
+  console.log('搜索联想、键盘、输入法、双材质、歌手与专辑分页、热搜、默认词及 QQ 官方试听验证通过')
 } finally {
   lateResponse.resolve()
   announceCatalog?.resolve()

@@ -1,5 +1,5 @@
 import { inject, type ComputedRef, type InjectionKey } from 'vue'
-import type { CatalogTrack, MusicPlatform } from '@/api'
+import type { CatalogTrack, LinkedMusicPlatform, MusicPlatform } from '@/api'
 import type { SourcePlayer, SourceTrack } from '@/types/prototype'
 import type { PlayerPage, PlayerState, PlayerSettings } from '@/stores/player'
 
@@ -30,7 +30,7 @@ export interface PlayerController extends SourcePlayer {
 export interface PlayerContext {
   state: PlayerState
   tracks: SourceTrack[]
-  qualityPlatform: ComputedRef<MusicPlatform>
+  qualityPlatform: ComputedRef<LinkedMusicPlatform>
   controller: () => PlayerController | undefined
   setSetting: <K extends keyof PlayerSettings>(
     key: K,

@@ -2,7 +2,7 @@ import { computed, onBeforeUnmount, onDeactivated, reactive, toRefs } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   getPublicUserPlaylists,
-  type MusicPlatform,
+  type LinkedMusicPlatform,
   type PublicProfilePlatform,
   type PublicUserPlaylists,
 } from '@/api'
@@ -61,7 +61,7 @@ function readUid(input: string, platform: PublicProfilePlatform): string {
 
 type ImportTask =
   | { kind: 'link'; text: string; position: number }
-  | { kind: 'selection'; platform: MusicPlatform; id: string; userId?: string }
+  | { kind: 'selection'; platform: LinkedMusicPlatform; id: string; userId?: string }
 
 // 提取批量分享文本中的链接并去重；无协议的单行地址仍兼容原入口。
 export function readPlaylistLinks(text: string): string[] {
@@ -89,7 +89,7 @@ export function usePlatformImport() {
   // 响应式状态
   const state = reactive({
     // 当前展示歌单的平台。
-    active: null as MusicPlatform | null,
+    active: null as LinkedMusicPlatform | null,
     // 当前用户的公开歌单页。
     page: null as PublicUserPlaylists | null,
     // 已勾选的歌单 ID，跨分页保留选择。
@@ -205,7 +205,7 @@ export function usePlatformImport() {
   }
 
   // 已关联的平台直接读取歌单；重复点击不会把当前平台关闭。
-  function openPlatform(platform: MusicPlatform): void {
+  function openPlatform(platform: LinkedMusicPlatform): void {
     if (state.loading) return
     state.active = platform
     state.page = null
@@ -219,7 +219,7 @@ export function usePlatformImport() {
 
   // 弹窗提交指定平台的个人主页，错误保留在弹窗内供用户纠正。
   async function connectProfile(
-    platform: MusicPlatform,
+    platform: LinkedMusicPlatform,
     input: string,
     verifiedDisplayName?: string | null,
     verifiedAvatarUrl?: string | null
@@ -250,7 +250,7 @@ export function usePlatformImport() {
 
   // 扫码已由服务端验证。酷狗只关联公开身份，不保留 token 或擅自读取账户歌单。
   async function connectQrProfile(
-    platform: MusicPlatform,
+    platform: LinkedMusicPlatform,
     profile: QrLoginProfile
   ): Promise<boolean> {
     if (

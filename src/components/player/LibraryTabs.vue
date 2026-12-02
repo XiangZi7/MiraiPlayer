@@ -1,17 +1,13 @@
 <script setup lang="ts">
 import PlayerTabs from '@/components/player/PlayerTabs.vue'
+import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 
 defineProps<{ flush?: boolean }>()
 
-const options = [
-  { label: '全部歌曲', value: 'library' },
-  { label: '专辑', value: 'albums' },
-  { label: '歌手', value: 'artists' },
-  { label: '歌单', value: 'playlists' },
-  { label: '我喜欢的', value: 'liked' },
-  { label: '最近播放', value: 'recent' },
-  { label: '智能歌单', value: 'smart' },
-]
+const { t } = useI18n()
+const options = computed(() => ['library', 'albums', 'artists', 'playlists', 'liked', 'recent', 'smart']
+  .map(value => ({ value, label: t('nav.' + (value === 'library' ? 'allSongs' : value)) })))
 </script>
 
 <template>

@@ -7,7 +7,7 @@ import PlayerTrackMetadata from '@/components/player/PlayerTrackMetadata.vue'
 import BaseChoiceMenu from '@/components/ui/BaseChoiceMenu.vue'
 import { computed, toRefs } from 'vue'
 import { usePlayer } from '@/composables/usePlayer'
-import { playbackQualityKeys, playbackQualityLabel, playbackQualityOptions } from '@/constants/music'
+import { isLinkedMusicPlatform, playbackQualityKeys, playbackQualityLabel, playbackQualityOptions } from '@/constants/music'
 import { platformNames } from '@/services/player/catalog'
 import { tuneWeaveAccounts, tuneWeaveDesktop } from '@/services/player/tuneweave-session'
 import { formatSize } from '@/utils/format'
@@ -19,9 +19,10 @@ const { settings, stage } = toRefs(state)
 const current = computed(() => tracks[state.idx])
 
 // 已选曲目以其音源为准，未选曲目时使用当前账号对应的平台。
-const sourcePlatform = computed(() =>
-  current.value ? current.value.catalog?.platform : qualityPlatform.value
-)
+const sourcePlatform = computed(() => {
+  const platform = current.value ? current.value.catalog?.platform : qualityPlatform.value
+  return isLinkedMusicPlatform(platform) ? platform : undefined
+})
 const qualityPlatformName = computed(() =>
   sourcePlatform.value ? platformNames[sourcePlatform.value] : undefined
 )
@@ -36,7 +37,9 @@ const qualityValue = computed(() => {
   return needsPlaybackAccount.value ? 'auto' : state.settings[playbackQualityKeys[platform]]
 })
 const qualityLabel = computed(() =>
-  qualityPlatformName.value ? `${qualityPlatformName.value}播放音质` : '本地音频音质'
+  current.value?.catalog?.platform === 'qq' ? 'QQ 音乐试听' :
+    current.value?.catalog?.platform === 'bilibili' ? 'B 站公开音频' :
+    qualityPlatformName.value ? `${qualityPlatformName.value}播放音质` : '本地音频音质'
 )
 const qualityContext = computed(() => {
   const source = current.value?.catalog
@@ -50,6 +53,8 @@ const qualityDisplay = computed(() => {
   if (actualLabel.value) return actualLabel.value
   if (state.audioLoading) return '切换中'
   if (state.catalogStatus === 'unavailable' || state.catalogStatus === 'error') return '不可用'
+  if (current.value?.catalog?.platform === 'qq') return '试听'
+  if (current.value?.catalog?.platform === 'bilibili') return '公开音频'
   if (!supportsQuality.value) return '本地音频'
   if (current.value && state.catalogStatus) return '未确认'
 })
@@ -306,10 +311,4 @@ function selectPlaybackQuality(value: string): void {
       >
     </div>
     <canvas
-      v-show="settings.bottomSpectrum"
-      class="player-spectrum pointer-events-none absolute inset-x-0 bottom-0 z-0 h-[14px] w-full"
-      data-spectrum
-      aria-hidden="true"
-    />
-  </div>
-</template>
+      v-show="settings.bo

@@ -34,6 +34,16 @@ const icons: Record<MusicPlatform, IconifyIcon> = {
       '<path fill="#18c5ec" d="M11.3 3.1c.7-.45 1.2 0 1 .7-.32 1.12-1.4 2.27-2 2.9 1.84.3 2.41 1.2 2.3 2.34-.12 1.17-1.1 2.04-2.29 1.96-1.7-.12-2.63-1.57-2.3-3.09.49-2.13 2.31-4.19 3.29-4.81Z"/>',
     ].join(''),
   },
+  qq: {
+    width: 40,
+    height: 40,
+    body: '<rect width="40" height="40" rx="11" fill="#16875b"/><path fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M17 27V12l13-3v14M17 27a4 3 0 1 1-4-3h4m13-1a4 3 0 1 1-4-3h4"/>',
+  },
+  bilibili: {
+    width: 40,
+    height: 40,
+    body: '<rect width="40" height="40" rx="11" fill="#087da1"/><path fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M15 28V12l13-3v14M15 28a4 3 0 1 1-4-3h4m13-2a4 3 0 1 1-4-3h4"/>',
+  },
 }
 </script>
 

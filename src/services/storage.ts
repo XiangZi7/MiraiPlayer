@@ -1,6 +1,7 @@
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core'
 import type { MusicPlatform } from '@/api'
 import type { SourceTrack } from '@/types/prototype'
+import { isLinkedMusicPlatform } from '@/constants/music'
 import { apiBaseUrl } from '@/utils/http'
 
 export type StorageDirectoryKind = 'cache' | 'download'
@@ -106,7 +107,7 @@ export function downloadCatalogTrack(
   track: SourceTrack,
   options: { quality?: string; taskId?: string; onProgress?: (progress: DownloadProgress) => void } = {}
 ): Promise<DownloadedTrack> {
-  if (!track.catalog)
+  if (!track.catalog || !isLinkedMusicPlatform(track.catalog.platform))
     return Promise.reject(new Error('此曲目没有可下载的音源。'))
   return storageCommand('download_catalog_track', {
     taskId: options.taskId,
@@ -124,6 +125,4 @@ export function downloadCatalogTrack(
 }
 
 // 取消指定下载的未提交部分，原生端返回是否仍可取消。
-export function cancelCatalogDownload(taskId: string): Promise<boolean> {
-  return storageCommand('cancel_catalog_download', { taskId })
-}
+export function cancelCatalogDownload(taskId: string): Promise<boo

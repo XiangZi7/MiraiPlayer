@@ -39,7 +39,7 @@ export async function getTuneWeavePlayback(
   signal: AbortSignal
 ): Promise<CatalogPlayback | undefined> {
   const { platform } = track
-  if (!tuneWeaveDesktop || platform === 'netease') return
+  if (!tuneWeaveDesktop || (platform !== 'kugou' && platform !== 'kuwo')) return
   const account = tuneWeaveAccounts[platform]
   if (!account) return
 

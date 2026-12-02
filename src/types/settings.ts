@@ -1,4 +1,4 @@
-import type { MusicPlatform } from '@/api'
+import type { LinkedMusicPlatform } from '@/api'
 import type { PlayerSettings } from '@/stores/player'
 import type { SourceTrack } from '@/types/prototype'
 import type { AudioOutputState } from '@/services/player/audio-output'
@@ -7,7 +7,7 @@ export interface SettingsSnapshot {
   settings: PlayerSettings
   npOpen: boolean
   track: SourceTrack
-  qualityPlatform: MusicPlatform
+  qualityPlatform: LinkedMusicPlatform
   equalizerStatus?: 'active' | 'bypassed' | 'pending' | 'unavailable'
   sleepDeadline?: number | null
   audioOutput?: AudioOutputState

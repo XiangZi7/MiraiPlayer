@@ -30,6 +30,7 @@ import { usePlayer } from '@/composables/usePlayer'
 defineProps<{ trackCommentsAvailable: boolean; trackCommentsOpen: boolean }>()
 const emit = defineEmits<{ 'track-comments': [event: MouseEvent] }>()
 const player = usePlayer()
+const previewLyrics = computed(() => player.tracks[player.state.idx]?.catalog?.platform === 'qq')
 const { settings, stage, playing, audioLoading, fsQ } = toRefs(player.state)
 // 首次展开队列才挂载虚拟列表，本次舞台内保留它完成退场，下次进场再按需创建。
 const queueMounted = computed<boolean>(previous => stage.value && (fsQ.value || previous === true))
@@ -615,7 +616,7 @@ const dust = [
           data-fs-lyrics
           ref="lyrics"
           role="region"
-          aria-label="同步歌词，可用上下方向键浏览，回车跳到选中句"
+          :aria-label="previewLyrics ? '试听歌词，无片段对齐时间，可使用方向键浏览' : '同步歌词，可用上下方向键浏览，回车跳到选中句'"
         ></div>
         <BaseButton
           class="fs-lyrseek pointer-events-none absolute top-[50%] left-[12px] z-[6] flex cursor-pointer items-center gap-[9px] rounded-full p-[7px_12px_7px_11px] text-white opacity-[0]"
@@ -876,6 +877,10 @@ const dust = [
 </template>
 
 <style scoped>
+.lyrics-preview-text :deep(.fl-line) {
+  opacity: .85;
+  cursor: default;
+}
 @font-face {
   font-family: 'Ma Shan Zheng';
   src: url('/fonts/ma-shan-zheng.woff2') format('woff2');

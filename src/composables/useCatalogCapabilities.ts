@@ -4,12 +4,14 @@ import {
   getMvCapabilities,
   getPlaylistSearchPlatforms,
   musicPlatforms,
+  linkedMusicPlatforms,
   type MusicPlatform,
   type MvCapabilities,
 } from '@/api'
 import { getSearchDiscoveryCapabilities, type SearchDiscoveryCapabilities } from '@/api/search-discovery'
 import { getAccountRecommendationModes, type AccountRecommendationMode } from '@/api/netease-home'
 import { getRecentHistoryPlatforms } from '@/api/recent-history'
+import { getTrackCatalogCapabilities, type TrackCatalogCapability } from '@/api/catalog-capabilities'
 import type { PlayerState } from '@/stores/player'
 
 const discovery = reactive({
@@ -27,11 +29,26 @@ const discovery = reactive({
   accountRecommendations: null as AccountRecommendationMode[] | null,
   // 已开放读取账号最近播放的平台，与用户是否单独授权分开核对。
   recentHistory: null as MusicPlatform[] | null,
+  // 单曲能力与歌单、榜单和账号无关，QQ 试听只在服务明确公布时开放。
+  trackCatalog: null as Partial<Record<MusicPlatform, TrackCatalogCapability>> | null,
 })
-type Feature = 'platforms' | 'playlistSearch' | 'mvs' | 'searchDiscovery' | 'accountRecommendations' | 'recentHistory'
+type Feature = 'platforms' | 'playlistSearch' | 'mvs' | 'searchDiscovery' | 'accountRecommendations' | 'recentHistory' | 'trackCatalog'
 const requests = new Map<Feature, Promise<void>>()
 
-export const onlineCatalogPlatforms = computed(() => discovery.platforms ?? musicPlatforms)
+export const onlineCatalogPlatforms = computed(() =>
+  linkedMusicPlatforms.filter(platform => !discovery.platforms || discovery.platforms.includes(platform))
+)
+export const onlineTrackPlatforms = computed<MusicPlatform[]>(() => {
+  const platforms: MusicPlatform[] = [...onlineCatalogPlatforms.value]
+  const qq = discovery.trackCatalog?.qq
+  if (discovery.platformCheckFinished && discovery.platforms?.includes('qq') && qq?.trackSearch === true &&
+    qq.trackDetail === true && qq.lyrics === true && qq.playback === 'preview-only') platforms.push('qq')
+  const bilibili = discovery.trackCatalog?.bilibili
+  if (discovery.platformCheckFinished && discovery.platforms?.includes('bilibili') && bilibili?.trackSearch === true &&
+    bilibili.trackDetail === true && bilibili.lyrics === true && bilibili.playback === 'standard' &&
+    bilibili.queryMode === 'identifier') platforms.push('bilibili')
+  return platforms
+})
 export const catalogPlatformsReady = computed(() => discovery.platformCheckFinished)
 export const playlistSearchPlatforms = computed(() => discovery.playlistSearch)
 export const catalogMvCapabilities = computed(() => discovery.mvs)
@@ -72,6 +89,11 @@ function discoverFeature(feature: Feature): void {
     else if (feature === 'mvs') rememberCatalogMvCapabilities(await getMvCapabilities(signal))
     else if (feature === 'recentHistory')
       discovery.recentHistory = supportedPlatforms(await getRecentHistoryPlatforms(signal))
+    else if (feature === 'trackCatalog') {
+      const capabilities = await getTrackCatalogCapabilities(signal)
+      if (capabilities && typeof capabilities === 'object' && !Array.isArray(capabilities))
+        discovery.trackCatalog = capabilities
+    }
     else if (feature === 'accountRecommendations') {
       const capabilities = await getAccountRecommendationModes(signal)
       if (Array.isArray(capabilities?.netease))
@@ -100,17 +122,17 @@ export function useCatalogCapabilities(...features: Feature[]): void {
 
 // 标题栏、搜索页和结果请求共用有效的曲库，保留本地搜索与用户原有偏好。
 export function useSearchCatalogPlatform(player: Pick<PlayerState, 'searchPlatform'>) {
-  useCatalogCapabilities('platforms')
+  useCatalogCapabilities('platforms', 'trackCatalog')
   return computed({
     // 当前平台下线时只回退查询范围，保留已有的平台偏好值。
     get: () => {
       const selected = player.searchPlatform
-      if (selected === 'local' || onlineCatalogPlatforms.value.includes(selected)) return selected
-      return onlineCatalogPlatforms.value[0] ?? 'local'
+      if (selected === 'local' || onlineTrackPlatforms.value.includes(selected)) return selected
+      return onlineTrackPlatforms.value[0] ?? 'local'
     },
     // 限定为当前可选的曲库，过渡期间的旧选项不能被再次写入。
     set: (value: PlayerState['searchPlatform']) => {
-      if (value === 'local' || onlineCatalogPlatforms.value.includes(value))
+      if (value === 'local' || onlineTrackPlatforms.value.includes(value))
         player.searchPlatform = value
     },
   })

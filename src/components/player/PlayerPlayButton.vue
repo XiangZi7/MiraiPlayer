@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, toRefs } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { usePlayer } from '@/composables/usePlayer'
 import { isPlayableTrack } from '@/services/player/local-audio'
 
 const { state, tracks } = usePlayer()
+const { t } = useI18n()
 const { playing, audioLoading, settings } = toRefs(state)
 const disabled = computed(() =>
   tracks[state.idx]
@@ -12,10 +14,10 @@ const disabled = computed(() =>
 )
 const label = computed(() =>
   audioLoading.value
-    ? '正在获取音频，点击取消'
+    ? t('playback.cancelLoad')
     : playing.value
-      ? '暂停'
-      : '播放'
+      ? t('playback.pause')
+      : t('playback.play')
 )
 
 // 播放与暂停共用一条路径：两段子路径的命令结构完全一致（M + 3L + Z ×2），

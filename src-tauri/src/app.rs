@@ -1,5 +1,19 @@
-use crate::desktop::{appearance, settings, tray, tray_menu, windows};
+use crate::desktop::{appearance, global_shortcuts, settings, tray, tray_menu, windows};
 use crate::storage;
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+use tauri::{AppHandle, Manager};
+
+/// 主窗口登记完毕后才消耗恢复请求，覆盖首次初始化时连续启动的情况。
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+fn restore_existing_window(app: &AppHandle, pending: &AtomicBool) {
+    if app.get_webview_window("main").is_some() && pending.swap(false, Ordering::AcqRel) {
+        if let Err(error) = tray::focus_main(app) {
+            eprintln!("无法恢复主播放器窗口：{error}");
+        }
+    }
+}
 
 // 组装应用插件、命令、托盘和窗口生命周期，业务实现留在各自模块。
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -11,11 +25,25 @@ pub fn run() {
     let builder = tauri::Builder::default();
     // 单实例最先注册，重复启动只恢复已有窗口及其正在播放的会话。
     #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
-    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
-        if let Err(error) = tray::focus_main(app) {
-            eprintln!("无法恢复主播放器窗口：{error}");
-        }
-    }));
+    let pending_restore = Arc::new(AtomicBool::new(false));
+    #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+    let builder = {
+        let pending = Arc::clone(&pending_restore);
+        builder.plugin(tauri_plugin_single_instance::init(move |app, _, _| {
+            pending.store(true, Ordering::Release);
+            let request = Arc::clone(&pending);
+            let running_app = app.clone();
+            if let Err(error) = app.run_on_main_thread(move || {
+                restore_existing_window(&running_app, &request);
+            }) {
+                eprintln!("无法调度主播放器窗口恢复：{error}");
+            }
+        }))
+    };
+    #[cfg(target_os = "windows")]
+    let builder = builder
+        .manage(global_shortcuts::ShortcutState::default())
+        .plugin(global_shortcuts::plugin());
     builder
         .manage(tray::TrayPreferences::default())
         .manage(tray_menu::TrayMenuState::default())
@@ -65,6 +93,8 @@ pub fn run() {
             tray_menu::run_tray_action,
             tray_menu::set_tray_volume,
             settings::open_settings_window,
+            global_shortcuts::global_shortcuts_supported,
+            global_shortcuts::configure_global_shortcuts,
             #[cfg(target_os = "windows")]
             crate::desktop::media_session::update_system_media_session,
             crate::desktop::location::reset_location_permission,
@@ -83,8 +113,10 @@ pub fn run() {
             storage::download_catalog_track,
             storage::cancel_catalog_download
         ])
-        .setup(|app| {
+        .setup(move |app| {
             let _main_window = appearance::create_main_window(app.handle())?;
+            #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+            restore_existing_window(app.handle(), &pending_restore);
             #[cfg(target_os = "windows")]
             crate::desktop::media_session::install(&_main_window);
             #[cfg(desktop)]

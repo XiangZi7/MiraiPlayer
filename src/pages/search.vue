@@ -14,7 +14,7 @@ import {
   searchPageSize,
   useCatalogSearch,
 } from '@/composables/useCatalogSearch'
-import { onlineCatalogPlatforms } from '@/composables/useCatalogCapabilities'
+import { onlineTrackPlatforms } from '@/composables/useCatalogCapabilities'
 import { usePlayer } from '@/composables/usePlayer'
 import {
   catalogKey,
@@ -41,7 +41,7 @@ const {
   activeKind,
   supportedKinds,
 } = useCatalogSearch(state)
-const sources = computed(() => [...onlineCatalogPlatforms.value, 'local' as const])
+const sources = computed(() => [...onlineTrackPlatforms.value, 'local' as const])
 const sourceButtons = useTemplateRef<HTMLElement>('sourceButtons')
 // 后端移除已聚焦的平台时，把焦点交给当前有效曲库。
 watch(sources, async options => {
@@ -198,7 +198,7 @@ const searchLabel = computed(() =>
           :class="{ on: platform === key }"
           :aria-pressed="platform === key"
           @click="platform = key"
-          >{{ key === 'local' ? '本地曲库' : platformNames[key]
+          >{{ key === 'local' ? '本地曲库' : key === 'qq' ? 'QQ 音乐 · 试听' : platformNames[key]
           }}<span
             v-if="key === 'netease'"
             class="pop-hot-tag pop-sticker"

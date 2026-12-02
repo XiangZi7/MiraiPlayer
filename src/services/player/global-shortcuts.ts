@@ -46,8 +46,8 @@ export function captureGlobalShortcut(event: KeyboardEvent): string | undefined 
 }
 
 // 查询原生构建是否提供系统快捷键，网页预览始终只显示窗口内按键。
-export async function canConfigureGlobalShortcuts(): Promise<boolean> {
-  return isTauri() && invoke<boolean>('global_shortcuts_supported').catch(() => false)
+export function canConfigureGlobalShortcuts(): Promise<boolean> {
+  return isTauri() ? invoke<boolean>('global_shortcuts_supported') : Promise.resolve(false)
 }
 
 // 将整份草稿交给原生系统注册，只有全部组合键生效时才保存设置。

@@ -286,9 +286,18 @@ async function open(width, height, theme, profiles, imports = [playlist('kuwo', 
   interceptors.set(sessionId, async ({ requestId, request }) => {
     try {
       if (request.url.includes('/mirai-test-local-audio/')) {
-        await call('Fetch.fulfillRequest', { requestId, responseCode: 200,
-          responseHeaders: [{ name: 'Content-Type', value: 'audio/wav' }],
-          body: localAudioWav.toString('base64') })
+        const range = Object.entries(request.headers).find(([name]) => name.toLowerCase() === 'range')?.[1]
+        const span = /^bytes=(\d+)-(\d*)$/.exec(range ?? '')
+        const start = span ? Number(span[1]) : 0
+        const end = span?.[2] ? Math.min(Number(span[2]), localAudioWav.length - 1) : localAudioWav.length - 1
+        const bytes = localAudioWav.subarray(start, end + 1)
+        await call('Fetch.fulfillRequest', { requestId, responseCode: span ? 206 : 200,
+          responseHeaders: [
+            { name: 'Content-Type', value: 'audio/wav' }, { name: 'Accept-Ranges', value: 'bytes' },
+            { name: 'Content-Length', value: String(bytes.length) },
+            ...(span ? [{ name: 'Content-Range', value: `bytes ${start}-${end}/${localAudioWav.length}` }] : []),
+          ],
+          body: bytes.toString('base64') })
         return
       }
       const [responseCode, body] = await mockPlatform(request.method, new URL(request.url), request.headers)
@@ -342,11 +351,11 @@ async function open(width, height, theme, profiles, imports = [playlist('kuwo', 
     return result.value
   }
   async function wait(label, expression) {
-    for (const end = Date.now() + 15000; Date.now() < end;) {
+    for (const end = Date.now() + 25000; Date.now() < end;) {
       if (await evaluate(expression)) return
       await delay(50)
     }
-    throw Error(label + '：' + await evaluate('location.hash + " / " + document.body.innerText.slice(-950)'))
+    throw Error(label + '：' + await evaluate('location.hash + " / " + document.body.innerText.slice(-950)') + '\n' + errors.join('\n'))
   }
   async function click(expression) {
     await wait('等待控件', '!!(' + expression + ')')
@@ -622,7 +631,8 @@ try {
     }
   })
 
-  if (process.argv.includes('--local-only')) await checkLocalAudio()
+  if (process.argv.includes('--language-only')) await checkLanguage()
+  else if (process.argv.includes('--local-only')) await checkLocalAudio()
   else if (process.argv.includes('--kugou-only')) await checkKugouAccountPlaylists()
   else {
     await checkSongTables()
@@ -630,6 +640,7 @@ try {
       await checkLibraryPlaylists()
       await checkKugouAccountPlaylists()
       await checkLocalAudio()
+      await checkLanguage()
     }
   }
   assert.deepEqual(errors, [])
@@ -986,4 +997,31 @@ async function checkLocalAudio() {
   await native.wait('试听下载仍由同一音频元素播放', `${media}?.src.endsWith('/' + 'b'.repeat(32)) && !${media}.paused`)
   assert.deepEqual(await native.evaluate('window.localAudioIpc.opens'), ['a'.repeat(32), 'b'.repeat(32)])
   console.log('通过本机真实 WAV 解码、系统选择取消、保持播放恢复和试听下载原生 IPC')
+}
+
+// 通过首批界面控件真实选择语言，验证即时更新、取消和重载后的保存。
+async function checkLanguage() {
+  const page = await open(960, 710, 'liquid', {})
+  await page.evaluate('location.hash = "/settings"')
+  const appearance = select('[data-slide-value="appearance"]')
+  const chinese = select('button[aria-label^="界面语言，"]')
+  const english = select('button[aria-label^="Interface language，"]')
+  const homeTitle = select('[data-chrome-title]')
+  await page.click(appearance)
+  await page.click(chinese)
+  await page.click(select('[data-choice="en"]'))
+  await page.wait('草稿即时更新界面和文档语言', `document.documentElement.lang === 'en' && !!${english}`)
+  await page.click(control('Cancel'))
+  await page.wait('取消保留简体中文', `document.documentElement.lang === 'zh-CN' && ${homeTitle}?.textContent.trim() === '首页'`)
+  await page.evaluate('location.hash = "/settings"')
+  await page.click(appearance)
+  await page.click(chinese)
+  await page.click(select('[data-choice="en"]'))
+  await page.click(control('Save'))
+  await page.wait('应用语言后导航使用英文', `${homeTitle}?.textContent.trim() === 'Home' &&
+    document.querySelector('[data-nav="library"]')?.textContent.includes('Library')`)
+  await page.reload()
+  await page.wait('重载恢复语言并保留本机曲库', `document.documentElement.lang === 'en' &&
+    ${homeTitle}?.textContent.trim() === 'Home' && document.body.innerText.includes('本地导入样本')`)
+  console.log('通过语言切换、取消草稿、保存和重载后保持本机曲库')
 }

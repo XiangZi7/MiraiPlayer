@@ -44,6 +44,7 @@ export function collectionRoute(kind: CatalogCollectionKind, track: SourceTrack,
 export function libraryCollections(tracks: readonly SourceTrack[], kind: CatalogCollectionKind) {
   const entries = new Map<string, { key: string; name: string; index: number; track: SourceTrack }>()
   tracks.forEach((track, index) => {
+    if (track.catalog && !isLinkedMusicPlatform(track.catalog.platform)) return
     const names = kind === 'artist' ? trackArtistNames(track) : [track.album.trim()]
     for (const name of names) {
       if (!name || name === '—' || (kind === 'album' && name === '未知专辑')) continue
@@ -81,7 +82,4 @@ export function firstTrackIndices(
     const name = track[field]
     if (seen.has(name)) return
     seen.add(name)
-    indices.push(index)
-  })
-  return indices
-}
+    indices.push(

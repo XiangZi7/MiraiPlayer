@@ -8,6 +8,8 @@ import DeferredSettingsPanel from '@/pages/settings/components/deferred-settings
 import AppUpdatePanel from '@/pages/settings/components/app-update-panel.vue'
 import GlobalShortcutsPanel from '@/pages/settings/components/global-shortcuts-panel.vue'
 import { computed, reactive, toRefs, useId, useTemplateRef } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { interfaceLanguages } from '@/i18n'
 import {
   bannerArtAssets,
   bannerArtOptions,
@@ -25,10 +27,12 @@ import { audioOutputOptions } from '@/services/player/audio-output'
 
 defineProps<{ section: SettingsSection }>()
 const { state, qualityPlatform, setSetting, setNowPlaying } = usePlayer()
+const { t } = useI18n()
 const { settings, npOpen } = toRefs(state)
 const appInfo = __APP_INFO__
 const qualityDescriptionId = useId()
 const outputDescriptionId = useId()
+const languageDescriptionId = useId()
 const outputOptions = computed(() => audioOutputOptions(state.audioOutput.devices))
 const outputDescription = computed(() => {
   const output = state.audioOutput
@@ -338,6 +342,21 @@ function pickBannerCharacter(value: string): void {
                 { label: '毛玻璃', value: 'frosted' },
                 { label: '液态玻璃', value: 'liquid' },
               ]"
+            />
+          </div>
+          <div class="set-row flex flex-wrap items-center gap-x-[14px] gap-y-2 py-3">
+            <div class="set-txt min-w-0 flex-1 basis-44">
+              <b>{{ t('settings.language') }}</b>
+              <span :id="languageDescriptionId">{{ t('settings.languageHint') }}</span>
+            </div>
+            <BaseChoiceMenu
+              variant="field"
+              :label="t('settings.language')"
+              :description-id="languageDescriptionId"
+              :value="settings.language"
+              :options="interfaceLanguages"
+              :motion="settings.motion"
+              @select="setSetting('language', $event)"
             />
           </div>
           <div class="set-row flex flex-col gap-[10px] p-[12px_0]">

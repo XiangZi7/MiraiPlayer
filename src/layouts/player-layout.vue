@@ -59,7 +59,7 @@ import { audioOutputSupport, listAudioOutputs, requestAudioOutput } from '@/serv
 import { canConfigureGlobalShortcuts, readGlobalShortcuts, registerGlobalShortcuts } from '@/services/player/global-shortcuts'
 import type { SourceAction, SourceSnapshot } from '@/types/prototype'
 import { getStorageInfo } from '@/services/storage'
-import { emptyTrack, playbackQualityKeys } from '@/constants/music'
+import { emptyTrack, isLinkedMusicPlatform, playbackQualityKeys } from '@/constants/music'
 import { tuneWeaveAccounts } from '@/services/player/tuneweave-session'
 import {
   clearPlaybackGrant,
@@ -277,7 +277,7 @@ watch(
 // 设置窗与底栏选音质共用重新取源流程，暂停时只让旧音源失效。
 watch(() => {
   const platform = tracks[state.idx]?.catalog?.platform
-  return [state.idx, platform, platform && state.settings[playbackQualityKeys[platform]]] as const
+  return [state.idx, platform, isLinkedMusicPlatform(platform) ? state.settings[playbackQualityKeys[platform]] : undefined] as const
 }, ([index, platform, quality], [previousIndex, previousPlatform, previousQuality]) => {
   if (platform && index === previousIndex && platform === previousPlatform && quality !== previousQuality)
     player.value?.reloadPlayback()
@@ -417,8 +417,9 @@ useEventListener(window, 'focus', refreshAudioOutputs)
 // 只恢复显式启用并持久保存的组合键，遇到系统占用时保留原设置供重新编辑。
 async function restoreGlobalShortcuts(): Promise<void> {
   const saved = state.settings.globalShortcuts
-  if (!readGlobalShortcuts(saved).enabled || !(await canConfigureGlobalShortcuts()) || disposed) return
+  if (!readGlobalShortcuts(saved).enabled) return
   try {
+    if (!(await canConfigureGlobalShortcuts()) || disposed || state.settings.globalShortcuts !== saved) return
     await registerGlobalShortcuts(saved)
     if (!disposed && state.settings.globalShortcuts === saved) state.globalShortcutsActive = true
   } catch (error) {
@@ -667,8 +668,6 @@ onMounted(async () => {
     toggleFavorite,
     onNavigate: navigate,
     currentPath: () => route.fullPath,
-    detailName: () => typeof route.query.name === 'string' ? route.query.name.trim()
-      : route.query.platform !== undefined ? '' : typeof route.query.artist === 'string' ? route.query.artist.trim() : undefined,
     onStateChange: isTauri() ? publishSnapshot : undefined,
     prepareStage,
     onDesktop: openSourceDesktop,
@@ -832,7 +831,4 @@ const compactLibrary = computed(() =>
 }
 @media (min-width: 1021px) {
   .win-body.mv-layout {
-    grid-template-columns: 228px minmax(0, 1fr) 0;
-  }
-}
-</style>
+    grid-template-columns: 228px minmax(0, 1f

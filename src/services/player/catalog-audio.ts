@@ -5,7 +5,7 @@ import {
   type PlaybackStatus,
 } from '@/api'
 import { notify } from '@/services/notification'
-import { playbackQualityOptions } from '@/constants/music'
+import { isLinkedMusicPlatform, playbackQualityOptions } from '@/constants/music'
 import type { CatalogSource, LocalAudioSource } from '@/types/prototype'
 import { catalogKey } from '@/services/player/catalog'
 import { localAudioKey, openLocalAudio } from '@/services/player/local-audio'
@@ -421,6 +421,8 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
           notify('当前曲目没有可用的播放地址，可在原平台打开。', 'error')
           return
         }
+        if (track.platform === 'qq' && response.status !== 'preview')
+          throw new Error('QQ 音乐未确认此音频为官方试听。')
         const stream = new URL(response.url)
         if (!['https:', 'http:'].includes(stream.protocol))
           throw new Error('平台返回了无效音频地址。')
@@ -434,7 +436,7 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
           qualityOptions.some(option => option.value !== 'auto' && option.value === response.quality)
         )
         const cacheInput =
-          isTauri() && !failedCache && canUsePublicCache && response.status === 'full'
+          isTauri() && isLinkedMusicPlatform(track.platform) && !failedCache && canUsePublicCache && response.status === 'full'
             ? {
                 apiBaseUrl,
                 platform: track.platform,
@@ -590,8 +592,3 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     bindSpectrumViews,
     setSpectrumMotion,
     setSpectrumArtwork,
-    setSpectrumPlayback,
-    setVolume,
-    destroy,
-  }
-}

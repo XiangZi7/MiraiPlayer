@@ -56,7 +56,7 @@ function capture(event: KeyboardEvent, action: GlobalShortcutAction): void {
 
 // 挂载时向宿主查询能力，避免浏览器预览展示不可用的输入控件。
 onMounted(async () => {
-  view.available = await canConfigureGlobalShortcuts()
+  view.available = await canConfigureGlobalShortcuts().catch(() => false)
 })
 </script>
 

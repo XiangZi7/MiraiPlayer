@@ -19,8 +19,9 @@ import WindowControls from '@/components/ui/WindowControls.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import SettingsPanel from '@/pages/settings/components/settings-panel.vue'
 import { playerKey } from '@/composables/usePlayer'
+import { useI18n } from 'vue-i18n'
 import { useActiveMusicPlatform } from '@/composables/useActiveMusicPlatform'
-import type { MusicPlatform } from '@/api'
+import type { LinkedMusicPlatform } from '@/api'
 import { useSlidingPill } from '@/composables/useSlidingPill'
 import {
   createDefaultSettings,
@@ -30,7 +31,7 @@ import {
 import { notify } from '@/services/notification'
 import { sleepDeadlineFor } from '@/services/player/sleep-timer'
 import { audioOutputSupport, listAudioOutputs } from '@/services/player/audio-output'
-import { readGlobalShortcuts, registerGlobalShortcuts } from '@/services/player/global-shortcuts'
+import { canConfigureGlobalShortcuts, readGlobalShortcuts, registerGlobalShortcuts } from '@/services/player/global-shortcuts'
 import { isValidUpdateProxy } from '@/services/update-preferences'
 import { useAppUpdaterStore } from '@/stores/app-updater'
 import { setCloseToTray } from '@/services/desktop'
@@ -49,72 +50,49 @@ const {
   savePreferences,
 } = usePlayerStore()
 const activeMusicPlatform = useActiveMusicPlatform()
+const { t } = useI18n()
 const updater = useAppUpdaterStore()
 const router = useRouter()
 const navigation = useTemplateRef<HTMLElement>('navigation')
 const content = useTemplateRef<HTMLElement>('content')
 const sections: {
   key: SettingsSection
-  label: string
-  title: string
-  description: string
   icon: string
   // 分类图标的平涂底色，七个分组沿用原有色板。
   chip: string
 }[] = [
   {
     key: 'general',
-    label: '通用',
-    title: '通用设置',
-    description: '窗口关闭、播放衔接、音量与睡眠定时。',
     icon: 'M4 7h16M4 17h16M8 4v6m8 4v6',
     chip: 'var(--pop-blue)',
   },
   {
     key: 'audio',
-    label: '音质',
-    title: '音质设置',
-    description: '播放音质、输出设备与预设音效。',
     icon: 'M5 9H2v6h3l5 4V5L5 9zm9-1a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14',
     chip: 'var(--pop-pink)',
   },
   {
     key: 'storage',
-    label: '缓存与下载',
-    title: '缓存与下载',
-    description: '本机目录、下载音质、占用与安全清理。',
     icon: 'M3 7h18v13H3zM3 7V4h7l2 3M12 10v7m-3-3 3 3 3-3',
     chip: 'var(--pop-yellow)',
   },
   {
     key: 'appearance',
-    label: '外观',
-    title: '外观设置',
-    description: '玻璃材质、天气与播放器界面。',
     icon: 'M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 0-4h-1a1.5 1.5 0 0 1 0-3h3a6 6 0 0 0 0-12zM7 9h.01M10 6h.01M15 6h.01M7 13h.01',
     chip: 'var(--pop-violet)',
   },
   {
     key: 'desktop',
-    label: '桌面',
-    title: '桌面设置',
-    description: '悬浮歌词、窗口锁定与迷你播放器。',
     icon: 'M3 4h18v12H3zM8 21h8m-4-5v5',
     chip: 'var(--pop-mint)',
   },
   {
     key: 'shortcuts',
-    label: '快捷键',
-    title: '快捷键',
-    description: '播放器常用键盘操作。',
     icon: 'M3 5h18v14H3zM6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M7 16h10',
     chip: 'var(--pop-coral)',
   },
   {
     key: 'about',
-    label: '关于',
-    title: '关于播放器',
-    description: '检查播放器更新，查看应用信息与数据来源。',
     icon: 'M12 8h.01M11 12h1v5m9-5a9 9 0 1 1-18 0 9 9 0 0 1 18 0',
     chip: 'var(--pop-blue)',
   },
@@ -125,7 +103,7 @@ const state = reactive({
   /** 首次接收主窗口状态后开放表单。 */ ready: !isTauri(),
   /** 提交期间禁止重复点击。 */ saving: false,
   /** 当前曲目封面，曲库为空时使用默认封面。 */ cover: tracks[0]?.cover || defaultCover,
-  /** 主窗口当前账号对应的平台，供独立设置窗口使用。 */ qualityPlatform: undefined as MusicPlatform | undefined,
+  /** 主窗口当前账号对应的平台，供独立设置窗口使用。 */ qualityPlatform: undefined as LinkedMusicPlatform | undefined,
   /** 设置分类历史，供标题栏前进和后退使用。 */ history: [
     'general',
   ] as SettingsSection[],
@@ -138,9 +116,8 @@ const state = reactive({
 })
 const { ready, saving, cover } = toRefs(state)
 const section = computed(() => state.history[state.historyIndex]!)
-const activeSection = computed(() =>
-  sections.find(item => item.key === section.value)!
-)
+const sectionTitle = computed(() => t(`settings.groups.${section.value}.title`))
+const sectionDescription = computed(() => t(`settings.groups.${section.value}.description`))
 const canBack = computed(() => state.historyIndex > 0)
 const canForward = computed(() => state.historyIndex < state.history.length - 1)
 const glassStyle = computed(() => playerState.settings.glassStyle)
@@ -271,14 +248,19 @@ async function applySettings(): Promise<boolean> {
       }
       if (shortcutsChanged) {
         try {
-          await registerGlobalShortcuts(action.settings.globalShortcuts)
+          const desired = readGlobalShortcuts(action.settings.globalShortcuts)
+          if (await canConfigureGlobalShortcuts()) {
+            await registerGlobalShortcuts(action.settings.globalShortcuts)
+            action.shortcutsApplied = true
+            playerState.globalShortcutsActive = desired.enabled
+          } else if (desired.enabled) {
+            throw new Error('当前环境无法注册全局快捷键。')
+          }
         } catch (error) {
           selectSection('shortcuts')
-          notify(typeof error === 'string' ? error : '无法注册全局快捷键。', 'error')
+          notify(typeof error === 'string' ? error : error instanceof Error ? error.message : '无法注册全局快捷键。', 'error')
           return false
         }
-        action.shortcutsApplied = true
-        playerState.globalShortcutsActive = readGlobalShortcuts(action.settings.globalShortcuts).enabled
       }
       Object.assign(playerState.settings, action.settings)
       if (action.outputRequest) state.pendingOutput = { request: action.outputRequest, device: action.settings.output }
@@ -296,8 +278,12 @@ async function applySettings(): Promise<boolean> {
     if (!isTauri() || !outputChanged) notify('设置已应用')
     return true
   } catch {
-    if (action.shortcutsApplied)
-      await registerGlobalShortcuts(previousShortcuts).catch(() => undefined)
+    if (action.shortcutsApplied) {
+      await registerGlobalShortcuts(previousShortcuts).then(
+        () => { playerState.globalShortcutsActive = readGlobalShortcuts(previousShortcuts).enabled },
+        () => undefined
+      )
+    }
     state.pendingOutput = null
     notify('设置同步失败，请重试', 'error')
     return false
@@ -402,13 +388,13 @@ onUnmounted(() => {
       <span
         class="flex items-center gap-2 text-[13px] font-extrabold"
         data-tauri-drag-region
-        ><img src="@/assets/miraiplayer.png" width="22" height="22" class="pointer-events-none" alt="" />设置</span
+        ><img src="@/assets/miraiplayer.png" width="22" height="22" class="pointer-events-none" alt="" />{{ t('nav.settings') }}</span
       >
       <div class="chrome-nav flex items-center gap-[4px]">
         <!-- 分类历史按钮：沿用主界面前进、后退图标与按钮样式。 -->
         <BaseButton
           :disabled="!canBack"
-          aria-label="上一个设置分类"
+          :aria-label="t('settings.back')"
           @click="moveHistory(-1)"
           ><svg
             viewBox="0 0 24 24"
@@ -423,7 +409,7 @@ onUnmounted(() => {
         <!-- 分类历史按钮：可返回刚才浏览的设置分组。 -->
         <BaseButton
           :disabled="!canForward"
-          aria-label="下一个设置分类"
+          :aria-label="t('settings.forward')"
           @click="moveHistory(1)"
           ><svg
             viewBox="0 0 24 24"
@@ -447,12 +433,12 @@ onUnmounted(() => {
     <div class="relative z-[3] flex min-h-0 flex-1">
       <aside
         class="sidebar panel-scroll w-[190px] shrink-0 overflow-y-auto p-[14px_12px] max-[760px]:w-[160px]"
-        aria-label="设置分类"
+        :aria-label="t('settings.categories')"
       >
         <nav
           ref="navigation"
           class="relative flex flex-col gap-[4px]"
-          aria-label="设置分类导航"
+          :aria-label="t('settings.categoryNav')"
         >
           <!-- 分类导航按钮：复用主侧栏样式与原稿滑动胶囊。 -->
           <BaseButton
@@ -481,7 +467,7 @@ onUnmounted(() => {
                 <path :d="item.icon" />
               </svg>
             </span>
-            {{ item.label }}
+            {{ t(`settings.groups.${item.key}.label`) }}
           </BaseButton>
           <span
             class="side-pill pointer-events-none absolute top-0 left-0 z-[1] opacity-0"
@@ -511,7 +497,7 @@ onUnmounted(() => {
             />
           </span>
           <h2 class="m-0 flex items-center gap-[8px] text-[15px] font-extrabold">
-            {{ activeSection.title }}
+            {{ sectionTitle }}
             <!-- 页头波普点缀：与队列面板同一星形贴纸配方，只作标题识别点缀。 -->
             <span class="settings-head-star pop-sticker" aria-hidden="true">
               <svg viewBox="0 0 24 24">
@@ -527,7 +513,7 @@ onUnmounted(() => {
             </span>
           </h2>
           <p class="mt-[4px] mb-0 text-[11.5px] leading-[1.5] text-white/[.58]">
-            {{ activeSection.description }}
+            {{ sectionDescription }}
           </p>
         </div>
         <div
@@ -535,14 +521,14 @@ onUnmounted(() => {
           class="panel-scroll relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
           role="region"
           tabindex="0"
-          :aria-label="activeSection.title"
+          :aria-label="sectionTitle"
         >
           <!-- 设置加载区域：等待主窗口快照时在表单容器中央显示。 -->
           <div
             v-if="!ready"
             class="absolute inset-0 grid place-items-center"
             role="status"
-            aria-label="正在读取设置"
+            :aria-label="t('settings.loading')"
           >
             <span
               class="size-5 animate-spin rounded-full border-2 border-white/20 border-t-white/80"
@@ -564,7 +550,7 @@ onUnmounted(() => {
             class="newpl-btn min-h-[30px] shrink-0 rounded-full px-[12px] text-[11.5px] font-bold disabled:opacity-40"
             :disabled="!ready || saving"
             @click="resetSettings"
-            >重置为默认</BaseButton
+            >{{ t('settings.reset') }}</BaseButton
           >
           <div class="main-chips flex items-center gap-[7px]">
             <!-- 取消操作：放弃未应用的修改并关闭设置窗口。 -->
@@ -572,14 +558,14 @@ onUnmounted(() => {
               class="min-h-[30px] rounded-full px-[13px] py-[6px] text-[11.5px] font-bold disabled:opacity-40"
               :disabled="saving"
               @click="closeSettings"
-              >取消</BaseButton
+              >{{ t('settings.cancel') }}</BaseButton
             >
             <!-- 应用操作：写回主播放器并继续停留在设置窗口。 -->
             <BaseButton
               class="min-h-[30px] rounded-full px-[13px] py-[6px] text-[11.5px] font-bold disabled:opacity-40"
               :disabled="!ready || !hasChanges || saving"
               @click="applySettings"
-              >应用</BaseButton
+              >{{ t('settings.apply') }}</BaseButton
             >
             <!-- 保存操作：应用全部修改后关闭当前设置窗口。 -->
             <BaseButton
@@ -587,7 +573,7 @@ onUnmounted(() => {
               :loading="saving"
               :disabled="!ready"
               @click="saveSettings"
-              >保存设置</BaseButton
+              >{{ t('settings.save') }}</BaseButton
             >
           </div>
         </footer>

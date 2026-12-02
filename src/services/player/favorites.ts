@@ -1,8 +1,9 @@
 import { computed, reactive, shallowRef, watch, type Ref } from 'vue'
-import type { CatalogPlaylist, CatalogTrack, MusicPlatform } from '@/api'
+import type { CatalogPlaylist, CatalogTrack, LinkedMusicPlatform, MusicPlatform } from '@/api'
 import type { LinkedProfiles } from '@/stores/player'
 import type { CatalogSource, SourceTrack } from '@/types/prototype'
 import { notify } from '@/services/notification'
+import { isLinkedMusicPlatform } from '@/constants/music'
 import { platformNames } from '@/services/player/catalog'
 import { preferenceTrackKey } from '@/services/player/preferences'
 import {
@@ -40,13 +41,14 @@ function authorizedOwner(platform: MusicPlatform): string | undefined {
     return playbackAccount.value?.favorites && playbackBearer()
       ? playbackAccount.value.userId
       : undefined
-  return tuneWeaveAccounts[platform]?.userId
+  return platform === 'kugou' || platform === 'kuwo' ? tuneWeaveAccounts[platform]?.userId : undefined
 }
 
 // 红心提示说明目标账号，未授权时给出对应的连接入口。
 export function favoriteHint(track?: SourceTrack): string {
   const platform = track?.catalog?.platform
   if (!platform) return '本机收藏'
+  if (!isLinkedMusicPlatform(platform)) return `${platformNames[platform]}暂未提供收藏同步`
   const owner = authorizedOwner(platform)
   if (platform === 'kugou' && owner) {
     const account = tuneWeaveAccounts.kugou
@@ -79,7 +81,7 @@ function errorMessage(error: unknown): string {
 
 // 每个平台独立维护账号快照和写入队列，切号时终止旧会话的后续工作。
 function usePlatformFavorites(
-  platform: MusicPlatform,
+  platform: LinkedMusicPlatform,
   profiles: Ref<LinkedProfiles>,
   registerTracks: (items: CatalogTrack[]) => unknown,
   updateImported: (owner: string, track: SourceTrack, liked: boolean) => void
@@ -409,6 +411,7 @@ export function useTrackFavorites(
     tracks.forEach((track, index) => {
       const source = track.catalog
       if (source) {
+        if (!isLinkedMusicPlatform(source.platform)) return
         const account = accounts[source.platform]
         if (
           account.state.pending.get(account.accountId(source)) ??
@@ -438,13 +441,17 @@ export function useTrackFavorites(
   }
   // 系统喜欢歌单重新打开后，同步该账号的红心快照，保留并发写入的最终意图。
   async function refreshPlaylistFavorites(list: CatalogPlaylist): Promise<void> {
-    if (list.favoriteOwnerId && list.favoriteOwnerId === authorizedOwner(list.platform))
+    if (isLinkedMusicPlatform(list.platform) && list.favoriteOwnerId && list.favoriteOwnerId === authorizedOwner(list.platform))
       await accounts[list.platform].refresh(true)
   }
   // 设备曲目直接保存在本机，在线曲目由对应的平台账号确认。
   async function toggleFavorite(index: number): Promise<void> {
     const track = tracks[index]
     if (!track) return
+    if (track.catalog && !isLinkedMusicPlatform(track.catalog.platform)) {
+      notify(favoriteHint(track))
+      return
+    }
     if (track.catalog)
       return accounts[track.catalog.platform].toggle(
         track,
@@ -473,11 +480,3 @@ export function useTrackFavorites(
     liked,
     localKeys,
     legacyIndices,
-    refreshFavorites,
-    neteaseFavoriteIds,
-    refreshPlaylistFavorites,
-    observeFavoritePlaylist,
-    toggleFavorite,
-    pending,
-  }
-}

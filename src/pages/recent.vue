@@ -1,12 +1,20 @@
 <script setup lang="ts">
 import { computed, reactive, toRefs, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { getNeteaseRecentHistory, type RecentHistoryItem } from '@/api/recent-history'
-import BaseButton from '@/components/ui/BaseButton.vue'
+import {
+  getNeteaseRecentCollections,
+  getNeteaseRecentHistory,
+  getRecentHistoryResources,
+  type RecentHistoryCollection,
+  type RecentHistoryItem,
+  type RecentHistoryResourceKind,
+} from '@/api/recent-history'
+import CoverThumbnail from '@/components/player/CoverThumbnail.vue'
 import LibraryTabs from '@/components/player/LibraryTabs.vue'
 import PlayerTabs from '@/components/player/PlayerTabs.vue'
-import SlidingTabs from '@/components/ui/SlidingTabs.vue'
 import TrackList from '@/components/player/TrackList.vue'
+import BaseButton from '@/components/ui/BaseButton.vue'
+import SlidingTabs from '@/components/ui/SlidingTabs.vue'
 import { recentHistoryPlatforms, useCatalogCapabilities } from '@/composables/useCatalogCapabilities'
 import { usePlayer } from '@/composables/usePlayer'
 import { toSourceTrack } from '@/services/player/catalog'
@@ -20,34 +28,79 @@ const router = useRouter()
 useCatalogCapabilities('recentHistory')
 const { recent } = toRefs(state)
 const sources = [{ value: 'device', label: '本机' }, { value: 'netease', label: '网易云账号' }] as const
+const kinds = [{ value: 'track', label: '歌曲' }, { value: 'album', label: '专辑' }, { value: 'playlist', label: '歌单' }] as const
 const view = reactive({
   // 默认显示本机历史，平台记录必须主动切换后才读取。
   source: 'device' as 'device' | 'netease',
-  // 只在当前可用账号下的页面会话保存平台返回的记录。
+  // 只显示网关明确公布的专辑与歌单类型。
+  availableKinds: null as RecentHistoryResourceKind[] | null,
+  // 记录用户主动选择的账号历史类别。
+  kind: 'track' as 'track' | RecentHistoryResourceKind,
+  // 当前授权账号的歌曲只在本页有效。
   items: [] as RecentHistoryItem[],
+  // 当前类别的专辑或歌单只在本页有效。
+  collections: [] as RecentHistoryCollection[],
   // 授权和请求错误独立显示，在切回本机时清空。
   phase: 'idle' as 'idle' | 'loading' | 'failed' | 'permission',
   // 重试仅重新请求当前平台历史。
   retry: 0,
 })
+const { source, phase, retry } = toRefs(view)
 const historySupported = computed(() => recentHistoryPlatforms.value.includes('netease'))
 const showPlatform = computed(() => historySupported.value && view.source === 'netease')
 const accountId = computed(() => playbackAccount.value?.history ? playbackAccount.value.userId : undefined)
+const kindOptions = computed(() => kinds.filter(option => option.value === 'track' || view.availableKinds?.includes(option.value)))
+const activeKind = computed(() => kindOptions.value.some(option => option.value === view.kind) ? view.kind : 'track')
+const collectionLabel = computed(() => activeKind.value === 'album' ? '专辑' : '歌单')
+const historyScope = computed(() => `${accountId.value ?? ''}:${playbackRevision.value}`)
 const date = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' })
+
+// 使用平台给出的播放时间，缺失或无效值保留为空。
+function playbackDate(value: number | null): string {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= 253402300799999
+    ? date.format(value) : ''
+}
+
 const sourceRows = computed(() => view.items.map(({ track, playedAt }) => {
   const row = toSourceTrack(track)
-  if (typeof playedAt === 'number' && Number.isFinite(playedAt) && playedAt > 0 && playedAt <= 8.64e15) {
-    const played = '播放于 ' + date.format(playedAt)
-    row.subtitle = [row.subtitle, played].filter(Boolean).join(' · ')
-  }
+  const played = playbackDate(playedAt)
+  if (played) row.subtitle = [row.subtitle, '播放于 ' + played].filter(Boolean).join(' · ')
   return row
 }))
 const rowIndices = computed(() => sourceRows.value.map((_, index) => index))
+const collectionRows = computed(() => view.collections.map(item => {
+  const played = playbackDate(item.playedAt)
+  return {
+    ...item,
+    played,
+    dateTime: played && item.playedAt !== null ? new Date(item.playedAt).toISOString() : undefined,
+    location: activeKind.value === 'album'
+      ? { path: '/album', query: { platform: 'netease', id: item.id } }
+      : { name: 'discovery', params: { platform: 'netease', id: item.id } },
+  }
+}))
 
-// 切换来源、账号或页面时同步移除旧记录，并取消尚未完成的读取。
-watch([showPlatform, accountId, playbackRevision, () => route.meta.playerPage, () => view.retry],
-  async ([show, uid, , page], _, onCleanup) => {
+// 用户打开账号视图后探测可用类别，旧网关仍可显示原有歌曲记录。
+watch([showPlatform, () => route.meta.playerPage], async ([show, page], _, onCleanup) => {
+  if (!show || page !== 'recent' || view.availableKinds !== null) return
+  const request = new AbortController()
+  onCleanup(() => request.abort())
+  try {
+    const response = await getRecentHistoryResources(AbortSignal.any([request.signal, AbortSignal.timeout(2_200)]))
+    if (request.signal.aborted || !Array.isArray(response)) return
+    const declared = response.find(row => row?.platform === 'netease')?.kinds
+    view.availableKinds = Array.isArray(declared) ? declared : []
+  } catch (error) {
+    if (!request.signal.aborted && error instanceof Error && error.name === 'route_not_found')
+      view.availableKinds = []
+  }
+}, { immediate: true, flush: 'sync' })
+
+// 来源、类别、账号或页面改变时移除旧记录并取消旧请求，防止晚到响应覆盖新视图。
+watch([showPlatform, accountId, playbackRevision, () => route.meta.playerPage, activeKind, () => view.retry],
+  async ([show, uid, , page, kind], _, onCleanup) => {
     view.items = []
+    view.collections = []
     view.phase = 'idle'
     if (!show || page !== 'recent') return
     if (!uid) {
@@ -57,13 +110,24 @@ watch([showPlatform, accountId, playbackRevision, () => route.meta.playerPage, (
     const request = new AbortController()
     onCleanup(() => request.abort())
     view.phase = 'loading'
-    state.pg['netease-recent'] = 1
     try {
-      const response = await getNeteaseRecentHistory(request.signal)
-      if (request.signal.aborted) return
-      if (response?.platform !== 'netease' || !Array.isArray(response.items))
-        throw new Error('最近播放响应无效')
-      view.items = response.items.filter(item => item?.track?.platform === 'netease')
+      if (kind === 'track') {
+        state.pg['netease-recent'] = 1
+        const response = await getNeteaseRecentHistory(request.signal)
+        if (request.signal.aborted) return
+        if (response?.platform !== 'netease' || !Array.isArray(response.items))
+          throw new Error('最近播放响应无效')
+        view.items = response.items.filter(item => item?.track?.platform === 'netease')
+      } else {
+        const response = await getNeteaseRecentCollections(kind, request.signal)
+        if (request.signal.aborted) return
+        if (response?.platform !== 'netease' || !Array.isArray(response.items))
+          throw new Error('最近播放响应无效')
+        view.collections = response.items.filter(item =>
+          item && typeof item.id === 'string' && /^[1-9][0-9]{0,19}$/.test(item.id) &&
+          typeof item.title === 'string' && item.title.trim()
+        )
+      }
       view.phase = 'idle'
     } catch (error) {
       if (!request.signal.aborted)
@@ -78,6 +142,12 @@ function chooseSource(value: string): void {
   if (value === 'device' || value === 'netease') view.source = value
 }
 
+// 只允许切换到当前网关已经公布的账号历史类别。
+function chooseKind(value: string): void {
+  const option = kindOptions.value.find(kind => kind.value === value)
+  if (option) view.kind = option.value
+}
+
 // 打开账号扫码弹窗，由用户主动勾选最近播放的授权。
 function authorizeHistory(): void {
   void router.push({ path: '/connect', query: { platform: 'netease', account: 'recent' } })
@@ -85,9 +155,11 @@ function authorizeHistory(): void {
 
 // 只有用户点播时才登记平台曲目，浏览历史不会导入本机歌单。
 function playHistory(index: number, order: number[]): void {
-  if (!showPlatform.value || !accountId.value) return
+  if (!showPlatform.value || !accountId.value || activeKind.value !== 'track' || !view.items[index]) return
   const position = order.indexOf(index)
-  const queue = registerCatalogTracks(order.map(key => view.items[key]!.track))
+  const tracks = order.flatMap(key => view.items[key] ? [view.items[key].track] : [])
+  if (position < 0 || tracks.length !== order.length) return
+  const queue = registerCatalogTracks(tracks)
   if (queue[position] !== undefined) controller()?.playTracks(queue, queue[position])
 }
 </script>
@@ -114,9 +186,20 @@ function playHistory(index: number, order: number[]): void {
             kind="segment"
             role="group"
             aria-label="最近播放来源"
-            :model-value="view.source"
+            :model-value="source"
             :options="sources"
             @update:model-value="chooseSource"
+          />
+          <!-- 仅在网易云账号视图显示网关已声明的歌曲、专辑与歌单选择。 -->
+          <SlidingTabs
+            v-if="showPlatform && kindOptions.length > 1"
+            class="set-seg inline-flex"
+            kind="segment"
+            role="group"
+            aria-label="网易云最近播放类别"
+            :model-value="activeKind"
+            :options="kindOptions"
+            @update:model-value="chooseKind"
           />
           <PlayerTabs
             v-if="!showPlatform"
@@ -143,27 +226,53 @@ function playHistory(index: number, order: number[]): void {
       </div>
       <Transition name="recent-source" mode="out-in" :css="state.settings.motion">
         <div v-if="showPlatform" key="netease" class="flex min-h-0 flex-1 flex-col" data-netease-recent>
-          <div v-if="view.phase !== 'idle'" class="grid min-h-0 flex-1 place-items-center px-4 text-center text-[13px]">
-            <p v-if="view.phase === 'loading'" role="status">正在读取网易云最近播放…</p>
-            <div v-else-if="view.phase === 'permission'" class="grid justify-items-center gap-3">
-              <p class="text-white/70">扫码时勾选最近播放权限，即可查看网易云账号的记录。</p>
-              <BaseButton class="clear-btn min-h-8 rounded-full px-4" @click="authorizeHistory">前往扫码授权</BaseButton>
+          <!-- 类别切换淡出旧内容，账号授权变化时直接移除原视图。 -->
+          <Transition :key="historyScope" name="recent-source" mode="out-in" :css="state.settings.motion">
+            <div v-if="phase !== 'idle'" :key="phase" class="grid min-h-0 flex-1 place-items-center px-4 text-center text-[13px]">
+              <p v-if="phase === 'loading'" role="status">正在读取网易云最近播放…</p>
+              <div v-else-if="phase === 'permission'" class="grid justify-items-center gap-3">
+                <p class="text-white/70">扫码时勾选最近播放权限，即可查看网易云账号的记录。</p>
+                <BaseButton class="clear-btn min-h-8 rounded-full px-4" @click="authorizeHistory">前往扫码授权</BaseButton>
+              </div>
+              <div v-else class="grid justify-items-center gap-3">
+                <p class="text-white/70" role="status">暂时无法读取网易云最近播放。</p>
+                <BaseButton class="clear-btn min-h-8 rounded-full px-4" @click="retry++">重新读取</BaseButton>
+              </div>
             </div>
-            <div v-else class="grid justify-items-center gap-3">
-              <p class="text-white/70" role="status">暂时无法读取网易云最近播放。</p>
-              <BaseButton class="clear-btn min-h-8 rounded-full px-4" @click="view.retry++">重新读取</BaseButton>
+            <!-- 歌曲沿用可点播列表；浏览专辑或歌单时只进入对应详情。 -->
+            <TrackList
+              v-else-if="activeKind === 'track'"
+              key="track"
+              :indices="rowIndices"
+              :source-tracks="sourceRows"
+              list-key="netease-recent"
+              fit-height
+              empty-icon="history"
+              empty="这个网易云账号暂无最近播放。"
+              @play-source="playHistory"
+            />
+            <div v-else :key="activeKind" class="panel-scroll min-h-0 flex-1 overflow-y-auto">
+              <div v-if="!collectionRows.length" class="grid h-full place-items-center px-4 text-center text-[13px] text-white/70">
+                <p role="status">这个网易云账号暂无最近播放的{{ collectionLabel }}。</p>
+              </div>
+              <ul v-else class="grid gap-0.5 px-1 py-2" :aria-label="'最近播放的' + collectionLabel">
+                <li v-for="(item, position) in collectionRows" :key="item.id + ':' + position" class="min-w-0">
+                  <RouterLink
+                    :to="item.location"
+                    class="recent-resource flex min-w-0 items-center gap-3 rounded-xl px-2 py-1.5 text-left text-inherit hover:bg-white/10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white/80"
+                    data-recent-collection
+                  >
+                    <CoverThumbnail :src="item.coverUrl || ''" :size="40" class="size-10 flex-none rounded-lg object-cover" alt="" loading="lazy" />
+                    <span class="flex min-w-0 flex-col">
+                      <span class="truncate text-[13px] font-semibold" :title="item.title">{{ item.title }}</span>
+                      <time v-if="item.played" class="text-[11.5px] text-white/65" :datetime="item.dateTime">播放于 {{ item.played }}</time>
+                      <span v-else class="text-[11.5px] text-white/65">播放时间未知</span>
+                    </span>
+                  </RouterLink>
+                </li>
+              </ul>
             </div>
-          </div>
-          <TrackList
-            v-else
-            :indices="rowIndices"
-            :source-tracks="sourceRows"
-            list-key="netease-recent"
-            fit-height
-            empty-icon="history"
-            empty="这个网易云账号暂无最近播放。"
-            @play-source="playHistory"
-          />
+          </Transition>
         </div>
         <TrackList
           v-else
@@ -189,6 +298,7 @@ function playHistory(index: number, order: number[]): void {
   --pop-halftone-color: rgb(255 255 255 / 9%);
 }
 .lib-pop-head > :not(.lib-pop-dots) { position: relative; }
+.recent-source-leave-active { pointer-events: none; }
 @media (prefers-reduced-motion: no-preference) {
   .recent-source-enter-active, .recent-source-leave-active { transition: opacity 170ms ease; }
   .recent-source-enter-from, .recent-source-leave-to { opacity: 0; }

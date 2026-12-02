@@ -1,7 +1,9 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
-    [string]$Executable
+    [string]$Executable,
+    [ValidateSet('最小化', '托盘隐藏')]
+    [string[]]$States = @('最小化', '托盘隐藏')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -11,6 +13,8 @@ $profile = Join-Path $workspace ".tmp\single-instance-webview-$([Guid]::NewGuid(
 $priorProfile = $env:WEBVIEW2_USER_DATA_FOLDER
 $first = $null
 $second = $null
+$firstLog = Join-Path $profile 'first-stderr.log'
+$secondLog = Join-Path $profile 'second-stderr.log'
 
 # 桌面验证仅查询测试窗口状态，并在第二次启动前把第一个窗口最小化。
 Add-Type -TypeDefinition @'
@@ -18,7 +22,7 @@ using System;
 using System.Runtime.InteropServices;
 
 public static class MiraiSingleInstanceTestWindow {
-    [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr window, int command);
+    [DllImport("user32.dll", SetLastError = true)] public static extern bool PostMessageW(IntPtr window, uint message, UIntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr window);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
 }
@@ -36,32 +40,47 @@ function Wait-TestWindow {
 }
 
 try {
-    $env:WEBVIEW2_USER_DATA_FOLDER = $profile
-    $first = Start-Process -FilePath $binary -PassThru -WindowStyle Hidden
+    [void](New-Item -ItemType Directory -Path $profile)
+    $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $profile 'browser'
+    $first = Start-Process -FilePath $binary -PassThru -WindowStyle Hidden -RedirectStandardError $firstLog
     Wait-TestWindow '第一个主窗口' {
         $first.Refresh()
         if ($first.HasExited) { throw '第一个测试进程提前退出，请使用独立应用标识的构建。' }
         $first.MainWindowHandle -ne [IntPtr]::Zero -and $first.MainWindowTitle -eq 'MiraiPlayer'
     }
     $window = $first.MainWindowHandle
-    foreach ($mode in @(6, 0)) {
-        [void][MiraiSingleInstanceTestWindow]::ShowWindowAsync($window, $mode)
-        Wait-TestWindow '主窗口最小化或隐藏' {
-            if ($mode -eq 6) { [MiraiSingleInstanceTestWindow]::IsIconic($window) }
-            else { ![MiraiSingleInstanceTestWindow]::IsWindowVisible($window) }
+    foreach ($stateToRestore in $States) {
+        if ($stateToRestore -eq '最小化') {
+            # 发送标准系统命令，确保 Tauri 和 Win32 对最小化状态的记录一致。
+            if (![MiraiSingleInstanceTestWindow]::PostMessageW($window, 0x0112, [UIntPtr]0xF020, [IntPtr]::Zero)) {
+                throw '无法让测试窗口按系统状态最小化。'
+            }
+        } elseif (!$first.CloseMainWindow()) {
+            throw '无法触发测试窗口的关闭到托盘事件。'
+        }
+        Wait-TestWindow "主窗口$stateToRestore" {
+            if ($stateToRestore -eq '最小化') { [MiraiSingleInstanceTestWindow]::IsIconic($window) }
+            else { !$first.HasExited -and ![MiraiSingleInstanceTestWindow]::IsWindowVisible($window) }
         }
 
-        $second = Start-Process -FilePath $binary -PassThru -WindowStyle Hidden
+        $second = Start-Process -FilePath $binary -PassThru -WindowStyle Hidden -RedirectStandardError $secondLog
         if (!$second.WaitForExit(15000)) { throw '重复启动创建了一个持续运行的进程。' }
         if ($second.ExitCode -ne 0) { throw "重复启动退出代码为 $($second.ExitCode)" }
-        Wait-TestWindow '已有窗口恢复' {
-            !$first.HasExited -and [MiraiSingleInstanceTestWindow]::IsWindowVisible($window) -and
+        Wait-TestWindow "已有窗口从${stateToRestore}恢复" {
+            if ($first.HasExited) { throw "原窗口进程提前退出 $($first.ExitCode)" }
+            [MiraiSingleInstanceTestWindow]::IsWindowVisible($window) -and
                 ![MiraiSingleInstanceTestWindow]::IsIconic($window)
         }
+        Write-Output "验证通过 $stateToRestore"
         $second.Dispose()
         $second = $null
     }
-    Write-Output '通过 Windows 原生验证，重复启动进程退出，已最小化或隐藏的原主窗口恢复可见。'
+    Write-Output 'Windows 重复启动回归通过。'
+} catch {
+    foreach ($log in @($firstLog, $secondLog)) {
+        if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 20 }
+    }
+    throw
 } finally {
     foreach ($process in @($second, $first)) {
         if ($null -ne $process) {

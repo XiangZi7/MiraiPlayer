@@ -24,13 +24,13 @@ const row = useTemplateRef<HTMLElement>('row')
 const { sections } = useTrackContext()
 const playable = computed(() => isPlayableTrack(props.track))
 const localIndex = computed(() => props.track.catalog ? undefined : tracks.indexOf(props.track))
-const artistLinks = computed(() => localIndex.value === -1 ? [] : trackArtistNames(props.track).map(name => ({
+const artistLinks = computed(() => localIndex.value === -1 || props.track.catalog?.platform === 'qq' ? [] : trackArtistNames(props.track).map(name => ({
   name,
   route: router.resolve(collectionRoute('artist', props.track, localIndex.value ?? 0, name)),
 })))
 const albumLink = computed(() => {
   const name = props.track.album.trim()
-  if (localIndex.value === -1 || !name || name === '—' || name === '未知专辑') return
+  if (localIndex.value === -1 || props.track.catalog?.platform === 'qq' || !name || name === '—' || name === '未知专辑') return
   return { name, route: router.resolve(collectionRoute('album', props.track, localIndex.value ?? 0, name)) }
 })
 

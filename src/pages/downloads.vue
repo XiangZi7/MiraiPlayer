@@ -5,7 +5,7 @@ import { isTauri } from '@tauri-apps/api/core'
 import PlayerTabs from '@/components/player/PlayerTabs.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import { usePlayer } from '@/composables/usePlayer'
-import { normalizeDownloadQuality, playbackQualityLabel } from '@/constants/music'
+import { isLinkedMusicPlatform, normalizeDownloadQuality, playbackQualityLabel } from '@/constants/music'
 import { notify } from '@/services/notification'
 import { registerDownloadedLocalAudio } from '@/services/player/local-audio'
 import { downloadQueue } from '@/services/player/download-queue'
@@ -74,7 +74,8 @@ async function refresh(): Promise<void> {
 // 在任务创建时固定当前歌曲和下载音质。
 function downloadCurrent(): void {
   const track = current.value
-  if (supported && track?.catalog) queue.enqueue(track, track.catalog.platform === 'netease' ? downloadQuality.value : undefined)
+  if (supported && track?.catalog && isLinkedMusicPlatform(track.catalog.platform))
+    queue.enqueue(track, track.catalog.platform === 'netease' ? downloadQuality.value : undefined)
 }
 
 // 原生端提交完成后将真实记录交给完成列表。
@@ -171,7 +172,7 @@ onMounted(refresh)
     <div class="pl-actions import-actions mt-[18px] flex flex-wrap items-center gap-2">
       <BaseButton
         class="banner-play rounded-full px-[16px] py-[9px] text-[12px]"
-        :disabled="!supported || !current?.catalog"
+        :disabled="!supported || !isLinkedMusicPlatform(current?.catalog?.platform)"
         @click="downloadCurrent"
         >下载当前歌曲</BaseButton
       >
@@ -195,7 +196,11 @@ onMounted(refresh)
     </div>
     <p class="src-note mt-2 break-words">
       {{
-        current?.catalog
+        current?.catalog?.platform === 'qq'
+          ? 'QQ 音乐当前仅提供在线播放试听。'
+          : current?.catalog?.platform === 'bilibili'
+            ? 'B 站音频通过公开来源播放。'
+          : current?.catalog
           ? `当前歌曲：${current.title}`
           : '请选择已导入或搜索到的在线歌曲。'
       }}
@@ -353,16 +358,4 @@ onMounted(refresh)
   align-items: center;
   justify-content: center;
   gap: 12px;
-  padding: 18px 16px;
-}
-.dl-empty-art {
-  width: 120px;
-  height: 120px;
-  border-radius: 16px;
-  object-fit: cover;
-}
-.dl-empty p {
-  font-size: 12.5px;
-  opacity: 0.62;
-}
-</style>
+  padding: 

@@ -1,7 +1,12 @@
-import type { MusicPlatform } from '@/api'
+import type { LinkedMusicPlatform, MusicPlatform } from '@/api'
 import type { SourceTrack } from '@/types/prototype'
 
 export const defaultCover = '/images/music-placeholder.svg'
+
+// 已接通账号或公开资料的三个平台提供各自的音质、下载及歌单入口。
+export function isLinkedMusicPlatform(platform: MusicPlatform | undefined): platform is LinkedMusicPlatform {
+  return platform === 'netease' || platform === 'kugou' || platform === 'kuwo'
+}
 
 const discIcon = 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm0 7a2 2 0 1 0 0 4 2 2 0 1 0 0-4Zm-6 2a6 6 0 0 1 6-6'
 const waveIcon = 'M3 10v4m4-8v12m5-15v18m5-15v12m4-8v4'
@@ -93,7 +98,7 @@ export const neteaseDownloadQualities = neteasePlaybackQualities.filter(
 
 // 返回平台授权取源所用的档位；本机文件不使用在线音质选项。
 export function playbackQualityOptions(platform?: MusicPlatform): readonly PlaybackQualityOption[] {
-  return platform ? qualitiesByPlatform[platform] : []
+  return isLinkedMusicPlatform(platform) ? qualitiesByPlatform[platform] : []
 }
 
 // 恢复同平台保存的音质，兼容旧版网易云展示名称。

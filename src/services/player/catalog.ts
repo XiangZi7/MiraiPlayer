@@ -7,6 +7,8 @@ export const platformNames: Record<MusicPlatform, string> = {
   netease: '网易云音乐',
   kugou: '酷狗音乐',
   kuwo: '酷我音乐',
+  qq: 'QQ 音乐',
+  bilibili: 'B 站音频',
 }
 
 export { defaultCover }

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onDeactivated, reactive, toRefs, watch } from 'vue'
-import type { MusicPlatform } from '@/api'
+import type { LinkedMusicPlatform } from '@/api'
 import { useRoute } from 'vue-router'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseDialog from '@/components/ui/BaseDialog.vue'
@@ -49,7 +49,7 @@ const state = reactive({
   // 是否展示平台连接弹窗。
   dialogOpen: false,
   // 本次连接弹窗所对应的平台。
-  dialogPlatform: null as MusicPlatform | null,
+  dialogPlatform: null as LinkedMusicPlatform | null,
   // 当前连接方式，只有登录面板可启动短期扫码请求。
   dialogMode: 'profile' as 'profile' | 'login' | 'favorites',
   // 账号歌单只在独立选择弹窗展示，不占据平台页主体。
@@ -115,7 +115,7 @@ const dialogInitialValue = computed(() => {
 
 // 按所选入口打开收藏授权、扫码或主页关联；切换到收藏时停止公开资料扫码。
 function openConnectionDialog(
-  platform: MusicPlatform,
+  platform: LinkedMusicPlatform,
   mode: 'profile' | 'login' | 'favorites' = platform === 'kuwo' ? 'profile' : 'login'
 ): void {
   state.selectionOpen = false
@@ -128,7 +128,7 @@ function openConnectionDialog(
 }
 
 // 已关联的卡片直接查看歌单，未关联的卡片只打开连接弹窗。
-async function showConnection(platform: MusicPlatform): Promise<void> {
+async function showConnection(platform: LinkedMusicPlatform): Promise<void> {
   if (profileByPlatform.value[platform]) {
     if (platform === 'kugou') {
       openConnectionDialog(platform)

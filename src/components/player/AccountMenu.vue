@@ -11,7 +11,7 @@ import {
   watch,
 } from 'vue'
 import { useEventListener, useResizeObserver } from '@vueuse/core'
-import type { MusicPlatform } from '@/api'
+import { linkedMusicPlatforms, type LinkedMusicPlatform } from '@/api'
 import type { LinkedProfile, LinkedProfiles } from '@/stores/player'
 import { platformNames } from '@/services/player/catalog'
 import { publicAvatar } from '@/services/public-avatar'
@@ -21,12 +21,12 @@ import BaseButton from '@/components/ui/BaseButton.vue'
 import PlatformIcon from '@/components/player/PlatformIcon.vue'
 
 const props = defineProps<{ profiles: LinkedProfiles; motion: boolean }>()
-const emit = defineEmits<{ platform: [value: MusicPlatform] }>()
+const emit = defineEmits<{ platform: [value: LinkedMusicPlatform] }>()
 const root = useTemplateRef<HTMLElement>('root')
 const trigger = useTemplateRef<HTMLButtonElement>('trigger')
 const panel = useTemplateRef<HTMLElement>('panel')
 const menuId = useId()
-const platforms: MusicPlatform[] = ['netease', 'kugou', 'kuwo']
+const platforms = linkedMusicPlatforms
 const latest = computed(
   () =>
     Object.values(props.profiles)
@@ -113,7 +113,7 @@ function leave(): void {
   }, 140)
 }
 // 关闭气泡并打开选中平台的关联方式。
-function select(platform: MusicPlatform): void {
+function select(platform: LinkedMusicPlatform): void {
   hide()
   emit('platform', platform)
 }

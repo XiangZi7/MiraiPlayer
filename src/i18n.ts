@@ -23,7 +23,7 @@ export const i18n = createI18n({
       settings: {
         language: '界面语言', languageHint: '切换导航、设置分组和常用控件的语言。',
         back: '上一个设置分类', forward: '下一个设置分类', categories: '设置分类', categoryNav: '设置分类导航',
-        loading: '正在读取设置', cancel: '取消', reset: '重置默认', save: '保存', apply: '应用',
+        loading: '正在读取设置', cancel: '取消', reset: '重置为默认', save: '保存设置', apply: '应用',
         groups: {
           general: { label: '通用', title: '通用设置', description: '窗口关闭、播放衔接、音量与睡眠定时。' },
           audio: { label: '音质', title: '音质设置', description: '播放音质、输出设备与预设音效。' },
