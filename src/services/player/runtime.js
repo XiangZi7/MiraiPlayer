@@ -2479,4 +2479,7 @@ export function mountSourcePlayer(root, options = {}) {
     moveQueue,
     removeQueue,
     undoQueueRemoval,
-    rende
+    render,
+    addUploadToLibrary,
+  }
+}

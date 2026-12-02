@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import { usePlayer } from '@/composables/usePlayer'
-import { emptyTrack } from '@/constants/music'
+import { emptyTrack, isLinkedMusicPlatform } from '@/constants/music'
 import { collectionRoute, trackArtistNames } from '@/services/player/library'
 
 const props = defineProps<{ fullscreen?: boolean }>()
@@ -11,6 +11,7 @@ const emit = defineEmits<{ 'cover-error': [] }>()
 const { state, tracks, controller } = usePlayer()
 const router = useRouter()
 const current = computed(() => tracks[state.idx])
+const supportsCollections = computed(() => !current.value?.catalog || isLinkedMusicPlatform(current.value.catalog.platform))
 
 // 根据正在播放的原曲生成同平台的歌手或专辑入口。
 function detailLink(kind: 'artist' | 'album', name: string) {
@@ -20,11 +21,11 @@ function detailLink(kind: 'artist' | 'album', name: string) {
   }
 }
 const artistLinks = computed(() =>
-  current.value?.catalog?.platform === 'qq' ? [] : trackArtistNames(current.value).map(name => detailLink('artist', name))
+  supportsCollections.value ? trackArtistNames(current.value).map(name => detailLink('artist', name)) : []
 )
 const albumLink = computed(() => {
   const name = current.value?.album.trim()
-  if (current.value?.catalog?.platform === 'qq' || !name || name === '—' || name === '未知专辑') return
+  if (!supportsCollections.value || !name || name === '—' || name === '未知专辑') return
   return detailLink('album', name)
 })
 

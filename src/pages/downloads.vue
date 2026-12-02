@@ -358,4 +358,16 @@ onMounted(refresh)
   align-items: center;
   justify-content: center;
   gap: 12px;
-  padding: 
+  padding: 18px 16px;
+}
+.dl-empty-art {
+  width: 120px;
+  height: 120px;
+  border-radius: 16px;
+  object-fit: cover;
+}
+.dl-empty p {
+  font-size: 12.5px;
+  opacity: 0.62;
+}
+</style>

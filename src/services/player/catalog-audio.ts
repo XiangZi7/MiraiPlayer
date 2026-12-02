@@ -592,3 +592,8 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     bindSpectrumViews,
     setSpectrumMotion,
     setSpectrumArtwork,
+    setSpectrumPlayback,
+    setVolume,
+    destroy,
+  }
+}

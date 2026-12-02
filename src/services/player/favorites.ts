@@ -480,3 +480,11 @@ export function useTrackFavorites(
     liked,
     localKeys,
     legacyIndices,
+    refreshFavorites,
+    neteaseFavoriteIds,
+    refreshPlaylistFavorites,
+    observeFavoritePlaylist,
+    toggleFavorite,
+    pending,
+  }
+}

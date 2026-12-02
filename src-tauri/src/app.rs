@@ -1,7 +1,10 @@
 use crate::desktop::{appearance, global_shortcuts, settings, tray, tray_menu, windows};
 use crate::storage;
 #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
-use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 use tauri::{AppHandle, Manager};
 

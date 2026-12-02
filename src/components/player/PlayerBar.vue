@@ -311,4 +311,10 @@ function selectPlaybackQuality(value: string): void {
       >
     </div>
     <canvas
-      v-show="settings.bo
+      v-show="settings.bottomSpectrum"
+      class="player-spectrum pointer-events-none absolute inset-x-0 bottom-0 z-0 h-[14px] w-full"
+      data-spectrum
+      aria-hidden="true"
+    />
+  </div>
+</template>

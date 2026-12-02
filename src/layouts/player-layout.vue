@@ -831,4 +831,7 @@ const compactLibrary = computed(() =>
 }
 @media (min-width: 1021px) {
   .win-body.mv-layout {
-    grid-template-columns: 228px minmax(0, 1f
+    grid-template-columns: 228px minmax(0, 1fr) 0;
+  }
+}
+</style>

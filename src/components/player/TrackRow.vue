@@ -8,6 +8,7 @@ import { useTrackContext } from '@/components/player/track-context'
 import { usePlayer } from '@/composables/usePlayer'
 import { collectionRoute, trackArtistNames } from '@/services/player/library'
 import { isPlayableTrack } from '@/services/player/local-audio'
+import { isLinkedMusicPlatform } from '@/constants/music'
 import type { SourceTrack } from '@/types/prototype'
 import { formatTime } from '@/utils/format'
 
@@ -24,13 +25,14 @@ const row = useTemplateRef<HTMLElement>('row')
 const { sections } = useTrackContext()
 const playable = computed(() => isPlayableTrack(props.track))
 const localIndex = computed(() => props.track.catalog ? undefined : tracks.indexOf(props.track))
-const artistLinks = computed(() => localIndex.value === -1 || props.track.catalog?.platform === 'qq' ? [] : trackArtistNames(props.track).map(name => ({
+const supportsCollections = computed(() => !props.track.catalog || isLinkedMusicPlatform(props.track.catalog.platform))
+const artistLinks = computed(() => localIndex.value === -1 || !supportsCollections.value ? [] : trackArtistNames(props.track).map(name => ({
   name,
   route: router.resolve(collectionRoute('artist', props.track, localIndex.value ?? 0, name)),
 })))
 const albumLink = computed(() => {
   const name = props.track.album.trim()
-  if (localIndex.value === -1 || props.track.catalog?.platform === 'qq' || !name || name === '—' || name === '未知专辑') return
+  if (localIndex.value === -1 || !supportsCollections.value || !name || name === '—' || name === '未知专辑') return
   return { name, route: router.resolve(collectionRoute('album', props.track, localIndex.value ?? 0, name)) }
 })
 

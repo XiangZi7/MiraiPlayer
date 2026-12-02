@@ -58,7 +58,12 @@ const kindLabels: Record<CatalogSearchKind, string> = {
 }
 const kinds = computed(() => supportedKinds.value.map(value => ({ label: kindLabels[value], value })))
 const resultLabel = computed(() => kindLabels[activeKind.value])
+const emptyInputLabel = computed(() =>
+  platform.value === 'bilibili' ? '输入 B 站音频编号，例如 au13598，或粘贴音频页链接。' :
+    platform.value === 'local' ? '输入关键词搜索本地曲库' : '输入关键词搜索' + platformNames[platform.value]
+)
 const searchInputLabel = computed(() => {
+  if (platform.value === 'bilibili') return '搜索 B 站音频编号或链接'
   if (activeKind.value === 'tracks') return '搜索歌曲、歌手'
   if (activeKind.value === 'mvs') return '搜索 MV、歌手'
   return `搜索${resultLabel.value}`
@@ -198,7 +203,7 @@ const searchLabel = computed(() =>
           :class="{ on: platform === key }"
           :aria-pressed="platform === key"
           @click="platform = key"
-          >{{ key === 'local' ? '本地曲库' : key === 'qq' ? 'QQ 音乐 · 试听' : platformNames[key]
+          >{{ key === 'local' ? '本地曲库' : key === 'qq' ? 'QQ 音乐 · 试听' : key === 'bilibili' ? 'B 站音频 · 编号/链接' : platformNames[key]
           }}<span
             v-if="key === 'netease'"
             class="pop-hot-tag pop-sticker"
@@ -249,7 +254,7 @@ const searchLabel = computed(() =>
           v-else-if="!query"
           class="pop-search-empty"
           role="img"
-          :aria-label="'输入关键词搜索' + platformNames[platform]"
+          :aria-label="emptyInputLabel"
         >
           <img
             class="pop-sticker pop-sticker--framed pop-search-art"
@@ -258,7 +263,7 @@ const searchLabel = computed(() =>
             alt=""
             decoding="async"
           />
-          <span>输入关键词搜索{{ platformNames[platform] }}</span>
+          <span>{{ emptyInputLabel }}</span>
         </div>
         <div
           v-else-if="failed"

@@ -125,4 +125,6 @@ export function downloadCatalogTrack(
 }
 
 // 取消指定下载的未提交部分，原生端返回是否仍可取消。
-export function cancelCatalogDownload(taskId: string): Promise<boo
+export function cancelCatalogDownload(taskId: string): Promise<boolean> {
+  return storageCommand('cancel_catalog_download', { taskId })
+}

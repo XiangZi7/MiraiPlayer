@@ -2,6 +2,7 @@ import type { SourceTrack } from '@/types/prototype'
 import type { SortMode } from '@/stores/player'
 import type { CatalogCollectionKind, CatalogRef } from '@/api'
 import type { RouteLocationRaw } from 'vue-router'
+import { isLinkedMusicPlatform } from '@/constants/music'
 
 // 优先使用平台原始署名；旧曲库的显示文本只按约定分隔符拆分，保留 AC/DC 等艺名。
 export function trackArtistNames(track?: SourceTrack): string[] {
@@ -82,4 +83,7 @@ export function firstTrackIndices(
     const name = track[field]
     if (seen.has(name)) return
     seen.add(name)
-    indices.push(
+    indices.push(index)
+  })
+  return indices
+}
