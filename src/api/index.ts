@@ -147,6 +147,38 @@ export function searchCatalog(
   })
 }
 
+// 读取所选平台的搜索联想，兼容尚未部署联想路由的服务端。
+export async function getSearchSuggestions(
+  platform: MusicPlatform,
+  keyword: string,
+  signal: AbortSignal
+): Promise<unknown[]> {
+  try {
+    const words = await httpGet<unknown>(`/${platform}/search/suggestions`, {
+      params: { q: keyword },
+      signal,
+    })
+    if (!Array.isArray(words)) throw new Error('音乐服务返回的搜索联想无效。')
+    return words
+  } catch (error) {
+    if (
+      signal.aborted ||
+      !(error instanceof Error) ||
+      error.name !== 'route_not_found'
+    ) throw error
+  }
+  const result = await searchCatalog(platform, keyword, 1, 8, signal)
+  if (result.platform !== platform || !Array.isArray(result.tracks))
+    throw new Error('音乐服务返回的搜索结果不一致。')
+  const match = keyword.toLowerCase()
+  return result.tracks
+    .filter(track => track.platform === platform)
+    .flatMap(track => [
+      track.title,
+      ...track.artists.filter(artist => artist.toLowerCase().includes(match)),
+    ])
+}
+
 // 读取当前服务已接通歌单搜索的平台。
 export function getPlaylistSearchPlatforms(signal: AbortSignal) {
   return httpGet<MusicPlatform[]>('/platforms/playlist-search', { signal })

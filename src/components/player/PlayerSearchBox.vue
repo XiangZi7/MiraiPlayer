@@ -9,13 +9,15 @@ import {
   useTemplateRef,
   watch,
 } from 'vue'
-import { useEventListener, useResizeObserver } from '@vueuse/core'
+import { useEventListener, useResizeObserver, useTimeoutFn } from '@vueuse/core'
+import { getSearchSuggestions, type MusicPlatform } from '@/api'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import { usePlayer } from '@/composables/usePlayer'
+import { platformNames } from '@/services/player/catalog'
 
 const props = defineProps<{ variant: 'titlebar' | 'page'; label?: string }>()
 const searchLabel = computed(() => props.label ?? (props.variant === 'titlebar' ? '搜索曲库' : '搜索歌曲、歌手'))
-const { state, controller } = usePlayer()
+const { state, tracks, controller } = usePlayer()
 const draft = toRef(state, 'queryDraft')
 const anchor = useTemplateRef<HTMLFormElement>('anchor')
 const input = useTemplateRef<HTMLInputElement>('input')
@@ -23,16 +25,83 @@ const bubble = useTemplateRef<HTMLElement>('bubble')
 const clearButton = useTemplateRef<HTMLButtonElement>('clearButton')
 const listId = useId()
 const ui = reactive({
-  /** 当前输入框是否展开历史。 */ open: false,
-  /** 仅按本次编辑的内容筛选，重新聚焦时展示全部历史。 */ filter: '',
-  /** 键盘当前选中的历史项。 */ active: -1,
+  /** 当前输入框是否展开联想或搜索历史。 */ open: false,
+  /** 中文等输入法是否正在组词。 */ composing: false,
+  /** 当前草稿与平台对应的在线联想词。 */ suggestions: [] as string[],
+  /** 联想区的加载、空态与不可用状态。 */ phase: 'idle' as 'idle' | 'loading' | 'failed',
+  /** 键盘当前选中的候选项。 */ active: -1,
   /** 相对于播放器的左边距。 */ left: 0,
   /** 气泡顶部与输入框对齐的纵向位置。 */ top: 0,
   /** 气泡宽度受可用窗口宽度限制。 */ width: 0,
   /** 气泡内容可占用的剩余高度。 */ maxHeight: 0,
 })
-const entries = computed(() =>
-  state.searchHistory.filter(word => word.toLowerCase().includes(ui.filter))
+const keyword = computed(() => draft.value.trim())
+const platformLabel = computed(() =>
+  state.searchPlatform === 'local' ? '本地曲库' : platformNames[state.searchPlatform]
+)
+const listLabel = computed(() => keyword.value ? '搜索联想' : '最近搜索')
+const entries = computed(() => {
+  if (ui.composing) return []
+  if (!keyword.value) return state.searchHistory
+  if (state.searchPlatform !== 'local') return ui.suggestions
+  const localWords = tracks.flatMap(track =>
+    track.catalog ? [] : [track.title, ...(track.artists ?? [track.artist]), track.album]
+  )
+  return collectSuggestions(localWords, keyword.value.toLowerCase())
+})
+const statusText = computed(() => {
+  if (ui.composing || entries.value.length) return ''
+  if (!keyword.value) return '暂无搜索记录'
+  if (ui.phase === 'loading') return '正在查找联想词…'
+  return ui.phase === 'failed' ? '暂时无法获取联想词' : '暂无联想词'
+})
+
+// 清理平台关键词与本地元数据，保持原顺序并限制下拉列表项数。
+function collectSuggestions(words: unknown[], keyword = ''): string[] {
+  const unique = new Map<string, string>()
+  for (const value of words) {
+    if (typeof value !== 'string') continue
+    const word = value.trim()
+    const key = word.toLowerCase()
+    if (!word || word.length > 100 || !key.includes(keyword) || unique.has(key)) continue
+    unique.set(key, word)
+    if (unique.size === 8) break
+  }
+  return [...unique.values()]
+}
+
+// 防抖后读取当前平台联想，只有未取消的请求可以更新候选与状态。
+async function loadSuggestions(platform: MusicPlatform, word: string, signal: AbortSignal) {
+  try {
+    const words = await getSearchSuggestions(platform, word, signal)
+    if (!signal.aborted) {
+      ui.suggestions = collectSuggestions(words)
+      ui.phase = 'idle'
+    }
+  } catch {
+    if (!signal.aborted) ui.phase = 'failed'
+  }
+}
+
+const { start, stop } = useTimeoutFn(loadSuggestions, 220, { immediate: false })
+
+// 输入、切换曲库、关闭气泡或开始组词时立即取消旧联想和键盘选择。
+watch(
+  [() => ui.open, keyword, () => state.searchPlatform, () => ui.composing],
+  ([open, word, platform, composing], _, onCleanup) => {
+    ui.active = -1
+    ui.suggestions = []
+    ui.phase = 'idle'
+    if (!open || !word || composing || platform === 'local') return
+    const request = new AbortController()
+    ui.phase = 'loading'
+    start(platform, word, request.signal)
+    onCleanup(() => {
+      stop()
+      request.abort()
+    })
+  },
+  { flush: 'sync' }
 )
 
 // 在玻璃根层对齐搜索框，滚出可视区域时收起气泡。
@@ -56,31 +125,20 @@ function align(): void {
   if (ui.maxHeight < 70) close()
 }
 
-// 聚焦或再次点击输入框时展示最近记录。
+// 聚焦、点击或编辑输入框时打开气泡，并按当前输入定位。
 function show(): void {
-  if (!ui.open) {
-    ui.active = -1
-    ui.filter = ''
-  }
   ui.open = true
   align()
 }
 
-// 收起当前搜索框的历史，清除临时的键盘选择。
+// 收起当前搜索气泡，取消等待中的联想。
 function close(): void {
   ui.open = false
-  ui.active = -1
-}
-
-// 输入只筛选历史，不提交到曲库。
-function edit(event: Event): void {
-  show()
-  ui.filter = (event.target as HTMLInputElement).value.trim().toLowerCase()
-  ui.active = -1
 }
 
 // 回车或点击放大镜才提交当前关键词，并打开搜索页。
 function submit(word = draft.value): void {
+  if (ui.composing) return
   const player = controller()
   if (!player) return
   close()
@@ -88,7 +146,7 @@ function submit(word = draft.value): void {
   if (state.page !== 'search') player.navigate('search')
 }
 
-// 选择历史或清空后让键盘焦点回到触发搜索框。
+// 选中联想词或历史词后在当前曲库搜索，并保持输入框焦点。
 function choose(word: string): void {
   input.value?.focus({ preventScroll: true })
   submit(word)
@@ -101,9 +159,9 @@ function clearHistory(): void {
   ui.active = -1
 }
 
-// 在输入框内浏览历史，输入法选词时保留原生按键行为。
+// 在输入框内浏览候选词，输入法选词时保留原生按键行为。
 async function keydown(event: KeyboardEvent): Promise<void> {
-  if (event.isComposing || event.keyCode === 229) return
+  if (ui.composing || event.isComposing || event.keyCode === 229) return
   if (event.key === 'Escape' && ui.open) {
     event.preventDefault()
     event.stopPropagation()
@@ -236,7 +294,9 @@ onDeactivated(close)
       "
       @focus="show"
       @click="show"
-      @input="edit"
+      @input="show"
+      @compositionstart="ui.composing = true"
+      @compositionend="ui.composing = false"
     />
     <Teleport
       defer
@@ -250,7 +310,7 @@ onDeactivated(close)
           v-if="ui.open"
           ref="bubble"
           class="search-history panel-scroll absolute z-[16] overflow-y-auto rounded-[14px] border p-2 text-[13px] text-white"
-          aria-label="搜索历史"
+          :aria-label="listLabel"
           :style="{
             top: ui.top + 'px',
             left: ui.left + 'px',
@@ -260,12 +320,18 @@ onDeactivated(close)
           @focusout="dismissOutside($event.relatedTarget)"
           @keydown="keydown"
         >
-          <div class="flex min-h-8 items-center justify-between px-2">
-            <strong class="text-[12px] font-bold text-white/75"
-              >最近搜索</strong
+          <div class="flex min-h-8 items-center justify-between gap-2 px-2">
+            <strong class="shrink-0 text-[12px] font-bold text-white/75">
+              {{ listLabel }}
+            </strong>
+            <span
+              v-if="keyword"
+              class="truncate text-[12px] text-white/65"
             >
+              {{ platformLabel }}
+            </span>
             <button
-              v-if="state.searchHistory.length"
+              v-else-if="state.searchHistory.length"
               ref="clearButton"
               type="button"
               aria-label="清空搜索历史"
@@ -275,10 +341,14 @@ onDeactivated(close)
               清空
             </button>
           </div>
-          <ul
+          <TransitionGroup
             :id="listId"
+            tag="ul"
+            name="search-option"
+            :css="state.settings.motion && Boolean(keyword)"
             role="listbox"
-            aria-label="最近搜索"
+            :aria-label="listLabel"
+            :aria-busy="ui.phase === 'loading'"
             class="m-0 list-none p-0"
           >
             <li
@@ -300,24 +370,24 @@ onDeactivated(close)
                 stroke-width="1.8"
                 aria-hidden="true"
               >
-                <circle
-                  cx="12"
-                  cy="12"
-                  r="8.5"
-                />
-                <path d="M12 7v5l3 2" />
+                <template v-if="keyword">
+                  <circle cx="10.5" cy="10.5" r="6.5" />
+                  <path d="m15.5 15.5 4 4" />
+                </template>
+                <template v-else>
+                  <circle cx="12" cy="12" r="8.5" />
+                  <path d="M12 7v5l3 2" />
+                </template>
               </svg>
               <span class="truncate">{{ word }}</span>
             </li>
-          </ul>
+          </TransitionGroup>
           <p
-            v-if="!entries.length"
+            v-if="statusText"
             role="status"
-            class="m-0 px-2 py-3 text-white/65"
+            class="m-0 grid min-h-12 place-items-center px-2 py-3 text-center text-white/65"
           >
-            {{
-              state.searchHistory.length ? '没有匹配的搜索记录' : '暂无搜索记录'
-            }}
+            {{ statusText }}
           </p>
         </section>
       </Transition>
@@ -332,7 +402,7 @@ onDeactivated(close)
   backdrop-filter: blur(18px);
   box-shadow: 0 12px 32px #0006;
 }
-.liquid-win .search-history {
+:global(.liquid-win .search-history) {
   background: linear-gradient(150deg, rgb(60 60 70 / 82%), rgb(20 22 31 / 84%));
   border-color: #ffffff65;
   backdrop-filter: blur(16px) saturate(1.45);
@@ -344,6 +414,12 @@ onDeactivated(close)
   pointer-events: none;
 }
 @media (prefers-reduced-motion: no-preference) {
+  .search-option-enter-active {
+    transition: opacity 160ms ease;
+  }
+  .search-option-enter-from {
+    opacity: 0;
+  }
   .search-history-enter-active,
   .search-history-leave-active {
     transition:
