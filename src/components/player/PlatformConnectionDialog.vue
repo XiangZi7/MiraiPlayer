@@ -37,6 +37,8 @@ const props = withDefaults(
     libraryOptIn?: boolean
     collectionsSupported?: boolean
     collectionsOptIn?: boolean
+    commentsSupported?: boolean
+    commentsOptIn?: boolean
   }>(),
   {
     busy: false,
@@ -58,6 +60,7 @@ const emit = defineEmits<{
   'update:historyOptIn': [enabled: boolean]
   'update:libraryOptIn': [enabled: boolean]
   'update:collectionsOptIn': [enabled: boolean]
+  'update:commentsOptIn': [enabled: boolean]
   clearError: []
 }>()
 const id = useId()
@@ -354,6 +357,12 @@ function submitProfile(): void {
               @change="emit('update:collectionsOptIn', ($event.target as HTMLInputElement).checked)"
             />
             允许管理网易云专辑收藏和艺人关注
+          </label>
+          <label v-if="commentsSupported" class="mt-2 flex min-h-9 cursor-pointer items-center gap-2 px-1 text-[13px] text-white/80">
+            <input type="checkbox" class="size-4 shrink-0 accent-white focus-visible:outline-2 focus-visible:outline-white"
+              :checked="commentsOptIn" :disabled="busy || loginStatus === 'authorized'"
+              @change="emit('update:commentsOptIn', ($event.target as HTMLInputElement).checked)" />
+            允许使用网易云账号发表评论、回复和点赞
           </label>
           <PlatformQrLogin
             :platform="platform"

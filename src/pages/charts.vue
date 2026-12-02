@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import type { MusicPlatform } from '@/api'
 import {
@@ -22,6 +23,7 @@ import { usePlayerStore } from '@/stores/player'
 
 const route = useRoute()
 const router = useRouter()
+const { t } = useI18n()
 const { state, tracks, controller } = usePlayer()
 const { registerCatalogTracks } = usePlayerStore()
 const activePlatform = useActiveMusicPlatform()
@@ -92,7 +94,7 @@ const periodOptions = computed(() => {
   const current = pastPeriods.value.find(item => item.id === selectedPeriod.value)
   if (current && !options.includes(current)) options.push(current)
   return [
-    { value: '', label: view.periods.find(period => period.isCurrent)?.label || '当前榜单' },
+    { value: '', label: view.periods.find(period => period.isCurrent)?.label || t('charts.current') },
     ...options.map(period => ({ value: period.id, label: period.label })),
   ]
 })
@@ -231,37 +233,37 @@ function disableLeavingRows(element: Element): void {
     <section class="charts-page flex h-full min-h-0 flex-col gap-4" aria-labelledby="charts-title">
       <!-- 榜单页标题与平台切换沿用播放器的滑动胶囊。 -->
       <header class="flex min-w-0 flex-wrap items-center justify-between gap-3">
-        <h2 id="charts-title" class="m-0 text-2xl font-extrabold">榜单</h2>
+        <h2 id="charts-title" class="m-0 text-2xl font-extrabold">{{ t('nav.charts') }}</h2>
         <SlidingTabs v-if="platformOptions.length > 1" :model-value="platform ?? ''" :options="platformOptions"
           class="sort-seg inline-flex flex-wrap gap-[3px] rounded-full p-[3px]" kind="segment"
-          role="group" aria-label="榜单平台" data-chart-platform @update:model-value="selectPlatform" />
+          role="group" :aria-label="t('charts.platform')" data-chart-platform @update:model-value="selectPlatform" />
       </header>
       <!-- 榜单封面、期次与点播留在曲目区上方，翻页工具贴紧滚动区下沿。 -->
       <div class="tile charts-shell flex min-h-0 flex-1 flex-col">
         <div v-if="directory.phase !== 'ready' || !chart" class="chart-message" role="status" :aria-busy="directory.phase === 'loading'">
-          <p v-if="directory.phase === 'loading'">正在读取榜单目录…</p>
-          <p v-else-if="directory.phase === 'unsupported'">当前音乐服务暂未提供此平台的榜单。</p>
+          <p v-if="directory.phase === 'loading'">{{ t('charts.loadingDirectory') }}</p>
+          <p v-else-if="directory.phase === 'unsupported'">{{ t('charts.unsupportedDirectory') }}</p>
           <template v-else-if="directory.phase === 'failed'">
-            <p>榜单目录读取失败。</p>
-            <BaseButton class="chart-action" @click="directory.retry++">重试</BaseButton>
+            <p>{{ t('charts.failedDirectory') }}</p>
+            <BaseButton class="chart-action" @click="directory.retry++">{{ t('common.retry') }}</BaseButton>
           </template>
-          <p v-else-if="directory.charts.length">平台目录中暂无此榜单。</p>
-          <p v-else>当前没有可浏览的榜单。</p>
+          <p v-else-if="directory.charts.length">{{ t('charts.chartMissing') }}</p>
+          <p v-else>{{ t('charts.emptyDirectory') }}</p>
           <BaseButton v-if="directory.phase === 'ready' && directory.charts.length && platform"
-            class="chart-action" @click="openChart(platform)">返回榜单目录</BaseButton>
+            class="chart-action" @click="openChart(platform)">{{ t('charts.backToDirectory') }}</BaseButton>
         </div>
         <template v-else>
           <!-- 榜单与历史期次选择共用玻璃菜单，弹层由窗口根层定位。 -->
           <div class="chart-filters flex min-w-0 flex-wrap items-center gap-3">
-            <BaseChoiceMenu label="榜单" :value="chart.id" :options="chartOptions" :context-key="platform"
+            <BaseChoiceMenu :label="t('nav.charts')" :value="chart.id" :options="chartOptions" :context-key="platform"
               :motion="state.settings.motion" variant="field" data-chart-select @select="selectChart" />
-            <BaseChoiceMenu v-if="periodOptions.length" label="榜单期次" :value="selectedPeriod" :options="periodOptions"
+            <BaseChoiceMenu v-if="periodOptions.length" :label="t('charts.period')" :value="selectedPeriod" :options="periodOptions"
               :context-key="platform + ':' + chart.id" :motion="state.settings.motion" variant="field"
               data-chart-period @select="selectPeriod" />
             <div v-if="pastPeriods.length > visiblePeriodLimit" class="min-w-0">
-              <input v-model="view.periodQuery" type="search" aria-label="筛选历史期次" placeholder="筛选历史期次"
+              <input v-model="view.periodQuery" type="search" :aria-label="t('charts.filterPeriods')" :placeholder="t('charts.filterPeriods')"
                 class="chart-period-search" data-chart-period-search />
-              <span v-if="view.periodQuery && !matchingPeriods.length" class="sr-only" role="status">没有匹配的历史期次</span>
+              <span v-if="view.periodQuery && !matchingPeriods.length" class="sr-only" role="status">{{ t('charts.noMatchingPeriods') }}</span>
             </div>
           </div>
           <!-- 当前榜单展示平台提供的标题、更新时间及可核实的大小。 -->
@@ -273,12 +275,12 @@ function disableLeavingRows(element: Element): void {
               <p v-if="updateLabel || detail.trackCount != null" class="my-1 text-xs text-white/70" data-chart-updated>
                 <span v-if="updateLabel">{{ updateLabel }}</span>
                 <span v-if="updateLabel && detail.trackCount != null"> · </span>
-                <span v-if="detail.trackCount != null">{{ detail.trackCount }} 首</span>
+                <span v-if="detail.trackCount != null">{{ t('charts.trackCount', detail.trackCount) }}</span>
               </p>
               <p v-if="detail.description" class="m-0 line-clamp-2 text-sm/5 text-white/75" :title="detail.description">{{ detail.description }}</p>
             </div>
             <BaseButton class="chart-action shrink-0" :disabled="view.phase !== 'ready' || !rows.length"
-              @click="playPage()">播放本页</BaseButton>
+              @click="playPage()">{{ t('charts.playPage') }}</BaseButton>
           </header>
           <!-- 榜单列表显示平台名次而不是浏览位置，键盘点播沿用共用曲目行。 -->
           <div class="chart-scroll panel-scroll min-h-0 flex-1" :aria-busy="view.phase === 'loading'">
@@ -290,12 +292,12 @@ function disableLeavingRows(element: Element): void {
                   @play="playPage(position)" />
               </div>
               <div v-else :key="view.phase" class="chart-message" role="status">
-                <p v-if="view.phase === 'loading'">正在读取榜单曲目…</p>
-                <p v-else-if="view.phase === 'ready'">该期暂无可显示的曲目。</p>
-                <p v-else-if="view.phase === 'unsupported'">当前音乐服务暂未提供榜单曲目。</p>
+                <p v-if="view.phase === 'loading'">{{ t('charts.loadingTracks') }}</p>
+                <p v-else-if="view.phase === 'ready'">{{ t('charts.emptyTracks') }}</p>
+                <p v-else-if="view.phase === 'unsupported'">{{ t('charts.unsupportedTracks') }}</p>
                 <template v-else>
-                  <p>{{ view.phase === 'updated' ? '平台已更新榜单，请重新读取最新期次。' : '榜单曲目读取失败。' }}</p>
-                  <BaseButton class="chart-action" @click="retryTracks">重试</BaseButton>
+                  <p>{{ t(view.phase === 'updated' ? 'charts.chartUpdated' : 'charts.failedTracks') }}</p>
+                  <BaseButton class="chart-action" @click="retryTracks">{{ t('common.retry') }}</BaseButton>
                 </template>
               </div>
             </Transition>

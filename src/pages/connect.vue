@@ -11,7 +11,7 @@ import UniPlaylistDialog from '@/components/player/UniPlaylistDialog.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import { usePlatformImport } from '@/composables/usePlatformImport'
 import { usePlatformQrLogin } from '@/composables/usePlatformQrLogin'
-import { accountCollectionsCapability, accountLibraryCapability, recentHistoryPlatforms, useCatalogCapabilities } from '@/composables/useCatalogCapabilities'
+import { accountCollectionsCapability, accountLibraryCapability, neteaseCommentActions, recentHistoryPlatforms, useCatalogCapabilities } from '@/composables/useCatalogCapabilities'
 import { defaultCover, platformNames } from '@/services/player/catalog'
 import { playbackAccount, playbackRevision } from '@/services/player/playback-session'
 import { kugouEditionNames, tuneWeaveAccounts, tuneWeaveDesktop, type TuneWeavePlatform } from '@/services/player/tuneweave-session'
@@ -65,20 +65,25 @@ const state = reactive({
   libraryOptIn: false,
   // 当前二维码是否单独申请收藏专辑和关注艺人的权限。
   collectionsOptIn: false,
+  // 当前二维码是否单独申请评论或回复的权限。
+  commentsOptIn: false,
   // 本账号授权下的网易云歌单管理弹窗。
   neteaseLibraryOpen: false,
   // 当前已授权账号的收藏目录是否打开。
   neteaseCollectionsOpen: false,
+  // 记录用户是为收藏目录发起扫码，授权成功后打开对应目录。
+  collectionsIntent: false,
   // 原生酷狗账号目录按已登录版型独立打开。
   accountPlaylistsOpen: false,
   // 跨平台歌单文件选择与确认弹窗。
   uniPlaylistOpen: false,
 })
 const { dialogOpen, dialogPlatform, dialogMode, selectionOpen } = toRefs(state)
-useCatalogCapabilities('recentHistory', 'accountLibrary', 'accountCollections')
+useCatalogCapabilities('recentHistory', 'accountLibrary', 'accountCollections', 'commentActions')
 const historySupported = computed(() => state.dialogPlatform === 'netease' && recentHistoryPlatforms.value.includes('netease'))
 const librarySupported = computed(() => state.dialogPlatform === 'netease' && !!accountLibraryCapability.value)
 const collectionsSupported = computed(() => state.dialogPlatform === 'netease' && !!accountCollectionsCapability.value)
+const commentsSupported = computed(() => state.dialogPlatform === 'netease' && !!neteaseCommentActions.value)
 // 新授权或退出时收起旧目录，重新打开时读取当前身份的数据。
 watch(playbackRevision, () => {
   state.neteaseLibraryOpen = false
@@ -89,9 +94,12 @@ const loginEnabled = computed(
 )
 const login = usePlatformQrLogin(
   dialogPlatform, loginEnabled,
-  computed(() => historySupported.value && state.historyOptIn),
-  computed(() => librarySupported.value && state.libraryOptIn),
-  computed(() => collectionsSupported.value && state.collectionsOptIn),
+  computed(() => ({
+    history: historySupported.value && state.historyOptIn,
+    library: librarySupported.value && state.libraryOptIn,
+    collections: collectionsSupported.value && state.collectionsOptIn,
+    comments: commentsSupported.value && state.commentsOptIn,
+  })),
 )
 const {
   status: loginStatus,
@@ -150,12 +158,20 @@ function openConnectionDialog(
   state.historyOptIn = false
   state.libraryOptIn = false
   state.collectionsOptIn = false
+  state.commentsOptIn = false
   state.neteaseLibraryOpen = false
   state.neteaseCollectionsOpen = false
+  state.collectionsIntent = false
   state.dialogMode = mode
   state.dialogPlatform = platform
   clearProfileError()
   state.dialogOpen = true
+}
+
+// 从收藏入口启动独立授权，成功后返回账号收藏目录。
+function openCollectionsConnection(): void {
+  openConnectionDialog('netease', 'login')
+  state.collectionsIntent = true
 }
 
 // 已关联的卡片直接查看歌单，未关联的卡片只打开连接弹窗。
@@ -174,6 +190,7 @@ async function showConnection(platform: LinkedMusicPlatform): Promise<void> {
 async function submitProfile(input: string): Promise<void> {
   const platform = state.dialogPlatform
   if (!platform || !state.dialogOpen) return
+  const collectionsIntent = state.collectionsIntent
   const verifiedProfile =
     login.status.value === 'authorized' && login.profile.value?.userId === input
       ? login.profile.value
@@ -185,7 +202,10 @@ async function submitProfile(input: string): Promise<void> {
     return
   state.dialogOpen = false
   await nextTick()
-  state.selectionOpen = platform !== 'kugou'
+  if (platform === 'netease' && collectionsIntent && verifiedProfile) {
+    const account = playbackAccount.value
+    state.neteaseCollectionsOpen = account?.collections === true && account.userId === verifiedProfile.userId
+  } else state.selectionOpen = platform !== 'kugou'
 }
 
 // 只有服务端验证了账号后才读取同一 UID 的公开歌单；失败仍可重试，不伪造关联。
@@ -206,7 +226,11 @@ watch(() => state.dialogPlatform, cancelProfileConnection)
 // 头像菜单可在任何页面或当前连接页再次选择平台，只处理本应用允许的平台值。
 watch(
   () => [route.path, route.query.platform, route.query.account] as const,
-  ([path, platform]) => {
+  ([path, platform, account]) => {
+    if (path === '/connect' && platform === 'netease' && account === 'collections') {
+      openCollectionsConnection()
+      return
+    }
     if (
       path === '/connect' &&
       (platform === 'netease' || platform === 'kugou' || platform === 'kuwo')
@@ -357,7 +381,7 @@ function openImportedUniPlaylist(id: string): void {
           v-if="card.id === 'netease' && accountCollectionsCapability"
           class="mt-2 mr-2 min-h-8 rounded-full border border-white/20 px-3 text-xs font-bold text-white hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2"
           aria-haspopup="dialog"
-          @click="playbackAccount?.collections ? (state.neteaseCollectionsOpen = true) : openConnectionDialog('netease', 'login')"
+          @click="playbackAccount?.collections ? (state.neteaseCollectionsOpen = true) : openCollectionsConnection()"
         >{{ playbackAccount?.collections ? '查看网易云收藏与关注' : '授权网易云收藏与关注' }}</BaseButton>
         <!-- 卡片按钮展开连接表单，或读取已关联的公开歌单。 -->
         <BaseButton
@@ -639,7 +663,7 @@ function openImportedUniPlaylist(id: string): void {
     <!-- 收藏目录只供已授权账号查看，退出时随原目录一并卸载。 -->
     <NeteaseAccountCollections v-if="accountCollectionsCapability && playbackAccount?.collections"
       v-model="state.neteaseCollectionsOpen" :capability="accountCollectionsCapability"
-      @authorize="openConnectionDialog('netease', 'login')" />
+      @authorize="openCollectionsConnection" />
     <!-- 平台连接区：公共弹窗提供扫码确认身份或主页链接关联。 -->
     <PlatformConnectionDialog
       v-model="dialogOpen"
@@ -662,6 +686,9 @@ function openImportedUniPlaylist(id: string): void {
       :collections-supported="collectionsSupported"
       :collections-opt-in="state.collectionsOptIn"
       @update:collections-opt-in="state.collectionsOptIn = $event"
+      :comments-supported="commentsSupported"
+      :comments-opt-in="state.commentsOptIn"
+      @update:comments-opt-in="state.commentsOptIn = $event"
       @mode-change="dialogMode = $event"
       @login="refreshLogin"
       @profile="submitProfile"

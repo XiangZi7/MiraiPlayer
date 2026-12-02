@@ -6,7 +6,7 @@ import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createServer } from 'vite'
 
-// 运行 node scripts/library-playlists.browser.mjs，可用 --local-only 或 --replay-gain-only 单独验证本地音频。
+// 运行 node scripts/library-playlists.browser.mjs，可单独使用 --local-only、--local-transition-only 或 --replay-gain-only。
 // MIRAI_TEST_BROWSER 可指定 Chromium 浏览器，MIRAI_TEST_OUTPUT_DIR 可指定截图目录。
 const platforms = { netease: '网易云音乐', kugou: '酷狗音乐', kuwo: '酷我音乐' }
 const publicIds = { netease: ['3779629', '3778678'], kugou: ['9095716', '9183003'], kuwo: ['1082685104', '2952464073'] }
@@ -242,6 +242,25 @@ localAudioWav.writeUInt32LE(localAudioWav.length - 44, 40)
 for (let i = 0; i < (localAudioWav.length - 44) / 2; i++)
   localAudioWav.writeInt16LE(Math.round(7000 * Math.sin(i * Math.PI * 2 * 440 / 8000)), 44 + i * 2)
 
+// 使用不同真实波形和非整渲染块长度，另备不兼容速率的媒体供回退测试。
+function transitionWav(rate, frames, level) {
+  const data = Buffer.alloc(44 + frames * 2)
+  localAudioWav.copy(data, 0, 0, 44)
+  data.writeUInt32LE(data.length - 8, 4)
+  data.writeUInt32LE(rate, 24)
+  data.writeUInt32LE(rate * 2, 28)
+  data.writeUInt32LE(data.length - 44, 40)
+  for (let frame = 0; frame < frames; frame++)
+    data.writeInt16LE(Math.round(level + 2200 * Math.sin(frame * Math.PI * 2 * 440 / rate)), 44 + frame * 2)
+  return data
+}
+
+const transitionWavs = {
+  a: transitionWav(48000, 48000 * 6 + 17, 7200),
+  c: transitionWav(48000, 48000 * 3 + 51, -6200),
+  d: transitionWav(44100, 44100 * 7 + 29, 8400),
+}
+
 // 用确定的 PCM 和校验位构造标准 FLAC，让 Chromium 验证真实媒体和增益节点。
 function replayGainFlac() {
   const rate = 8000
@@ -315,45 +334,55 @@ function installReplayGainProbe() {
   }
 }
 
-function installLocalAudioIpc(format = 'wav') {
+function installLocalAudioIpc(format = 'wav', transition = false) {
   const track = { id: 'a'.repeat(32), title: '本机测试 ' + format.toUpperCase(), artist: null, album: null, fileName: 'test.' + format,
     format, bytes: 480044, available: true, status: null }
   const current = () => ({ ...track, available: !sessionStorage.getItem('test-local-moved'),
     fileName: sessionStorage.getItem('test-local-relocated') ? 'relocated.wav' : track.fileName })
   const preview = { ...track, id: 'b'.repeat(32), title: '试听下载样本', format: 'wav', status: 'preview' }
+  const second = { ...track, id: 'c'.repeat(32), title: '衔接测试 WAV', fileName: 'second.wav' }
+  const fallback = { ...track, id: 'd'.repeat(32), title: '常规播放 WAV', fileName: 'fallback.wav' }
+  const localTracks = () => transition ? [current(), second, fallback] : [current()]
   const downloaded = { key: 'test-preview', platform: 'netease', id: '6681', title: preview.title,
     artist: '测试歌手', album: '', fileName: 'download.wav', bytes: track.bytes, status: 'preview', quality: null }
   const callbacks = new Map()
   let callbackId = 0
   window.isTauri = true
-  window.localAudioIpc = { opens: [], picks: [], downloads: [], relocations: [], cancelRelocation: true, moveBeforeNextOpen: false }
+  window.localAudioIpc = { opens: [], picks: [], downloads: [], relocations: [], mediaUpdates: [], cancelRelocation: true, moveBeforeNextOpen: false }
   window.__TAURI_INTERNALS__ = {
     metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
     transformCallback(callback) {
-      if (format !== 'flac') return 1
+      if (format !== 'flac' && !transition) return 1
       callbacks.set(++callbackId, callback)
       return callbackId
     },
     convertFileSrc(ticket, protocol) {
-      if (protocol !== 'mirai-local-audio' || !/^[ab]{32}$/.test(ticket)) throw new Error('无效测试票据')
+      if (protocol !== 'mirai-local-audio' || !/^[abcd]{32}$/.test(ticket)) throw new Error('无效测试票据')
       return location.origin + '/mirai-test-local-audio/' + ticket
     },
     async invoke(command, args) {
       if (command === 'plugin:event|listen') {
-        if (format === 'flac' && args.event === 'settings-change') {
+        if ((format === 'flac' || transition) && args.event === 'settings-change') {
           window.localAudioIpc.setNormalize = value => callbacks.get(args.handler)?.({
             payload: { kind: 'setting', key: 'normalize', value },
+          })
+          window.localAudioIpc.apply = settings => callbacks.get(args.handler)?.({
+            payload: { kind: 'apply', settings, npOpen: false },
           })
         }
         return args.handler
       }
       if (command === 'list_local_audio_tracks')
-        return sessionStorage.getItem('test-local-picked') ? [current()] : []
+        return sessionStorage.getItem('test-local-picked') ? localTracks() : []
+      if (command === 'update_system_media_session') {
+        window.localAudioIpc.mediaUpdates.push(args.playback)
+        return null
+      }
       if (command === 'pick_local_audio_tracks') {
         window.localAudioIpc.picks.push(args.kind)
         if (args.kind === 'folder') return { tracks: [], skippedCount: 0 }
         sessionStorage.setItem('test-local-picked', 'true')
-        return { tracks: [track], skippedCount: 0 }
+        return { tracks: localTracks(), skippedCount: 0 }
       }
       if (command === 'relocate_local_audio_track') {
         window.localAudioIpc.relocations.push(args)
@@ -378,7 +407,7 @@ function installLocalAudioIpc(format = 'wav') {
       }
       if (command === 'register_downloaded_local_audio' && args.key === downloaded.key) return preview
       if (command !== 'open_local_audio') return null
-      if (args.id !== track.id && args.id !== preview.id) throw new Error('本机清单没有这份音频')
+      if (args.id !== preview.id && !localTracks().some(item => item.id === args.id)) throw new Error('本机清单没有这份音频')
       window.localAudioIpc.opens.push(args.id)
       if (args.id === track.id && window.localAudioIpc.moveBeforeNextOpen) {
         window.localAudioIpc.moveBeforeNextOpen = false
@@ -391,6 +420,58 @@ function installLocalAudioIpc(format = 'wav') {
     },
   }
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} }
+}
+
+// 在真实图的输出节点旁路测量波形，记录调度参数而不替换 Web Audio 节点或解码。
+function installLocalTransitionProbe() {
+  const OriginalContext = window.AudioContext
+  const start = AudioBufferSourceNode.prototype.start
+  const stop = AudioBufferSourceNode.prototype.stop
+  const connect = AudioNode.prototype.connect
+  const origins = new WeakMap()
+  const outputs = new WeakMap()
+  window.AudioContext = class extends OriginalContext {
+    constructor(options) { super({ ...options, sampleRate: 48000 }) }
+  }
+  const sinks = new WeakMap()
+  for (const target of [HTMLMediaElement.prototype, window.AudioContext.prototype]) {
+    Object.defineProperty(target, 'sinkId', { configurable: true, get() { return sinks.get(this) ?? '' } })
+    Object.defineProperty(target, 'setSinkId', { configurable: true, async value(id) { sinks.set(this, id) } })
+  }
+  Object.defineProperty(navigator.mediaDevices, 'enumerateDevices', { value: async () => [
+    { deviceId: 'pcm-speaker', label: 'PCM 测试音箱', kind: 'audiooutput' },
+  ] })
+  const probe = { starts: [], activeAudio: undefined, rms() {
+    const analyser = outputs.get(this.activeAudio)
+    if (!analyser) return 0
+    const samples = new Float32Array(analyser.fftSize)
+    analyser.getFloatTimeDomainData(samples)
+    return Math.sqrt(samples.reduce((sum, sample) => sum + sample * sample, 0) / samples.length)
+  } }
+  window.localTransitionProbe = probe
+  AudioBufferSourceNode.prototype.start = function (when, offset, duration) {
+    const record = { when, offset, duration, voice: Math.sign(this.buffer?.getChannelData(0)[0] ?? 0), stopped: false }
+    probe.starts.push(record)
+    probe.activeAudio = this.context
+    origins.set(this, record)
+    return start.call(this, when, offset, duration)
+  }
+  AudioBufferSourceNode.prototype.stop = function (...args) {
+    const record = origins.get(this)
+    if (record) record.stopped = true
+    return stop.call(this, ...args)
+  }
+  AudioNode.prototype.connect = function (target, ...args) {
+    if (this instanceof GainNode && target === this.context.destination) {
+      let analyser = outputs.get(this.context)
+      if (!analyser) {
+        analyser = this.context.createAnalyser()
+        outputs.set(this.context, analyser)
+      }
+      connect.call(this, analyser)
+    }
+    return connect.call(this, target, ...args)
+  }
 }
 
 // 模拟已启动的原生酷狗服务，仅对测试账号和指定云歌单提供有快照的真实 IPC 形状。
@@ -458,7 +539,9 @@ async function open(width, height, theme, profiles, imports = [playlist('kuwo', 
     try {
       if (request.url.includes('/mirai-test-local-audio/')) {
         const flac = native.startsWith('local-replaygain') && request.url.endsWith('/' + 'a'.repeat(32))
-        const payload = flac ? (localAudioFlac ??= replayGainFlac()) : localAudioWav
+        const first = request.url.split('/').at(-1)?.[0]
+        const payload = flac ? (localAudioFlac ??= replayGainFlac())
+          : (native === 'local-transition' && transitionWavs[first]) || localAudioWav
         const range = Object.entries(request.headers).find(([name]) => name.toLowerCase() === 'range')?.[1]
         const span = /^bytes=(\d+)-(\d*)$/.exec(range ?? '')
         const start = span ? Number(span[1]) : 0
@@ -502,7 +585,8 @@ async function open(width, height, theme, profiles, imports = [playlist('kuwo', 
     return call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
   }
   const setup = {
-    'miraiMusic.preferences.v1': { version: 1, settings: { glassStyle: theme, autoUpdate: false, weather: false, normalize: native === 'local-replaygain' } },
+    'miraiMusic.preferences.v1': { version: 1, settings: { glassStyle: theme, autoUpdate: false, weather: false, normalize: native === 'local-replaygain',
+      ...(native === 'local-transition' ? { gapless: true, crossfadeOn: true, crossfade: 1 } : {}) } },
     'miraiMusic.publicPlatformProfiles.v1': profiles,
     'miraiMusic.publicPlaylists.v1': imports,
   }
@@ -511,7 +595,8 @@ async function open(width, height, theme, profiles, imports = [playlist('kuwo', 
   await call('Page.addScriptToEvaluateOnNewDocument', {
     source: source + (native.startsWith('local-replaygain')
       ? `\n(${installLocalAudioIpc})('flac');\n(${installReplayGainProbe})()`
-      : native ? '\n(' + (native === 'local' ? installLocalAudioIpc : installKugouPlaylistIpc).toString() + ')()' : ''),
+      : native === 'local-transition' ? `\n(${installLocalAudioIpc})('wav', true);\n(${installLocalTransitionProbe})()`
+        : native ? '\n(' + (native === 'local' ? installLocalAudioIpc : installKugouPlaylistIpc).toString() + ')()' : ''),
   })
   // 同一会话切换到指定应用路由，保留当前曲库与播放队列。
   function navigate(path) {
@@ -527,7 +612,11 @@ async function open(width, height, theme, profiles, imports = [playlist('kuwo', 
   }
   async function wait(label, expression) {
     for (const end = Date.now() + 25000; Date.now() < end;) {
-      if (await evaluate(expression)) return
+      try {
+        if (await evaluate(expression)) return
+      } catch (error) {
+        if (!/Inspected target navigated or closed|Execution context was destroyed|Cannot find context/.test(error.message)) throw error
+      }
       await delay(50)
     }
     throw Error(label + '：' + await evaluate('location.hash + " / " + document.body.innerText.slice(-950)') + '\n' + errors.join('\n'))
@@ -807,11 +896,13 @@ try {
   })
 
   if (process.argv.includes('--podcast-only')) await checkPodcasts()
+  else if (process.argv.includes('--radio-alignment-only')) await checkRadioAlignment()
   else if (process.argv.includes('--romanization-only')) await checkRomanization()
   else if (process.argv.includes('--account-library-only')) await checkAccountLibrary()
   else if (process.argv.includes('--download-only')) await checkDownloadQueue()
   else if (process.argv.includes('--language-only')) await checkLanguage()
   else if (process.argv.includes('--local-only')) await checkLocalAudio()
+  else if (process.argv.includes('--local-transition-only')) await checkLocalTransition()
   else if (process.argv.includes('--replay-gain-only')) await checkReplayGain()
   else if (process.argv.includes('--kugou-only')) await checkKugouAccountPlaylists()
   else {
@@ -820,10 +911,12 @@ try {
       await checkLibraryPlaylists()
       await checkKugouAccountPlaylists()
       await checkLocalAudio()
+      await checkLocalTransition()
       await checkReplayGain()
       await checkDownloadQueue()
       await checkLanguage()
       await checkPodcasts()
+      await checkRadioAlignment()
       await checkRomanization()
       await checkAccountLibrary()
     }
@@ -1205,6 +1298,83 @@ async function checkLocalAudio() {
   console.log('通过本机 WAV 解码、授权选择取消、重新定位、队列收藏进度保持和试听下载原生 IPC')
 }
 
+// 从上传队列正常点播 WAV，核对播放器曲名、音量、切曲时钟与不兼容格式回退。
+async function checkLocalTransition() {
+  const first = control('播放《本机测试 WAV》')
+  const media = select('audio[src]')
+  const bottomPlay = select('.win-bottom [data-play]')
+  const bottomSeek = select('.win-bottom [data-seek]')
+  const menuNext = select('.context-menu:not(.context-menu-leave-active) [data-action="play-next"]')
+  const probe = 'window.localTransitionProbe'
+  const starts = `${probe}.starts`
+  const readState = `(async () => (await import('/src/stores/player.ts')).usePlayerStore())`
+  const page = await open(900, 640, 'liquid', {}, [], 'local-transition')
+  await page.navigate('/upload')
+  await page.click(select('[data-native-local-pick]'))
+  assert.deepEqual(await page.evaluate(`${readState}().then(({ state }) => [state.settings.localPcmGapless, state.settings.localPcmCrossfade, state.settings.localPcmFadeSeconds])`), [false, false, 6])
+  await page.click(first)
+  await page.wait('旧示例开关不启用 PCM 播放', `${media}?.currentTime > 0.15 && !${starts}.length`)
+  await page.click(bottomPlay)
+
+  // 通过独立设置窗口使用的应用事件提交偏好，两个实际播放模式复用同一队列入口。
+  async function apply(crossfade, eqEnabled = false) {
+    await page.evaluate(`${readState}().then(({ state }) => window.localAudioIpc.apply({
+      ...state.settings, localPcmGapless: true, localPcmCrossfade: ${crossfade}, localPcmFadeSeconds: 1, smtc: true,
+      eqEnabled: ${eqEnabled}, eqPreamp: -6,
+    }))`)
+  }
+
+  await apply(false)
+  await page.click(first)
+  await page.wait('真实 Web Audio 排定两首本机 WAV', `${starts}.length === 2 && ${probe}.rms() > 0.07 && !${media}`)
+  const gapless = await page.evaluate(starts)
+  assert.equal(gapless[0].voice, 1)
+  assert.equal(gapless[1].voice, -1)
+  assert.ok(Math.abs(gapless[1].when - gapless[0].when - gapless[0].duration) < 1e-7)
+  const mute = select('.win-bottom [data-volbtn]')
+  await page.click(mute)
+  await page.wait('本机缓冲路径实际静音', `${probe}.rms() < 0.001`)
+  await page.click(mute)
+  await page.wait('恢复音量后同一输出图实际有声音', `${probe}.rms() > 0.07`)
+  const baseline = await page.evaluate(`${probe}.rms()`)
+  await apply(false, true)
+  await page.wait('本机输出实际通过 EQ 前级', `Math.abs(${probe}.rms() - ${baseline / 2}) < 0.012`)
+  await apply(false)
+
+  await page.click(select('.win-bottom button[aria-label^="歌曲输出设备"]'))
+  await page.click(select('.choice-panel:not([inert]) [data-choice="pcm-speaker"]'))
+  await page.wait('设备 API 应用到实际 PCM 时钟的 Context', `${probe}.activeAudio.sinkId === 'pcm-speaker' && ${probe}.rms() > 0.07`)
+
+  await page.click(control('《常规播放 WAV》的更多操作'))
+  await page.click(menuNext)
+  await page.wait('编辑队列后取消既有调度且当前曲继续播放', `${starts}[1].stopped && ${starts}.length === 2 && ${probe}.rms() > 0.07`)
+  await page.click(control('《衔接测试 WAV》的更多操作'))
+  await page.click(menuNext)
+  await page.wait('恢复的队列顺序只重排一次接缝', `${starts}.length === 3 && ${starts}[2].voice === -1`)
+
+  // 尚未到达接缝时撤销原调度，暂停后进度保持，定位重播排定新一次衔接。
+  await page.click(bottomPlay)
+  await page.wait('暂停撤销待播放的后继音轨', `${starts}.every(item => item.stopped)`)
+  const paused = await page.evaluate(`${readState}().then(({ state }) => state.t)`)
+  await delay(220)
+  assert.equal(await page.evaluate(`${readState}().then(({ state }) => state.t)`), paused)
+  await apply(true)
+  await page.evaluate(`(() => { const progress = ${bottomSeek}; progress.value = '420'; progress.dispatchEvent(new Event('input', { bubbles: true })); })()`)
+  await page.click(bottomPlay)
+  await page.wait('定位复播重新排定交叉淡化', `${starts}.length === 5 && !${media}`)
+  const faded = await page.evaluate(`${starts}.slice(3)`)
+  assert.ok(faded[0].offset > 2)
+  assert.ok(Math.abs(faded[1].when - faded[0].when - faded[0].duration + 1) < 1e-7)
+  await page.wait('交接后同一播放状态和媒体会话同步第二首', `${readState}().then(({ state, tracks }) =>
+    state.playing && tracks[state.idx]?.title === '衔接测试 WAV' && state.queuePosition === 1 && state.recent[0] === state.idx &&
+    state.t > 0.08 && state.t < 1.4 && window.localAudioIpc.mediaUpdates.at(-1)?.track.title === '衔接测试 WAV')`)
+  await page.wait('不匹配采样率的后继本机文件使用普通解码和原设备', `${media}?.src.endsWith('/' + 'd'.repeat(32)) && ${media}?.currentTime > 0.1 && ${media}.sinkId === 'pcm-speaker'`)
+  assert.equal(await page.evaluate(`${starts}.length`), 5)
+  assert.ok((await page.evaluate('window.localAudioIpc.opens')).includes('d'.repeat(32)))
+  await page.click(bottomPlay)
+  console.log('通过真实 Chromium 本机 WAV 顺序衔接、交叉淡化、暂停定位、媒体会话和普通解码回退')
+}
+
 // 用真实 FLAC 波形核对标签开启、切到无标签媒体和原声回退三条路径。
 async function checkReplayGain() {
   const media = select('audio[src]')
@@ -1343,6 +1513,62 @@ async function checkRomanization() {
   await page.click(trigger)
   await page.wait('切换曲目立即收起旧罗马音入口', `!(${romanButton}) && !${stage}?.innerText.includes('romanized sample')`)
   console.log('通过原文、译文与罗马音独立渲染、键盘切换和减少动态效果')
+}
+
+// 核对实际文字边界，封面、长歌名和操作列在两种玻璃材质下共用同一网格。
+async function checkRadioAlignment() {
+  const list = playlist('netease', '86620', '节目单对齐')
+  const baseTrack = list.tracks[0]
+  list.tracks = [
+    baseTrack,
+    { ...baseTrack, id: '866202', title: '一首很长很长的歌名用于检查封面和标题列的独立空间', subtitle: '示例曲目的副标题', album: '测试专辑' },
+    { ...baseTrack, id: '866203', title: '第三首', album: '同一专辑' },
+  ]
+  list.total = list.tracks.length
+  const grid = select('[data-panel="radio"] .radio-grid')
+  const row = select('[data-radio-list] .trow')
+  const aligned = `(() => {
+    const grid = ${grid}
+    const row = ${row}
+    const head = grid?.querySelector('.table-head')
+    if (!head?.getClientRects().length || !row) return false
+    const text = element => {
+      const range = document.createRange()
+      range.selectNodeContents(element)
+      return range.getBoundingClientRect()
+    }
+    const [position, title, album, duration] = head.children
+    const together = (first, second) => Math.abs(first - second) <= 1
+    const firstField = text(row.querySelector('.num'))
+    const tableTop = head.getBoundingClientRect().top
+    const sideTop = grid.querySelector('.radio-side').getBoundingClientRect().top
+    const stacked = getComputedStyle(grid).flexDirection === 'column'
+    return !grid.textContent.includes('节目单 · 接下来') && (stacked || together(tableTop, sideTop)) &&
+      together(text(position).left, firstField.left) &&
+      together(text(title).left, text(row.querySelector('.track-row-play b')).left) &&
+      together(text(album).left, text(row.querySelector('.alb')).left) &&
+      together(text(duration).right, text(row.querySelector('.dur')).right)
+  })()`
+  for (const glass of ['frosted', 'liquid']) {
+    const page = await open(1260, 800, glass, {}, [list])
+    await page.navigate('/library')
+    await page.click(control('播放《歌曲 节目单对齐》'))
+    await page.navigate('/radio')
+    await page.click(select('[data-panel="radio"] [data-radio-toggle]'))
+    await page.wait('表头从右栏顶部开始且列名与内容对齐 ' + glass, aligned)
+    if (process.env.MIRAI_CAPTURE_RADIO_LAYOUT === '1') await page.screenshot('radio-alignment-' + glass, aligned)
+    await page.resize(1000, 720)
+    await page.wait('改为单列后表头仍对齐 ' + glass, aligned + ` && ${grid}.querySelector('.radio-main').getBoundingClientRect().top > ${grid}.querySelector('.radio-side').getBoundingClientRect().bottom`)
+    await page.resize(620, 720)
+    await page.wait('窄窗省略表头与专辑，操作列完整可见 ' + glass, `(() => {
+      const grid = ${grid}
+      const row = ${row}
+      const more = row?.parentElement.querySelector('.context-trigger')
+      return row && !grid.querySelector('.table-head').getClientRects().length && !row.querySelector('.alb').getClientRects().length &&
+        more.getClientRects().length && more.getBoundingClientRect().right <= grid.getBoundingClientRect().right + 1
+    })()`)
+  }
+  console.log('通过歌曲电台双材质分栏、单列与窄窗的表头和曲目列对齐')
 }
 
 // 使用正常扫码授权入口和模拟网关，验证目录、写入确认、读回、撤销和旧服务。

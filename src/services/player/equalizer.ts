@@ -248,6 +248,10 @@ export function createEqualizer(
   let context: AudioContext | undefined
   let source: MediaElementAudioSourceNode | undefined
   let normalization: GainNode | undefined
+  let pcmRequested = false
+  let pcmActive = false
+  let pcmInput: GainNode | undefined
+  let pcmAnalysis: AnalyserNode | undefined
   let replayGain = 1
   let preamp: GainNode | undefined
   let dry: GainNode | undefined
@@ -278,10 +282,12 @@ export function createEqualizer(
 
   // 仅在未接管媒体时关闭失败的 Context，避免关闭输出图后使原音频永久静音。
   function closeUnusedContext(): void {
-    if (!context || source) return
+    if (!context || source || pcmRequested) return
     context.removeEventListener('statechange', contextChanged)
     const old = context
     context = undefined
+    normalization = preamp = dry = wet = undefined
+    filters = []
     void old.close().catch(() => undefined)
   }
 
@@ -289,7 +295,7 @@ export function createEqualizer(
   function unavailable(): void {
     if (destroyed) return
     publish(config.enabled ? 'unavailable' : 'bypassed')
-    if (source && !failed) {
+    if ((source || pcmActive) && !failed) {
       failed = true
       events.recover()
     } else closeUnusedContext()
@@ -298,7 +304,7 @@ export function createEqualizer(
   // 运行状态被浏览器中断时，正在播放的受控元素必须回到可听的原声路径。
   function contextChanged(): void {
     if (destroyed || !context) return
-    if (source && context.state !== 'running') unavailable()
+    if ((source || pcmActive) && context.state !== 'running') unavailable()
   }
 
   // 参数只做 20–80ms 范围的 AudioParam 变化，快速拖动中断上一段斜坡而非重建整个图。
@@ -334,8 +340,8 @@ export function createEqualizer(
       unavailable()
       return Promise.resolve(false)
     }
-    if (!processingRequested()) return Promise.resolve(false)
-    if (supported === false) {
+    if (!processingRequested() && !pcmRequested) return Promise.resolve(false)
+    if (supported === false && !pcmRequested) {
       publish(config.enabled ? 'unavailable' : 'bypassed')
       return Promise.resolve(false)
     }
@@ -378,7 +384,7 @@ export function createEqualizer(
     }
     const operation = Promise.race([resumed, cancelled])
       .then(success => {
-        if (destroyed || version !== requestVersion || !processingRequested())
+        if (destroyed || version !== requestVersion || (!processingRequested() && !pcmRequested))
           return false
         if (!success || candidate.state !== 'running') {
           unavailable()
@@ -395,6 +401,43 @@ export function createEqualizer(
       })
     preparing = operation
     return operation
+  }
+
+  // 两条播放路径复用同一个响度与十段 EQ 图和系统输出，创建时先接好干声。
+  function connectGraph(candidate: AudioContext, forPcm = false): GainNode {
+    if (normalization) return normalization
+    const input = candidate.createGain()
+    const nextPreamp = candidate.createGain()
+    const nextDry = candidate.createGain()
+    const nextWet = candidate.createGain()
+    nextDry.gain.value = forPcm && config.enabled ? 0 : 1
+    nextWet.gain.value = forPcm && config.enabled ? 1 : 0
+    input.gain.value = requestedGain()
+    nextPreamp.gain.value = 10 ** (equalizerHeadroom(config, candidate.sampleRate) / 20)
+    const nextFilters = equalizerBands.map((band, index) => {
+      const filter = candidate.createBiquadFilter()
+      filter.type = 'peaking'
+      filter.frequency.value = Math.min(band.frequency, candidate.sampleRate * 0.49)
+      filter.Q.value = q
+      filter.gain.value = config.gains[index]!
+      return filter
+    })
+    let tail: AudioNode = nextPreamp
+    for (const filter of nextFilters) {
+      tail.connect(filter)
+      tail = filter
+    }
+    tail.connect(nextWet)
+    nextDry.connect(candidate.destination)
+    nextWet.connect(candidate.destination)
+    input.connect(nextDry)
+    input.connect(nextPreamp)
+    normalization = input
+    preamp = nextPreamp
+    dry = nextDry
+    wet = nextWet
+    filters = nextFilters
+    return input
   }
 
   // 所有输出节点先准备完成，再接管已通过 CORS 的可播放元素；失败立即交还原声。
@@ -441,42 +484,59 @@ export function createEqualizer(
       if (source) return
     }
     try {
-      normalization = context.createGain()
-      preamp = context.createGain()
-      dry = context.createGain()
-      wet = context.createGain()
-      dry.gain.value = 1
-      wet.gain.value = 0
-      preamp.gain.value =
-        10 ** (equalizerHeadroom(config, context.sampleRate) / 20)
-      filters = equalizerBands.map((band, index) => {
-        const filter = context!.createBiquadFilter()
-        filter.type = 'peaking'
-        filter.frequency.value = Math.min(
-          band.frequency,
-          context!.sampleRate * 0.49
-        )
-        filter.Q.value = q
-        filter.gain.value = config.gains[index]!
-        return filter
-      })
-      let tail: AudioNode = preamp
-      for (const filter of filters) {
-        tail.connect(filter)
-        tail = filter
-      }
-      tail.connect(wet)
-      dry.connect(context.destination)
-      wet.connect(context.destination)
-      normalization.connect(dry)
-      normalization.connect(preamp)
+      const input = connectGraph(context)
       // 接管之后立即连上干声，即使后续连接失败也由 recover 恢复原声元素。
       source = context.createMediaElementSource(audio)
-      source.connect(normalization)
+      source.connect(input)
       apply()
     } catch {
       unavailable()
     }
+  }
+
+  // 在主动播放手势中唤醒现有图，为已获授权的 PCM 留出独立的音量输入和频谱采样。
+  async function preparePcm(volume: number): Promise<{ context: AudioContext; input: GainNode; analyser: AnalyserNode } | undefined> {
+    pcmRequested = true
+    const requestVersion = version
+    if (!(await prepare()) || destroyed || requestVersion !== version || !context || !pcmRequested) return
+    const candidate = context
+    if (events.prepareOutput && !(await events.prepareOutput(candidate))) return
+    if (destroyed || requestVersion !== version || context !== candidate || candidate.state !== 'running' || !pcmRequested) return
+    try {
+      const graph = connectGraph(candidate, true)
+      const input = candidate.createGain()
+      const analyser = candidate.createAnalyser()
+      input.gain.value = volume
+      input.connect(graph)
+      dry!.connect(analyser)
+      wet!.connect(analyser)
+      pcmInput = input
+      pcmAnalysis = analyser
+      return { context: candidate, input, analyser }
+    } catch {
+      return undefined
+    }
+  }
+
+  // 只有 PCM 开始出声后才发布处理状态，保留当前生效的增益设置。
+  function activatePcm(): void {
+    if (!pcmInput) return
+    pcmActive = true
+    apply()
+  }
+
+  // 从分析支路断开 PCM，普通音频继续使用同一 Context 或原声元素。
+  function releasePcm(): void {
+    pcmRequested = false
+    pcmActive = false
+    pcmInput?.disconnect()
+    if (pcmAnalysis) {
+      dry?.disconnect(pcmAnalysis)
+      wet?.disconnect(pcmAnalysis)
+      pcmAnalysis.disconnect()
+    }
+    pcmInput = pcmAnalysis = undefined
+    closeUnusedContext()
   }
 
   // 关闭、切歌和取消会使旧激活结果失效；没有接管时同步释放待激活 Context。
@@ -485,7 +545,7 @@ export function createEqualizer(
     cancelPreparation?.()
     preparing = undefined
     cancelPreparation = undefined
-    if (!source) closeUnusedContext()
+    if (!source && !pcmInput) closeUnusedContext()
   }
 
   // 接受已验证的 CORS 状态；直链或未加载音频不能通过开启设置强行接管。
@@ -512,6 +572,10 @@ export function createEqualizer(
 
   // 应用开关或新标签后更新同一条音轨，图不可用时始终保持原声可播放。
   function reconcile(): void {
+    if (pcmActive && context?.state === 'running') {
+      apply()
+      return
+    }
     if (!processingRequested()) {
       cancel()
       if (source && context?.state === 'running') apply()
@@ -554,7 +618,7 @@ export function createEqualizer(
     destroyed = true
     cancel()
     context?.removeEventListener('statechange', contextChanged)
-    for (const node of [source, normalization, preamp, dry, wet, ...filters]) {
+    for (const node of [source, pcmInput, pcmAnalysis, normalization, preamp, dry, wet, ...filters]) {
       try {
         node?.disconnect()
       } catch {
@@ -575,6 +639,9 @@ export function createEqualizer(
     setSourceSupported,
     prepare,
     connect,
+    preparePcm,
+    activatePcm,
+    releasePcm,
     cancel,
     destroy,
     get attached() {

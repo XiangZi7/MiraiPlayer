@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useId, useTemplateRef, watch } from 'vue'
-import { Icon, type IconifyIcon } from '@iconify/vue/offline'
 import { useEventListener, useResizeObserver } from '@vueuse/core'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import type { UiIconName } from '@/components/ui/icon-data'
 
 const props = withDefaults(
   defineProps<{
@@ -25,7 +25,7 @@ const props = withDefaults(
     enabled?: boolean
     busy?: boolean
     variant?: 'compact' | 'field' | 'icon'
-    triggerIcon?: IconifyIcon
+    triggerIcon?: UiIconName
     descriptionId?: string
   }>(),
   { motion: true, enabled: true, variant: 'compact' }
@@ -246,7 +246,7 @@ watch(() => props.options, alignMenu, { flush: 'post' })
     <BaseButton
       :class="
         variant === 'icon'
-          ? 'choice-trigger-icon ctl small grid h-[36px] w-[36px] place-items-center rounded-full border-none bg-transparent text-inherit'
+          ? 'choice-trigger-icon ctl small grid h-[36px] w-[36px] place-items-center rounded-full border-none bg-transparent text-inherit [&>svg]:size-[18px]'
           : ['choice-trigger flex max-w-full items-center gap-1.5 rounded-[9px] border border-white/14 font-semibold enabled:cursor-pointer disabled:opacity-55',
              field ? 'min-h-9 min-w-24 justify-between px-2.5 text-xs text-white' : 'h-[30px] px-2 text-[11px] text-white/80']
       "
@@ -258,11 +258,11 @@ watch(() => props.options, alignMenu, { flush: 'post' })
       :aria-busy="busy || undefined"
       :aria-controls="open ? menuId : undefined"
       :disabled="!canOpen"
+      :icon="triggerIcon"
       @click.stop="toggle"
     >
-      <Icon v-if="triggerIcon" :icon="triggerIcon" class="size-[18px]" aria-hidden="true" />
       <svg
-        v-else-if="visibleOption?.icon"
+        v-if="!triggerIcon && visibleOption?.icon"
         viewBox="0 0 24 24"
         :class="variant === 'icon' ? 'size-[18px]' : 'size-3.5 shrink-0'"
         fill="none"

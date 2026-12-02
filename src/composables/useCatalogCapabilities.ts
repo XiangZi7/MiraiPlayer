@@ -15,6 +15,7 @@ import { getTrackCatalogCapabilities, type TrackCatalogCapability } from '@/api/
 import { getPodcastPlatforms } from '@/api/podcasts'
 import { getAccountLibraryCapabilities, type AccountLibraryCapability } from '@/api/account-library'
 import { getAccountCollectionsCapabilities, type AccountCollectionsCapability } from '@/api/account-collections'
+import { getCommentActions, type CommentActionCapability } from '@/api/comment-actions'
 import type { PlayerState } from '@/stores/player'
 
 const discovery = reactive({
@@ -40,6 +41,8 @@ const discovery = reactive({
   accountLibrary: null as AccountLibraryCapability[] | null,
   // 账号艺人关注与专辑收藏使用独立能力。
   accountCollections: null as AccountCollectionsCapability[] | null,
+  // 匿名评论和登录后的发布能力分别探测。
+  commentActions: null as CommentActionCapability[] | null,
 })
 type Feature = Exclude<keyof typeof discovery, 'platformCheckFinished'>
 const requests = new Map<Feature, Promise<void>>()
@@ -59,6 +62,10 @@ export const onlineTrackPlatforms = computed<MusicPlatform[]>(() => {
   const migu = discovery.trackCatalog?.migu
   if (discovery.platformCheckFinished && discovery.platforms?.includes('migu') && migu?.trackSearch === true &&
     migu.trackDetail === true && migu.lyrics === true && migu.playback === 'standard') platforms.push('migu')
+  const soda = discovery.trackCatalog?.soda
+  if (discovery.platformCheckFinished && discovery.platforms?.includes('soda') && soda?.trackSearch === true &&
+    soda.trackDetail === true && soda.lyrics === true && soda.playback === 'standard' && soda.queryMode === 'identifier')
+    platforms.push('soda')
   return platforms
 })
 export const catalogPlatformsReady = computed(() => discovery.platformCheckFinished)
@@ -71,6 +78,9 @@ export const podcastPlatforms = computed(() => discovery.podcasts ?? [])
 export const accountLibraryCapability = computed(() => discovery.accountLibrary?.find(item => item?.platform === 'netease' && item.playlistRead === true))
 export const accountCollectionsCapability = computed(() => discovery.accountCollections?.find(
   item => item?.platform === 'netease' && (item.albumRead === true || item.artistRead === true)
+))
+export const neteaseCommentActions = computed(() => discovery.commentActions?.find(item =>
+  item?.platform === 'netease' && Array.isArray(item.resourceKinds) && (item.post === true || item.reply === true || item.like === true)
 ))
 
 // 保留实际公布且客户端能够处理的标识，维持既有的标签顺序。
@@ -115,6 +125,10 @@ function discoverFeature(feature: Feature): void {
     else if (feature === 'accountCollections') {
       const capabilities = await getAccountCollectionsCapabilities(signal)
       if (Array.isArray(capabilities)) discovery.accountCollections = capabilities
+    }
+    else if (feature === 'commentActions') {
+      const capabilities = await getCommentActions(signal)
+      if (Array.isArray(capabilities)) discovery.commentActions = capabilities
     }
     else if (feature === 'trackCatalog') {
       const capabilities = await getTrackCatalogCapabilities(signal)

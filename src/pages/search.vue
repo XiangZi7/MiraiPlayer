@@ -42,7 +42,8 @@ const {
   supportedKinds,
 } = useCatalogSearch(state)
 const sources = computed(() => [...onlineTrackPlatforms.value, 'local' as const])
-const sourceNames = { ...platformNames, local: '本地曲库', qq: 'QQ 音乐 · 试听', bilibili: 'B 站音频 · 编号/链接', migu: '咪咕音乐 · 公开曲目' }
+const sourceNames = { ...platformNames, local: '本地曲库', qq: 'QQ 音乐 · 试听', bilibili: 'B 站音频 · 编号/链接',
+  migu: '咪咕音乐 · 公开曲目', soda: '汽水音乐 · 编号/链接' }
 const sourceButtons = useTemplateRef<HTMLElement>('sourceButtons')
 // 后端移除已聚焦的平台时，把焦点交给当前有效曲库。
 watch(sources, async options => {
@@ -61,10 +62,12 @@ const kinds = computed(() => supportedKinds.value.map(value => ({ label: kindLab
 const resultLabel = computed(() => kindLabels[activeKind.value])
 const emptyInputLabel = computed(() =>
   platform.value === 'bilibili' ? '输入 B 站音频编号，例如 au13598，或粘贴音频页链接。' :
+    platform.value === 'soda' ? '输入汽水音乐歌曲编号，或粘贴公开歌曲详情页链接。' :
     platform.value === 'local' ? '输入关键词搜索本地曲库' : '输入关键词搜索' + platformNames[platform.value]
 )
 const searchInputLabel = computed(() => {
   if (platform.value === 'bilibili') return '搜索 B 站音频编号或链接'
+  if (platform.value === 'soda') return '搜索汽水音乐歌曲编号或链接'
   if (activeKind.value === 'tracks') return '搜索歌曲、歌手'
   if (activeKind.value === 'mvs') return '搜索 MV、歌手'
   return `搜索${resultLabel.value}`

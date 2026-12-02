@@ -187,8 +187,9 @@ export function createDefaultSettings() {
     updateDownloadProxy: '',
     // 关闭主窗口时收起到系统托盘并继续播放。
     closeToTray: true,
-    gapless: true,
-    crossfadeOn: true,
+    // 本机 PCM16 WAV 的实际衔接，旧示例开关不会迁移。
+    localPcmGapless: false,
+    localPcmCrossfade: false,
     normalize: false,
     weather: true,
     motion: true,
@@ -198,7 +199,7 @@ export function createDefaultSettings() {
     // 'pinkwave' 粉发波浪 / 'tealtwin' 青蓝双马尾 / 'custom' 自定义上传，
     // 选项列表与素材映射在 services/player/banner-art.ts，自定义图本体不进设置。
     bannerCharacter: 'original',
-    crossfade: 6,
+    localPcmFadeSeconds: 6,
     // 网易云播放请求档位，兼容旧偏好。
     quality: 'auto',
     // 酷狗账号点播优先请求的档位。

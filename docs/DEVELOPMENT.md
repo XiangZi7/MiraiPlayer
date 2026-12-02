@@ -124,8 +124,24 @@ pnpm tauri build --debug --no-bundle
 - `node --test scripts/playback-cache.test.mjs` 模拟音频服务和 Tauri 调用，验证点播、缓存命中、授权变化、EQ 路径和读取失败回退。
 - `node scripts/lyrics-cache.browser.mjs` 用同一独立测试配置重启 Chromium，验证歌词实际落盘、到期、容量与请求取消。
 - `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib storage::playback_cache::tests` 检查 Rust 文件和媒体响应逻辑。桌面实测可从「设置 → 缓存与下载」查看占用，重启后用同一曲目验证命中与进度拖动。
+- `node scripts/playback-cache.native.mjs` 使用带真实原生命令的独立 Windows WebView2，首次从公开接口缓存一首明确许可的整曲，重启后恢复所选目录，并读取 Range、解码和拖动。首次运行需要联网。
+- `node scripts/global-shortcuts.native.mjs` 验证原生注册成功后，独立窗口收到 `WM_HOTKEY` 并将播放／暂停事件发给最小化 WebView2。物理按键到系统消息的链路仍待在交互式 Windows 实机上验收。
 
-睡眠定时应用后计时，到期暂停当前曲目并取消待播。浏览器回归使用 `node scripts/sleep-timer.browser.mjs`。本机 WAV 解码、拖动和恢复使用 `node scripts/library-playlists.browser.mjs --local-only`，原生文件选择和媒体票据由 IPC 夹具提供。下载队列回归使用 `node --test scripts/download-queue.test.mjs`。断点续传、无缝播放、交叉淡化和响度标准化仍在路线图内。[功能路线图](ROADMAP.md)
+这两个原生检查顺序运行，共用 `.tmp` 内的 Cargo 构建缓存。每次使用专属应用标识和独立 WebView 数据目录。缓存、下载及测试二进制均在 `.tmp`，缓存检查的初始目录配置写入专属测试标识的 Windows 应用数据目录。已安装应用的配置、账号和歌单不参与测试。
+
+睡眠定时应用后计时，到期暂停当前曲目并取消待播。浏览器回归使用 `node scripts/sleep-timer.browser.mjs`。本机 WAV 解码、拖动和恢复使用 `node scripts/library-playlists.browser.mjs --local-only`，原生文件选择和媒体票据由 IPC 夹具提供。带 ReplayGain 和峰值标签的 FLAC 音量标准化使用 `--replay-gain-only` 验证实际响度。下载队列回归使用 `node --test scripts/download-queue.test.mjs`。断点续传等续验内容记录在路线图。[功能路线图](ROADMAP.md)
+
+`node scripts/library-playlists.browser.mjs --radio-alignment-only` 检查表头与左侧卡片顶边、列名与内容的对齐，覆盖两种玻璃材质和窄窗。`--podcast-only` 同时检查离线图标和节目播放。按钮可直接传入 `icon="search"`，名称来自本地图标表。
+
+`node scripts/charts.browser.mjs --language-only` 验证榜单、电台、播客、最近播放以及共享控件的英文界面。`node scripts/track-comments.browser.mjs --with-actions` 另测评论的独立扫码用途、提交回执和点赞读回。写操作由浏览器夹具提供响应。
+
+### 本机 PCM 播放衔接引擎
+
+桌面端可在设置中启用本机顺序队列的过渡。引擎通过已有原生媒体票据按范围读取当前和下一条队列条目，逐次核对响应格式、长度和范围，再将两个音源送入同一个 Web Audio 上下文和音量、十段 EQ 与输出图。支持 8–96 kHz、采样率和声道数匹配的单声道或双声道 PCM16 WAV，每条使用独立队列标识。每首最多 360 秒和 64 MiB 解码样本，最多保留两份样本。直接衔接使用精确采样帧，交叉淡化最多 12 秒。文件自带的静音保留，其他格式沿用普通媒体元素。
+
+`handoff` 在传入曲目首个调度帧交接逻辑曲目及媒体会话，暂停和定位从交接后的曲目保留读点，撤销旧调度。`ended` 交回自然结束的当前条目。事件在 JavaScript 主线程观察，波形由音频上下文按帧调度。
+
+运行 `node scripts/local-audio-transition.browser.mjs`，用 Chromium 的 `OfflineAudioContext` 对照双声道逐样本波形。运行 `node scripts/library-playlists.browser.mjs --local-transition-only`，从应用本机曲库验证真实 Web Audio 调度、队列重排、音量、EQ、暂停、定位和原声回退。该场景用夹具模拟文件、输出设备 API 和 Windows 媒体会话，桌面原生协议和物理设备另行验收。可通过 `MIRAI_TEST_BROWSER` 指定 Chromium 可执行文件。
 
 ## 开发产物与用户数据
 

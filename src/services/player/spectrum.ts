@@ -94,6 +94,7 @@ export function createSpectrum(
   const bins = new Uint8Array(fftSize / 2)
   let context: AudioContext | undefined
   let analyser: AnalyserNode | undefined
+  let pcmAnalyser: AnalyserNode | undefined
   let source: MediaStreamAudioSourceNode | undefined
   let frame: number | undefined
   // 底栏与横幅都不显示时停用这条可视化时钟，音频照常播放。
@@ -379,9 +380,10 @@ export function createSpectrum(
       targets = new Float32Array(count)
       canvas.dataset.spectrumBands = String(count)
     }
-    if (mode === 'live' && analyser && context) {
-      analyser.getByteFrequencyData(bins)
-      const binScale = fftSize / context.sampleRate
+    const liveAnalyser = pcmAnalyser ?? analyser
+    if (mode === 'live' && liveAnalyser) {
+      liveAnalyser.getByteFrequencyData(bins)
+      const binScale = fftSize / liveAnalyser.context.sampleRate
       // 保留真实的 50Hz–10kHz 对数频带，柱高只取实际能量，不乘随机轮廓。
       for (let band = 0; band < count; band++) {
         const start = Math.floor(50 * 200 ** (band / count) * binScale)
@@ -618,12 +620,13 @@ export function createSpectrum(
       return
     }
     // 加载、缓冲或无跨域权限的真实曲目不绘制模拟峰值。
-    if (!playback?.demo && (audio.paused || audio.ended || audio.readyState < 3)) {
+    if (!playback?.demo && !pcmAnalyser && (audio.paused || audio.ended || audio.readyState < 3)) {
       stop()
       return
     }
     if (
       !playback?.demo &&
+      !pcmAnalyser &&
       !source &&
       !analysisFailed &&
       audio.crossOrigin &&
@@ -647,7 +650,7 @@ export function createSpectrum(
     }
     const nextMode = playback?.demo
       ? 'simulated'
-      : source && analyser && context
+      : pcmAnalyser || (source && analyser && context)
         ? 'live'
         : 'static'
     if (nextMode === 'static') {
@@ -682,6 +685,18 @@ export function createSpectrum(
     source?.disconnect()
     source = undefined
     analysisFailed = false
+  }
+
+  // 本机逐样本播放提供同一输出图的真实分析节点，原媒体元素继续走已有的采集路径。
+  function setPcmAnalyser(value?: AnalyserNode): void {
+    if (pcmAnalyser === value) return
+    reset()
+    pcmAnalyser = value
+    if (value) {
+      value.fftSize = fftSize
+      value.smoothingTimeConstant = 0.64
+    }
+    update()
   }
 
   // 底栏开关改变画布尺寸；首页滚动、切页及全屏通过横幅可见性标记唤醒或停止采样。
@@ -756,6 +771,7 @@ export function createSpectrum(
     reset,
     setArtwork,
     setPlayback,
+    setPcmAnalyser,
     setBannerCanvas,
     setDotsCanvas,
     setMotion(motion: boolean): void {

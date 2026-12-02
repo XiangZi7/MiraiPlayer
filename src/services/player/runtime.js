@@ -2,7 +2,7 @@ import { createFullscreenMotion } from '@/services/player/fullscreen-motion'
 import { fullscreenTitleClass } from '@/services/player/fullscreen-title'
 import { parseEqualizerGains } from '@/services/player/equalizer'
 import { createCatalogAudio } from '@/services/player/catalog-audio'
-import { loadCachedCatalogLyrics } from '@/services/player/catalog-lyrics'
+import { loadCachedCatalogLyrics, readOnlyCatalogLyrics } from '@/services/player/catalog-lyrics'
 import { createSongRadio } from '@/services/player/song-radio'
 import { metaSeed } from '@/utils/stable-seed'
 import { createLyricWindow, lyricRow, mountedLyricRows } from '@/services/player/lyric-window'
@@ -194,6 +194,7 @@ export function mountSourcePlayer(root, options = {}) {
       state.actualQuality = quality
       state.actualBitrateKbps = bitrateKbps
     },
+    handoff: handoffLocalTrack,
     ended: finishPlayback,
   })
   const radio = createSongRadio({
@@ -217,11 +218,17 @@ export function mountSourcePlayer(root, options = {}) {
 
   // 在线歌曲以音频时长为准，加载前用平台曲目时长。
   function currentDuration() {
-    return state.streamDuration || TRACKS[state.idx]?.dur || 0
+    return state.streamDuration || (state.catalogStatus === 'preview' && lyricsReadOnly() ? 0 : TRACKS[state.idx]?.dur || 0)
   }
 
-  // 所有播放视图的进度操作都控制同一个音频元素。
+  // 播放范围未确认或是试听时，先以原平台整曲文本提供阅读。
+  function lyricsReadOnly() {
+    return readOnlyCatalogLyrics(TRACKS[state.idx]?.catalog?.platform, state.catalogStatus)
+  }
+
+  // 所有播放视图以实际播放时钟为准，跨过本机交接时定位新的当前曲目。
   function seekTo(time) {
+    audio.position()
     if (!TRACKS[state.idx]) return
     radio.cancelAdvance()
     state.resumeTime = 0
@@ -519,6 +526,27 @@ export function mountSourcePlayer(root, options = {}) {
     const position = state.queuePosition
     return state.queue[position] === state.idx ? position : state.queue.indexOf(state.idx)
   }
+  // 本机 PCM 只预读确定的顺序队列后继条目，重复歌曲用队列实际位置区分。
+  function localTransitionTarget() {
+    const { localPcmGapless, localPcmCrossfade, localPcmFadeSeconds } = state.settings
+    if (!TRACKS[state.idx]?.localAudio || state.shuffle || state.repeat || state.radioOn ||
+      (!localPcmGapless && !localPcmCrossfade)) return
+    const current = qpos()
+    if (current < 0) return
+    const position = current + 1
+    const index = state.queue[position]
+    const track = TRACKS[index]?.localAudio
+    if (track?.available) return { track, index, position, fade: localPcmCrossfade ? localPcmFadeSeconds : 0 }
+  }
+
+  // 音频图交接后更新同一套队列、曲目、歌词和桌面快照，当前输出保持连续。
+  function handoffLocalTrack(target, time, duration) {
+    const expected = localTransitionTarget()
+    if (!expected || expected.index !== target.index || expected.position !== target.position ||
+      expected.track !== target.track || expected.fade !== target.fade) return false
+    selectTrack(target.index, false, 1, target.position, { time, duration })
+    return true
+  }
   // 原稿交互：保留 queueNextTi 对应的界面行为与调用规则。
   function queueNextTi() {
     ensureQueue()
@@ -563,6 +591,7 @@ export function mountSourcePlayer(root, options = {}) {
   /* queue editing : play-next + drag reorder */
   // 把有效曲目放到当前歌曲之后，未选歌时放在队首。
   function playNext(ti, position) {
+    audio.position()
     if (!isPlayableTrack(TRACKS[ti])) return
     if (position === undefined && ti === state.idx) return
     ensureQueue()
@@ -582,6 +611,7 @@ export function mountSourcePlayer(root, options = {}) {
   }
   // 按真实队列位置移动歌曲，远端电台结果保留用户手动排列。
   function moveQueue(from, to) {
+    audio.position()
     var q = state.queue
     if (!q || from < 0 || from >= q.length) return
     const current = qpos()
@@ -600,6 +630,7 @@ export function mountSourcePlayer(root, options = {}) {
   }
   // 只移除指定的队列项，保留正在播放的那次出现及撤销位置。
   function removeQueue(index, position = state.queue?.indexOf(index)) {
+    audio.position()
     const queue = state.queue
     const current = qpos()
     if (!queue || queue[position] !== index || position === current) return
@@ -617,6 +648,7 @@ export function mountSourcePlayer(root, options = {}) {
 
   // 还原被移除的那一次出现，优先保持原位置及相邻次序。
   function undoQueueRemoval() {
+    audio.position()
     const removal = state.queueRemoval
     const queue = state.queue
     if (!removal || !queue) return
@@ -1008,13 +1040,14 @@ export function mountSourcePlayer(root, options = {}) {
   // 右侧歌词展开后才创建行；换句只更新上次和本次的高亮。
   function updateSidebarLyrics(box, lines, index) {
     if (!box?.classList.contains('show')) return
-    if (box._lines !== lines) {
-      const reading = TRACKS[state.idx]?.catalog?.platform === 'qq'
+    const reading = lyricsReadOnly()
+    if (box._lines !== lines || box._lyricsReadOnly !== reading) {
       box.classList.toggle('long-lyrics', lines.length >= 96)
       box.innerHTML = lines.map((line, i) =>
         '<div class="' + (reading || i === index ? '' : 'dim') + '">' + escHtml(line.o) + '</div>'
       ).join('')
       box._lines = lines
+      box._lyricsReadOnly = reading
     } else if (box._activeLine !== index) {
       box.children[box._activeLine]?.classList.add('dim')
       box.children[index]?.classList.remove('dim')
@@ -1045,13 +1078,14 @@ export function mountSourcePlayer(root, options = {}) {
   // 全屏歌词仅在曲目或时间轴替换时创建；固定的时间标签只生成一次。
   function updateStageLyrics(fl, lines, index, realign) {
     if (!fl) return
-    const rebuilt = fl._lines !== lines || fl._track !== state.idx
+    const reading = lyricsReadOnly()
+    const rebuilt = fl._lines !== lines || fl._track !== state.idx || fl._lyricsReadOnly !== reading
     const previous = fl._activeLine ?? -1
     if (!rebuilt && previous === index && !realign) return
     if (rebuilt) {
-      const reading = TRACKS[state.idx]?.catalog?.platform === 'qq'
       fl._lines = lines
       fl._track = state.idx
+      fl._lyricsReadOnly = reading
       resetLyricBrowsing(fl)
       fl.classList.toggle('lyrics-unavailable', !catalogLyrics)
       fl.classList.toggle('lyrics-preview-text', reading)
@@ -1110,9 +1144,10 @@ export function mountSourcePlayer(root, options = {}) {
     const ratio = duration ? state.t / duration : 0
     const lines = fsLinesFor(state.idx)
     const current = TRACKS[state.idx]
-    const index = current?.catalog?.platform === 'qq' ? -1 : lyricIndexAt(lines, state.t)
+    const reading = lyricsReadOnly()
+    const index = reading ? -1 : lyricIndexAt(lines, state.t)
     state.capsuleLyric = current ? lines[index]?.o || current.title : ''
-    const key = state.idx + ':' + !!catalogLyrics + ':' + index
+    const key = state.idx + ':' + !!catalogLyrics + ':' + reading + ':' + index
     if (!state.stage) audio.setSpectrumPlayback({
       playing: state.playing, time: state.t, duration, seed: state.idx, demo: false,
     })
@@ -1142,6 +1177,7 @@ export function mountSourcePlayer(root, options = {}) {
 
   // 同步曲目、歌词、队列、横幅与桌面表面，保持原稿行为。
   function render() {
+    audio.setLocalTransitionTarget(localTransitionTarget())
     audio.setEqualizer({
       enabled: state.settings.eqEnabled,
       preamp: state.settings.eqPreamp,
@@ -1403,7 +1439,7 @@ export function mountSourcePlayer(root, options = {}) {
     if (source) {
       if (!catalogLyrics && !lyricRequest) void loadCatalogLyrics(source)
       void audio.play(source, isLinkedMusicPlatform(source.platform) ? state.settings[playbackQualityKeys[source.platform]] : 'auto')
-    } else if (local) void audio.play(local)
+    } else if (local) void audio.play(local, 'auto', state.resumeTime)
   }
   // 点击加载中的播放按钮也可取消取源，键盘和桌面控制沿用同一行为。
   function togglePlayback() {
@@ -1478,7 +1514,7 @@ export function mountSourcePlayer(root, options = {}) {
   // 保留原稿全屏切歌的分层交叉入场动画。
 
   // 按原稿时序切歌，选中队列外的曲目时清理电台请求和旧队列。
-  function selectTrack(i, autoplay, dir, position) {
+  function selectTrack(i, autoplay, dir, position, continuous) {
     if (!isPlayableTrack(TRACKS[i])) return
     var old = state.idx
     nativeDirection = dir || (i > old ? 1 : -1)
@@ -1489,10 +1525,14 @@ export function mountSourcePlayer(root, options = {}) {
       state.queue = defaultQueue(i)
       buildLists()
     }
-    audio.reset()
-    state.playing = false
-    state.catalogStatus = null
-    state.streamDuration = 0
+    if (!continuous) audio.reset()
+    state.playing = !!continuous
+    state.catalogStatus = continuous ? TRACKS[i].localAudio.status ?? 'full' : null
+    state.streamDuration = continuous?.duration ?? 0
+    if (continuous) {
+      TRACKS[i].dur = continuous.duration
+      if (state.recent[0] !== i) state.recent = [i, ...state.recent.filter(index => index !== i)]
+    }
     lyricRequest?.abort()
     lyricRequest = undefined
     catalogLyrics = null
@@ -1501,7 +1541,7 @@ export function mountSourcePlayer(root, options = {}) {
     state.resumeTime = 0
     state.idx = i
     state.queuePosition = state.queue[position] === i ? position : state.queue.indexOf(i)
-    state.t = 0
+    state.t = continuous?.time ?? 0
     render()
     if (autoplay) setPlaying(true)
     if (TRACKS[i].catalog && !lyricRequest)
@@ -1711,7 +1751,7 @@ export function mountSourcePlayer(root, options = {}) {
       }
       // 行按钮的点击与回车都用真实音频的媒体时钟定位。
       function seekLine(j) {
-        if (TRACKS[state.idx]?.catalog?.platform === 'qq') return
+        if (lyricsReadOnly()) return
         var lines = fsLinesFor(state.idx)
         if (!lines[j]) return
         resumeFollowing()
@@ -1735,7 +1775,7 @@ export function mountSourcePlayer(root, options = {}) {
       }
       // 手动滚动暂停跟随并显示回到当前入口；键盘焦点停留期间不抢读词位置。
       function browse() {
-        if (TRACKS[state.idx]?.catalog?.platform === 'qq') return
+        if (lyricsReadOnly()) return
         state._lyrHoldUntil = Date.now() + 3200
         if (returnButton) returnButton.hidden = false
         var j = centreLine()
@@ -2360,7 +2400,7 @@ export function mountSourcePlayer(root, options = {}) {
   // 小窗只接收当前句及相邻歌词，以绝对行号定位动画，避免每次时钟广播整首文本。
   function getSnapshot() {
     const track = { ...(TRACKS[state.idx] || emptyTrack), dur: currentDuration() }
-    const lines = track.catalog?.platform === 'qq' ? [] : fsLinesFor(state.idx)
+    const lines = lyricsReadOnly() ? [] : fsLinesFor(state.idx)
     const lyricIndex = Math.max(0, lyricIndexAt(lines, state.t))
     const lyricOffset = Math.max(0, lyricIndex - 1)
     return {

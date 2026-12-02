@@ -21,7 +21,8 @@ const props = defineProps<{ variant: 'titlebar' | 'page'; label?: string }>()
 const searchLabel = computed(() => props.label ?? (props.variant === 'titlebar' ? '搜索曲库' : '搜索歌曲、歌手'))
 const { state, tracks, controller } = usePlayer()
 const platform = useSearchCatalogPlatform(state)
-const identifierOnly = computed(() => platform.value === 'bilibili')
+const identifierLabel = computed(() => platform.value === 'bilibili' ? 'B 站音频编号或链接' :
+  platform.value === 'soda' ? '汽水音乐歌曲编号或链接' : '')
 useCatalogCapabilities('searchDiscovery')
 const draft = toRef(state, 'queryDraft')
 const anchor = useTemplateRef<HTMLFormElement>('anchor')
@@ -107,7 +108,7 @@ watch([() => ui.open, keyword, platform, promptCapability, () => ui.composing],
 const statusText = computed(() => {
   if (ui.composing || entries.value.length) return ''
   if (!keyword.value) return '暂无搜索记录'
-  if (identifierOnly.value) return '输入音频编号或链接后按回车'
+  if (identifierLabel.value) return '输入' + identifierLabel.value + '后按回车'
   if (ui.phase === 'loading') return '正在查找联想词…'
   return ui.phase === 'failed' ? '暂时无法获取联想词' : '暂无联想词'
 })
@@ -143,12 +144,12 @@ const { start, stop } = useTimeoutFn(loadSuggestions, 220, { immediate: false })
 
 // 输入、切换曲库、关闭气泡或开始组词时立即取消旧联想和键盘选择。
 watch(
-  [() => ui.open, keyword, platform, () => ui.composing, catalogPlatformsReady],
-  ([open, word, platform, composing, ready], _, onCleanup) => {
+  [() => ui.open, keyword, platform, () => ui.composing, catalogPlatformsReady, identifierLabel],
+  ([open, word, platform, composing, ready, identifier], _, onCleanup) => {
     ui.active = -1
     ui.suggestions = []
     ui.phase = 'idle'
-    if (!open || !word || composing || platform === 'local' || platform === 'bilibili') return
+    if (!open || !word || composing || platform === 'local' || identifier) return
     ui.phase = 'loading'
     if (!ready) return
     const request = new AbortController()
@@ -340,7 +341,7 @@ onDeactivated(close)
       :data-top-search="variant === 'titlebar' ? '' : null"
       :data-search-input="variant === 'page' ? '' : null"
       :aria-label="searchLabel"
-      :placeholder="identifierOnly ? 'B 站音频编号或链接' : prompt?.defaultWord ? `试试「${prompt.defaultWord}」` : searchLabel + '…'"
+      :placeholder="identifierLabel || (prompt?.defaultWord ? `试试「${prompt.defaultWord}」` : searchLabel + '…')"
       autocomplete="off"
       role="combobox"
       aria-autocomplete="list"

@@ -39,7 +39,11 @@ test('底栏频峰暂停时回落，首页点阵仍复用可见实频', async ()
   Object.assign(globalThis, {
     window: { matchMedia: () => motion, AudioContext, devicePixelRatio: 1 },
     AudioContext,
-    AnalyserNode: class { getByteFrequencyData(bins) { fftReads++; bins.fill(160) } },
+    AnalyserNode: class {
+      // 模拟 AudioNode 暴露的上下文，频带按当前分析节点所属音频图的采样率计算。
+      constructor(context) { this.context = context }
+      getByteFrequencyData(bins) { fftReads++; bins.fill(160) }
+    },
     MutationObserver: class {
       constructor(callback) { visibilityChanged = callback }
       observe() {}

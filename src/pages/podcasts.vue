@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, useTemplateRef, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { getNeteasePodcastPrograms, getNeteasePodcasts, type PodcastPage, type PodcastProgramPage } from '@/api/podcasts'
 import BaseButton from '@/components/ui/BaseButton.vue'
@@ -13,6 +14,7 @@ const { state, controller } = usePlayer()
 const { registerCatalogTracks } = usePlayerStore()
 const route = useRoute()
 const router = useRouter()
+const { t, locale } = useI18n()
 const heading = useTemplateRef<HTMLElement>('heading')
 const podcastId = computed(() => typeof route.params.podcastId === 'string' ? route.params.podcastId : '')
 const view = reactive({
@@ -34,7 +36,7 @@ const number = computed({
   // 手动翻页只改变当前目录类型。
   set: value => { if (podcastId.value) view.programPage = value; else view.catalogPage = value },
 })
-const date = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium' })
+const date = computed(() => new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium' }))
 
 // 更换播客时从节目第一页开始，目录浏览的位置继续保留。
 watch(podcastId, () => { view.programPage = 1 }, { flush: 'sync' })
@@ -83,22 +85,22 @@ function playProgram(id: string): void {
   <div class="page-panel hidden" data-panel="podcasts">
     <header class="pg-head flex flex-wrap items-start justify-between gap-3">
       <div class="min-w-0">
-        <h3 ref="heading" tabindex="-1" class="break-words">{{ programs?.podcast.title || '网易云播客' }}</h3>
-        <p>{{ programs?.podcast.creator || '平台热门播客' }}</p>
+        <h3 ref="heading" tabindex="-1" class="break-words">{{ programs?.podcast.title || t('podcasts.title') }}</h3>
+        <p>{{ programs?.podcast.creator || t('podcasts.featured') }}</p>
       </div>
-      <BaseButton v-if="podcastId" class="imp-pick min-h-8 rounded-full px-3 text-xs" @click="openPodcast()">返回播客目录</BaseButton>
+      <BaseButton v-if="podcastId" class="imp-pick min-h-8 rounded-full px-3 text-xs" @click="openPodcast()">{{ t('podcasts.backToDirectory') }}</BaseButton>
     </header>
     <Transition name="podcast-content" mode="out-in" :css="state.settings.motion">
       <div v-if="view.phase !== 'ready'" :key="view.phase" class="grid min-h-48 place-items-center text-center text-[13px]">
-        <p v-if="view.phase === 'loading'" role="status">正在读取播客…</p>
+        <p v-if="view.phase === 'loading'" role="status">{{ t('podcasts.loading') }}</p>
         <div v-else class="grid justify-items-center gap-3">
-          <p class="text-white/70">暂时无法读取网易云播客。</p>
-          <BaseButton class="imp-pick min-h-8 rounded-full px-3 text-xs" @click="view.retry++">重新读取</BaseButton>
+          <p class="text-white/70">{{ t('podcasts.failed') }}</p>
+          <BaseButton class="imp-pick min-h-8 rounded-full px-3 text-xs" @click="view.retry++">{{ t('common.reload') }}</BaseButton>
         </div>
       </div>
       <div v-else-if="programs" key="programs" class="mt-4">
         <p v-if="programs.podcast.description" class="mb-4 line-clamp-4 whitespace-pre-line text-[13px] text-white/70">{{ programs.podcast.description }}</p>
-        <div v-if="programs.items.length" class="grid gap-2" aria-label="播客节目">
+        <div v-if="programs.items.length" class="grid gap-2" :aria-label="t('podcasts.programs')">
           <article v-for="item in programs.items" :key="item.id"
             class="podcast-row flex flex-wrap items-center gap-3 rounded-[13px] border border-white/10 px-3 py-2.5">
             <div class="min-w-0 flex-1 basis-40">
@@ -108,15 +110,15 @@ function playProgram(id: string): void {
               </p>
             </div>
             <BaseButton v-if="item.track" class="imp-pick min-h-8 rounded-full px-3 text-xs"
-              :aria-label="'播放节目《' + item.title + '》'" @click="playProgram(item.id)">播放</BaseButton>
+              :aria-label="t('podcasts.playProgram', { title: item.title })" @click="playProgram(item.id)">{{ t('playback.play') }}</BaseButton>
             <a v-else :href="item.sourceUrl" target="_blank" rel="noopener noreferrer"
-              class="rounded-full px-3 py-2 text-xs focus-visible:outline-2">在网易云打开</a>
+              class="rounded-full px-3 py-2 text-xs focus-visible:outline-2">{{ t('podcasts.openOnNetease') }}</a>
           </article>
         </div>
-        <p v-else class="grid min-h-32 place-items-center text-sm text-white/65">本页暂无公开节目。</p>
+        <p v-else class="grid min-h-32 place-items-center text-sm text-white/65">{{ t('podcasts.emptyPrograms') }}</p>
       </div>
       <div v-else-if="catalog" key="catalog" class="mt-4">
-        <div v-if="catalog.items.length" class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,250px),1fr))] gap-2" aria-label="热门播客">
+        <div v-if="catalog.items.length" class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,250px),1fr))] gap-2" :aria-label="t('podcasts.popular')">
           <BaseButton v-for="item in catalog.items" :key="item.id" class="podcast-row flex min-h-[72px] min-w-0 items-center gap-3 rounded-[13px] border border-white/10 p-2.5 text-left"
             :title="item.title" @click="openPodcast(item.id)">
             <img :src="item.coverUrl || defaultCover" alt="" loading="lazy" decoding="async" class="size-12 shrink-0 rounded-lg object-cover" />
@@ -126,7 +128,7 @@ function playProgram(id: string): void {
             </div>
           </BaseButton>
         </div>
-        <p v-else class="grid min-h-32 place-items-center text-sm text-white/65">本页暂无公开播客。</p>
+        <p v-else class="grid min-h-32 place-items-center text-sm text-white/65">{{ t('podcasts.emptyDirectory') }}</p>
       </div>
     </Transition>
     <PaginationBar v-if="view.result" v-model:current="number" :page-key="'podcast:' + podcastId" :unit="podcastId ? '条节目' : '部播客'" mode="cursor"

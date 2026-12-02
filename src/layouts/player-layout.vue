@@ -477,9 +477,9 @@ function applySettingsAction(action: SettingsAction): void {
       (Object.keys(state.settings) as (keyof PlayerSettings)[]).some(
         key => typeof incoming[key] !== typeof state.settings[key]
       ) ||
-      !Number.isFinite(incoming.crossfade) ||
-      incoming.crossfade < 0 ||
-      incoming.crossfade > 12
+      !Number.isFinite(incoming.localPcmFadeSeconds) ||
+      incoming.localPcmFadeSeconds < 0 ||
+      incoming.localPcmFadeSeconds > 12
     )
       return
     for (const key of Object.keys(state.settings) as (keyof PlayerSettings)[]) {
@@ -512,7 +512,7 @@ function applySettingsAction(action: SettingsAction): void {
   )
     return
   if (
-    action.key === 'crossfade' &&
+    action.key === 'localPcmFadeSeconds' &&
     (typeof action.value !== 'number' ||
       !Number.isFinite(action.value) ||
       action.value < 0 ||

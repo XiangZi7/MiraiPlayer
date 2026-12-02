@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, useTemplateRef } from 'vue'
+import { useI18n } from 'vue-i18n'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import { useSlidingPill } from '@/composables/useSlidingPill'
 const props = withDefaults(
@@ -22,6 +23,11 @@ const props = withDefaults(
 const current = defineModel<number>('current', { default: 1 })
 const emit = defineEmits<{ more: [] }>()
 const root = useTemplateRef<HTMLElement>('root')
+const { t } = useI18n()
+const unitNames = {
+  首: 'songs', 个歌单: 'playlists', 位歌手: 'artists', 张专辑: 'albums', '个 MV': 'videos',
+  条评论: 'comments', 条回复: 'replies', 部播客: 'podcasts', 条节目: 'episodes',
+} as const
 // 优先使用实际可访问的页码数量，普通列表继续从条数和每页容量计算。
 const pages = computed(
   () =>
@@ -30,20 +36,7 @@ const pages = computed(
       ? current.value + (props.hasNext ? 1 : 0)
       : Math.ceil((props.total ?? 0) / props.pageSize))
 )
-const pageLabel = computed(
-  () =>
-    ({
-      首: '歌曲分页',
-      个歌单: '歌单分页',
-      位歌手: '歌手分页',
-      张专辑: '专辑分页',
-      '个 MV': 'MV 分页',
-      条评论: '评论分页',
-      条回复: '回复分页',
-      部播客: '播客分页',
-      条节目: '节目分页',
-    })[props.unit]
-)
+const pageLabel = computed(() => t(`pagination.labels.${unitNames[props.unit]}`))
 const visible = computed(() =>
   props.mode === 'load-more' ? props.hasNext : pages.value > 1
 )
@@ -93,29 +86,21 @@ function go(page: number): void {
     <BaseButton
       v-if="mode === 'load-more'"
       class="pg-btn pg-more min-h-8 place-items-center rounded-full px-3 text-xs font-semibold"
-      aria-label="加载更多回复"
+      :aria-label="t('pagination.moreReplies')"
       :disabled="disabled"
       :loading="loading"
       @click="emit('more')"
     >
-      加载更多回复
+      {{ t('pagination.moreReplies') }}
     </BaseButton>
     <template v-else>
       <BaseButton
         class="pg-btn h-[34px] min-w-[34px] place-items-center rounded-full border-none bg-transparent p-[0_7px] font-mono text-[12.5px] font-extrabold text-inherit"
         :disabled="controlsDisabled || current <= 1"
-        aria-label="上一页"
+        icon="chevron-left"
+        :aria-label="t('pagination.previous')"
         @click="go(current - 1)"
-        ><svg
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2.4"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        >
-          <path d="M14.5 5.5L8 12l6.5 6.5" /></svg
-      ></BaseButton>
+      />
       <template
         v-for="(page, index) in slots"
         :key="index"
@@ -132,7 +117,7 @@ function go(page: number): void {
           :class="{ on: page === current }"
           :disabled="controlsDisabled && page !== current"
           :data-slide-value="String(page)"
-          :aria-label="'第 ' + page + ' 页'"
+          :aria-label="t('pagination.page', { page })"
           :aria-current="page === current ? 'page' : undefined"
           @click="go(Number(page))"
           >{{ page }}</BaseButton
@@ -144,27 +129,19 @@ function go(page: number): void {
           aria-hidden="true"
           >…</span
         >
-        <span class="sr-only">后面还有评论</span>
+        <span class="sr-only">{{ t('pagination.moreComments') }}</span>
       </template>
       <BaseButton
         class="pg-btn h-[34px] min-w-[34px] place-items-center rounded-full border-none bg-transparent p-[0_7px] font-mono text-[12.5px] font-extrabold text-inherit"
         :disabled="controlsDisabled || current >= pages"
-        aria-label="下一页"
+        icon="chevron-right"
+        :aria-label="t('pagination.next')"
         @click="go(current + 1)"
-        ><svg
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2.4"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        >
-          <path d="M9.5 5.5L16 12l-6.5 6.5" /></svg
-      ></BaseButton>
+      />
       <span
         v-if="total != null"
         class="pg-total m-[0_8px_0_6px] text-[11px] font-bold whitespace-nowrap opacity-[.6]"
-        >共 {{ total }} {{ unit }}</span
+        >{{ t(`pagination.totals.${unitNames[unit]}`, total) }}</span
       ><span
         class="pg-pill pointer-events-none absolute top-[0] left-[0] z-[0] rounded-full opacity-[0]"
         data-slide-pill

@@ -14,7 +14,7 @@ const snapshotFields = ['title', 'artists', 'album', 'duration_ms', 'isrc', 'cov
 const itemExtensionFields = ['import_source_index', 'import_source_ref', 'import_source_type', 'imported_from_item_id']
 const snapshotExtensionFields = ['canonical_ref', 'playable', 'available_qualities', 'mv_ref', 'video_kind', 'published_at', 'podcast_ref', 'audio_ref', 'serial_number', 'description', 'category', 'region', 'current_program', 'has_direct_stream']
 
-type PortablePlatform = 'netease' | 'kuwo' | 'qq' | 'migu'
+type PortablePlatform = 'netease' | 'kuwo' | 'qq' | 'migu' | 'soda'
 type PortableRef = `${PortablePlatform}:${string}`
 
 interface UniSong {
@@ -78,6 +78,7 @@ function portableRef(value: unknown): PortableRef | undefined {
   if ((platform === 'netease' || platform === 'kuwo' || platform === 'migu') && numericId.test(id))
     return `${platform}:${id}`
   if (platform === 'qq' && /^[A-Za-z0-9]{14}$/.test(id)) return `${platform}:${id}`
+  if (platform === 'soda' && /^[1-9][0-9]{18}$/.test(id)) return `${platform}:${id}`
 }
 
 // 保存显示快照的最小子集。封面、版权编号、媒体和可播放状态在本机授权流程中另行读取。
@@ -158,6 +159,7 @@ export function uniPlaylistTracks(document: UniPlaylistDocument): CatalogTrack[]
       kuwo: () => `https://www.kuwo.cn/play_detail/${id}`,
       qq: () => `https://y.qq.com/n/ryqq/songDetail/${id}`,
       migu: () => `https://music.migu.cn/v5/#/playlist?${new URLSearchParams({ search: title, playlistType: 'ordinary' })}`,
+      soda: () => `https://www.qishui.com/track/${id}`,
     }
     return { platform, id, title, artists, album, durationMs: duration_ms, sourceUrl: makeSource[platform](), coverUrl: null }
   })

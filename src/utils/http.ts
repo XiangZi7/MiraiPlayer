@@ -22,6 +22,8 @@ const errorMessages: Readonly<Record<string, string>> = {
   favorites_scope_required: '请重新扫码登录网易云，授权同步喜欢的歌曲。',
   library_scope_required: '请重新扫码登录网易云，单独授权账号歌单。',
   playlist_order_conflict: '平台歌单顺序已变化，正在刷新，请重新核对移动位置。',
+  comments_scope_required: '请重新扫码登录网易云并授予评论权限。',
+  comment_update_unconfirmed: '暂时无法确认平台是否提交成功，请先核对评论状态。',
   playback_store_unavailable:
     '服务端暂时无法读写已保存的播放授权，请稍后重试。',
   auth_identity_invalid: '音乐平台未能确认有效账号，请重新扫码。',

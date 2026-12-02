@@ -15,6 +15,7 @@ import {
   useLocalStorage,
 } from '@vueuse/core'
 import { artworkColor } from '@/services/player/artwork-color'
+import { readOnlyCatalogLyrics } from '@/services/player/catalog-lyrics'
 import { defaultCover } from '@/constants/music'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import SlidingTabs from '@/components/ui/SlidingTabs.vue'
@@ -30,7 +31,9 @@ import { usePlayer } from '@/composables/usePlayer'
 defineProps<{ trackCommentsAvailable: boolean; trackCommentsOpen: boolean }>()
 const emit = defineEmits<{ 'track-comments': [event: MouseEvent] }>()
 const player = usePlayer()
-const previewLyrics = computed(() => player.tracks[player.state.idx]?.catalog?.platform === 'qq')
+const previewLyrics = computed(() =>
+  readOnlyCatalogLyrics(player.tracks[player.state.idx]?.catalog?.platform, player.state.catalogStatus)
+)
 const { settings, stage, playing, audioLoading, fsQ } = toRefs(player.state)
 // 首次展开队列才挂载虚拟列表，本次舞台内保留它完成退场，下次进场再按需创建。
 const queueMounted = computed<boolean>(previous => stage.value && (fsQ.value || previous === true))

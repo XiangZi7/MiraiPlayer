@@ -95,7 +95,7 @@ function addQueue(): void {
       <div class="panel-scroll min-h-0 space-y-3 overflow-y-auto px-5 pt-5 pb-4">
         <h2 :id="titleId" class="text-base font-semibold">导入 Uni Playlist</h2>
         <p :id="descriptionId" class="text-xs leading-relaxed text-white/65">
-          选择 4 MiB 以内的 TuneWeave v1 文件。支持网易云、酷我、QQ 音乐和咪咕的歌曲，每份最多 3,000 首。
+          选择 4 MiB 以内的 TuneWeave v1 文件。支持网易云、酷我、QQ 音乐、咪咕和汽水的歌曲，每份最多 3,000 首。
         </p>
         <input ref="fileField" type="file" accept=".json,application/json" hidden @change="readFile" />
         <BaseButton

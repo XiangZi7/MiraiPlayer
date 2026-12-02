@@ -8,7 +8,8 @@ import { notify } from '@/services/notification'
 import { isLinkedMusicPlatform, playbackQualityOptions } from '@/constants/music'
 import type { CatalogSource, LocalAudioSource } from '@/types/prototype'
 import { catalogKey } from '@/services/player/catalog'
-import { localAudioKey, openLocalAudio } from '@/services/player/local-audio'
+import { localAudioKey, openLocalAudio, openLocalPcm } from '@/services/player/local-audio'
+import { createLocalAudioTransition } from '@/services/player/local-audio-transition'
 import { getTuneWeavePlayback } from '@/services/player/tuneweave-session'
 import { apiBaseUrl } from '@/utils/http'
 import { routeAudioOutput } from '@/services/player/audio-output'
@@ -25,6 +26,15 @@ import {
 
 export type CatalogAudioStatus = PlaybackStatus | 'loading' | 'error' | null
 
+interface LocalTransitionTarget {
+  /** 当前队列中下一条的真实索引和位置。 */
+  index: number
+  position: number
+  /** 已加入本机曲库的音频与本次淡化配置。 */
+  track: LocalAudioSource
+  fade: number
+}
+
 interface AudioEvents {
   time: (time: number, duration: number) => void
   playing: (playing: boolean) => void
@@ -34,6 +44,7 @@ interface AudioEvents {
   ended: () => void
   equalizer?: (status: EqualizerStatus) => void
   output?: (device: string) => void
+  handoff?: (target: LocalTransitionTarget, time: number, duration: number) => boolean
 }
 
 // 播放请求被取消时保留原有交互处理，只有媒体读取或解码失败才尝试替代音源。
@@ -45,11 +56,12 @@ function mediaLoadFailed(error: unknown, element: HTMLAudioElement): boolean {
   )
 }
 
-// 主窗口拥有唯一活动音频元素；EQ 默认不接管，上游签名地址只在当前曲目内存中保留。
+// 主窗口统一控制普通媒体与本机 PCM 时钟，上游签名地址只在当前曲目内存中保留。
 export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
   let destroyed = false
   let loaded: string | null = null
   let pending: AbortController | undefined
+  let pendingLocalSeek = false
   let version = 0
   let nativeFallback = false
   let requestedPlaying = false
@@ -87,6 +99,156 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
   let audio = makeAudio()
   let spectrum = canvas ? createSpectrum(canvas, audio) : undefined
   let equalizer = makeEqualizer(audio)
+  type PcmGraph = NonNullable<Awaited<ReturnType<typeof equalizer.preparePcm>>>
+  interface ActivePcm {
+    engine: ReturnType<typeof createLocalAudioTransition>
+    graph: PcmGraph
+    key: string
+    track: LocalAudioSource
+    url: string
+    position: number
+    readyAfter: number
+    attempted?: LocalTransitionTarget
+    next?: { key: string; target: LocalTransitionTarget; url: string }
+    request?: AbortController
+  }
+  let transitionTarget: LocalTransitionTarget | undefined
+  let pcm: ActivePcm | undefined
+  let pcmClock: ReturnType<typeof setInterval> | undefined
+  let pcmSequence = 0
+  let recovering = false
+
+  // 只有原生完整本机文件参与衔接，标记试听或范围不明的已下载音频沿用常规路径。
+  function eligibleLocalPcm(track: LocalAudioSource): boolean {
+    return track.available && (track.status === null || track.status === 'full')
+  }
+
+  // 停止预读；实际排定的交接在 PCM 引擎中同步撤销，暂停后可重新准备。
+  function cancelPcmNext(active: ActivePcm): void {
+    active.request?.abort()
+    active.request = undefined
+    active.attempted = undefined
+    active.next = undefined
+  }
+
+  // 设置或队列变更时只撤销失效的后继条目，已经交接的混音尾音可以自然完成。
+  function setLocalTransitionTarget(target?: LocalTransitionTarget): void {
+    const previous = transitionTarget
+    if (previous?.index === target?.index && previous?.position === target?.position &&
+      previous?.track === target?.track && previous?.fade === target?.fade) return
+    transitionTarget = target
+    const active = pcm
+    if (active && (active.next || active.request)) {
+      active.engine.clearNext()
+      cancelPcmNext(active)
+    }
+  }
+
+  // 以本次顺序队列条目的身份申请独立票据，未能及时准备时仍由普通结束事件续播。
+  async function preparePcmNext(active: ActivePcm): Promise<void> {
+    const target = transitionTarget
+    if (!target || !eligibleLocalPcm(target.track) || !requestedPlaying || active.attempted === target ||
+      active.request || active.graph.context.currentTime < active.readyAfter) return
+    const request = new AbortController()
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(8000)])
+    active.request = request
+    active.attempted = target
+    const key = 'queue:' + ++pcmSequence
+    try {
+      const next = await openLocalAudio(target.track, signal)
+      if (!next || next.gain !== 1 || signal.aborted || pcm !== active || transitionTarget !== target) return
+      const file = await openLocalPcm(next.url, key, signal)
+      if (!file || signal.aborted || pcm !== active || transitionTarget !== target) return
+      active.next = { key, target, url: next.url }
+      const result = await active.engine.prepareNext(file, target.fade, signal)
+      if (result !== 'scheduled' && result !== 'ready' && active.next?.key === key) active.next = undefined
+    } catch {
+      if (active.next?.key === key) active.next = undefined
+    } finally {
+      if (active.request === request) active.request = undefined
+    }
+  }
+
+  // PCM 使用与采样调度相同的时钟发布位置，墙钟只决定界面更新频率。
+  function publishPcm(active: ActivePcm): void {
+    if (pcm !== active) return
+    const position = active.engine.snapshot()
+    if (!position || pcm !== active) return
+    active.position = position.frame / position.sampleRate
+    events.time(active.position, position.totalFrames / position.sampleRate)
+    if (position.playing) void preparePcmNext(active)
+  }
+
+  // 暂停时无需周期刷新，只有实际播放的 PCM 才驱动界面快照和后继预读。
+  function startPcmClock(active: ActivePcm): void {
+    clearInterval(pcmClock)
+    if (pcm === active && requestedPlaying) pcmClock = setInterval(() => publishPcm(active), 125)
+  }
+
+  // 一次释放 PCM 的时钟、缓冲和分析支路，普通元素随后可以安全使用同一输出图。
+  function disposePcm(): void {
+    const active = pcm
+    pcm = undefined
+    clearInterval(pcmClock)
+    pcmClock = undefined
+    if (active) {
+      cancelPcmNext(active)
+      active.engine.destroy()
+    }
+    spectrum?.setPcmAnalyser(undefined)
+    equalizer.releasePcm()
+  }
+
+  // 只在已选路由和已授权文件都就绪时切换时钟，失败的准备仍交给普通音频元素。
+  async function playLocalPcm(track: LocalAudioSource, url: string, graph: PcmGraph, time: number, signal: AbortSignal): Promise<boolean> {
+    const file = await openLocalPcm(url, 'queue:' + ++pcmSequence, signal)
+    if (!file || signal.aborted || !transitionTarget) return false
+    const engine = createLocalAudioTransition(graph.context, graph.input, {
+      handoff({ to, atFrame, overlapFrames }) {
+        const active = pcm
+        if (!active || active.engine !== engine) return
+        const next = active.next
+        const position = engine.snapshot()
+        if (!next || next.key !== to || next.target !== transitionTarget || !position) {
+          recoverNativePlayback(false)
+          return
+        }
+        active.next = undefined
+        active.readyAfter = (atFrame + overlapFrames) / position.sampleRate
+        const time = position.frame / position.sampleRate
+        const duration = position.totalFrames / position.sampleRate
+        if (!events.handoff?.(next.target, time, duration)) {
+          recoverNativePlayback(false)
+          return
+        }
+        active.track = next.target.track
+        active.key = to
+        active.url = next.url
+        active.position = time
+        loaded = localAudioKey(active.track)
+      },
+      ended() {
+        if (pcm?.engine === engine && requestedPlaying) events.ended()
+      },
+    })
+    const result = await engine.prepareCurrent(file, time, signal)
+    if (result === 'ready' && pendingPosition !== undefined) engine.seek(pendingPosition)
+    if (result !== 'ready' || signal.aborted || !transitionTarget || graph.context.state !== 'running' || !engine.play()) {
+      engine.destroy()
+      return false
+    }
+    const active = { engine, graph, track, key: file.key, url, position: pendingPosition ?? time, readyAfter: 0 }
+    pendingPosition = undefined
+    pcm = active
+    loaded = localAudioKey(track)
+    graph.input.gain.value = audio.volume
+    equalizer.activatePcm()
+    spectrum?.setPcmAnalyser(graph.analyser)
+    events.playing(true)
+    publishPcm(active)
+    startPcmClock(active)
+    return true
+  }
 
   // 宿主的多次设备切换按顺序完成，旧请求不会晚于新选择覆盖活动设备。
   function queueOutput<T>(operation: () => Promise<T>): Promise<T> {
@@ -191,7 +353,7 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     // 记录媒体监听，替换及销毁时成组清理。
     function listen(type: string, callback: () => void): void {
       const guarded = () => {
-        if (!destroyed && element === audio) callback()
+        if (!destroyed && !pcm && element === audio) callback()
       }
       element.addEventListener(type, guarded)
       listeners.push([type, guarded])
@@ -296,12 +458,28 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
   }
 
   // 已接管音频的 Context/连接失败时恢复当前原声，保留时钟、音量和真实频谱机制。
-  function recoverNativePlayback(): void {
-    if (destroyed) return
+  function recoverNativePlayback(syncPcm = true): void {
+    if (destroyed || recovering) return
+    recovering = true
     const recoveryVersion = ++version
     pending?.abort()
     pending = undefined
-    const restored = replaceWithNativeAudio(true)
+    pendingLocalSeek = false
+    const active = pcm
+    // PCM 回退使用刚才已获授权的曲目和当前读点，普通元素不会重播上一首。
+    if (active) {
+      const position = syncPcm ? active.engine.snapshot() : undefined
+      if (position?.key === active.key) active.position = position.frame / position.sampleRate
+      disposePcm()
+    }
+    const restored = replaceWithNativeAudio(!active)
+    if (active) {
+      pendingPosition = active.position
+      audio.crossOrigin = 'anonymous'
+      audio.src = active.url
+      restored.wasPlaying = requestedPlaying
+    }
+    recovering = false
     if (!restored.wasPlaying || !restored.key) return
     const current = audio
     void playElement(current, element =>
@@ -323,7 +501,9 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     version++
     pending?.abort()
     pending = undefined
+    pendingLocalSeek = false
     loaded = null
+    disposePcm()
     cachedPlayback = undefined
     pendingPosition = undefined
     events.quality?.('', null)
@@ -343,7 +523,17 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     if (pending && !loaded) events.status(null)
     pending?.abort()
     pending = undefined
+    pendingLocalSeek = false
     events.loading?.(false)
+    if (pcm) {
+      const active = pcm
+      clearInterval(pcmClock)
+      pcmClock = undefined
+      active.engine.pause()
+      cancelPcmNext(active)
+      active.readyAfter = 0
+      publishPcm(active)
+    } else equalizer.releasePcm()
     equalizer.cancel()
     audio.pause()
     events.playing(false)
@@ -359,7 +549,7 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
   }
 
   // 在线音源先核查平台授权，本机音源由原生清单换取当前文件的媒体票据。
-  async function play(track: CatalogSource | LocalAudioSource, preferredQuality = 'auto'): Promise<void> {
+  async function play(track: CatalogSource | LocalAudioSource, preferredQuality = 'auto', position = 0): Promise<void> {
     if (destroyed || pending) return
     requestedPlaying = true
     spectrum?.resume()
@@ -369,14 +559,19 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     const local = 'localId' in track
     const key = local ? localAudioKey(track) : catalogKey(track)
     const needsLoad = loaded !== key || !!audio.error
+    pendingLocalSeek = local && needsLoad
     const failedCache = loaded === key && audio.error ? cachedPlayback : undefined
     const failedCachePosition = failedCache ? audio.currentTime || failedCache.position : undefined
-    events.loading?.(needsLoad || audio.readyState < 3)
+    events.loading?.(needsLoad || (!pcm && audio.readyState < 3))
     if (needsLoad) {
       equalizer.setSourceSupported(null)
       equalizer.setReplayGain()
     }
-    void equalizer.prepare()
+    const pcmGraph = local && needsLoad && transitionTarget && events.handoff && eligibleLocalPcm(track) && isTauri() &&
+      typeof AbortSignal.any === 'function' && typeof AbortSignal.timeout === 'function'
+      ? equalizer.preparePcm(audio.volume)
+      : undefined
+    if (!pcmGraph && !pcm) void equalizer.prepare()
     // 每次取源、缓存查询或更换媒体后，核对当前操作是否仍拥有音频元素。
     const current = (element = audio) =>
       !destroyed && !operation.signal.aborted && playVersion === version && element === audio
@@ -393,10 +588,20 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
             return
           }
           spectrum?.reset()
-          loaded = key
           nativeFallback = false
           events.status(track.status ?? 'full')
           events.quality?.('', null)
+          if (pcmGraph) {
+            const graph = await pcmGraph
+            if (!current()) return
+            if (graph && playback.gain === 1) {
+              const signal = AbortSignal.any([operation.signal, AbortSignal.timeout(2400)])
+              if (await playLocalPcm(track, playback.url, graph, position, signal)) return
+              if (!current()) return
+            }
+            equalizer.releasePcm()
+          }
+          loaded = key
           audio.crossOrigin = 'anonymous'
           audio.src = playback.url
           equalizer.setReplayGain(playback.gain)
@@ -434,9 +639,15 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
         }
         if (track.platform === 'qq' && response.status !== 'preview')
           throw new Error('QQ 音乐未确认此音频为官方试听。')
-        const stream = new URL(response.url)
+        const relay = new URL(getCatalogAudioUrl(track.platform, track.id, publicQuality))
+        const stream = new URL(response.url, track.platform === 'soda' ? relay : undefined)
         if (!['https:', 'http:'].includes(stream.protocol))
           throw new Error('平台返回了无效音频地址。')
+        if (track.platform === 'soda' && (
+          (response.status !== 'full' && response.status !== 'preview') || stream.origin !== relay.origin ||
+          stream.pathname !== relay.pathname || stream.username || stream.password || stream.hash ||
+          stream.search !== '?scope=' + response.status
+        )) throw new Error('汽水音乐未确认此音频的播放范围。')
         const bitrateKbps = response.bitrateKbps && Number.isFinite(response.bitrateKbps) && response.bitrateKbps > 0
           ? response.bitrateKbps
           : null
@@ -483,9 +694,9 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
             cachedPlayback = undefined
           }
         }
-        const proxyUrl = response.accountPlayback
+        const proxyUrl = response.accountPlayback || track.platform === 'soda'
           ? stream.href
-          : getCatalogAudioUrl(track.platform, track.id, publicQuality)
+          : relay.href
         pendingPosition = restoreTime
         audio.src = proxyUrl
         const proxyElement = audio
@@ -494,6 +705,7 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
         } catch (error) {
           if (!current(proxyElement)) return
           if (!mediaLoadFailed(error, proxyElement)) throw error
+          if (track.platform === 'soda') throw error
           // 无 CORS 直链不能留在受 Web Audio 接管的元素上，否则浏览器会输出静音。
           pendingPosition ??= proxyElement.currentTime || undefined
           if (equalizer.attached) replaceWithNativeAudio(false)
@@ -508,7 +720,12 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
           void invoke('cache_playback_audio', { input: cacheInput }).catch(() => {})
         return
       }
-      await playElement(audio, current)
+      if (pcm) {
+        const active = pcm
+        if (active.engine.play() || active.engine.snapshot()?.playing) events.playing(true)
+        publishPcm(active)
+        startPcmClock(active)
+      } else await playElement(audio, current)
     } catch (error) {
       if (!destroyed && !operation.signal.aborted && playVersion === version) {
         fail(
@@ -522,6 +739,7 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     } finally {
       if (pending === operation) {
         pending = undefined
+        pendingLocalSeek = false
         events.loading?.(false)
       }
     }
@@ -529,6 +747,25 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
 
   // 拖动进度和根层的缓存恢复都直接控制唯一媒体时间；未就绪时等待 metadata 回调再调用。
   function seek(time: number): void {
+    if (pendingLocalSeek && !loaded && Number.isFinite(time)) {
+      pendingPosition = Math.max(0, time)
+      return
+    }
+    if (pcm) {
+      const active = pcm
+      if (Math.abs(active.position - time) < 0.001) return
+      const wasPlaying = active.engine.snapshot()?.playing
+      const position = active.engine.seek(time)
+      cancelPcmNext(active)
+      active.readyAfter = 0
+      if (pcm === active) {
+        if (position) {
+          active.position = position.frame / position.sampleRate
+          if (wasPlaying && position.frame === position.totalFrames && requestedPlaying) events.ended()
+        }
+      }
+      return
+    }
     if (loaded && audio.readyState > 0 && Number.isFinite(time)) {
       audio.currentTime = Math.max(0, time)
       if (cachedPlayback) cachedPlayback.position = audio.currentTime
@@ -537,6 +774,10 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
 
   // 逐字填色读取当前媒体元素的位置，切源和原声回退后仍使用真实时钟。
   function position(): number | undefined {
+    if (pcm) {
+      const snapshot = pcm.engine.snapshot()
+      if (snapshot) return snapshot.frame / snapshot.sampleRate
+    }
     return loaded ? audio.currentTime : undefined
   }
 
@@ -576,9 +817,12 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
 
   // 音量和静音由主播放器统一控制，异常外部输入不污染媒体参数。
   function setVolume(volume: number): void {
-    audio.volume = Number.isFinite(volume)
+    const next = Number.isFinite(volume)
       ? Math.max(0, Math.min(1, volume))
       : 0
+    if (next === audio.volume) return
+    audio.volume = next
+    if (pcm) pcm.graph.input.gain.setTargetAtTime(next, pcm.graph.context.currentTime, 0.015)
   }
 
   // 布局卸载后移除媒体监听、源、频谱及 Context，不允许迟到事件再次发布状态。
@@ -600,6 +844,7 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     position,
     setOutputDevice,
     setEqualizer,
+    setLocalTransitionTarget,
     bindSpectrumViews,
     setSpectrumMotion,
     setSpectrumArtwork,

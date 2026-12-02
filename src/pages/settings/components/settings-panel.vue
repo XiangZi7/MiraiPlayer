@@ -32,6 +32,9 @@ const { state, qualityPlatform, setSetting, setNowPlaying } = usePlayer()
 const { t } = useI18n()
 const { settings, npOpen } = toRefs(state)
 const appInfo = __APP_INFO__
+const localTransitionAvailable = isTauri()
+const gaplessDescriptionId = useId()
+const crossfadeDescriptionId = useId()
 const qualityDescriptionId = useId()
 const outputDescriptionId = useId()
 const autostartDescriptionId = useId()
@@ -77,7 +80,7 @@ async function openProject(event: MouseEvent): Promise<void> {
 
 // 淡化滑块更新当前设置草稿，由底栏的应用或保存统一提交。
 function updateCrossfade(event: Event): void {
-  setSetting('crossfade', Number((event.target as HTMLInputElement).value))
+  setSetting('localPcmFadeSeconds', Number((event.target as HTMLInputElement).value))
 }
 
 const bannerArtInput = useTemplateRef<HTMLInputElement>('bannerArtInput')
@@ -181,30 +184,36 @@ function pickBannerCharacter(value: string): void {
         >
           <div class="set-row flex items-center gap-[14px] p-[12px_0]">
             <div class="set-txt min-w-[0] flex-1">
-              <b>无缝播放</b><span>预留选项，尚未接入真实无缝音频衔接</span>
+              <b>无缝播放</b>
+              <span :id="gaplessDescriptionId">{{ localTransitionAvailable ? '顺序播放兼容的本机 PCM16 WAV 时，按采样帧衔接下一首。' : '在桌面版顺序播放本机 PCM16 WAV 时可用。' }}</span>
             </div>
             <!-- 页面操作按钮：复用公共按钮的点击、禁用与加载语义。 -->
             <BaseButton
               class="switch relative h-[25px] w-[42px] flex-none rounded-full p-0"
-              :class="{ on: settings.gapless }"
+              :class="{ on: settings.localPcmGapless }"
               role="switch"
-              :aria-checked="settings.gapless"
-              @click="setSetting('gapless', !settings.gapless)"
+              :aria-checked="settings.localPcmGapless"
+              :aria-describedby="gaplessDescriptionId"
+              :disabled="!localTransitionAvailable"
+              @click="setSetting('localPcmGapless', !settings.localPcmGapless)"
               aria-label="无缝播放"
               ><i></i
             ></BaseButton>
           </div>
           <div class="set-row flex items-center gap-[14px] p-[12px_0]">
             <div class="set-txt min-w-[0] flex-1">
-              <b>交叉淡化</b><span>预留选项，尚未接入双音轨交叉淡化</span>
+              <b>交叉淡化</b>
+              <span :id="crossfadeDescriptionId">{{ localTransitionAvailable ? '在兼容的本机 WAV 之间重叠淡入淡出。开启时优先采用所设淡化时长。' : '在桌面版顺序播放本机 PCM16 WAV 时可用。' }}</span>
             </div>
             <!-- 页面操作按钮：复用公共按钮的点击、禁用与加载语义。 -->
             <BaseButton
               class="switch relative h-[25px] w-[42px] flex-none rounded-full p-0"
-              :class="{ on: settings.crossfadeOn }"
+              :class="{ on: settings.localPcmCrossfade }"
               role="switch"
-              :aria-checked="settings.crossfadeOn"
-              @click="setSetting('crossfadeOn', !settings.crossfadeOn)"
+              :aria-checked="settings.localPcmCrossfade"
+              :aria-describedby="crossfadeDescriptionId"
+              :disabled="!localTransitionAvailable"
+              @click="setSetting('localPcmCrossfade', !settings.localPcmCrossfade)"
               aria-label="交叉淡化"
               ><i></i
             ></BaseButton>
@@ -214,17 +223,19 @@ function pickBannerCharacter(value: string): void {
               <b>淡化时长</b
               ><span
                 >交叉淡化持续的秒数 · 当前
-                <span>{{ settings.crossfade }} 秒</span></span
+                <span>{{ settings.localPcmFadeSeconds }} 秒</span></span
               >
             </div>
-            <div class="set-slider w-[172px] flex-none">
+            <div class="set-slider w-[min(35vw,172px)] flex-none">
               <input
                 type="range"
+                class="disabled:cursor-not-allowed disabled:opacity-50"
                 min="0"
                 max="12"
                 step="1"
-                :value="settings.crossfade"
-                :style="{ '--p': (settings.crossfade / 12) * 100 + '%' }"
+                :value="settings.localPcmFadeSeconds"
+                :style="{ '--p': (settings.localPcmFadeSeconds / 12) * 100 + '%' }"
+                :disabled="!localTransitionAvailable || !settings.localPcmCrossfade"
                 @input="updateCrossfade"
                 aria-label="交叉淡化时长"
               />

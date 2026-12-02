@@ -14,7 +14,7 @@ export const rememberPlayback =
     ['127.0.0.1', 'localhost', '[::1]'].includes(service.hostname))
 const server = service.href
 export const playbackAccount = shallowRef<
-  (QrLoginProfile & { badge: string; favorites: boolean; history: boolean; library: boolean; collections: boolean }) | null
+  (QrLoginProfile & { badge: string; favorites: boolean; history: boolean; library: boolean; collections: boolean; comments: boolean }) | null
 >(null)
 // 只有主动切换或撤销身份才丢弃当前音源，启动恢复不会打断首次点播。
 export const playbackRevision = shallowRef(0)
@@ -132,6 +132,7 @@ function applyGrant(profile: QrLoginProfile, grant?: PlaybackGrant): boolean {
     history: grant.history === true,
     library: grant.library === true,
     collections: grant.collections === true,
+    comments: grant.comments === true,
   }
   clearTimeout(expiry)
   scheduleExpiry()

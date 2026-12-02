@@ -41,6 +41,7 @@ const catalogIcons = {
   qq: { icon: uiIcons.music, color: '#16875b' },
   bilibili: { icon: uiIcons['tv-minimal-play'], color: '#087da1' },
   migu: { icon: uiIcons['audio-lines'], color: '#5766b5' },
+  soda: { icon: uiIcons.music, color: '#8258bc' },
 }
 </script>
 

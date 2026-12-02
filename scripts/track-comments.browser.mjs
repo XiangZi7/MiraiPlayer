@@ -65,6 +65,9 @@ const glassStyle =
     ? 'liquid'
     : 'frosted'
 const requests = []
+let actionFixturesEnabled = false
+let likedInFixture = false
+let rejectNextWrite = false
 const pending = new Map()
 const errors = []
 let heldPage
@@ -287,10 +290,15 @@ async function respond({ requestId, request }) {
     return
   }
   const url = new URL(request.url)
+  const secret = Object.entries(request.headers).find(([name]) => name.toLowerCase() === 'authorization')?.[1]
+  const action = /^\/api\/v1\/netease\/auth\/comments\/track\/(301|302)(?:\/(\d+)\/(replies|like))?$/.exec(url.pathname)
+  const payload = action && request.postData ? JSON.parse(request.postData) : undefined
   requests.push({
     method: request.method,
     path: url.pathname,
     params: url.searchParams,
+    authorized: secret === 'Bearer ' + 'C'.repeat(43),
+    payload,
   })
   const hold =
     heldPage &&
@@ -308,7 +316,31 @@ async function respond({ requestId, request }) {
     heldTrack = undefined
     await pendingTrack.promise
   }
-  const data = request.method === 'GET' ? fixture(url) : null
+  let data = request.method === 'GET' ? fixture(url) : null
+  let status
+  if (actionFixturesEnabled && url.pathname.endsWith('/platforms/comment-actions'))
+    data = [{ platform: 'netease', resourceKinds: ['track', 'playlist', 'mv'], post: true, reply: true, like: true }]
+  else if (actionFixturesEnabled && request.method === 'POST' && url.pathname.endsWith('/netease/auth/qr')) {
+    data = { platform: 'netease', status: 'waiting', sessionId: 'Q'.repeat(43), expiresAt: new Date(Date.now() + 60000).toISOString(),
+      qrCodeUrl: 'data:image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>').toString('base64') }
+  } else if (actionFixturesEnabled && action && request.method !== 'OPTIONS') {
+    const [, resourceId, parent, operation] = action
+    const fields = { platform: 'netease', resourceKind: 'track', resourceId }
+    if (secret !== 'Bearer ' + 'C'.repeat(43)) {
+      status = 401
+      data = { detail: { code: 'login_required' } }
+    } else if (request.method === 'POST' && rejectNextWrite) {
+      rejectNextWrite = false
+      status = 409
+      data = { detail: { code: 'comment_update_unconfirmed' } }
+    } else if (operation === 'like') {
+      if (request.method === 'POST') likedInFixture = payload.liked
+      data = { ...fields, commentId: parent, liked: likedInFixture, likeCount: likedInFixture ? 9 : 8 }
+    } else if (request.method === 'POST') {
+      status = 201
+      data = { ...fields, commentId: '812', parentCommentId: parent ?? null, state: 'submitted' }
+    }
+  }
   const response =
     request.method === 'OPTIONS'
       ? { responseCode: 204, responseHeaders: [] }
@@ -316,7 +348,7 @@ async function respond({ requestId, request }) {
           /\/tracks\/(301|302)\/audio$/.test(url.pathname)
         ? audioResponse(request.headers)
         : {
-            responseCode: data ? 200 : request.method === 'GET' ? 404 : 405,
+            responseCode: status ?? (data ? 200 : request.method === 'GET' ? 404 : 405),
             responseHeaders: [
               { name: 'Content-Type', value: 'application/json' },
             ],
@@ -331,6 +363,7 @@ async function respond({ requestId, request }) {
       responseHeaders: [
         ...response.responseHeaders,
         { name: 'Access-Control-Allow-Origin', value: '*' },
+        { name: 'Access-Control-Allow-Methods', value: 'GET, POST, OPTIONS' },
         {
           name: 'Access-Control-Allow-Headers',
           value: 'content-type,range,authorization',
@@ -680,6 +713,80 @@ async function checkFullscreenTrackMotion(origin, firstSongPlay) {
   await screenshot('track-motion')
   await escape()
   await wait('关闭全屏并返回底栏', `!${visible(stage)} && ${visible(bottom)}`)
+}
+
+// 验证评论授权、写入意图和服务读回，只使用同一浏览器的模拟接口。
+async function checkCommentActions(origin) {
+  actionFixturesEnabled = true
+  const playlistPath = `#/playlist?playlist=netease%3A${playlist.id}`
+  const play = select('[data-panel="playlist"] [data-vue-tracklist] .track-row-play')
+  const dialog = select('dialog[open]')
+  const dialogButton = name => `[...(${dialog}?.querySelectorAll('button') ?? [])].find(button => button.textContent.trim() === ${JSON.stringify(name)})`
+  const authLink = select('[data-music-comments-list] a[href*="account=comments"], [href*="account=comments"]')
+  const formInput = select('dialog[open] textarea')
+  const writeCalls = () => requests.filter(entry => entry.method === 'POST' && entry.path.includes('/auth/comments/'))
+  await send('Page.navigate', { url: `${origin}/?commentActions=1${playlistPath}` })
+  await wait('歌单在新场景挂载', `!!${play}`)
+  await click(play)
+  await wait('评论入口已核对平台能力', `!!${bottom} && !${bottom}.disabled`)
+  await click(bottom)
+  await wait('服务声明评论操作后显示授权入口', `!!${authLink}`)
+  assert.equal(writeCalls().length, 0)
+  await click(authLink)
+  const consent = `([...(${dialog}?.querySelectorAll('label') ?? [])].find(label => label.textContent.includes('提交评论') || label.textContent.includes('发表评论'))?.querySelector('input'))`
+  await wait('评论用途必须独立勾选', `${consent}?.checked === false`)
+  await click(consent)
+  for (const end = Date.now() + 8000; !requests.some(entry => entry.params.get('comments') === 'true') && Date.now() < end;)
+    await delay(50)
+  assert.ok(requests.some(entry => entry.params.get('comments') === 'true' && !entry.params.has('library') && !entry.params.has('collections') && !entry.params.has('history')))
+  await evaluate(`(async () => {
+    const { acceptPlaybackGrant } = await import('/src/services/player/playback-session.ts')
+    await acceptPlaybackGrant({ userId: '801', displayName: '评论测试账号', avatarUrl: null }, {
+      token: 'C'.repeat(43), expiresAt: new Date(Date.now() + 90000).toISOString(), comments: true, isVip: false, vipLevel: null,
+    });
+    location.hash = ${JSON.stringify(playlistPath)};
+  })()`)
+  await wait('从扫码返回后歌单可操作', `location.hash === ${JSON.stringify(playlistPath)} && !!${play} && !${dialog}`)
+  await click(play)
+  await wait('已授权账号的歌曲评论入口可用', `!!${bottom} && !${bottom}.disabled`)
+  await click(bottom)
+  await wait('评论发布入口就绪', `!!(${button('发表评论')})`)
+  const likeAction = select('[aria-label="查看 歌曲评论作者 的评论点赞状态"]')
+  await wait('评论行显示操作', `!!${likeAction}`)
+  await click(likeAction)
+  await wait('首次直接打开也读取真实点赞状态', `${dialog}?.innerText.includes('尚未点赞')`)
+  await click(dialogButton('关闭'))
+  await wait('关掉点赞弹窗保留歌曲评论', `!${dialog} && ${visible(panel)}`)
+  await click(button('发表评论'))
+  await wait('发布弹窗显示实际账号并禁用空提交', `${dialog}?.innerText.includes('UID 801') && (${dialogButton('提交评论')})?.disabled`)
+  await evaluate(`${formInput}.value = '  一条待平台审核的评论  '; ${formInput}.dispatchEvent(new InputEvent('input', { bubbles: true }))`)
+  await click(dialogButton('提交评论'))
+  await wait('提交成功只显示平台已接收', `!${dialog} && document.body.innerText.includes('平台已接收提交')`)
+  assert.equal(writeCalls()[0].payload.content, '一条待平台审核的评论')
+  assert.equal(await evaluate(`${panel}.innerText.includes('一条待平台审核的评论')`), false)
+
+  await click(select('[aria-label="回复 歌曲评论作者"]'))
+  await wait('回复框显示原评论作者与目标', `${dialog}?.innerText.includes('回复 歌曲评论作者')`)
+  await evaluate(`${formInput}.value = '一条回复'; ${formInput}.dispatchEvent(new InputEvent('input', { bubbles: true }))`)
+  await click(dialogButton('提交回复'))
+  await wait('有效回复沿用平台确认状态', `!${dialog}`)
+  assert.ok(writeCalls()[1].path.endsWith('/track/301/51/replies'))
+
+  await click(likeAction)
+  await wait('先读实际点赞状态', `${dialog}?.innerText.includes('尚未点赞')`)
+  rejectNextWrite = true
+  await click(dialogButton('点赞'))
+  await wait('写入不明后须主动重新读取', `!!(${dialogButton('重新读取点赞状态')})`)
+  assert.equal(writeCalls().length, 3)
+  await click(dialogButton('重新读取点赞状态'))
+  await wait('确认平台尚未点赞后可再次手动提交', `${dialog}?.innerText.includes('尚未点赞')`)
+  await click(dialogButton('点赞'))
+  await wait('仅平台读回后显示点赞', `!!(${dialogButton('取消点赞')}) && ${panel}.innerText.includes('9 赞')`)
+  await evaluate(`(async () => { const { clearPlaybackGrant } = await import('/src/services/player/playback-session.ts'); clearPlaybackGrant(); })()`)
+  await wait('撤销授权后关弹窗并回到公开评论', `!${dialog} && !!${authLink}`)
+  assert.equal(writeCalls().length, 4)
+  assert.ok(writeCalls().every(entry => entry.authorized))
+  console.log('通过独立评论授权、提交与回复回执、点赞读回及撤销保护')
 }
 
 try {
@@ -1055,6 +1162,7 @@ try {
     )
     await checkDockNavigation()
     await checkFullscreenTrackMotion(origin, firstSongPlay)
+    if (process.argv.includes('--with-actions')) await checkCommentActions(origin)
     assert.deepEqual(errors, [])
     console.log(
       `歌曲及歌单评论与全屏 Chromium 回归通过（只读夹具、真实音频）：大窗 ${density.visible} 条和窄窗 ${narrowDensity.visible} 条完整可见，覆盖分页、楼中楼、请求隔离、焦点与切歌动效。`

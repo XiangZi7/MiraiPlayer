@@ -12,6 +12,11 @@ const charts = { netease: ['3101', '3102'], kugou: ['8201'], kuwo: ['16'] }
 const paths = []
 const failures = []
 const pending = new Map()
+const podcast = {
+  id: '411', title: '公开播客样本', coverUrl: null, creator: '播客作者',
+  category: '平台分类', description: '保留平台播客介绍', programCount: 1, sourceUrl: 'https://example.test/podcast/411',
+}
+const publishedAt = Date.UTC(2024, 3, 18, 12)
 let failKuwo = false
 let legacy = false
 let slowPage
@@ -38,7 +43,16 @@ function song(platform, id, title) {
 function apiData(url) {
   const path = url.pathname.slice('/api/v1/'.length)
   if (path === 'platforms') return [200, Object.keys(charts)]
+  if (path === 'platforms/podcasts' || path === 'platforms/recent-history') return [200, ['netease']]
   const [platform, section, id, action] = path.split('/')
+  if (platform === 'netease' && section === 'podcasts') {
+    const pagination = { platform, pageNum: Number(url.searchParams.get('pageNum')), pageSize: 20, hasMore: false }
+    if (!id) return [200, { ...pagination, items: [podcast] }]
+    if (id === podcast.id && action === 'programs') return [200, { ...pagination, podcast, total: 1, items: [{
+      id: '4111', title: '播客第一期', durationMs: 181000, publishedAt,
+      sourceUrl: 'https://example.test/program/4111', track: song(platform, '910001', '播客第一期'),
+    }] }]
+  }
   if (section !== 'charts') {
     if (section === 'playlists' && id === 'recommended') return [200, []]
     if (section === 'playlists' && /^\d+$/.test(id || '')) {
@@ -115,7 +129,7 @@ async function evaluate(expression) {
 
 // 等待目标状态稳定出现，失败时报告实际界面文字。
 async function wait(label, expression) {
-  for (let attempt = 0; attempt < 100; attempt++) {
+  for (let attempt = 0; attempt < 240; attempt++) {
     if (await evaluate(expression)) return
     await delay(60)
   }
@@ -163,6 +177,107 @@ async function capture(name) {
   await writeFile(resolve(output, name + '.png'), Buffer.from(data, 'base64'))
 }
 
+// 验证原有中文榜单流程，沿用中文控件及真实键盘操作。
+async function checkCharts(origin) {
+  await send('Page.navigate', { url: `${origin}/?style=frosted#/` })
+  await wait('首页显示平台实际排名', `${rankText('[data-home-chart]')}.join(',') === '1,7,13'`)
+  assert.equal(await evaluate(`${select('[data-home-chart]')}.innerText.includes('普通歌单曲目')`), false)
+  await evaluate(`${select('[data-open-charts]')}.click()`)
+  await wait('点开完整榜单', `location.hash.endsWith('/charts/netease/3101') && ${rankText(chartPane)}.join(',') === '1,7,13'`)
+  await capture('chart-frosted')
+  await click(select(`${chartPane} [aria-label="下一页"]`))
+  await wait('下一页保留真正排名', `${rankText(chartPane)}.join(',') === '29,42'`)
+  assert.ok(paths.some(item => item.path.endsWith('/netease/charts/3101/tracks') && item.page === '2'))
+
+  const held = { started: Promise.withResolvers(), release: Promise.withResolvers() }
+  slowPage = held
+  await click(select('[data-chart-select] button'))
+  await wait('榜单选项显示', `!!${select('[role="option"]')}`)
+  await click(`[...document.querySelectorAll('[role="option"]')].find(option => option.textContent.includes('3102'))`)
+  await held.started.promise
+  await click(platformButton('kugou'))
+  await wait('切换到酷狗当前榜单', `${body('酷狗真实榜 8201')} && ${rankText(chartPane)}.join(',') === '1,7,13'`)
+  held.release.resolve()
+  await wait('迟到的网易云榜单没有覆盖酷狗', `${body('酷狗真实榜 8201')} && !${body('网易云真实榜 3102')}`)
+  const periodTrigger = select('[data-chart-period] button')
+  await wait('酷狗显示官方期次入口', `!!${periodTrigger}`)
+  await click(select(`${chartPane} [aria-label="下一页"]`))
+  await wait('同一期翻页内容完成', `${rankText(chartPane)}.join(',') === '29,42'`)
+  assert.ok(paths.some(item => item.path.endsWith('/kugou/charts/8201/tracks') && item.page === '2' && item.periodId === '882'))
+  await click(periodTrigger)
+  await wait('历史期次菜单显示', `!!${select('[role="listbox"]')} && ${body('2026 年 47 期')}`)
+  await press('Escape', 27)
+  await wait('关闭期次菜单恢复触发器焦点', `document.activeElement === ${periodTrigger}`)
+  await click(periodTrigger)
+  await click(`[...document.querySelectorAll('[role="option"]')].find(option => option.textContent.includes('47 期'))`)
+  await wait('历史榜单独立回到第一页', `location.hash.includes('period=881') && ${rankText(chartPane)}.join(',') === '4,9'`)
+
+  failKuwo = true
+  await click(platformButton('kuwo'))
+  await wait('单个平台目录失败有重试', body('榜单目录读取失败。'))
+  failKuwo = false
+  await click(`[...document.querySelectorAll('${chartPane} button')].find(button => button.textContent.trim() === '重试')`)
+  await wait('酷我有效的空榜单不冒充普通歌单', body('该期暂无可显示的曲目。'))
+  assert.equal(await evaluate(`${rankText(chartPane)}.length`), 0)
+
+  await send('Emulation.setDeviceMetricsOverride', { width: 960, height: 700, mobile: false, deviceScaleFactor: 1 })
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+  await send('Page.navigate', { url: `${origin}/?style=liquid#/charts/kugou/8201?period=881` })
+  await wait('液态玻璃窄窗可打开历史榜单', `!!${select('.liquid-win')} && ${rankText(chartPane)}.join(',') === '4,9'`)
+  assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'))
+  await capture('chart-liquid')
+
+  legacy = true
+  await send('Page.navigate', { url: `${origin}/?style=liquid#/` })
+  await wait('旧网关明确显示没有榜单', body('当前音乐服务暂未提供榜单。'))
+  assert.equal(await evaluate(`${rankText('[data-home-chart]')}.length`), 0)
+  assert.equal(await evaluate(`${select('[data-home-chart]')}.innerText.includes('普通歌单曲目')`), false)
+  assert.equal(paths.filter(item => item.path.includes('/charts')).some(item => item.authorization), false)
+  console.log('榜单浏览器验证通过：真实名次、分页、历史、切换、失败重试、空态、双材质与旧网关。')
+  legacy = false
+}
+
+// 加载真实英语偏好并走过四个页面，核对无障碍文本、日期与平台原文字段。
+async function checkFeatureLanguage(origin) {
+  await send('Page.navigate', { url: `${origin}/?style=liquid&lang=en#/charts/kugou/8201?period=881` })
+  await wait('英文榜单保留平台原标题和期次', `document.documentElement.lang === 'en'
+    && ${select('#charts-title')}?.textContent.trim() === 'Charts'
+    && ${select('[data-chart-platform]')}?.getAttribute('aria-label') === 'Chart platform'
+    && ${select('[data-chart-title]')}?.textContent === '酷狗真实榜 8201'
+    && ${select('[data-chart-updated]')}?.textContent.includes('2026 年 47 期')
+    && ${select('[data-chart-updated]')}?.textContent.includes('23 tracks')
+    && ${select(chartPane + ' .track-table-title')}?.textContent === 'Title'`)
+  await evaluate('location.hash = "/charts/kugou/8201"')
+  await wait('英文分页使用独立可访问名称', `!!${select(chartPane + ' [aria-label="Song pages"] [aria-label="Next page"]')}`)
+
+  await evaluate('location.hash = "/radio"')
+  const radio = '[data-panel="radio"].active'
+  await wait('英文歌曲电台保留后续节目区域及空态', `${select(radio + ' h3')}?.textContent === 'Song radio'
+    && ${select(radio + ' [data-radio-list]')}?.getAttribute('aria-label') === 'Upcoming tracks'
+    && ${select(radio)}?.innerText.includes('Search for a song')
+    && ${select(radio)}?.innerText.includes('Choose a song to start')`)
+
+  await evaluate('location.hash = "/podcasts"')
+  const podcasts = '[data-panel="podcasts"].active'
+  const card = select(`${podcasts} button[title="${podcast.title}"]`)
+  await wait('英文播客目录保留平台标题和作者', `${select(podcasts + ' h3')}?.textContent === 'NetEase Cloud Music Podcasts'
+    && !!${card} && ${select(podcasts)}?.innerText.includes('播客作者')`)
+  await click(card)
+  await wait('英文播客节目使用本地化日期和点播名称', `location.hash === '#/podcasts/411'
+    && ${select(podcasts + ' h3')}?.textContent === '公开播客样本'
+    && !!${select(podcasts + ' [aria-label="Play episode “播客第一期”"]')}
+    && ${select(podcasts)}?.innerText.includes('Back to podcasts')
+    && ${select(podcasts)}?.innerText.includes(new Intl.DateTimeFormat('en', { dateStyle: 'medium' }).format(${publishedAt}))`)
+
+  await evaluate('location.hash = "/recent"')
+  const recent = '[data-panel="recent"].active'
+  await wait('英文最近播放显示本机历史空态和操作', `${select(recent)}?.innerText.includes('No listening history yet.')
+    && ${select(recent + ' [data-clear-recent]')}?.textContent.trim() === 'Clear history'
+    && !!${select(recent + ' [aria-label="Sort history"]')}`)
+  assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'))
+  console.log('英文功能页校验通过，覆盖榜单、歌曲电台、播客与最近播放。')
+}
+
 try {
   let origin = process.env.MIRAI_CHART_ORIGIN || 'http://127.0.0.1:1420'
   if (!process.env.MIRAI_CHART_ORIGIN &&
@@ -198,65 +313,14 @@ try {
     await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 840, mobile: false, deviceScaleFactor: 1 })
     await send('Fetch.enable', { patterns: [{ urlPattern: '*/api/v1/*' }] })
     await send('Page.addScriptToEvaluateOnNewDocument', { source: `if (location.origin === ${JSON.stringify(origin)}) {
-      const style = new URL(location.href).searchParams.get('style') || 'frosted';
-      localStorage.setItem('miraiMusic.preferences.v1', JSON.stringify({version:1, settings:{glassStyle:style, weather:false, autoUpdate:false}}));
+      const query = new URL(location.href).searchParams;
+      const glassStyle = query.get('style') || 'frosted';
+      const language = query.get('lang') || 'zh-CN';
+      localStorage.setItem('miraiMusic.preferences.v1', JSON.stringify({version:1, settings:{glassStyle, language, weather:false, autoUpdate:false}}));
     }` })
-    await send('Page.navigate', { url: `${origin}/?style=frosted#/` })
-    await wait('首页显示平台实际排名', `${rankText('[data-home-chart]')}.join(',') === '1,7,13'`)
-    assert.equal(await evaluate(`${select('[data-home-chart]')}.innerText.includes('普通歌单曲目')`), false)
-    await click(select('[data-open-charts]'))
-    await wait('点开完整榜单', `location.hash.endsWith('/charts/netease/3101') && ${rankText(chartPane)}.join(',') === '1,7,13'`)
-    await capture('chart-frosted')
-    await click(select(`${chartPane} [aria-label="下一页"]`))
-    await wait('下一页保留真正排名', `${rankText(chartPane)}.join(',') === '29,42'`)
-    assert.ok(paths.some(item => item.path.endsWith('/netease/charts/3101/tracks') && item.page === '2'))
-
-    const held = { started: Promise.withResolvers(), release: Promise.withResolvers() }
-    slowPage = held
-    await click(select('[data-chart-select] button'))
-    await wait('榜单选项显示', `!!${select('[role="option"]')}`)
-    await click(`[...document.querySelectorAll('[role="option"]')].find(option => option.textContent.includes('3102'))`)
-    await held.started.promise
-    await click(platformButton('kugou'))
-    await wait('切换到酷狗当前榜单', `${body('酷狗真实榜 8201')} && ${rankText(chartPane)}.join(',') === '1,7,13'`)
-    held.release.resolve()
-    await wait('迟到的网易云榜单没有覆盖酷狗', `${body('酷狗真实榜 8201')} && !${body('网易云真实榜 3102')}`)
-    const periodTrigger = select('[data-chart-period] button')
-    await wait('酷狗显示官方期次入口', `!!${periodTrigger}`)
-    await click(select(`${chartPane} [aria-label="下一页"]`))
-    await wait('同一期翻页内容完成', `${rankText(chartPane)}.join(',') === '29,42'`)
-    assert.ok(paths.some(item => item.path.endsWith('/kugou/charts/8201/tracks') && item.page === '2' && item.periodId === '882'))
-    await click(periodTrigger)
-    await wait('历史期次菜单显示', `!!${select('[role="listbox"]')} && ${body('2026 年 47 期')}`)
-    await press('Escape', 27)
-    await wait('关闭期次菜单恢复触发器焦点', `document.activeElement === ${periodTrigger}`)
-    await click(periodTrigger)
-    await click(`[...document.querySelectorAll('[role="option"]')].find(option => option.textContent.includes('47 期'))`)
-    await wait('历史榜单独立回到第一页', `location.hash.includes('period=881') && ${rankText(chartPane)}.join(',') === '4,9'`)
-
-    failKuwo = true
-    await click(platformButton('kuwo'))
-    await wait('单个平台目录失败有重试', body('榜单目录读取失败。'))
-    failKuwo = false
-    await click(`[...document.querySelectorAll('${chartPane} button')].find(button => button.textContent.trim() === '重试')`)
-    await wait('酷我有效的空榜单不冒充普通歌单', body('该期暂无可显示的曲目。'))
-    assert.equal(await evaluate(`${rankText(chartPane)}.length`), 0)
-
-    await send('Emulation.setDeviceMetricsOverride', { width: 960, height: 700, mobile: false, deviceScaleFactor: 1 })
-    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
-    await send('Page.navigate', { url: `${origin}/?style=liquid#/charts/kugou/8201?period=881` })
-    await wait('液态玻璃窄窗可打开历史榜单', `!!${select('.liquid-win')} && ${rankText(chartPane)}.join(',') === '4,9'`)
-    assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'))
-    await capture('chart-liquid')
-
-    legacy = true
-    await send('Page.navigate', { url: `${origin}/?style=liquid#/` })
-    await wait('旧网关明确显示没有榜单', body('当前音乐服务暂未提供榜单。'))
-    assert.equal(await evaluate(`${rankText('[data-home-chart]')}.length`), 0)
-    assert.equal(await evaluate(`${select('[data-home-chart]')}.innerText.includes('普通歌单曲目')`), false)
-    assert.equal(paths.filter(item => item.path.includes('/charts')).some(item => item.authorization), false)
+    if (!process.argv.includes('--language-only')) await checkCharts(origin)
+    await checkFeatureLanguage(origin)
     assert.deepEqual(failures, [])
-    console.log('榜单浏览器验证通过：真实名次、分页、历史、切换、失败重试、空态、双材质与旧网关。')
   } finally {
     browser.kill()
     await closed

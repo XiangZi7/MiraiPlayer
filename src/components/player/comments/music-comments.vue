@@ -16,10 +16,14 @@ import {
   type MusicComment,
 } from '@/api/comments'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import { commentActionKind } from '@/api/comment-actions'
+import CommentActionDialog from '@/components/player/comments/CommentActionDialog.vue'
 import PaginationBar from '@/components/ui/PaginationBar.vue'
 import CommentItem from '@/components/player/comments/comment-item.vue'
 import CommentReplies from '@/components/player/comments/comment-replies.vue'
 import { notify } from '@/services/notification'
+import { neteaseCommentActions, useCatalogCapabilities } from '@/composables/useCatalogCapabilities'
+import { playbackAccount } from '@/services/player/playback-session'
 import { HttpError } from '@/utils/http'
 
 const props = defineProps<{
@@ -37,6 +41,39 @@ const threadedBatchSize = 100
 const fastThreadedBatchSize = 1000
 const maxUpstreamPage = 1000
 const commentsBody = useTemplateRef<HTMLElement>('commentsBody')
+useCatalogCapabilities('commentActions')
+const actionKind = computed(() => commentActionKind(props.resource))
+const actions = computed(() => {
+  const capability = neteaseCommentActions.value
+  return props.active && props.platform === 'netease' && capability?.resourceKinds.includes(actionKind.value) ? capability : undefined
+})
+const canWrite = computed(() => !!actions.value && playbackAccount.value?.comments === true)
+const editor = reactive({
+  // 评论发布和点赞共用当前资源内的操作弹窗。
+  open: false,
+  // 打开弹窗时记录确切的评论目标，切页后旧弹窗关闭。
+  operation: null as { mode: 'post' } | { mode: 'reply' | 'like'; comment: MusicComment } | null,
+  // 记录平台刚确认的点赞数，局部更新已显示的评论行。
+  likeCounts: {} as Record<string, number>,
+})
+
+// 打开提交操作前检查当前服务和账号能力。
+function openCommentAction(operation: Exclude<typeof editor.operation, null>): void {
+  if (!canWrite.value || actions.value?.[operation.mode] !== true) return
+  editor.operation = operation
+  editor.open = true
+}
+
+// 将平台确认的点赞数同步到当前评论列表。
+function updateLikeCount(id: string, count: number | null): void {
+  if (typeof count === 'number' && Number.isSafeInteger(count) && count >= 0) editor.likeCounts[id] = count
+}
+
+// 换资源或退出时关闭弹窗，避免沿用旧资源的评论状态。
+watch([() => props.active, () => props.platform, () => props.resource, () => props.id, canWrite], () => {
+  editor.open = false
+  editor.likeCounts = {}
+}, { flush: 'sync' })
 const sortLabels: Record<CommentSort, string> = {
   latest: '最新',
   hot: '热门',
@@ -424,6 +461,10 @@ watch(
           >{{ sortLabels[order] }}</BaseButton
         >
       </div>
+      <BaseButton v-if="canWrite && actions?.post === true" class="mv-comment-sort border border-white/20"
+        @click="openCommentAction({ mode: 'post' })">发表评论</BaseButton>
+      <RouterLink v-else-if="actions && !canWrite" :to="{ path: '/connect', query: { platform: 'netease', account: 'comments' } }"
+        class="mv-comment-sort rounded-md border border-white/20 focus-visible:outline-2">授权网易云评论</RouterLink>
     </div>
 
     <!-- 载入、失败、空态和真实评论在同一内容区显示。 -->
@@ -484,10 +525,16 @@ watch(
             :class="compact ? 'py-2' : 'py-3'"
           >
             <CommentItem
-              :comment="comment"
+              :comment="editor.likeCounts[comment.id] === undefined ? comment : { ...comment, likeCount: editor.likeCounts[comment.id] ?? null }"
               :platform="platform"
               :dense="compact"
             >
+              <div v-if="canWrite && (actions?.reply === true || actions?.like === true)" class="mt-1 flex flex-wrap items-center gap-1.5">
+                <BaseButton v-if="actions?.reply === true" class="mv-comment-sort"
+                  :aria-label="`回复 ${comment.author}`" @click="openCommentAction({ mode: 'reply', comment })">回复</BaseButton>
+                <BaseButton v-if="actions?.like === true" class="mv-comment-sort"
+                  :aria-label="`查看 ${comment.author} 的评论点赞状态`" @click="openCommentAction({ mode: 'like', comment })">点赞状态</BaseButton>
+              </div>
               <CommentReplies
                 v-if="
                   repliesSupported &&
@@ -508,6 +555,8 @@ watch(
         </ul>
       </Transition>
     </div>
+    <CommentActionDialog v-if="editor.operation" v-model="editor.open" :operation="editor.operation"
+      :kind="actionKind" :resource-id="id" @liked="updateLikeCount" />
 
     <!-- 统计中继续显示可访问的页码，完成后直接显示真实末页数字。 -->
     <div

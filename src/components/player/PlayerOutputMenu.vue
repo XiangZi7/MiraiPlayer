@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import monitor from '@iconify-icons/lucide/monitor'
 import BaseChoiceMenu from '@/components/ui/BaseChoiceMenu.vue'
 import { usePlayer } from '@/composables/usePlayer'
 import { audioOutputOptions, systemAudioOutput } from '@/services/player/audio-output'
@@ -38,7 +37,7 @@ function selectOutput(value: string): void {
     :enabled="state.audioOutput.supported && options.length > 1"
     :busy="state.audioOutput.busy"
     :motion="state.settings.motion"
-    :trigger-icon="variant === 'icon' ? monitor : undefined"
+    :trigger-icon="variant === 'icon' ? 'monitor' : undefined"
     @select="selectOutput"
   />
 </template>

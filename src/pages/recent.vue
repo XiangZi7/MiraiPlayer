@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, toRefs, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import {
   getNeteaseRecentCollections,
@@ -25,10 +26,18 @@ const { state, controller } = usePlayer()
 const { registerCatalogTracks } = usePlayerStore()
 const route = useRoute()
 const router = useRouter()
+const { t, locale } = useI18n()
 useCatalogCapabilities('recentHistory')
 const { recent } = toRefs(state)
-const sources = [{ value: 'device', label: '本机' }, { value: 'netease', label: '网易云账号' }] as const
-const kinds = [{ value: 'track', label: '歌曲' }, { value: 'album', label: '专辑' }, { value: 'playlist', label: '歌单' }] as const
+const sources = computed(() => [
+  { value: 'device', label: t('recent.device') },
+  { value: 'netease', label: t('recent.account') },
+])
+const kinds = computed(() => [
+  { value: 'track', label: t('recent.songs') },
+  { value: 'album', label: t('nav.album') },
+  { value: 'playlist', label: t('nav.playlist') },
+] as const)
 const view = reactive({
   // 默认显示本机历史，平台记录必须主动切换后才读取。
   source: 'device' as 'device' | 'netease',
@@ -49,22 +58,21 @@ const { source, phase, retry } = toRefs(view)
 const historySupported = computed(() => recentHistoryPlatforms.value.includes('netease'))
 const showPlatform = computed(() => historySupported.value && view.source === 'netease')
 const accountId = computed(() => playbackAccount.value?.history ? playbackAccount.value.userId : undefined)
-const kindOptions = computed(() => kinds.filter(option => option.value === 'track' || view.availableKinds?.includes(option.value)))
+const kindOptions = computed(() => kinds.value.filter(option => option.value === 'track' || view.availableKinds?.includes(option.value)))
 const activeKind = computed(() => kindOptions.value.some(option => option.value === view.kind) ? view.kind : 'track')
-const collectionLabel = computed(() => activeKind.value === 'album' ? '专辑' : '歌单')
 const historyScope = computed(() => `${accountId.value ?? ''}:${playbackRevision.value}`)
-const date = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' })
+const date = computed(() => new Intl.DateTimeFormat(locale.value, { dateStyle: 'short', timeStyle: 'short' }))
 
 // 使用平台给出的播放时间，缺失或无效值保留为空。
 function playbackDate(value: number | null): string {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= 253402300799999
-    ? date.format(value) : ''
+    ? date.value.format(value) : ''
 }
 
 const sourceRows = computed(() => view.items.map(({ track, playedAt }) => {
   const row = toSourceTrack(track)
   const played = playbackDate(playedAt)
-  if (played) row.subtitle = [row.subtitle, '播放于 ' + played].filter(Boolean).join(' · ')
+  if (played) row.subtitle = [row.subtitle, t('recent.played', { date: played })].filter(Boolean).join(' · ')
   return row
 }))
 const rowIndices = computed(() => sourceRows.value.map((_, index) => index))
@@ -185,7 +193,7 @@ function playHistory(index: number, order: number[]): void {
             class="set-seg inline-flex"
             kind="segment"
             role="group"
-            aria-label="最近播放来源"
+            :aria-label="t('recent.source')"
             :model-value="source"
             :options="sources"
             @update:model-value="chooseSource"
@@ -196,7 +204,7 @@ function playHistory(index: number, order: number[]): void {
             class="set-seg inline-flex"
             kind="segment"
             role="group"
-            aria-label="网易云最近播放类别"
+            :aria-label="t('recent.kind')"
             :model-value="activeKind"
             :options="kindOptions"
             @update:model-value="chooseKind"
@@ -206,13 +214,13 @@ function playHistory(index: number, order: number[]): void {
             kind="segment"
             class="sort-seg inline-flex gap-[3px] rounded-full p-[3px]"
             role="group"
-            aria-label="列表排序"
+            :aria-label="t('recent.sort')"
             hook="data-sort"
             :options="[
-              { label: '默认', value: 'recent:def' },
-              { label: '歌名', value: 'recent:title' },
-              { label: '歌手', value: 'recent:artist' },
-              { label: '时长', value: 'recent:dur' },
+              { label: t('recent.default'), value: 'recent:def' },
+              { label: t('recent.songTitle'), value: 'recent:title' },
+              { label: t('nav.artist'), value: 'recent:artist' },
+              { label: t('recent.duration'), value: 'recent:dur' },
             ]"
           />
           <BaseButton
@@ -220,7 +228,7 @@ function playHistory(index: number, order: number[]): void {
             class="clear-btn min-h-[28px] flex-none rounded-full p-[6px_13px] text-[11.5px] font-extrabold"
             data-clear-recent
             type="button"
-            >清空历史</BaseButton
+            >{{ t('recent.clear') }}</BaseButton
           >
         </div>
       </div>
@@ -229,14 +237,14 @@ function playHistory(index: number, order: number[]): void {
           <!-- 类别切换淡出旧内容，账号授权变化时直接移除原视图。 -->
           <Transition :key="historyScope" name="recent-source" mode="out-in" :css="state.settings.motion">
             <div v-if="phase !== 'idle'" key="status" class="grid min-h-0 flex-1 place-items-center px-4 text-center text-[13px]">
-              <p v-if="phase === 'loading'" role="status">正在读取网易云最近播放…</p>
+              <p v-if="phase === 'loading'" role="status">{{ t('recent.loading') }}</p>
               <div v-else-if="phase === 'permission'" class="grid justify-items-center gap-3">
-                <p class="text-white/70">扫码时勾选最近播放权限，即可查看网易云账号的记录。</p>
-                <BaseButton class="clear-btn min-h-8 rounded-full px-4" @click="authorizeHistory">前往扫码授权</BaseButton>
+                <p class="text-white/70">{{ t('recent.permissionHint') }}</p>
+                <BaseButton class="clear-btn min-h-8 rounded-full px-4" @click="authorizeHistory">{{ t('recent.authorize') }}</BaseButton>
               </div>
               <div v-else class="grid justify-items-center gap-3">
-                <p class="text-white/70" role="status">暂时无法读取网易云最近播放。</p>
-                <BaseButton class="clear-btn min-h-8 rounded-full px-4" @click="retry++">重新读取</BaseButton>
+                <p class="text-white/70" role="status">{{ t('recent.failed') }}</p>
+                <BaseButton class="clear-btn min-h-8 rounded-full px-4" @click="retry++">{{ t('common.reload') }}</BaseButton>
               </div>
             </div>
             <!-- 歌曲沿用可点播列表；浏览专辑或歌单时只进入对应详情。 -->
@@ -248,14 +256,14 @@ function playHistory(index: number, order: number[]): void {
               list-key="netease-recent"
               fit-height
               empty-icon="history"
-              empty="这个网易云账号暂无最近播放。"
+              :empty="t('recent.emptyTracks')"
               @play-source="playHistory"
             />
             <div v-else :key="activeKind" class="panel-scroll min-h-0 flex-1 overflow-y-auto">
               <div v-if="!collectionRows.length" class="grid h-full place-items-center px-4 text-center text-[13px] text-white/70">
-                <p role="status">这个网易云账号暂无最近播放的{{ collectionLabel }}。</p>
+                <p role="status">{{ t(activeKind === 'album' ? 'recent.emptyAlbums' : 'recent.emptyPlaylists') }}</p>
               </div>
-              <ul v-else class="grid gap-0.5 px-1 py-2" :aria-label="'最近播放的' + collectionLabel">
+              <ul v-else class="grid gap-0.5 px-1 py-2" :aria-label="t(activeKind === 'album' ? 'recent.albumsList' : 'recent.playlistsList')">
                 <li v-for="(item, position) in collectionRows" :key="item.id + ':' + position" class="min-w-0">
                   <RouterLink
                     :to="item.location"
@@ -265,8 +273,8 @@ function playHistory(index: number, order: number[]): void {
                     <CoverThumbnail :src="item.coverUrl || ''" :size="40" class="size-10 flex-none rounded-lg object-cover" alt="" loading="lazy" />
                     <span class="flex min-w-0 flex-col">
                       <span class="truncate text-[13px] font-semibold" :title="item.title">{{ item.title }}</span>
-                      <time v-if="item.played" class="text-[11.5px] text-white/65" :datetime="item.dateTime">播放于 {{ item.played }}</time>
-                      <span v-else class="text-[11.5px] text-white/65">播放时间未知</span>
+                      <time v-if="item.played" class="text-[11.5px] text-white/65" :datetime="item.dateTime">{{ t('recent.played', { date: item.played }) }}</time>
+                      <span v-else class="text-[11.5px] text-white/65">{{ t('recent.unknownTime') }}</span>
                     </span>
                   </RouterLink>
                 </li>
@@ -282,7 +290,7 @@ function playHistory(index: number, order: number[]): void {
           fit-height
           empty-icon="history"
           empty-art="/images/pop-radio.webp"
-          empty="还没有播放记录。"
+          :empty="t('recent.emptyDevice')"
         />
       </Transition>
     </div>

@@ -1,6 +1,7 @@
 import { convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core'
 import { defaultCover } from '@/constants/music'
 import { replayGainScale } from '@/services/player/replay-gain'
+import type { AuthorizedPcmFile } from '@/services/player/local-audio-transition'
 import type { LocalAudioSource, SourceTrack } from '@/types/prototype'
 
 export interface LocalAudioTrack {
@@ -88,5 +89,35 @@ export async function openLocalAudio(source: LocalAudioSource, signal: AbortSign
   return {
     url: convertFileSrc(ticket, 'mirai-local-audio'),
     gain: replayGainScale(typeof result === 'object' ? result.replayGain : undefined),
+  }
+}
+
+// PCM 读取只使用本次原生票据，逐次核对同一已授权 WAV 的长度和精确字节区间。
+export async function openLocalPcm(url: string, key: string, signal: AbortSignal): Promise<AuthorizedPcmFile | null> {
+  let byteLength = 0
+  // 要求原生协议按范围响应，格式、总长和票据由同一次授权固定。
+  async function read(offset: number, length: number, signal: AbortSignal): Promise<Uint8Array> {
+    const end = offset + length - 1
+    const response = await fetch(url, {
+      signal, redirect: 'error', credentials: 'omit', cache: 'no-store',
+      headers: { Range: `bytes=${offset}-${end}` },
+    })
+    const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(response.headers.get('Content-Range') ?? '')
+    const total = Number(range?.[3])
+    if (response.status !== 206 || response.headers.get('Content-Type') !== 'audio/wav' ||
+      !range || Number(range[1]) !== offset || Number(range[2]) !== end ||
+      !Number.isSafeInteger(total) || end >= total || (byteLength && total !== byteLength) ||
+      Number(response.headers.get('Content-Length')) !== length) {
+      void response.body?.cancel().catch(() => {})
+      throw new Error('本机 WAV 范围不可用。')
+    }
+    byteLength = total
+    return new Uint8Array(await response.arrayBuffer())
+  }
+  try {
+    const first = await read(0, 1, signal)
+    return first.length === 1 && first[0] === 0x52 ? { key, byteLength, read } : null
+  } catch {
+    return null
   }
 }

@@ -205,6 +205,7 @@ export function readPlayerPreferences<T extends Record<string, SettingValue>>(
       // 睡眠定时和音频设备均从会话缺省值开始，忽略旧版写入的展示名称。
       if (key === 'sleep' || key === 'output') continue
       const value = settings[key]
+      if (key === 'localPcmFadeSeconds' && (typeof value !== 'number' || value < 0 || value > 12)) continue
       if (key === 'language' && value !== 'zh-CN' && value !== 'en') continue
       if (
         typeof value !== typeof defaults[key] ||
@@ -275,15 +276,15 @@ export function writePlayerPreferences<T extends Record<string, SettingValue>>(
             'autoUpdate',
             'updateSource',
             'updateDownloadProxy',
-            'gapless',
-            'crossfadeOn',
+            'localPcmGapless',
+            'localPcmCrossfade',
             'normalize',
             'weather',
             'motion',
             'glassStyle',
             'language',
             'bannerCharacter',
-            'crossfade',
+            'localPcmFadeSeconds',
             'quality',
             'kugouQuality',
             'kuwoQuality',

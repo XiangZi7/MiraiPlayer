@@ -74,12 +74,12 @@ function openMenu(event: MouseEvent | KeyboardEvent): void {
   <!-- 曲目行同时用于在线搜索和曲库，点击交给上层选择播放队列。 -->
   <div
     ref="row"
-    class="grid min-w-0 grid-cols-[minmax(0,1fr)_32px] items-center"
+    class="track-table-row grid min-w-0 items-center"
     @keydown="openMenu"
     @contextmenu="openMenu"
   >
     <div
-      class="trow track-table-columns min-h-[52px] w-full items-center gap-[10px] rounded-[12px] border-none bg-transparent p-[0_10px] pt-[7px] pb-[7px] text-left text-[13px] text-inherit"
+      class="trow track-table-columns min-h-[52px] w-full items-center rounded-[12px] border-none bg-transparent py-[7px] text-left text-[13px] text-inherit"
       :class="{ on: active, 'cursor-pointer': playable }"
       :title="playable ? undefined : track.localAudio ? '本机音频不可用' : '已登记曲目信息，暂无音源'"
       @click="play"

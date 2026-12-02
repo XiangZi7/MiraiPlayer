@@ -887,14 +887,32 @@ h1 .thin {
   );
 }
 
+.track-table-row,
+.table-head {
+  --track-table-inset: 10px;
+  --track-table-actions: 32px;
+  --track-table-cover: 36px;
+  --track-table-cover-gap: 11px;
+}
+
+.track-table-row {
+  grid-template-columns: minmax(0, 1fr) var(--track-table-actions);
+}
+
 .track-table-columns {
   display: grid;
   grid-template-columns: 28px minmax(0, 1.6fr) minmax(0, 1fr) 52px;
+  column-gap: 10px;
+  padding-inline: var(--track-table-inset);
 }
 
 .table-head {
-  padding-inline-end: 42px;
+  padding-inline-end: calc(var(--track-table-inset) + var(--track-table-actions));
   border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.track-table-title {
+  padding-inline-start: calc(var(--track-table-cover) + var(--track-table-cover-gap));
 }
 
 .trow .num {
@@ -902,11 +920,14 @@ h1 .thin {
 }
 
 .trow .tt {
-  @apply flex min-w-[0] items-center gap-[11px];
+  @apply flex min-w-[0] items-center;
+  gap: var(--track-table-cover-gap);
 }
 
 .trow .tt > :is(img, .row-eq) {
-  @apply h-[36px] w-[36px] flex-none;
+  @apply flex-none;
+  width: var(--track-table-cover);
+  height: var(--track-table-cover);
 }
 
 .trow .tt img {

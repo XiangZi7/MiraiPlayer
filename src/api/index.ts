@@ -10,7 +10,7 @@ export * from '@/api/mv'
 
 export const linkedMusicPlatforms = ['netease', 'kugou', 'kuwo'] as const
 export type LinkedMusicPlatform = (typeof linkedMusicPlatforms)[number]
-export const musicPlatforms = [...linkedMusicPlatforms, 'qq', 'bilibili', 'migu'] as const
+export const musicPlatforms = [...linkedMusicPlatforms, 'qq', 'bilibili', 'migu', 'soda'] as const
 export type MusicPlatform = (typeof musicPlatforms)[number]
 export type PublicProfilePlatform = Exclude<LinkedMusicPlatform, 'kugou'>
 export type CatalogCollectionKind = 'artist' | 'album'

@@ -654,9 +654,14 @@ async function checkUniPlaylist() {
   const save = select('dialog[open] [data-uni-save-playlist]')
   const add = select('dialog[open] [data-uni-add-queue]')
   const queue = select('.main-queue')
+  const queueButton = select('[data-bottom-queue-toggle]')
   const positions = ids => `JSON.stringify(Array.from(${queue}?.querySelectorAll('.qrow .qt b') ?? [], row => Number(row.textContent.split(':').at(-1)))) === ${JSON.stringify(JSON.stringify(ids))}`
   const current = position => `${queue}?.querySelector('.qrow[aria-current="true"]')?.dataset.qpos === '${position}'`
   const row = position => select(`.main-queue .qrow[data-qpos="${position}"]`)
+  // 底栏播放控制在队列浮层外；查看选择结果时从触发按钮重新打开队列。
+  const openQueue = async () => {
+    if (!await evaluate(`${queueButton}?.getAttribute('aria-expanded') === 'true'`)) await pointer(queueButton)
+  }
 
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
   await send('Page.navigate', { url: origin + '/#/connect' })
@@ -699,7 +704,7 @@ async function checkUniPlaylist() {
   await wait('播放歌单使用同一目录授权接口', `${select('[data-panel="playlist"] .trow.on')}?.textContent.includes('301')`)
   await wait('页面发起了播放权限查询', `${select('.win-bottom [data-play]')}?.getAttribute('aria-busy') === 'false'`)
   assert.ok(playbackPaths.some(path => path.endsWith('/netease/tracks/301/playback')))
-  await pointer(select('[data-bottom-queue-toggle]'))
+  await openQueue()
   await wait('完整队列保留重复歌曲', positions([301, 302, 301, 303]))
   await evaluate(`${row(1)}.focus()`)
   await key('ArrowDown')
@@ -707,8 +712,10 @@ async function checkUniPlaylist() {
   await key('Enter')
   await wait('第二次出现的歌曲独立高亮', current(2))
   await pointer(select('.win-bottom [data-next]'))
+  await openQueue()
   await wait('下一首沿真实位置向后播放', current(3))
   await pointer(select('.win-bottom [data-prev]'))
+  await openQueue()
   await wait('上一首保持相同重复位置', current(2))
   await pointer(row(0) + '.querySelector("[data-queue-more]")')
   await wait('第一份重复项可独立移除', `${action('remove')}?.matches(':enabled')`)
@@ -721,8 +728,10 @@ async function checkUniPlaylist() {
   await pointer(shuffle)
   await pointer(select('.win-bottom [data-next]'))
   await evaluate('Math.random = window.testUniRandom')
+  await openQueue()
   await wait('随机下一首允许抽到同一歌曲的另一次出现', current(0))
   await pointer(shuffle)
+  await openQueue()
   await pointer(row(2))
   await pointer(row(2) + '.querySelector("[data-queue-more]")')
   await wait('当前项可下移且仍受移除保护', `${action('move-down')}?.matches(':enabled') && ${action('remove')}?.disabled`)
@@ -734,7 +743,7 @@ async function checkUniPlaylist() {
   const beforeReload = playbackCount
   await send('Page.reload')
   await wait('重载后可打开本地歌单', `${select('[data-pl-name]')}?.textContent === '测试交换合辑'`, 30000)
-  await pointer(select('[data-bottom-queue-toggle]'))
+  await openQueue()
   await wait('重启保留队列顺序、重复项与当前项', `${positions([301, 302, 303, 301])} && ${current(3)}`)
   assert.equal(playbackCount, beforeReload)
   await key('Escape')
@@ -743,7 +752,7 @@ async function checkUniPlaylist() {
   await scan(playlistDoc)
   await wait('可追加通过验证的文档', `${add}?.matches(':enabled')`)
   await pointer(add)
-  await pointer(select('[data-bottom-queue-toggle]'))
+  await openQueue()
   await wait('追加不打断当前项并保留批次顺序', `${positions([301, 302, 303, 301, 301, 302, 301, 303])} && ${current(3)}`)
   assert.equal(playbackCount, beforeReload)
   console.log('Chromium 交换歌单通过：导入验证、重复项键盘播放、逐项移除与撤销、排序、导出、恢复和追加。')
@@ -848,8 +857,7 @@ try {
       const more = song(index) + '.parentElement.querySelector("[aria-haspopup=menu]")'
       await pointer(more)
       await wait('更多操作打开歌曲菜单', '!!' + action('play'))
-      assert.equal(await evaluate('!!' + action('mv')), false)
-      assert.doesNotMatch(await evaluate(menu + '.textContent'), /MV/)
+      assert.equal(await evaluate(action('mv') + '.textContent.trim()'), '查找 MV')
       await assertCompactMenu()
       if (index === 1) {
         const next = action('play-next')
@@ -862,7 +870,7 @@ try {
         await screenshot('frosted-short')
       }
       await key('Escape')
-      await wait('关闭无 MV 的歌曲菜单', '!' + select('.context-menu'))
+      await wait('关闭含关联查找的歌曲菜单', '!' + select('.context-menu'))
     }
     await pointer(song(3) + '.parentElement.querySelector("[aria-haspopup=menu]")')
     await wait('规范化字段也直接显示观看入口', '!!' + action('mv'))

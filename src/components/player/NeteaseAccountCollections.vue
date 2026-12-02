@@ -42,6 +42,7 @@ const available = computed(() => categories.filter(item => item.value === 'album
 const kind = computed(() => available.value.find(item => item.value === state.kind)?.value ?? available.value[0]?.value)
 const account = computed(() => playbackAccount.value?.collections ? playbackAccount.value : null)
 const uid = computed(() => account.value?.userId)
+const authority = computed(() => `${uid.value ?? ''}:${playbackRevision.value}`)
 const emptyText = computed(() => kind.value === 'artists' ? '这个账号还没有关注艺人。' : '这个账号还没有收藏专辑。')
 const rows = computed(() => state.items.map(item => ({
   ...item,
@@ -119,7 +120,7 @@ function authorize(): void {
     </div>
     <!-- 列表取得真实账号数据后才显示，封面按视口加载。 -->
     <div class="panel-scroll min-h-32 flex-1 overflow-y-auto px-4 py-3" :aria-busy="phase === 'loading'">
-      <Transition name="account-collection-content" mode="out-in" :css="player.settings.motion">
+      <Transition :key="authority" name="account-collection-content" mode="out-in" :css="player.settings.motion">
         <div v-if="phase !== 'ready'" key="status" class="grid min-h-32 place-content-center justify-items-center gap-3 text-center text-sm">
           <p v-if="phase === 'loading'" role="status">正在读取网易云收藏…</p>
           <template v-else-if="phase === 'permission'">

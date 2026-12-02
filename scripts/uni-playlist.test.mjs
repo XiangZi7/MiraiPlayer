@@ -10,7 +10,7 @@ const { createUniPlaylist, normalizeUniPlaylist, parseUniPlaylist, uniPlaylistTr
 
 // 固定 TuneWeave 序列化夹具，模拟已有歌单、保留的重复项和上游快照附带的来源。
 function fixture() {
-  const refs = ['netease:301', 'qq:003OUlho2HcRHC', 'netease:301', 'kuwo:7157184', 'migu:1000086339']
+  const refs = ['netease:301', 'qq:003OUlho2HcRHC', 'netease:301', 'kuwo:7157184', 'migu:1000086339', 'soda:7304719759323564095']
   return {
     format: 'tuneweave_uni_playlist_v1', id: 'portable-document-1', name: '交换合辑', description: '',
     item_count: refs.length, created_at_ms: 1, updated_at_ms: 2, extensions: { duplicates_preserved: true },
@@ -37,6 +37,7 @@ test('互通文档读取、导出时保持原始身份、顺序和重复项，�
   const tracks = uniPlaylistTracks(document)
   assert.deepEqual(tracks.map(({ platform, id }) => `${platform}:${id}`), input.items.map(item => item.source_ref))
   assert.ok(tracks.every(track => track.sourceUrl.startsWith('https://') && track.coverUrl === null))
+  assert.equal(tracks.at(-1).sourceUrl, 'https://www.qishui.com/track/7304719759323564095')
 })
 
 test('非法版本、类型、来源、顺序和超大文件会整体拒绝', () => {
@@ -48,6 +49,7 @@ test('非法版本、类型、来源、顺序和超大文件会整体拒绝', ()
     [document => { document.items[1].source_ref = 'kuwo:fm:359' }, /曲目编号/],
     [document => { document.items[1].source_ref = 'kugou:366367' }, /曲目编号/],
     [document => { document.items[1].source_ref = 'bilibili:au714785' }, /曲目编号/],
+    [document => { document.items[1].source_ref = 'soda:123' }, /曲目编号/],
     [document => { document.items[1].source_ref = 'https://example.test/clip' }, /曲目编号/],
     [document => { document.items[1].snapshot.url = 'blob:demo' }, /未知/],
     [document => { document.items[1].snapshot.artists = ['长'.repeat(100)] }, /过长/],
@@ -70,10 +72,11 @@ test('从普通队列导出时跳过本地文件和不能互通的标识，同�
     dur: 180, cover: 'https://example.test/audio?signature=volatile',
   }
   const output = createUniPlaylist('新的歌单', [track, { ...track, localAudio: { localId: 'a'.repeat(32) } }, track,
+    { ...track, catalog: { platform: 'soda', id: '7304719759323564095' } },
     { ...track, catalog: { platform: 'kugou', id: '0123456789abcdef'.repeat(2), kugouAlbumAudioId: '321' } }])
   assert.equal(output.omitted, 2)
   assert.deepEqual(output.document.items.map(({ position, source_ref }) => [position, source_ref]),
-    [[0, 'netease:301'], [1, 'netease:301']])
+    [[0, 'netease:301'], [1, 'netease:301'], [2, 'soda:7304719759323564095']])
   assert.notEqual(output.document.items[0].id, output.document.items[1].id)
   assert.deepEqual(parseUniPlaylist(JSON.stringify(output.document)), output.document)
   assert.doesNotMatch(JSON.stringify(output.document), /signature|localId/)

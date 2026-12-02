@@ -19,7 +19,8 @@ async function loadCatalogAudio() {
     '@/services/player/audio-output': ['routeAudioOutput'],
     '@/services/player/catalog': ['catalogKey'],
     '@/services/player/equalizer': ['createEqualizer', 'normalizeEqualizerConfig'],
-    '@/services/player/local-audio': ['localAudioKey', 'openLocalAudio'],
+    '@/services/player/local-audio': ['localAudioKey', 'openLocalAudio', 'openLocalPcm'],
+    '@/services/player/local-audio-transition': ['createLocalAudioTransition'],
     '@/services/player/spectrum': ['createSpectrum'],
     '@/services/player/tuneweave-session': ['getTuneWeavePlayback'],
     '@/utils/http': ['apiBaseUrl'],
@@ -101,7 +102,7 @@ function setup() {
     calls: [],
     audio: null,
     createEqualizer: () => ({
-      prepare() {}, setConfig() {}, setReplayGain() {}, cancel() {}, destroy() {},
+      prepare() {}, setConfig() {}, setReplayGain() {}, cancel() {}, destroy() {}, releasePcm() {},
       setSourceSupported: supported => fixture.calls.push(['equalizer', supported]),
     }),
     normalizeEqualizerConfig: config => config,
@@ -112,6 +113,8 @@ function setup() {
     catalogKey: source => `${source.platform}:${source.id}`,
     localAudioKey: source => `local:${source.localId}`,
     openLocalAudio: async () => { throw new Error('目录音频测试不应打开本机文件。') },
+    openLocalPcm: async () => { throw new Error('目录音频测试不应预读 PCM。') },
+    createLocalAudioTransition: () => { throw new Error('目录音频测试不应使用 PCM 引擎。') },
     isTauri: () => fixture.native,
     getTuneWeavePlayback: async () => undefined,
     getCatalogPlayback: async (platform, id, _signal, quality) => {

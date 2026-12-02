@@ -31,10 +31,14 @@ let catalogDeclaration
 let announceCatalog
 let searchDiscovery
 let trackCapabilities
+let wrongSodaScope = false
 const qqTrackId = '000ZZexampleYY'
 const biliTrackId = 'au13598'
 const biliLink = 'https://www.bilibili.com/audio/' + biliTrackId
 const miguTrackId = '60054701812'
+const sodaPreviewId = '7304719759323564095'
+const sodaFullId = '6911353635137914887'
+const sodaLink = 'https://www.qishui.com/track/' + sodaPreviewId
 const qqPreview = Buffer.alloc(44 + 8000 * 12 * 2)
 qqPreview.write('RIFF', 0)
 qqPreview.writeUInt32LE(qqPreview.length - 8, 4)
@@ -79,7 +83,7 @@ async function respond({ requestId, request }) {
   let status = request.method === 'OPTIONS' ? 204 : 404
   let body = { detail: 'Not Found' }
   if (request.method === 'GET') {
-    requests.push({ platform, route, action, query, pageNum })
+    requests.push({ platform, route, action, query, pageNum, scope: searchParams.get('scope') })
     if (platform === 'platforms' && !route && catalogDeclaration) {
       await announceCatalog?.promise
       status = 200
@@ -113,6 +117,13 @@ async function respond({ requestId, request }) {
       if (resource === 'playback') body = { status: 'full', url: 'https://example.test/free-migu', quality: null }
       else if (resource === 'audio') body = qqPreview
       else if (resource === 'lyrics') body = { lrc: '[00:01.000]咪咕样本歌词', translatedLrc: '' }
+    } else if (platform === 'soda' && route === 'tracks' && [sodaPreviewId, sodaFullId].includes(action)) {
+      status = 200
+      const scope = action === sodaPreviewId ? 'preview' : 'full'
+      if (resource === 'playback') body = { status: scope, quality: null,
+        url: `/api/v1/soda/tracks/${action}/audio?scope=${wrongSodaScope ? 'full' : scope}` }
+      else if (resource === 'audio' && searchParams.get('scope') === scope) body = qqPreview
+      else if (resource === 'lyrics') body = { lrc: '[00:00.000]汽水同步样本歌词', translatedLrc: '' }
     } else if (route === 'search' && action === 'trending' && searchDiscovery?.[platform]?.trending) {
       status = 200
       body = { platform, keywords: [history, '平台热搜', '平台热搜', '另一条热搜'] }
@@ -132,7 +143,10 @@ async function respond({ requestId, request }) {
       body = { platform, kind: 'album', id: '201', name: '一张专辑详情', coverUrl: null, description: null,
         sourceUrl: 'https://example.test/album/201', pageNum, pageSize, total: 0, tracks: [], hasMore: false }
     } else if (route === 'search' && !action) {
-      const tracks = platform === 'migu' ? [{
+      const tracks = platform === 'soda' ? [{
+        platform, id: query === sodaLink ? sodaPreviewId : sodaFullId, title: query === sodaLink ? '汽水试听样本' : '汽水整曲样本',
+        artists: ['样本歌手'], album: null, durationMs: 180000, coverUrl: null, sourceUrl: sodaLink,
+      }] : platform === 'migu' ? [{
         platform, id: miguTrackId, title: pageNum === 1 ? '咪咕公开样本' : '咪咕分页样本', artists: ['样本歌手'], album: null,
         durationMs: 12000, coverUrl: null, sourceUrl: 'https://music.migu.cn/v3/music/song/' + miguTrackId,
       }] : platform === 'bilibili' && query === biliLink ? [{
@@ -498,6 +512,38 @@ try {
   await wait('咪咕下一页返回真实页码', `document.body.innerText.includes('咪咕分页样本')`)
   assert.ok(requests.some(item => item.platform === 'migu' && item.route === 'search' && item.pageNum === 2))
 
+  catalogDeclaration = ['netease', 'soda']
+  trackCapabilities = { soda: { trackSearch: true, trackDetail: true, lyrics: true, playback: 'standard', playlists: false, charts: false, queryMode: 'identifier' } }
+  await send('Page.navigate', { url: origin + '/?platforms=soda#/search' })
+  await wait('汽水能力开启编号和链接入口', `(${platformButton('汽水音乐')})?.textContent.includes('编号/链接')`)
+  await click(platformButton('汽水音乐'))
+  await typeText(pageInput, sodaLink)
+  await press('Enter')
+  const sodaPlay = title => `document.querySelector('button[aria-label="播放《${title}》"]')`
+  await wait('汽水链接返回试听曲目', `!!${sodaPlay('汽水试听样本')}`)
+  wrongSodaScope = true
+  await click(sodaPlay('汽水试听样本'))
+  await wait('试听授权拒绝整曲代理地址', `document.body.innerText.includes('未确认此音频的播放范围')`)
+  assert.ok(!requests.some(item => item.action === sodaPreviewId && item.scope))
+  wrongSodaScope = false
+  await click(sodaPlay('汽水试听样本'))
+  await wait('汽水试听按实际媒体时长显示', `document.querySelector('audio[src]')?.duration === 12 &&
+    document.querySelector('audio[src]')?.src.endsWith('scope=preview') && document.querySelector('audio[src]')?.currentTime > 0`)
+  assert.ok(requests.some(item => item.action === sodaPreviewId && item.scope === 'preview'))
+  const stageToggle = `document.querySelector('.win-bottom [data-stage-toggle]')`
+  await click(stageToggle)
+  await wait('汽水试听歌词作为文本阅读', `!!document.querySelector('.lyrics-preview-text [data-lj]') && !document.querySelector('.lyrics-preview-text button[data-lj]')`)
+  await click(`document.querySelector('[data-fs] [data-stage-toggle]')`)
+  await typeText(pageInput, sodaFullId)
+  await press('Enter')
+  await wait('汽水数字编号返回整曲', `!!${sodaPlay('汽水整曲样本')}`)
+  await click(sodaPlay('汽水整曲样本'))
+  await wait('汽水整曲使用匹配的播放范围', `document.querySelector('audio[src]')?.src.endsWith('scope=full') && document.querySelector('audio[src]')?.currentTime > 0`)
+  await click(stageToggle)
+  await wait('汽水整曲歌词可按句同步', `!!document.querySelector('[data-fs] button[data-lj].on')`)
+  assert.ok(requests.some(item => item.action === sodaFullId && item.scope === 'full'))
+  assert.ok(!requests.some(item => item.platform === 'soda' && item.action === 'suggestions'))
+
   // 明确的空平台列表仍保留离线曲库，歌单页显示无平台状态。
   catalogDeclaration = []
   searchDiscovery = undefined
@@ -509,7 +555,7 @@ try {
   await evaluate('location.hash = "/playlists"')
   await wait('无平台歌单状态', `document.body.innerText.includes('当前服务暂无可浏览的歌单平台')`)
   assert.deepEqual(errors, [])
-  console.log('搜索联想、键盘、输入法、双材质、歌手与专辑分页、热搜、QQ 试听、B 站及咪咕点播验证通过')
+  console.log('搜索联想、键盘、输入法、双材质、歌手与专辑分页、热搜、QQ 试听、B 站、咪咕和汽水点播验证通过')
 } finally {
   lateResponse.resolve()
   announceCatalog?.resolve()

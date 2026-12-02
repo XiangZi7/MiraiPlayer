@@ -1,4 +1,4 @@
-import type { CatalogLyrics } from '@/api'
+import type { CatalogLyrics, MusicPlatform } from '@/api'
 
 interface LyricWord {
   start: number
@@ -43,6 +43,11 @@ interface CachedLyrics {
 }
 
 let lyricDatabase: Promise<IDBDatabase> | undefined
+
+// 只在整曲音源或已知对齐时间的来源同步歌词，试听歌词仍可完整阅读。
+export function readOnlyCatalogLyrics(platform: MusicPlatform | undefined, status: string | null): boolean {
+  return platform === 'qq' || (platform === 'soda' && status !== 'full')
+}
 
 // 以音乐服务地址和稳定曲目标识隔离歌词，带凭据或查询参数的地址不进入磁盘。
 function lyricCacheKey(baseUrl: string, trackKey: string): string | null {
