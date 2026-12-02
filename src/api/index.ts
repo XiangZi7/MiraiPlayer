@@ -8,7 +8,8 @@ import {
 
 export * from '@/api/mv'
 
-export type MusicPlatform = 'netease' | 'kugou' | 'kuwo'
+export const musicPlatforms = ['netease', 'kugou', 'kuwo'] as const
+export type MusicPlatform = (typeof musicPlatforms)[number]
 export type PublicProfilePlatform = Exclude<MusicPlatform, 'kugou'>
 export type CatalogCollectionKind = 'artist' | 'album'
 
@@ -179,7 +180,12 @@ export async function getSearchSuggestions(
     ])
 }
 
-// 读取当前服务已接通歌单搜索的平台。
+// 读取在线服务当前允许浏览的曲库列表，客户端另外验证已支持的平台标识。
+export function getCatalogPlatforms(signal: AbortSignal) {
+  return httpGet<unknown>('/platforms', { signal })
+}
+
+// 读取支持关键词搜索公开歌单的平台，独立于热门歌单目录。
 export function getPlaylistSearchPlatforms(signal: AbortSignal) {
   return httpGet<MusicPlatform[]>('/platforms/playlist-search', { signal })
 }

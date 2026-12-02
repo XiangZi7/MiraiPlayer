@@ -1,9 +1,14 @@
-import { computed } from 'vue'
+import { computed, onScopeDispose, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import type { MusicPlatform } from '@/api'
+import { getTrackMv } from '@/api/mv'
 import type { ContextMenuEntry } from '@/components/ui/BaseContextMenu.vue'
+import { catalogMvCapabilities } from '@/composables/useCatalogCapabilities'
 import { usePlayer } from '@/composables/usePlayer'
+import { notify } from '@/services/notification'
+import { catalogMvId } from '@/services/player/catalog'
 import { catalogPlaybackKey } from '@/services/player/preferences'
+import { isPlayableTrack } from '@/services/player/local-audio'
 import { usePlayerStore } from '@/stores/player'
 import type { SourceTrack } from '@/types/prototype'
 
@@ -19,11 +24,16 @@ const icons = {
   remove: 'M4 6h16M9 6V4h6v2M6 6l1 14h10l1-14',
 }
 
+// 队列和歌曲行共用最近一次 MV 查找，新的菜单操作可以取消旧请求。
+let activeMvLookup: AbortController | undefined
+
 // 队列和歌曲行使用同样的快捷操作，实际播放和收藏仍由主播放器执行。
 export function useTrackContext() {
   const { state, tracks, controller } = usePlayer()
   const { registerCatalogTracks, toggleFavorite } = usePlayerStore()
   const router = useRouter()
+  let ownedMvLookup: AbortController | undefined
+  onScopeDispose(() => ownedMvLookup?.abort())
 
   // 通过现有播放器历史打开同源 MV，返回仍能恢复原列表位置。
   function openMv(platform: MusicPlatform, id: string): void {
@@ -32,6 +42,77 @@ export function useTrackContext() {
       params: { platform, id },
     }).fullPath
     controller()?.navigate('mv', undefined, false, path)
+  }
+
+  // 直接打开目录给出的 MV，缺少编号时仅在菜单命令执行后核查所选歌曲的关联视频。
+  async function findAndOpenMv(track: SourceTrack, queueIndex?: number): Promise<void> {
+    activeMvLookup?.abort()
+    const source = track.catalog
+    if (!source || !controller()) return
+    const knownId = catalogMvId(source)
+    if (knownId) {
+      openMv(source.platform, knownId)
+      return
+    }
+    const edition = source.platform === 'kugou' ? source.kugouAlbumAudioId : undefined
+    if (edition === null) {
+      notify('这首酷狗歌曲有多个发行版本，请从对应专辑选择曲目后再查找 MV。')
+      return
+    }
+    if (catalogMvCapabilities.value?.[source.platform]?.trackLookup === false) {
+      notify('当前音乐服务暂不支持按曲目查找 MV。')
+      return
+    }
+
+    const route = router.currentRoute.value.fullPath
+    const page = state.page
+    const queue = state.queue
+    const queryRevision = state.queryRevision
+    const searchPlatform = state.searchPlatform
+    const searchKind = state.searchKind
+    const key = catalogPlaybackKey(source)
+    const request = new AbortController()
+    activeMvLookup = ownedMvLookup = request
+
+    // 离开原页面、换搜索结果、替换队列或变更曲目版本时放弃旧关联。
+    const isCurrent = () =>
+      router.currentRoute.value.fullPath === route &&
+      state.page === page &&
+      (page !== 'search' ||
+        (state.queryRevision === queryRevision &&
+          state.searchPlatform === searchPlatform && state.searchKind === searchKind)) &&
+      (queueIndex === undefined || (state.queue === queue && queue?.includes(queueIndex))) &&
+      track.catalog === source &&
+      catalogPlaybackKey(source) === key &&
+      (source.platform !== 'kugou' || source.kugouAlbumAudioId === edition)
+    const stop = watch(
+      isCurrent,
+      current => { if (!current) request.abort() },
+      { flush: 'sync' }
+    )
+    // 菜单已恢复原焦点，Escape 仍可取消查询，不拦截其他界面的退出操作。
+    window.addEventListener(
+      'keydown',
+      event => { if (event.key === 'Escape') request.abort() },
+      { capture: true, signal: request.signal }
+    )
+
+    try {
+      const result = await getTrackMv(source.platform, source.id, request.signal, edition)
+      if (request.signal.aborted || !isCurrent()) return
+      if (result.status === 'found') openMv(source.platform, result.id)
+      else if (result.status === 'unsupported')
+        notify('当前音乐服务暂不支持按曲目查找 MV。')
+      else notify('平台没有返回这首歌曲关联的 MV。')
+    } catch (error) {
+      if (!request.signal.aborted && isCurrent())
+        notify(error instanceof Error ? error.message : '查找 MV 失败，请重试。', 'error')
+    } finally {
+      stop()
+      request.abort()
+      if (activeMvLookup === request) activeMvLookup = undefined
+      if (ownedMvLookup === request) ownedMvLookup = undefined
+    }
   }
 
   // 搜索结果暂未加入曲库时同样按平台和版本查找，避免串用同名曲目。
@@ -104,14 +185,15 @@ export function useTrackContext() {
     ]
   }
 
-  // 用列表中的 MV 编号显示观看入口，其余操作仍引用打开菜单时的歌曲。
+  // 有 MV 编号时提供观看入口，其他可查询的在线曲目在用户选择后才发起查找。
   function sections(
     track: SourceTrack,
     play: () => void,
     queueIndex?: number
   ): ContextMenuEntry[][] {
+    activeMvLookup?.abort()
     const index = findTrack(track)
-    const canPlay = !track.mine || !!track.catalog
+    const canPlay = isPlayableTrack(track)
     const playback: ContextMenuEntry[] = [
       {
         id: 'play',
@@ -124,7 +206,7 @@ export function useTrackContext() {
         id: 'play-next',
         label: '下一首播放',
         icon: icons.next,
-        disabled: !track.catalog || (index >= 0 && index === state.idx),
+        disabled: !canPlay || (index >= 0 && index === state.idx),
         action: () => {
           const target = resolveTrack(track)
           if (target !== undefined) controller()?.playNext(target)
@@ -141,8 +223,7 @@ export function useTrackContext() {
           const player = controller()
           const target = player ? resolveTrack(track) : undefined
           if (!player || target === undefined) return
-          player.selectTrack(target, true)
-          if (!state.radioOn) player.toggleRadio()
+          player.startRadio(target)
         },
       })
     }
@@ -158,13 +239,16 @@ export function useTrackContext() {
         },
       },
     ]
-    if (source?.mvId) {
-      const id = source.mvId
+    const knownMv = source && catalogMvId(source)
+    const canLookUpMv = source &&
+      catalogMvCapabilities.value?.[source.platform]?.trackLookup !== false &&
+      (source.platform !== 'kugou' || source.kugouAlbumAudioId !== null)
+    if (source && (knownMv || canLookUpMv)) {
       info.push({
         id: 'mv',
-        label: '观看 MV',
+        label: knownMv ? '观看 MV' : '查找 MV',
         icon: icons.video,
-        action: () => openMv(source.platform, id),
+        action: () => findAndOpenMv(track, queueIndex),
       })
     }
     return [playback, info, queueIndex === undefined ? [] : queueEdits(queueIndex)]

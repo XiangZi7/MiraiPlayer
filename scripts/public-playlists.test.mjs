@@ -41,10 +41,10 @@ test('公开歌单渐进展示、失败重试与取消隔离', async t => {
   t.after(() => { delete globalThis.testPlaylistRequest })
 
   // 记录每次预览的快照，保留请求控制权来模拟乱序、失败和撤销后迟到。
-  function begin(day) {
+  function begin(day, platforms) {
     const controller = new AbortController()
     const snapshots = []
-    const done = loadPublicPlaylists(day, controller.signal, lists => snapshots.push(lists.map(list => list.id)))
+    const done = loadPublicPlaylists(day, controller.signal, lists => snapshots.push(lists.map(list => list.id)), platforms)
     return { requests: pending.splice(0), controller, snapshots, done }
   }
   const first = begin('day-1')
@@ -86,4 +86,13 @@ test('公开歌单渐进展示、失败重试与取消隔离', async t => {
   assert.deepEqual(cached.requests, [])
   assert.deepEqual(cached.snapshots.at(-1), ids)
   await cached.done
+
+  const visible = begin('day-4', ['kuwo'])
+  assert.deepEqual(visible.requests.map(request => request.platform), ['kuwo', 'kuwo'])
+  visible.requests.forEach(request => request.finish())
+  assert.deepEqual((await visible.done).playlists.map(playlist => playlist.id), [ids[2], ids[5]])
+  const noOnlinePlatforms = begin('day-4', [])
+  assert.deepEqual(noOnlinePlatforms.requests, [])
+  assert.deepEqual(await noOnlinePlatforms.done, { playlists: [], incomplete: false })
+  assert.deepEqual(noOnlinePlatforms.snapshots, [[]])
 })

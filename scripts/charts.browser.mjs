@@ -1,0 +1,266 @@
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { createServer } from 'vite'
+
+// node scripts/charts.browser.mjs 使用真实 Chromium、播放器路由与可控制的公开榜单 API。
+const platformNames = { netease: '网易云', kugou: '酷狗', kuwo: '酷我' }
+const charts = { netease: ['3101', '3102'], kugou: ['8201'], kuwo: ['16'] }
+const paths = []
+const failures = []
+const pending = new Map()
+let failKuwo = false
+let legacy = false
+let slowPage
+let browser
+let server
+let session
+let sequence = 0
+
+// 目录和曲目页保留真实可见字段，故意让排名不连续以捕捉本地排序回归。
+function chart(platform, id) {
+  return {
+    id, title: `${platformNames[platform]}真实榜 ${id}`, coverUrl: '/images/pop-library.webp',
+    description: '平台榜单说明与真实更新顺序', updateLabel: '平台更新于周五', trackCount: 23,
+  }
+}
+
+// 构造能被播放器直接登记并尝试点播的排行榜歌曲。
+function song(platform, id, title) {
+  return { platform, id, title, artists: ['榜单歌手'], album: '榜单专辑', durationMs: 181000,
+    coverUrl: null, sourceUrl: `https://example.test/${platform}/song/${id}` }
+}
+
+// 截获公开音乐网关，独立提供视频、目录和榜单业务所需的最小响应。
+function apiData(url) {
+  const path = url.pathname.slice('/api/v1/'.length)
+  if (path === 'platforms') return [200, Object.keys(charts)]
+  const [platform, section, id, action] = path.split('/')
+  if (section !== 'charts') {
+    if (section === 'playlists' && id === 'recommended') return [200, []]
+    if (section === 'playlists' && /^\d+$/.test(id || '')) {
+      const pageNum = Number(url.searchParams.get('pageNum') ?? 1)
+      const pageSize = Number(url.searchParams.get('pageSize') ?? 20)
+      return [200, { platform, id, title: '普通歌单榜样本', coverUrl: null, pageNum, pageSize,
+        total: 1, tracks: [song(platform, id + '1', '普通歌单曲目')], sourceUrl: 'https://example.test/playlist' }]
+    }
+    if (section === 'tracks' && action === 'playback')
+      return [200, { status: 'unavailable', url: null, bitrateKbps: null }]
+    return [404, { detail: 'Not Found' }]
+  }
+  if (legacy) return [404, { detail: 'Not Found' }]
+  if (platform === 'kuwo' && failKuwo) return [502, { detail: { code: 'upstream_error' } }]
+  if (!id) return [200, { platform, charts: charts[platform].map(item => chart(platform, item)) }]
+  if (action === 'periods') return [200, { platform, periods: platform === 'kugou' ? [
+    { id: '882', label: '2026 年 48 期', isCurrent: true },
+    { id: '881', label: '2026 年 47 期', isCurrent: false },
+  ] : [] }]
+  const pageNum = Number(url.searchParams.get('pageNum'))
+  const pageSize = Number(url.searchParams.get('pageSize'))
+  const periodId = platform === 'kugou' ? url.searchParams.get('periodId') || '882' : undefined
+  const empty = platform === 'kuwo'
+  const ranks = empty ? [] : periodId === '881' ? [4, 9] : pageNum === 1 ? [1, 7, 13] : [29, 42]
+  const tracks = ranks.map(rank => ({ rank, track: song(platform, `${id}${rank}`, `${platformNames[platform]}曲目 ${rank}`) }))
+  return [200, { platform, chart: chart(platform, id), pageNum, pageSize,
+    total: empty ? 0 : 23, hasMore: !empty && pageNum === 1 && periodId !== '881', tracks, periodId }]
+}
+
+// 通过 Chrome DevTools 管道执行真实页面行为，前端继续用自身请求和响应处理。
+function send(method, params = {}, target = session) {
+  const id = ++sequence
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`${method} 超时`)) }, 12_000)
+    pending.set(id, packet => {
+      clearTimeout(timer)
+      pending.delete(id)
+      if (packet.error) reject(new Error(`${method}: ${packet.error.message}`))
+      else resolve(packet.result)
+    })
+    browser.stdio[3].write(JSON.stringify({ id, method, params, sessionId: target }) + '\0')
+  })
+}
+
+// 根据夹具响应请求，允许模拟旧榜单页迟到以验证快速切换。
+async function respond({ requestId, request }) {
+  const url = new URL(request.url)
+  const authorization = Object.keys(request.headers).some(name => name.toLowerCase() === 'authorization')
+  paths.push({ path: url.pathname, periodId: url.searchParams.get('periodId'), page: url.searchParams.get('pageNum'), authorization })
+  if (slowPage && url.pathname === '/api/v1/netease/charts/3102/tracks') {
+    const held = slowPage
+    slowPage = null
+    held.started.resolve()
+    await held.release.promise
+  }
+  const [status, data] = apiData(url)
+  try {
+    await send('Fetch.fulfillRequest', {
+      requestId, responseCode: status,
+      responseHeaders: [{ name: 'Access-Control-Allow-Origin', value: '*' }, { name: 'Content-Type', value: 'application/json' }],
+      body: Buffer.from(JSON.stringify(data)).toString('base64'),
+    })
+  } catch (error) {
+    if (!/Invalid InterceptionId|No resource with given identifier/.test(error.message)) throw error
+  }
+}
+
+// 到浏览器渲染树读取文本与状态，避免查询内部 Vue 数据代替界面验收。
+async function evaluate(expression) {
+  const result = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })
+  if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text)
+  return result.result.value
+}
+
+// 等待目标状态稳定出现，失败时报告实际界面文字。
+async function wait(label, expression) {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (await evaluate(expression)) return
+    await delay(60)
+  }
+  const location = await evaluate('location.href')
+  const visible = await evaluate('document.body.innerText.slice(0, 1300)')
+  throw new Error(`${label} · ${location}\n${visible}\n${failures.join('\n')}`)
+}
+
+// 使用真实指针点击所见控件，验证触发按钮、选项与分页均可命中。
+async function click(expression) {
+  const point = await evaluate(`(async () => {
+    const el = ${expression}; if (!el) return null;
+    el.scrollIntoView({block:'center', behavior:'instant'});
+    await new Promise(requestAnimationFrame);
+    const box = el.getBoundingClientRect();
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    const target = document.elementFromPoint(x, y);
+    return box.width && box.height ? { x, y, hit: el.contains(target), actual: target?.outerHTML.slice(0, 180) } : null;
+  })()`)
+  assert.ok(point, expression)
+  assert.ok(point.hit, `${expression} 被 ${point.actual} 遮住`)
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, x: point.x, y: point.y })
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, x: point.x, y: point.y })
+}
+
+// 发送完整真实键盘事件，验证菜单关闭后的焦点恢复。
+async function press(key, code) {
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key, code: key, windowsVirtualKeyCode: code })
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key, windowsVirtualKeyCode: code })
+}
+
+const select = value => `document.querySelector(${JSON.stringify(value)})`
+const body = value => `document.body.innerText.includes(${JSON.stringify(value)})`
+const platformButton = name => select(`[data-chart-platform] [data-slide-value="${name}"]`)
+const rankText = scope => `[...document.querySelectorAll(${JSON.stringify(`${scope} [data-chart-rank]`)})].map(row => Number(row.dataset.chartRank || row.textContent.trim()))`
+const chartPane = '[data-panel="charts"].active'
+
+// 只有显式设置截图目录时保存双材质验收画面。
+async function capture(name) {
+  const output = process.env.MIRAI_CHART_SCREENSHOTS
+  if (!output) return
+  await delay(240)
+  await mkdir(output, { recursive: true })
+  const { data } = await send('Page.captureScreenshot', { format: 'png' })
+  await writeFile(resolve(output, name + '.png'), Buffer.from(data, 'base64'))
+}
+
+try {
+  let origin = process.env.MIRAI_CHART_ORIGIN || 'http://127.0.0.1:1420'
+  if (!process.env.MIRAI_CHART_ORIGIN &&
+    !(await fetch(origin + '/@vite/client', { signal: AbortSignal.timeout(1400) }).then(res => res.ok, () => false))) {
+    server = await createServer({ configLoader: 'runner', cacheDir: '.tmp/chart-browser-vite-cache', server: { port: 0, hmr: false } })
+    await server.listen(0)
+    origin = `http://127.0.0.1:${server.httpServer.address().port}`
+  }
+  await mkdir('.tmp', { recursive: true })
+  const profile = await mkdtemp(resolve('.tmp/chart-browser-'))
+  browser = spawn(process.env.MIRAI_TEST_BROWSER || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', [
+    '--headless=new', '--no-first-run', '--disable-gpu', '--disable-background-networking', '--remote-debugging-pipe',
+    '--user-data-dir=' + profile, 'about:blank',
+  ], { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] })
+  browser.on('error', error => failures.push(String(error)))
+  const closed = once(browser, 'close')
+  let remainder = ''
+  browser.stdio[4].setEncoding('utf8').on('data', chunk => {
+    const parts = (remainder + chunk).split('\0')
+    remainder = parts.pop()
+    for (const packet of parts.map(JSON.parse)) {
+      pending.get(packet.id)?.(packet)
+      if (packet.method === 'Fetch.requestPaused') void respond(packet.params).catch(error => failures.push(String(error)))
+      if (packet.method === 'Runtime.exceptionThrown') failures.push(packet.params.exceptionDetails.exception?.description ?? packet.params.exceptionDetails.text)
+    }
+  })
+  try {
+    const { targetId } = await send('Target.createTarget', { url: 'about:blank' })
+    session = (await send('Target.attachToTarget', { targetId, flatten: true })).sessionId
+    await send('Runtime.enable')
+    await send('Page.enable')
+    await send('Page.bringToFront')
+    await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 840, mobile: false, deviceScaleFactor: 1 })
+    await send('Fetch.enable', { patterns: [{ urlPattern: '*/api/v1/*' }] })
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: `if (location.origin === ${JSON.stringify(origin)}) {
+      const style = new URL(location.href).searchParams.get('style') || 'frosted';
+      localStorage.setItem('miraiMusic.preferences.v1', JSON.stringify({version:1, settings:{glassStyle:style, weather:false, autoUpdate:false}}));
+    }` })
+    await send('Page.navigate', { url: `${origin}/?style=frosted#/` })
+    await wait('首页显示平台实际排名', `${rankText('[data-home-chart]')}.join(',') === '1,7,13'`)
+    assert.equal(await evaluate(`${select('[data-home-chart]')}.innerText.includes('普通歌单曲目')`), false)
+    await click(select('[data-open-charts]'))
+    await wait('点开完整榜单', `location.hash.endsWith('/charts/netease/3101') && ${rankText(chartPane)}.join(',') === '1,7,13'`)
+    await capture('chart-frosted')
+    await click(select(`${chartPane} [aria-label="下一页"]`))
+    await wait('下一页保留真正排名', `${rankText(chartPane)}.join(',') === '29,42'`)
+    assert.ok(paths.some(item => item.path.endsWith('/netease/charts/3101/tracks') && item.page === '2'))
+
+    const held = { started: Promise.withResolvers(), release: Promise.withResolvers() }
+    slowPage = held
+    await click(select('[data-chart-select] button'))
+    await wait('榜单选项显示', `!!${select('[role="option"]')}`)
+    await click(`[...document.querySelectorAll('[role="option"]')].find(option => option.textContent.includes('3102'))`)
+    await held.started.promise
+    await click(platformButton('kugou'))
+    await wait('切换到酷狗当前榜单', `${body('酷狗真实榜 8201')} && ${rankText(chartPane)}.join(',') === '1,7,13'`)
+    held.release.resolve()
+    await wait('迟到的网易云榜单没有覆盖酷狗', `${body('酷狗真实榜 8201')} && !${body('网易云真实榜 3102')}`)
+    const periodTrigger = select('[data-chart-period] button')
+    await wait('酷狗显示官方期次入口', `!!${periodTrigger}`)
+    await click(select(`${chartPane} [aria-label="下一页"]`))
+    await wait('同一期翻页内容完成', `${rankText(chartPane)}.join(',') === '29,42'`)
+    assert.ok(paths.some(item => item.path.endsWith('/kugou/charts/8201/tracks') && item.page === '2' && item.periodId === '882'))
+    await click(periodTrigger)
+    await wait('历史期次菜单显示', `!!${select('[role="listbox"]')} && ${body('2026 年 47 期')}`)
+    await press('Escape', 27)
+    await wait('关闭期次菜单恢复触发器焦点', `document.activeElement === ${periodTrigger}`)
+    await click(periodTrigger)
+    await click(`[...document.querySelectorAll('[role="option"]')].find(option => option.textContent.includes('47 期'))`)
+    await wait('历史榜单独立回到第一页', `location.hash.includes('period=881') && ${rankText(chartPane)}.join(',') === '4,9'`)
+
+    failKuwo = true
+    await click(platformButton('kuwo'))
+    await wait('单个平台目录失败有重试', body('榜单目录读取失败。'))
+    failKuwo = false
+    await click(`[...document.querySelectorAll('${chartPane} button')].find(button => button.textContent.trim() === '重试')`)
+    await wait('酷我有效的空榜单不冒充普通歌单', body('该期暂无可显示的曲目。'))
+    assert.equal(await evaluate(`${rankText(chartPane)}.length`), 0)
+
+    await send('Emulation.setDeviceMetricsOverride', { width: 960, height: 700, mobile: false, deviceScaleFactor: 1 })
+    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+    await send('Page.navigate', { url: `${origin}/?style=liquid#/charts/kugou/8201?period=881` })
+    await wait('液态玻璃窄窗可打开历史榜单', `!!${select('.liquid-win')} && ${rankText(chartPane)}.join(',') === '4,9'`)
+    assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'))
+    await capture('chart-liquid')
+
+    legacy = true
+    await send('Page.navigate', { url: `${origin}/?style=liquid#/` })
+    await wait('旧网关明确显示没有榜单', body('当前音乐服务暂未提供榜单。'))
+    assert.equal(await evaluate(`${rankText('[data-home-chart]')}.length`), 0)
+    assert.equal(await evaluate(`${select('[data-home-chart]')}.innerText.includes('普通歌单曲目')`), false)
+    assert.equal(paths.filter(item => item.path.includes('/charts')).some(item => item.authorization), false)
+    assert.deepEqual(failures, [])
+    console.log('榜单浏览器验证通过：真实名次、分页、历史、切换、失败重试、空态、双材质与旧网关。')
+  } finally {
+    browser.kill()
+    await closed
+  }
+} finally {
+  await server?.close()
+}

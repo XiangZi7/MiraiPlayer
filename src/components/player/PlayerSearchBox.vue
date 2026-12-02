@@ -11,13 +11,17 @@ import {
 } from 'vue'
 import { useEventListener, useResizeObserver, useTimeoutFn } from '@vueuse/core'
 import { getSearchSuggestions, type MusicPlatform } from '@/api'
+import { getDefaultSearchKeyword, getTrendingSearches } from '@/api/search-discovery'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import { catalogPlatformsReady, catalogSearchDiscovery, useCatalogCapabilities, useSearchCatalogPlatform } from '@/composables/useCatalogCapabilities'
 import { usePlayer } from '@/composables/usePlayer'
 import { platformNames } from '@/services/player/catalog'
 
 const props = defineProps<{ variant: 'titlebar' | 'page'; label?: string }>()
 const searchLabel = computed(() => props.label ?? (props.variant === 'titlebar' ? '搜索曲库' : '搜索歌曲、歌手'))
 const { state, tracks, controller } = usePlayer()
+const platform = useSearchCatalogPlatform(state)
+useCatalogCapabilities('searchDiscovery')
 const draft = toRef(state, 'queryDraft')
 const anchor = useTemplateRef<HTMLFormElement>('anchor')
 const input = useTemplateRef<HTMLInputElement>('input')
@@ -28,6 +32,8 @@ const ui = reactive({
   /** 当前输入框是否展开联想或搜索历史。 */ open: false,
   /** 中文等输入法是否正在组词。 */ composing: false,
   /** 当前草稿与平台对应的在线联想词。 */ suggestions: [] as string[],
+  /** 平台提供的默认词与热搜，独立于当前输入的联想和本机历史。 */
+  prompts: {} as Partial<Record<MusicPlatform, { defaultWord?: string | null; trending?: string[] }>>,
   /** 联想区的加载、空态与不可用状态。 */ phase: 'idle' as 'idle' | 'loading' | 'failed',
   /** 键盘当前选中的候选项。 */ active: -1,
   /** 相对于播放器的左边距。 */ left: 0,
@@ -37,18 +43,66 @@ const ui = reactive({
 })
 const keyword = computed(() => draft.value.trim())
 const platformLabel = computed(() =>
-  state.searchPlatform === 'local' ? '本地曲库' : platformNames[state.searchPlatform]
+  platform.value === 'local' ? '本地曲库' : platformNames[platform.value]
 )
-const listLabel = computed(() => keyword.value ? '搜索联想' : '最近搜索')
-const entries = computed(() => {
+const prompt = computed(() => platform.value === 'local' ? undefined : ui.prompts[platform.value])
+type EntrySource = 'suggestion' | 'history' | 'default' | 'trending'
+const sourceLabels: Record<EntrySource, string> = {
+  suggestion: '搜索联想', history: '最近搜索', default: '猜你想搜', trending: '热搜',
+}
+const entries = computed<{ word: string; source: EntrySource }[]>(() => {
   if (ui.composing) return []
-  if (!keyword.value) return state.searchHistory
-  if (state.searchPlatform !== 'local') return ui.suggestions
+  if (!keyword.value) {
+    const seen = new Set(state.searchHistory)
+    const result: { word: string; source: EntrySource }[] = state.searchHistory.map(word => ({ word, source: 'history' }))
+    const defaultWord = prompt.value?.defaultWord
+    if (defaultWord && !seen.has(defaultWord)) {
+      seen.add(defaultWord)
+      result.push({ word: defaultWord, source: 'default' })
+    }
+    for (const word of prompt.value?.trending ?? []) {
+      if (seen.has(word)) continue
+      seen.add(word)
+      result.push({ word, source: 'trending' })
+    }
+    return result
+  }
+  if (platform.value !== 'local') return ui.suggestions.map(word => ({ word, source: 'suggestion' }))
   const localWords = tracks.flatMap(track =>
     track.catalog ? [] : [track.title, ...(track.artists ?? [track.artist]), track.album]
   )
-  return collectSuggestions(localWords, keyword.value.toLowerCase())
+  return collectSuggestions(localWords, keyword.value.toLowerCase()).map(word => ({ word, source: 'suggestion' }))
 })
+const listLabel = computed(() => sourceLabels[entries.value[0]?.source ?? (keyword.value ? 'suggestion' : 'history')])
+const promptCapability = computed(() => platform.value === 'local' ? undefined : catalogSearchDiscovery.value?.[platform.value])
+
+// 热搜与默认词可能先后到达，浏览中的候选按原词定位，键盘不会选中别的词。
+watch(entries, (current, previous) => {
+  if (ui.active < 0) return
+  const word = previous[ui.active]?.word
+  ui.active = current.findIndex(entry => entry.word === word)
+}, { flush: 'sync' })
+
+// 空输入按平台独立读取热搜和默认关键词。切换曲库或输入文字时取消旧提示。
+watch([() => ui.open, keyword, platform, promptCapability, () => ui.composing],
+  ([open, word, source, capability, composing], _, onCleanup) => {
+    if (!open || word || source === 'local' || composing || !capability) return
+    const request = new AbortController()
+    onCleanup(() => request.abort())
+    ui.prompts[source] ??= {}
+    const prompts = ui.prompts[source]
+    if (capability.trending === true && prompts.trending === undefined)
+      void getTrendingSearches(source, request.signal).then(result => {
+        if (!request.signal.aborted && result?.platform === source && Array.isArray(result.keywords))
+          prompts.trending = collectSuggestions(result.keywords)
+      }).catch(() => {})
+    if (capability.defaultKeyword === true && prompts.defaultWord === undefined)
+      void getDefaultSearchKeyword(source, request.signal).then(result => {
+        if (!request.signal.aborted && result?.platform === source)
+          prompts.defaultWord = collectSuggestions([result.keyword])[0] ?? null
+      }).catch(() => {})
+  }
+)
 const statusText = computed(() => {
   if (ui.composing || entries.value.length) return ''
   if (!keyword.value) return '暂无搜索记录'
@@ -87,14 +141,15 @@ const { start, stop } = useTimeoutFn(loadSuggestions, 220, { immediate: false })
 
 // 输入、切换曲库、关闭气泡或开始组词时立即取消旧联想和键盘选择。
 watch(
-  [() => ui.open, keyword, () => state.searchPlatform, () => ui.composing],
-  ([open, word, platform, composing], _, onCleanup) => {
+  [() => ui.open, keyword, platform, () => ui.composing, catalogPlatformsReady],
+  ([open, word, platform, composing, ready], _, onCleanup) => {
     ui.active = -1
     ui.suggestions = []
     ui.phase = 'idle'
     if (!open || !word || composing || platform === 'local') return
-    const request = new AbortController()
     ui.phase = 'loading'
+    if (!ready) return
+    const request = new AbortController()
     start(platform, word, request.signal)
     onCleanup(() => {
       stop()
@@ -192,7 +247,7 @@ async function keydown(event: KeyboardEvent): Promise<void> {
     ui.active >= 0
   ) {
     event.preventDefault()
-    choose(entries.value[ui.active] ?? draft.value)
+    choose(entries.value[ui.active]?.word ?? draft.value)
   } else if (
     event.key === 'Tab' &&
     ui.open &&
@@ -283,7 +338,7 @@ onDeactivated(close)
       :data-top-search="variant === 'titlebar' ? '' : null"
       :data-search-input="variant === 'page' ? '' : null"
       :aria-label="searchLabel"
-      :placeholder="searchLabel + '…'"
+      :placeholder="prompt?.defaultWord ? `试试「${prompt.defaultWord}」` : searchLabel + '…'"
       autocomplete="off"
       role="combobox"
       aria-autocomplete="list"
@@ -351,16 +406,20 @@ onDeactivated(close)
             :aria-busy="ui.phase === 'loading'"
             class="m-0 list-none p-0"
           >
-            <li
-              v-for="(word, index) in entries"
+            <template v-for="(entry, index) in entries" :key="entry.word">
+              <li
+                v-if="index > 0 && entries[index - 1]?.source !== entry.source"
+                role="presentation"
+                class="mt-2 border-t border-white/10 px-2 pt-2 pb-1 text-xs font-semibold text-white/65"
+              >{{ sourceLabels[entry.source] }}</li>
+              <li
               :id="listId + '-' + index"
-              :key="word"
               role="option"
               :aria-selected="index === ui.active"
-              :title="word"
+              :title="entry.word"
               class="flex min-h-8 cursor-pointer items-center gap-2 rounded-lg px-2 hover:bg-white/10 aria-selected:bg-white/15"
               @pointerdown.prevent
-              @click="choose(word)"
+              @click="choose(entry.word)"
             >
               <svg
                 class="size-3.5 shrink-0 text-white/55"
@@ -370,7 +429,7 @@ onDeactivated(close)
                 stroke-width="1.8"
                 aria-hidden="true"
               >
-                <template v-if="keyword">
+                <template v-if="entry.source !== 'history'">
                   <circle cx="10.5" cy="10.5" r="6.5" />
                   <path d="m15.5 15.5 4 4" />
                 </template>
@@ -379,8 +438,9 @@ onDeactivated(close)
                   <path d="M12 7v5l3 2" />
                 </template>
               </svg>
-              <span class="truncate">{{ word }}</span>
-            </li>
+              <span class="truncate">{{ entry.word }}</span>
+              </li>
+            </template>
           </TransitionGroup>
           <p
             v-if="statusText"

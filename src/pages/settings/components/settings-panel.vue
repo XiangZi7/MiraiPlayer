@@ -6,6 +6,7 @@ import { platformNames } from '@/services/player/catalog'
 import PlayerTabs from '@/components/player/PlayerTabs.vue'
 import DeferredSettingsPanel from '@/pages/settings/components/deferred-settings-panel.vue'
 import AppUpdatePanel from '@/pages/settings/components/app-update-panel.vue'
+import GlobalShortcutsPanel from '@/pages/settings/components/global-shortcuts-panel.vue'
 import { computed, reactive, toRefs, useId, useTemplateRef } from 'vue'
 import {
   bannerArtAssets,
@@ -19,12 +20,23 @@ import type { SettingsSection } from '@/types/settings'
 import { isTauri } from '@tauri-apps/api/core'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { notify } from '@/services/notification'
+import { sleepTimerOptions } from '@/services/player/sleep-timer'
+import { audioOutputOptions } from '@/services/player/audio-output'
 
 defineProps<{ section: SettingsSection }>()
 const { state, qualityPlatform, setSetting, setNowPlaying } = usePlayer()
 const { settings, npOpen } = toRefs(state)
 const appInfo = __APP_INFO__
 const qualityDescriptionId = useId()
+const outputDescriptionId = useId()
+const outputOptions = computed(() => audioOutputOptions(state.audioOutput.devices))
+const outputDescription = computed(() => {
+  const output = state.audioOutput
+  if (output.busy) return '正在切换歌曲输出设备。'
+  if (!output.supported) return '当前环境的歌曲播放使用系统默认输出。'
+  if (output.devices.length) return '应用后切换歌曲输出，仅对本次会话生效。'
+  return output.canRequest ? '可在播放器的输出菜单授权设备。' : '当前仅有系统默认输出。'
+})
 const qualityPlatformName = computed(() => platformNames[qualityPlatform.value])
 const qualityKey = computed(() => playbackQualityKeys[qualityPlatform.value])
 const qualityOptions = computed(() => playbackQualityOptions(qualityPlatform.value))
@@ -33,6 +45,10 @@ const qualityDescription = computed(() =>
     ? `${qualityPlatformName.value}点播时优先请求所选音质，实际音质由平台返回。`
     : `桌面版连接${qualityPlatformName.value}账号后，将优先请求所选音质。`
 )
+const sleepClock = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+const sleepDescription = computed(() => state.sleepDeadline === null
+  ? '应用所选时间后开始计时，到期暂停歌曲。'
+  : `预计 ${sleepClock.format(state.sleepDeadline)} 暂停歌曲。`)
 
 // 桌面窗口在系统浏览器打开项目主页，网页预览沿用链接的原生行为。
 async function openProject(event: MouseEvent): Promise<void> {
@@ -228,7 +244,7 @@ function pickBannerCharacter(value: string): void {
         >
           <div class="set-row flex items-center gap-[14px] p-[12px_0]">
             <div class="set-txt min-w-[0] flex-1">
-              <b>睡眠定时器</b><span>此处仅保存偏好，真实定时暂停尚未接入</span>
+              <b>睡眠定时器</b><span data-sleep-timer-status>{{ sleepDescription }}</span>
             </div>
             <!-- 页面分类与排序组件：复用公共标签条和原稿滑动胶囊。 -->
             <PlayerTabs
@@ -236,12 +252,7 @@ function pickBannerCharacter(value: string): void {
               class="set-seg flex flex-none flex-wrap justify-end gap-[4px]"
               setting-key="sleep"
               hook="data-set-seg"
-              :options="[
-                { label: '关闭', value: '关闭' },
-                { label: '15 分钟', value: '15 分钟' },
-                { label: '30 分钟', value: '30 分钟' },
-                { label: '60 分钟', value: '60 分钟' },
-              ]"
+              :options="sleepTimerOptions"
             />
           </div>
         </div></section
@@ -273,21 +284,21 @@ function pickBannerCharacter(value: string): void {
               @select="setSetting(qualityKey, $event)"
             />
           </div>
-          <div class="set-row flex items-center gap-[14px] py-[5px]">
-            <div class="set-txt min-w-[0] flex-1">
-              <b>输出设备</b
-              ><span>仅保存设备名称偏好，尚未调用系统输出切换</span>
+          <div class="set-row flex flex-wrap items-center gap-x-[14px] gap-y-2 py-[5px]">
+            <div class="set-txt min-w-0 flex-1 basis-44">
+              <b>输出设备</b><span :id="outputDescriptionId">{{ outputDescription }}</span>
             </div>
-            <!-- 页面分类与排序组件：复用公共标签条和原稿滑动胶囊。 -->
-            <PlayerTabs
-              kind="segment"
-              class="set-seg flex flex-none flex-wrap justify-end gap-[4px]"
-              setting-key="output"
-              hook="data-set-seg"
-              :options="[
-                { label: '桌面音箱', value: '桌面音箱' },
-                { label: '耳机', value: '耳机' },
-              ]"
+            <BaseChoiceMenu
+              variant="field"
+              label="歌曲输出设备"
+              :description-id="outputDescriptionId"
+              :value="settings.output"
+              :options="outputOptions"
+              :display-value="outputOptions.find(option => option.value === settings.output)?.label ?? '设备不可用'"
+              :enabled="state.audioOutput.supported && !state.audioOutput.busy && (outputOptions.length > 1 || Boolean(settings.output))"
+              :busy="state.audioOutput.busy"
+              :motion="settings.motion"
+              @select="setSetting('output', $event)"
             />
           </div>
         </div>
@@ -654,8 +665,9 @@ function pickBannerCharacter(value: string): void {
             <kbd>Esc</kbd>
           </div>
         </div>
-      </section></template
-    >
+      </section>
+      <GlobalShortcutsPanel />
+    </template>
     <!-- 设置分组：保留原稿控件，按左侧分类展示。 -->
     <template v-if="section === 'about'">
       <!-- 关于页的更新操作与已安装的播放器信息。 -->

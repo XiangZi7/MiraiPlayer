@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { computed, toRefs } from 'vue'
 import { usePlayer } from '@/composables/usePlayer'
+import { isPlayableTrack } from '@/services/player/local-audio'
 
 const { state, tracks } = usePlayer()
 const { playing, audioLoading, settings } = toRefs(state)
 const disabled = computed(() =>
-  tracks[state.idx] ? !tracks[state.idx]?.catalog : !state.queue?.length
+  tracks[state.idx]
+    ? !isPlayableTrack(tracks[state.idx]) && !playing.value && !audioLoading.value
+    : !state.queue?.length
 )
 const label = computed(() =>
   audioLoading.value

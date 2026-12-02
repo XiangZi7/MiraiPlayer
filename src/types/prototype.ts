@@ -15,6 +15,15 @@ export interface CatalogSource {
   kugouAlbumAudioId?: string | null
 }
 
+export interface LocalAudioSource {
+  /** 授权清单中的原生标识，不使用渲染进程传入的路径。 */
+  localId: string
+  /** 下载文件沿用原来的完整、试听或未知范围。 */
+  status: 'full' | 'preview' | 'unknown' | null
+  /** 原生端已核对当前文件是否仍可访问。 */
+  available: boolean
+}
+
 export interface SourceTrack {
   title: string
   artist: string
@@ -28,6 +37,7 @@ export interface SourceTrack {
   glow: string
   mine?: boolean
   catalog?: CatalogSource
+  localAudio?: LocalAudioSource
 }
 
 export interface SourceSnapshot {

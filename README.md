@@ -64,7 +64,7 @@ pnpm install --frozen-lockfile
 pnpm tauri dev
 ```
 
-[开发环境](docs/DEVELOPMENT.md) · [打包与发布](docs/RELEASING.md) · [反馈问题](https://github.com/XiangZi7/MiraiPlayer/issues)
+[开发环境](docs/DEVELOPMENT.md) · [功能路线图](docs/ROADMAP.md) · [打包与发布](docs/RELEASING.md) · [反馈问题](https://github.com/XiangZi7/MiraiPlayer/issues)
 
 ## ⚠️ 免责声明
 

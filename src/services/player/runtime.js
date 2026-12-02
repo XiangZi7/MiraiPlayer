@@ -2,14 +2,18 @@ import { createFullscreenMotion } from '@/services/player/fullscreen-motion'
 import { fullscreenTitleClass } from '@/services/player/fullscreen-title'
 import { parseEqualizerGains } from '@/services/player/equalizer'
 import { createCatalogAudio } from '@/services/player/catalog-audio'
-import { parseCatalogLyrics } from '@/services/player/catalog-lyrics'
+import { loadCachedCatalogLyrics } from '@/services/player/catalog-lyrics'
+import { createSongRadio } from '@/services/player/song-radio'
 import { metaSeed } from '@/utils/stable-seed'
 import { createLyricWindow, lyricRow, mountedLyricRows } from '@/services/player/lyric-window'
 import { getCatalogLyrics } from '@/api'
+import { getNeteaseAccountMode } from '@/api/netease-home'
 import { defaultCover, emptyTrack, playbackQualityKeys } from '@/constants/music'
 import { notify } from '@/services/notification'
-import { catalogPlaybackKey, recentSearches } from '@/services/player/preferences'
+import { catalogPlaybackKey, playbackPreferenceKey, recentSearches } from '@/services/player/preferences'
+import { isPlayableTrack } from '@/services/player/local-audio'
 import { favoriteHint, favoriteKey, favoriteTarget } from '@/services/player/favorites'
+import { apiBaseUrl } from '@/utils/http'
 
 // 此文件直接迁自 ui/music-player-glass-vs-minimal.html 的脚本。
 // 页面、列表和状态由 Vue / Pinia 管理；保留播放时序、歌词跟随和原始动画协调。
@@ -144,6 +148,8 @@ export function mountSourcePlayer(root, options = {}) {
   let wordFrame
   const audio = createCatalogAudio(root, {
     time(time, duration) {
+      const track = TRACKS[state.idx]
+      if (track?.localAudio && duration > 0 && track.dur !== duration) track.dur = duration
       if (state.resumeTime > 0 && duration > 0) {
         const target = Math.min(duration - 0.1, state.resumeTime)
         state.resumeTime = 0
@@ -162,9 +168,14 @@ export function mountSourcePlayer(root, options = {}) {
     equalizer(status) {
       state.equalizerStatus = status
     },
+    // 输出菜单只跟随已完成的真实媒体路由。
+    output(device) {
+      state.audioOutput.active = device
+      state.settings.output = device
+    },
     playing(playing) {
       state.playing = playing
-      if (playing && TRACKS[state.idx]?.catalog && state.recent[0] !== state.idx) {
+      if (playing && isPlayableTrack(TRACKS[state.idx]) && state.recent[0] !== state.idx) {
         state.recent = [state.idx, ...state.recent.filter(index => index !== state.idx)]
       }
       render()
@@ -185,6 +196,24 @@ export function mountSourcePlayer(root, options = {}) {
     },
     ended: finishPlayback,
   })
+  const radio = createSongRadio({
+    state,
+    tracks: TRACKS,
+    registerCatalogTracks: options.registerCatalogTracks,
+    selectTrack,
+    // 开启电台时若种子已经是当前曲，直接沿用音源和当前进度。
+    resume: () => setPlaying(true),
+    // 播完且没有下一首时恢复原有的停止与进度状态。
+    finishWithoutNext: () => {
+      setPlaying(false)
+      seekTo(0)
+    },
+    // 电台候选变化后同步所有视图里的真实队列。
+    refresh: () => {
+      buildLists()
+      render()
+    },
+  })
 
   // 在线歌曲以音频时长为准，加载前用平台曲目时长。
   function currentDuration() {
@@ -194,24 +223,25 @@ export function mountSourcePlayer(root, options = {}) {
   // 所有播放视图的进度操作都控制同一个音频元素。
   function seekTo(time) {
     if (!TRACKS[state.idx]) return
+    radio.cancelAdvance()
     state.resumeTime = 0
     state.t = Math.max(0, Math.min(currentDuration(), time))
-    if (TRACKS[state.idx].catalog) audio.seek(state.t)
+    if (isPlayableTrack(TRACKS[state.idx])) audio.seek(state.t)
     renderClock()
   }
 
-  // 拉取当前曲目的歌词，切歌后忽略上一请求结果。
+  // 先读取当前曲目的持久歌词缓存，未命中时请求平台，切歌后忽略上一请求结果。
   async function loadCatalogLyrics(track) {
     const request = new AbortController()
     lyricRequest = request
     try {
-      const result = await getCatalogLyrics(
-        track.platform,
-        track.id,
-        request.signal
+      const lines = await loadCachedCatalogLyrics(
+        apiBaseUrl,
+        catalogPlaybackKey(track),
+        request.signal,
+        signal => getCatalogLyrics(track.platform, track.id, signal)
       )
       if (request.signal.aborted) return
-      const lines = parseCatalogLyrics(result)
       if (lines.length) {
         catalogLyrics = lines
         hasTimedLyrics = lines.some(line => line.words || line.trWords)
@@ -219,6 +249,8 @@ export function mountSourcePlayer(root, options = {}) {
       }
     } catch {
       // 歌词不可用时仍可正常听歌。
+    } finally {
+      if (lyricRequest === request) lyricRequest = undefined
     }
   }
   const { animateFsTrackChange, animateFsEntrance, cancelFsStageAnims } =
@@ -470,15 +502,15 @@ export function mountSourcePlayer(root, options = {}) {
   var ICON_QNEXT =
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5v14l7-7z" fill="currentColor" stroke="none"/><path d="M13 5v14l7-7z" fill="currentColor" stroke="none" opacity=".55"/><path d="M21 5v14"/></svg>'
   var deskFont = 21
-  // 默认队列只收录选中的在线曲目，本地资料不进入播放队列。
+  // 默认队列只收录有实际音源的当前曲目。
   function defaultQueue(current = state.idx) {
-    return TRACKS[current]?.catalog ? [current] : []
+    return isPlayableTrack(TRACKS[current]) ? [current] : []
   }
 
   // 首次使用时建立队列，保留未选歌时的空队列及其待撤销记录。
   function ensureQueue() {
     if (!state.queue) state.queue = defaultQueue()
-    else if (!state.queue.length && TRACKS[state.idx]?.catalog) state.queue.push(state.idx)
+    else if (!state.queue.length && isPlayableTrack(TRACKS[state.idx])) state.queue.push(state.idx)
   }
   // 原稿交互：保留 qpos 对应的界面行为与调用规则。
   function qpos() {
@@ -495,9 +527,9 @@ export function mountSourcePlayer(root, options = {}) {
     if (state.repeat === 1 || state.radioOn) return q[0] ?? null
     return null
   }
-  // 从真实在线曲库按本地日期抽取曲目，首页跨天时传入更新后的日期。
+  // 从实际可播放的曲库按本地日期抽取曲目，首页跨天时传入更新后的日期。
   function smartList(day = new Date().toDateString()) {
-    const arr = TRACKS.flatMap((track, index) => track.catalog ? [index] : [])
+    const arr = TRACKS.flatMap((track, index) => isPlayableTrack(track) ? [index] : [])
     var seed = metaSeed('rewind|' + day)
     for (var i = arr.length - 1; i > 0; i--) {
       seed = (Math.imul(seed, 1103515245) + 12345) >>> 0
@@ -513,78 +545,23 @@ export function mountSourcePlayer(root, options = {}) {
     const list = smartList()
     if (list.length) playTracks(list, list[0])
   }
-  /* radio : seed = current track; same album first, then same artist, then seeded rest */
-  // 原稿交互：保留 similarOrder 对应的界面行为与调用规则。
-  function similarOrder(seedIdx) {
-    var seed = TRACKS[seedIdx],
-      sameAlbum = [],
-      sameArtist = [],
-      rest = []
-    TRACKS.forEach(function (tr, i) {
-      if (i === seedIdx || Boolean(tr.catalog) !== Boolean(seed.catalog)) return
-      if (seed.album !== '—' && tr.album === seed.album) sameAlbum.push(i)
-      else if (tr.artist === seed.artist) sameArtist.push(i)
-      else rest.push(i)
-    })
-    rest.sort(function (a, b) {
-      return (
-        metaSeed(seed.title + '|' + TRACKS[a].title) -
-        metaSeed(seed.title + '|' + TRACKS[b].title)
-      )
-    })
-    return sameAlbum.concat(sameArtist, rest)
-  }
-  // 使用已选歌曲作为种子开启电台，空播放器保持原状。
-  function startRadio() {
-    var seed = state.idx
-    if (!TRACKS[seed]?.catalog) return
-    state.radioOn = true
-    state.radioSeed = seed
-    state.queue = [seed].concat(similarOrder(seed))
-    buildLists()
-    setPlaying(true)
-    render()
-  }
-  // 原稿交互：保留 stopRadio 对应的界面行为与调用规则。
-  function stopRadio() {
-    state.radioOn = false
-    state.radioSeed = null
-    state.queue = defaultQueue()
-    buildLists()
-    render()
-  }
-  // 电台页和播放控制共用同一套队列状态。
+  // 电台页开始时以当前歌曲为种子，停止时继续播放当前歌曲。
   function toggleRadio() {
-    if (state.radioOn) stopRadio()
-    else startRadio()
+    if (state.radioOn) radio.stop()
+    else radio.start()
   }
-  // 原稿交互：保留 radioExtend 对应的界面行为与调用规则。
-  function radioExtend() {
-    if (!state.radioOn) return
-    var seed = state.radioSeed == null ? state.idx : state.radioSeed
-    var more = similarOrder(seed).filter(function (i) {
-      return state.queue.indexOf(i) === -1
+
+  // 保持私人 FM 的平台节目续播，账号撤销由主布局结束当前电台。
+  function startPrivateFm(songs) {
+    return radio.startPrivateFm(songs, {
+      load: signal => getNeteaseAccountMode('private-fm', signal),
+      finish: failed => notify(failed ? '暂时无法获取私人 FM 下一批节目' : '网易云私人 FM 暂无更多节目', failed ? 'error' : 'info'),
     })
-    if (!more.length) {
-      var rest = similarOrder(seed).filter(i => i !== state.idx)
-      if (seed !== state.idx) rest.push(seed)
-      rest.sort(function (a, b) {
-        return (
-          metaSeed('again' + state.queue.length + '|' + TRACKS[a].title) -
-          metaSeed('again' + state.queue.length + '|' + TRACKS[b].title)
-        )
-      })
-      more = rest
-    }
-    if (more.length) {
-      state.queue = [state.idx, ...more.slice(0, 6)]
-      buildLists()
-    }
   }
   /* queue editing : play-next + drag reorder */
   // 把有效曲目放到当前歌曲之后，未选歌时放在队首。
   function playNext(ti) {
-    if (!TRACKS[ti]?.catalog) return
+    if (!isPlayableTrack(TRACKS[ti])) return
     ensureQueue()
     if (ti === state.idx) return
     var q = state.queue,
@@ -593,11 +570,12 @@ export function mountSourcePlayer(root, options = {}) {
     if (cur > -1) q.splice(cur, 1)
     if (cur > -1 && cur < p) p--
     q.splice(p + 1, 0, ti)
+    radio.editedQueue(ti)
     if (state.queueRemoval?.index === ti) state.queueRemoval = null
     buildLists()
     render()
   }
-  // 原稿交互：保留 moveQueue 对应的界面行为与调用规则。
+  // 按真实队列位置移动歌曲，远端电台结果保留用户手动排列。
   function moveQueue(from, to) {
     var q = state.queue
     if (!q || from < 0 || from >= q.length) return
@@ -605,6 +583,7 @@ export function mountSourcePlayer(root, options = {}) {
     if (to > from) to--
     to = Math.max(0, Math.min(q.length, to))
     q.splice(to, 0, it)
+    radio.editedQueue()
     buildLists()
     render()
   }
@@ -621,6 +600,7 @@ export function mountSourcePlayer(root, options = {}) {
       next: queue[position + 1],
     }
     queue.splice(position, 1)
+    radio.editedQueue(index, true)
     render()
   }
 
@@ -630,13 +610,14 @@ export function mountSourcePlayer(root, options = {}) {
     const queue = state.queue
     if (!removal || !queue) return
     state.queueRemoval = null
-    if (!TRACKS[removal.index]?.catalog || queue.includes(removal.index)) return
+    if (!isPlayableTrack(TRACKS[removal.index]) || queue.includes(removal.index)) return
     let position = queue.indexOf(removal.next)
     if (position < 0) {
       const previous = queue.indexOf(removal.previous)
       position = previous < 0 ? removal.position : previous + 1
     }
     queue.splice(position, 0, removal.index)
+    radio.editedQueue(removal.index)
     render()
     return removal.index
   }
@@ -705,6 +686,7 @@ export function mountSourcePlayer(root, options = {}) {
   var PAGE_NAMES = {
     home: '首页',
     daily: '每日推荐',
+    charts: '榜单',
     discovery: '发现歌单',
     search: '搜索',
     mv: 'MV 播放',
@@ -729,6 +711,7 @@ export function mountSourcePlayer(root, options = {}) {
    upload/downloads belong to the 内容导入 hub item — the sliding pill targets the hub item */
   var NAVKEY = {
     daily: 'home',
+    charts: 'home',
     discovery: 'home',
     mv: 'search',
     album: 'library',
@@ -1181,7 +1164,7 @@ export function mountSourcePlayer(root, options = {}) {
     const npOpen = state[nowPlayingKey()]
     const current = TRACKS[state.idx]
     var tr = { ...(current || emptyTrack), dur: currentDuration() }
-    audio.setSpectrumArtwork(tr.cover, tr.glow, !!tr.catalog)
+    audio.setSpectrumArtwork(tr.cover, tr.glow, isPlayableTrack(tr))
     var av = null
     if (state._ambIdx !== state.idx) {
       state._ambIdx = state.idx
@@ -1192,7 +1175,7 @@ export function mountSourcePlayer(root, options = {}) {
         el.disabled = !current
       })
       p.querySelectorAll('[data-seek],[data-radio-quick]').forEach(function (el) {
-        el.disabled = !current?.catalog
+        el.disabled = el.hasAttribute('data-radio-quick') ? !current?.catalog : !isPlayableTrack(current)
       })
       p.querySelectorAll('[data-prev],[data-next]').forEach(function (el) {
         el.disabled = !current && !state.queue?.length
@@ -1400,7 +1383,11 @@ export function mountSourcePlayer(root, options = {}) {
       setPlaying(true)
       return
     }
-    if (state.radioOn && qpos() >= state.queue.length - 1) radioExtend()
+    if (state.radioOn && qpos() >= state.queue.length - 1) {
+      audio.pause()
+      radio.advanceAtTail(true)
+      return
+    }
     if (qpos() < state.queue.length - 1 || state.repeat === 1) {
       nextTrack()
       return
@@ -1409,19 +1396,25 @@ export function mountSourcePlayer(root, options = {}) {
     seekTo(0)
   }
 
-  // 只播放具有平台音源的曲目，由真实媒体事件更新状态和进度。
+  // 播放或暂停当前曲，并取消此前在电台队尾等待的自动跳歌。
   function setPlaying(v) {
+    radio.cancelAdvance()
+    if (!v) {
+      audio.pause()
+      return
+    }
     const track = TRACKS[state.idx]
     if (!track) {
       if (v && state.queue?.length) selectTrack(state.queue[0], true)
       return
     }
     const source = track.catalog
-    if (!source) return
-    if (v) {
+    const local = track.localAudio
+    if (!isPlayableTrack(track)) return
+    if (source) {
       if (!catalogLyrics && !lyricRequest) void loadCatalogLyrics(source)
       void audio.play(source, state.settings[playbackQualityKeys[source.platform]])
-    } else audio.pause()
+    } else if (local) void audio.play(local)
   }
   // 点击加载中的播放按钮也可取消取源，键盘和桌面控制沿用同一行为。
   function togglePlayback() {
@@ -1495,23 +1488,22 @@ export function mountSourcePlayer(root, options = {}) {
    landed. Transform/opacity only, album colour only. */
   // 保留原稿全屏切歌的分层交叉入场动画。
 
-  // 按原稿规则切歌并同步封面、歌词和播放队列。
+  // 按原稿时序切歌，选中队列外的曲目时清理电台请求和旧队列。
   function selectTrack(i, autoplay, dir) {
-    if (!TRACKS[i]?.catalog) return
+    if (!isPlayableTrack(TRACKS[i])) return
     var old = state.idx
     nativeDirection = dir || (i > old ? 1 : -1)
     ensureQueue()
+    radio.cancelAdvance()
     if (state.queue.indexOf(i) === -1) {
+      radio.reset()
       state.queue = defaultQueue(i)
       buildLists()
     }
-    const useAudio = TRACKS[old]?.catalog || TRACKS[i].catalog
-    if (useAudio) {
-      audio.reset()
-      state.playing = false
-      state.catalogStatus = null
-      state.streamDuration = 0
-    }
+    audio.reset()
+    state.playing = false
+    state.catalogStatus = null
+    state.streamDuration = 0
     lyricRequest?.abort()
     lyricRequest = undefined
     catalogLyrics = null
@@ -1528,15 +1520,14 @@ export function mountSourcePlayer(root, options = {}) {
       animateFsTrackChange(d, TRACKS[old])
     }
   }
-  // 搜索和导入列表显式建立本次播放队列。
+  // 搜索和导入列表显式建立队列，并作废旧电台和相似歌曲请求。
   function playTracks(indices, index) {
-    if (!TRACKS[index]?.catalog || !indices.includes(index)) return
-    state.radioOn = false
-    state.radioSeed = null
-    state.queue = [...new Set(indices.filter(index => TRACKS[index]?.catalog))]
+    if (!isPlayableTrack(TRACKS[index]) || !indices.includes(index)) return
+    radio.reset()
+    state.queue = [...new Set(indices.filter(index => isPlayableTrack(TRACKS[index])))]
     selectTrack(index, true)
   }
-  // 原稿交互：保留 nextTrack 对应的界面行为与调用规则。
+  // 下一首先读真实队列，电台到达队尾时合并重复的续播请求。
   function nextTrack() {
     ensureQueue()
     var q = state.queue,
@@ -1550,7 +1541,7 @@ export function mountSourcePlayer(root, options = {}) {
         var n = p
         while (n === p) n = Math.floor(Math.random() * q.length)
         selectTrack(q[n], true, 1)
-      }
+      } else if (state.radioOn) radio.advanceAtTail(false)
       return
     }
     if (p > -1 && p < q.length - 1) {
@@ -1558,9 +1549,7 @@ export function mountSourcePlayer(root, options = {}) {
       return
     }
     if (state.radioOn) {
-      radioExtend()
-      const next = state.queue[qpos() + 1]
-      if (next !== undefined) selectTrack(next, true, 1)
+      radio.advanceAtTail(false)
       return
     }
     selectTrack(q[0], true, 1)
@@ -1916,7 +1905,7 @@ export function mountSourcePlayer(root, options = {}) {
     // 底栏队列气泡由 Vue 独立管理；这里不再通过底栏入口打开全屏。
     p.querySelectorAll('[data-radio-quick]').forEach(function (rb) {
       listenElement(rb, 'click', function () {
-        if (!state.radioOn) startRadio()
+        if (!state.radioOn) radio.start()
         setPage('radio')
       })
     })
@@ -2339,6 +2328,8 @@ export function mountSourcePlayer(root, options = {}) {
 
   buildLists()
   render()
+  const restoredSource = TRACKS[state.idx]?.catalog
+  if (restoredSource) void loadCatalogLyrics(restoredSource)
 
   // 折叠后的可滚动距离至少保留触发阈值，防止浏览器将页面挤回顶部。
   function hasRoomForCompactBanner(scroller) {
@@ -2360,7 +2351,7 @@ export function mountSourcePlayer(root, options = {}) {
       track,
       playing: state.playing,
       audioLoading: state.audioLoading,
-      playable: TRACKS[state.idx] ? !!track.catalog : !!state.queue?.length,
+      playable: TRACKS[state.idx] ? isPlayableTrack(track) : !!state.queue?.length,
       glassStyle: state.settings.glassStyle,
       lyricIslandSnap: state.settings.lyricIslandSnap,
       time: state.t,
@@ -2387,7 +2378,7 @@ export function mountSourcePlayer(root, options = {}) {
       if (!state.playing) setPlaying(true)
     }
     else if (action.type === 'pause') {
-      if (state.playing || state.audioLoading) setPlaying(false)
+      if (state.playing || state.audioLoading || state.radioOn) setPlaying(false)
     }
     else if (action.type === 'next') nextTrack()
     else if (action.type === 'previous') prevTrack()
@@ -2400,17 +2391,18 @@ export function mountSourcePlayer(root, options = {}) {
       seekTo(Math.max(0, Math.min(1, action.value)) * currentDuration())
     }
     else if (action.type === 'seek-to') {
-      const source = TRACKS[state.idx]?.catalog
-      if (source && action.trackId === catalogPlaybackKey(source) && state.streamDuration > 0 && Number.isFinite(action.value))
+      const track = TRACKS[state.idx]
+      if (isPlayableTrack(track) && action.trackId === playbackPreferenceKey(track) && state.streamDuration > 0 && Number.isFinite(action.value))
         seekTo(action.value)
     }
   }
-  // Vue 页面退出时只释放宿主资源，不修改原稿的交互状态与视觉规则。
+  // Vue 页面退出时释放宿主资源并作废电台相似歌曲的异步结果。
   function destroy() {
     destroyed = true
     stageRequest?.abort()
     state.stageLoading = false
     lyricRequest?.abort()
+    radio.reset()
     audio.destroy()
     cleanups.forEach(cleanup => cleanup())
     timeouts.forEach(id => nativeWindow.clearTimeout(id))
@@ -2499,9 +2491,12 @@ export function mountSourcePlayer(root, options = {}) {
     navigate: setPage,
     selectTrack,
     reloadPlayback,
+    setOutputDevice: audio.setOutputDevice,
     openStage,
     closeStage,
     playTracks,
+    startRadio: radio.start,
+    startPrivateFm,
     toggleRadio,
     setQuery,
     playSmart,

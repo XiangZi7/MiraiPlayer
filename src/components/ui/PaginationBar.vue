@@ -9,7 +9,7 @@ const props = withDefaults(
     pageCount?: number
     slots?: (number | string)[]
     pageSize?: number
-    unit?: '首' | '个歌单' | '个 MV' | '条评论' | '条回复'
+    unit?: '首' | '个歌单' | '位歌手' | '张专辑' | '个 MV' | '条评论' | '条回复'
     mode?: 'numbered' | 'cursor' | 'load-more'
     hasNext?: boolean
     continues?: boolean
@@ -35,6 +35,8 @@ const pageLabel = computed(
     ({
       首: '歌曲分页',
       个歌单: '歌单分页',
+      位歌手: '歌手分页',
+      张专辑: '专辑分页',
       '个 MV': 'MV 分页',
       条评论: '评论分页',
       条回复: '回复分页',

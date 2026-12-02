@@ -7,6 +7,7 @@ import CoverThumbnail from '@/components/player/CoverThumbnail.vue'
 import { useTrackContext } from '@/components/player/track-context'
 import { usePlayer } from '@/composables/usePlayer'
 import { collectionRoute, trackArtistNames } from '@/services/player/library'
+import { isPlayableTrack } from '@/services/player/local-audio'
 import type { SourceTrack } from '@/types/prototype'
 import { formatTime } from '@/utils/format'
 
@@ -21,7 +22,7 @@ const router = useRouter()
 const menu = useTemplateRef<InstanceType<typeof BaseContextMenu>>('menu')
 const row = useTemplateRef<HTMLElement>('row')
 const { sections } = useTrackContext()
-const playable = computed(() => !props.track.mine || !!props.track.catalog)
+const playable = computed(() => isPlayableTrack(props.track))
 const localIndex = computed(() => props.track.catalog ? undefined : tracks.indexOf(props.track))
 const artistLinks = computed(() => localIndex.value === -1 ? [] : trackArtistNames(props.track).map(name => ({
   name,
@@ -78,7 +79,7 @@ function openMenu(event: MouseEvent | KeyboardEvent): void {
     <div
       class="trow track-table-columns min-h-[52px] w-full items-center gap-[10px] rounded-[12px] border-none bg-transparent p-[0_10px] pt-[7px] pb-[7px] text-left text-[13px] text-inherit"
       :class="{ on: active, 'cursor-pointer': playable }"
-      :title="playable ? undefined : '已登记曲目信息，暂无音源'"
+      :title="playable ? undefined : track.localAudio ? '本机音频不可用' : '已登记曲目信息，暂无音源'"
       @click="play"
     >
       <span class="num">{{ String(number).padStart(2, '0') }}</span>

@@ -1,13 +1,22 @@
 <script setup lang="ts">
-import { computed, reactive, toRefs, watch } from 'vue'
+import { computed, onDeactivated, onUnmounted, reactive, toRefs, watch } from 'vue'
 import { useEventListener } from '@vueuse/core'
+import { getNeteaseAccountMode } from '@/api/netease-home'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import TrackRow from '@/components/player/TrackRow.vue'
 import TrackTableHeader from '@/components/player/TrackTableHeader.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import { usePlayer } from '@/composables/usePlayer'
+import { accountRecommendationModes, useCatalogCapabilities } from '@/composables/useCatalogCapabilities'
 import { artworkColor } from '@/services/player/artwork-color'
+import { notify } from '@/services/notification'
+import { playbackAccount, playbackRevision } from '@/services/player/playback-session'
 const { state, tracks, controller } = usePlayer()
+useCatalogCapabilities('accountRecommendations')
+const canPlayPrivateFm = computed(() =>
+  !!playbackAccount.value && accountRecommendationModes.value.includes('private-fm')
+)
+const privateFmPlaying = computed(() => state.radioMode === 'private-fm')
 const track = computed(() => tracks[state.radioSeed ?? state.idx])
 // 电台片段在真实队列中的起始位置：当前曲之后一位，片段内本地行号加上它就是绝对队列位置。
 const segStart = computed(() => {
@@ -89,6 +98,7 @@ function tagTier(index: number): string {
 }
 // 推荐标签按原稿种子的专辑和歌手判定。
 function tag(index: number): string {
+  if (privateFmPlaying.value) return '私人 FM'
   const seed = track.value
   if (!seed) return ''
   return seed.album !== '—' && tracks[index]!.album === seed.album
@@ -108,31 +118,31 @@ const tagStats = computed(() => {
   }
   return stats
 })
-// 种子来源说明：开启时种子锁定为开启那一刻的当前曲，未开启时将以当前选中曲目为种子。
+// 根据种子来源说明平台推荐及本机候选的使用方式。
 const seedNote = computed(() => {
   const seed = track.value
   if (!seed) return ''
-  return radioOn.value
-    ? `种子来源 · 开启电台时正在播放的《${seed.title}》，节目单按同专辑 → 同歌手 → 相似推荐的顺序排，播完自动续播`
-    : `种子来源 · 将以当前选中的《${seed.title}》开启电台，先排同专辑、再同歌手，其余按相似度续播`
+  const recommendations = seed.catalog?.platform === 'netease'
+    ? '优先补入网易云相似歌曲，本机曲库提供即时候选'
+    : '从本机曲库按同专辑、同歌手和其他候选接续'
+  return `种子 · 《${seed.title}》 · ${recommendations}`
 })
-// 节目单空态文案：无种子时先引导选歌，有种子时区分电台是否已开启。
+// 节目单只在无在途请求时提示没有后续曲目。
 const listEmptyLabel = computed(() =>
   !track.value
-    ? '还没有节目单 — 先选一首歌作为种子'
-    : radioOn.value
-      ? '电台正在等待后续曲目'
-      : '电台队列为空'
+    ? '先选一首歌作为种子'
+    : '暂无后续曲目'
 )
-// 种子卡内的状态文案：跟随电台开关，说明当前种子与续播方式。
+// 种子卡同步当前电台是否运行、等待或已无后续曲目。
 const statusText = computed(() => {
   const seed = track.value
   if (!seed) return ''
-  return radioOn.value
-    ? `电台进行中 · 以《${seed.title}》为种子，播完自动续播`
-    : '开启后先排同专辑、再同歌手，其余按相似度排队续播'
+  if (privateFmPlaying.value) return state.radioLoading ? '正在读取私人 FM 下一批节目' : '网易云私人 FM · 播完自动接续'
+  if (state.radioLoading) return '正在获取网易云相似歌曲'
+  if (!state.radioOn) return '开启后按当前歌曲推荐后续曲目'
+  return upcoming.value.length ? '电台进行中 · 播完自动续播' : '电台进行中 · 暂无后续曲目'
 })
-const { radioOn, playing } = toRefs(state)
+const { radioOn, radioLoading, playing } = toRefs(state)
 
 // 电台页展示状态：动效许可与舞台氛围色集中在此，模板只读这一组。
 const view = reactive({
@@ -140,7 +150,47 @@ const view = reactive({
   animate: true,
   /** 种子封面主色三元组（"r,g,b"）：供页面氛围与封面光环按不同透明度取用，取不到时为空串回退中性。 */
   accent: '',
+  /** 当前正在请求的私人 FM 批次，会话或页面改变时取消。 */
+  fmLoading: false,
 })
+let fmRequest: AbortController | undefined
+
+// 离开电台或变更授权时取消待播节目，不覆盖用户接着选择的歌曲。
+function cancelPrivateFm(): void {
+  fmRequest?.abort()
+  fmRequest = undefined
+  view.fmLoading = false
+}
+watch([playbackRevision, canPlayPrivateFm], cancelPrivateFm, { flush: 'sync' })
+onDeactivated(cancelPrivateFm)
+onUnmounted(cancelPrivateFm)
+
+// 读取网易云私人 FM 首批节目，随后由电台的真实队列继续接续。
+async function playPrivateFm(): Promise<void> {
+  if (!canPlayPrivateFm.value || fmRequest) return
+  const request = new AbortController()
+  fmRequest = request
+  view.fmLoading = true
+  const queue = state.queue
+  const current = state.idx
+  try {
+    const songs = await getNeteaseAccountMode('private-fm', request.signal)
+    if (request.signal.aborted || state.idx !== current || state.queue !== queue) return
+    if (!controller()?.startPrivateFm(songs)) {
+      notify('网易云私人 FM 暂无新节目')
+      return
+    }
+    notify('正在播放网易云私人 FM')
+  } catch {
+    if (!request.signal.aborted) notify('网易云私人 FM 暂时无法读取，请重试', 'error')
+  } finally {
+    if (fmRequest === request) {
+      fmRequest = undefined
+      view.fmLoading = false
+    }
+  }
+}
+
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
 // 同步动效许可：设置关闭动效或系统减动时立即切换为静态呈现。
 function syncMotion(): void {
@@ -182,7 +232,7 @@ watch(
       <div class="pg-head radio-head">
         <div>
           <h3>歌曲电台</h3>
-          <p>以当前歌曲为种子 · 同专辑、同歌手与相似歌曲自动续播</p>
+          <p>{{ privateFmPlaying ? '网易云账号 · 按官方节目单自动续播' : '以当前歌曲为种子 · 同专辑、同歌手与相似歌曲自动续播' }}</p>
         </div>
         <div
           class="radio-head-note"
@@ -203,6 +253,16 @@ watch(
           >
         </div>
       </div>
+      <Transition name="radio-status" :css="view.animate">
+        <div v-if="canPlayPrivateFm" class="mb-4 flex flex-wrap items-center gap-3">
+          <BaseButton
+            class="radio-ghost inline-flex min-h-[38px] items-center rounded-full px-4 text-[13px] font-bold"
+            :loading="view.fmLoading"
+            @click="playPrivateFm"
+          >播放网易云私人 FM</BaseButton>
+          <span class="text-xs text-white/60">按账号节目顺序播放</span>
+        </div>
+      </Transition>
       <div class="radio-grid">
         <!-- 左栏身份面板：sticky 固定，专辑色 wash 与同心波纹只压在面板内。 -->
         <aside class="radio-side">
@@ -260,7 +320,7 @@ watch(
               class="radio-hero radio-stage"
             >
               <div class="radio-chips">
-                <span class="rseed-tag">种子 · SEED</span>
+                <span class="rseed-tag">{{ privateFmPlaying ? '私人 FM' : '种子 · SEED' }}</span>
                 <span
                   v-if="radioOn"
                   class="onair pop-sticker onair-pop"
@@ -339,7 +399,7 @@ watch(
             <!-- 节目表格：共用曲库行，保留推荐来源和按真实队列位置拖拽。 -->
             <TrackRow
               v-for="(index, position) in upcoming"
-              :key="`${index}:${position}`"
+              :key="index"
               class="radio-row"
               :class="{
                 dragging: drag.from === segStart + position,
@@ -361,16 +421,32 @@ watch(
                 <span class="radio-track-tag" :class="tagTier(index)">{{ tag(index) }}</span>
               </template>
             </TrackRow>
-            <EmptyState
-              v-if="!upcoming.length"
-              class="radio-list-empty"
-              icon="playlist"
-              :label="listEmptyLabel"
-            />
+            <!-- 节目单没有即时候选时，使用原有的空态尺寸展示相似歌曲加载。 -->
+            <Transition name="radio-status" mode="out-in" :css="view.animate">
+              <div
+                v-if="!upcoming.length && radioLoading"
+                class="radio-list-empty flex items-center justify-center"
+                aria-label="正在获取后续曲目"
+                role="status"
+              >
+                <span
+                  class="size-5 rounded-full border-2 border-white/20 border-t-white/80"
+                  :class="{ 'animate-spin': view.animate }"
+                  aria-hidden="true"
+                />
+              </div>
+              <EmptyState
+                v-else-if="!upcoming.length"
+                class="radio-list-empty"
+                icon="playlist"
+                :label="listEmptyLabel"
+              />
+            </Transition>
           </div>
           <!-- 关于这个电台：三种来源的实时计数与种子来源说明，只在有种子时出现。 -->
           <section
             v-if="track"
+            v-if="!privateFmPlaying"
             class="radio-about"
           >
             <div class="radio-secttl">关于这个电台</div>

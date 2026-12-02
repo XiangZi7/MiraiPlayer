@@ -1,6 +1,7 @@
 import type { MusicPlatform } from '@/api'
 import type { PlayerSettings } from '@/stores/player'
 import type { SourceTrack } from '@/types/prototype'
+import type { AudioOutputState } from '@/services/player/audio-output'
 
 export interface SettingsSnapshot {
   settings: PlayerSettings
@@ -8,6 +9,10 @@ export interface SettingsSnapshot {
   track: SourceTrack
   qualityPlatform: MusicPlatform
   equalizerStatus?: 'active' | 'bypassed' | 'pending' | 'unavailable'
+  sleepDeadline?: number | null
+  audioOutput?: AudioOutputState
+  outputReceipt?: string
+  globalShortcutsActive?: boolean
 }
 
 export type SettingsSection =
@@ -26,4 +31,4 @@ export type SettingsAction =
       value: PlayerSettings[keyof PlayerSettings]
     }
   | { kind: 'panel'; value: boolean }
-  | { kind: 'apply'; settings: PlayerSettings; npOpen: boolean }
+  | { kind: 'apply'; settings: PlayerSettings; npOpen: boolean; sleepChanged?: boolean; outputRequest?: string; shortcutsApplied?: boolean }

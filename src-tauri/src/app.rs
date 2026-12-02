@@ -8,14 +8,31 @@ pub fn run() {
     #[cfg(target_os = "windows")]
     crate::desktop::media_session::set_app_identity(&context.config().identifier);
     context.set_default_window_icon(Some(tauri::include_image!("./icons/128x128.png")));
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // 单实例最先注册，重复启动只恢复已有窗口及其正在播放的会话。
+    #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+        if let Err(error) = tray::focus_main(app) {
+            eprintln!("无法恢复主播放器窗口：{error}");
+        }
+    }));
+    builder
         .manage(tray::TrayPreferences::default())
         .manage(tray_menu::TrayMenuState::default())
         .manage(storage::StorageState::default())
+        .manage(storage::local_audio::LocalAudioState::default())
         .manage(crate::tuneweave::Accounts::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .register_asynchronous_uri_scheme_protocol(
+            "mirai-audio-cache",
+            storage::playback_cache::serve,
+        )
+        .register_asynchronous_uri_scheme_protocol(
+            "mirai-local-audio",
+            storage::local_audio::serve,
+        )
         .invoke_handler(tauri::generate_handler![
             crate::netease_mv::netease_mv_detail,
             crate::netease_mv::netease_mv_playback,
@@ -27,6 +44,8 @@ pub fn run() {
             crate::tuneweave::tuneweave_account,
             crate::tuneweave::tuneweave_playback,
             crate::tuneweave::tuneweave_favorites,
+            crate::tuneweave::account_playlists::tuneweave_kugou_account_playlists,
+            crate::tuneweave::account_playlists::tuneweave_kugou_account_playlist_tracks,
             crate::tuneweave::tuneweave_kugou_track_hash,
             crate::tuneweave::tuneweave_set_favorite,
             crate::updater::updater_check_source,
@@ -54,8 +73,15 @@ pub fn run() {
             storage::choose_storage_directory,
             storage::open_storage_directory,
             storage::clear_audio_cache,
+            storage::playback_cache::find_playback_cache,
+            storage::playback_cache::cache_playback_audio,
+            storage::local_audio::list_local_audio_tracks,
+            storage::local_audio::pick_local_audio_tracks,
+            storage::local_audio::register_downloaded_local_audio,
+            storage::local_audio::open_local_audio,
             storage::list_downloads,
-            storage::download_catalog_track
+            storage::download_catalog_track,
+            storage::cancel_catalog_download
         ])
         .setup(|app| {
             let _main_window = appearance::create_main_window(app.handle())?;

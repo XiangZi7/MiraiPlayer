@@ -8,6 +8,8 @@ use std::{
 };
 use tauri::{State, WebviewWindow};
 
+pub(crate) mod account_playlists;
+
 const BASE: &str = "http://127.0.0.1:7832";
 const UNAVAILABLE: &str = "无法连接本机 TuneWeave，请确认服务已在 127.0.0.1:7832 启动";
 const INVALID: &str = "TuneWeave 返回了无法核实的数据";
@@ -845,6 +847,11 @@ pub async fn tuneweave_kugou_track_hash(
     if !numeric_id(&track_id) {
         return Err("酷狗曲目 ID 无效".into());
     }
+    lookup_kugou_track_hash(&track_id).await
+}
+
+// 匿名查询规范曲目的公开详情，仅在同一发行编号和有效哈希都得到确认时返回。
+async fn lookup_kugou_track_hash(track_id: &str) -> Result<Option<String>, String> {
     let reference = format!("kugou:{track_id}");
     let result = request(
         Platform::Kugou,

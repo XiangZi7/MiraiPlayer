@@ -1,46 +1,78 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { reactive, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import BaseButton from '@/components/ui/BaseButton.vue'
-import CoverThumbnail from '@/components/player/CoverThumbnail.vue'
 import { usePlayer } from '@/composables/usePlayer'
-import type { CatalogPlaylist, CatalogTrack } from '@/api'
-import { defaultCover, platformNames } from '@/services/player/catalog'
+import type { CatalogTrack, MusicPlatform } from '@/api'
+import { chartRouteUnavailable, getCharts, getChartTracks, type ChartTrackPage } from '@/api/charts'
+import { platformNames } from '@/services/player/catalog'
 import { formatTime } from '@/utils/format'
 
 const props = defineProps<{
-  playlists: CatalogPlaylist[]
-  // 公开歌单尚未返回时先显示骨架行。
-  loading: boolean
+  platform?: MusicPlatform
+  enabled: boolean
 }>()
 const emit = defineEmits<{ play: [songs: CatalogTrack[], position: number] }>()
-const { state } = usePlayer()
-// 榜单优先取标题带「榜」的公开歌单，没有时退回第一份有曲目的歌单作迷你榜。
-const chart = computed(() => {
-  const withTracks = props.playlists.filter(list => list.tracks.length)
-  return withTracks.find(list => (list.title ?? '').includes('榜')) ?? withTracks[0]
+const { state, controller } = usePlayer()
+const router = useRouter()
+const view = reactive({
+  // 只保留当前平台已经确认的榜单预览及名次。
+  chart: null as ChartTrackPage | null,
+  // 区分旧服务、空榜单、临时失败和正常请求。
+  phase: 'loading' as 'loading' | 'ready' | 'unsupported' | 'empty' | 'failed',
+  // 允许用户原位重试临时失败的请求。
+  retry: 0,
 })
-// 无可用榜单曲目时，用发现歌单前四张卡竖排兜底，点卡按预览曲目起播。
-const fallbackLists = computed(() => (chart.value ? [] : props.playlists.slice(0, 4)))
 
-// 点榜单行按该歌单预览顺序起播整单。
+// 首页独立读取当前平台的首个真实榜单，切换或离开时取消旧预览。
+watch([() => props.enabled, () => props.platform, () => view.retry], async ([enabled, platform], _, onCleanup) => {
+  view.chart = null
+  view.phase = 'loading'
+  if (!enabled) return
+  if (!platform) {
+    view.phase = 'empty'
+    return
+  }
+  const request = new AbortController()
+  onCleanup(() => request.abort())
+  try {
+    const charts = await getCharts(platform, request.signal)
+    if (request.signal.aborted) return
+    if (!charts) {
+      view.phase = 'unsupported'
+      return
+    }
+    const first = charts[0]
+    if (!first) {
+      view.phase = 'empty'
+      return
+    }
+    const preview = await getChartTracks(platform, first.id, 1, 4, request.signal)
+    if (request.signal.aborted) return
+    view.chart = preview
+    view.phase = preview.tracks.length ? 'ready' : 'empty'
+  } catch (error) {
+    if (!request.signal.aborted) view.phase = chartRouteUnavailable(error) ? 'unsupported' : 'failed'
+  }
+}, { immediate: true })
+
+// 点播按平台返回的当前预览顺序建立队列。
 function playRow(position: number): void {
-  if (chart.value) emit('play', chart.value.tracks, position)
+  if (view.chart) emit('play', view.chart.tracks.map(row => row.track), position)
 }
 
-// 点兜底歌单卡按其预览曲目起播。
-function playList(list: CatalogPlaylist): void {
-  if (list.tracks.length) emit('play', list.tracks, 0)
-}
-
-// 封面加载失败时换上通用封面，避免兜底卡出现破图。
-function fallbackCover(event: Event): void {
-  const image = event.currentTarget as HTMLImageElement
-  if (!image.src.endsWith(defaultCover)) image.src = defaultCover
+// 完整榜单保留当前平台和所见榜单，返回时仍沿用播放器导航历史。
+function openCharts(): void {
+  const path = router.resolve({ name: 'charts', params: {
+    platform: props.platform,
+    id: view.chart?.chart.id,
+  } }).fullPath
+  controller()?.navigate('charts', undefined, false, path)
 }
 </script>
 
 <template>
-  <article class="tile chart-tile" aria-labelledby="chart-tile-title">
+  <article class="tile chart-tile" aria-labelledby="chart-tile-title" data-home-chart>
     <!-- 波普贴纸：全页唯一一枚，黄星粗描边加白边，轻微旋转压在 tile 右上角。 -->
     <span class="chart-sticker pop-sticker" aria-hidden="true">
       <svg viewBox="0 0 24 24">
@@ -48,49 +80,43 @@ function fallbackCover(event: Event): void {
         <path class="sticker-star" d="M12 1.8l3.1 6.6 7.2.8-5.3 4.9 1.4 7.1L12 17.7l-6.4 3.5 1.4-7.1-5.3-4.9 7.2-.8z" />
       </svg>
     </span>
+    <!-- 榜单名称和完整浏览入口保留在卡片顶部。 -->
     <div class="chart-head">
       <h3 id="chart-tile-title">榜单</h3>
-      <span v-if="chart" class="chart-name">{{ chart.title || '公开歌单' }} · {{ platformNames[chart.platform] }}</span>
+      <span v-if="view.chart" class="chart-name">{{ view.chart.chart.title }} · {{ platformNames[view.chart.platform] }}</span>
+      <BaseButton class="chart-more ml-auto shrink-0 rounded-md px-2 py-1 text-xs hover:bg-white/10 focus-visible:outline-2"
+        data-open-charts @click="openCharts">全部榜单</BaseButton>
     </div>
-    <!-- 榜单前四：名次数字与歌名歌手成行，前三名以亮色标出。 -->
-    <div v-if="chart" class="chart-rows">
-      <BaseButton
-        v-for="(track, position) in chart.tracks.slice(0, 4)"
-        :key="track.platform + ':' + track.id"
-        class="chart-row"
-        :class="{ 'chart-row-motion': state.settings.motion }"
-        :title="track.title + ' · ' + track.artists.join(' / ')"
-        @click="playRow(position)"
-      >
-        <span class="chart-rank" :class="{ hot: position < 3 }">{{ position + 1 }}</span>
-        <span class="chart-text">
-          <b>{{ track.title }}</b>
-          <span>{{ track.artists.join(' / ') }}</span>
-        </span>
-        <span class="chart-dur">{{ track.durationMs ? formatTime(track.durationMs / 1000) : '—' }}</span>
-      </BaseButton>
-    </div>
-    <!-- 兜底：没有榜单曲目时竖排发现歌单前四张卡。 -->
-    <div v-else-if="fallbackLists.length" class="chart-rows">
-      <BaseButton
-        v-for="list in fallbackLists"
-        :key="list.platform + ':' + list.id"
-        class="chart-row chart-list-row"
-        :class="{ 'chart-row-motion': state.settings.motion }"
-        :title="list.title"
-        @click="playList(list)"
-      >
-        <CoverThumbnail :src="list.coverUrl || list.tracks[0]?.coverUrl || defaultCover" :size="40" alt="" loading="lazy" @error="fallbackCover" />
-        <span class="chart-text">
-          <b>{{ list.title }}</b>
-          <span>{{ platformNames[list.platform] }}<template v-if="list.total != null"> · {{ list.total }} 首</template></span>
-        </span>
-      </BaseButton>
-    </div>
-    <div v-else-if="loading" class="chart-rows" aria-hidden="true">
-      <div v-for="slot in 4" :key="slot" class="chart-row chart-skeleton"></div>
-    </div>
-    <p v-else class="chart-empty">榜单暂不可用，公开歌单恢复后这里会列出前四名。</p>
+    <!-- 预览只使用来源平台给出的名次，加载和不可用时保留同一内容区。 -->
+    <Transition name="chart-preview" mode="out-in" :css="state.settings.motion">
+      <div v-if="view.phase === 'ready' && view.chart" :key="view.chart.platform" class="chart-rows">
+        <BaseButton
+          v-for="({ rank, track }, position) in view.chart.tracks"
+          :key="rank + ':' + track.id + ':' + position"
+          class="chart-row"
+          :class="{ 'chart-row-motion': state.settings.motion }"
+          :title="track.title + ' · ' + track.artists.join(' / ')"
+          @click="playRow(position)"
+        >
+          <span class="chart-rank" :class="{ hot: rank <= 3 }" data-chart-rank>{{ rank }}</span>
+          <span class="chart-text">
+            <b>{{ track.title }}</b>
+            <span>{{ track.artists.join(' / ') }}</span>
+          </span>
+          <span class="chart-dur">{{ track.durationMs ? formatTime(track.durationMs / 1000) : '—' }}</span>
+        </BaseButton>
+      </div>
+      <div v-else :key="view.phase" class="chart-empty" role="status">
+        <span v-if="view.phase === 'loading'">正在读取榜单…</span>
+        <span v-else-if="view.phase === 'unsupported'">当前音乐服务暂未提供榜单。</span>
+        <span v-else-if="view.phase === 'empty'">暂无榜单曲目。</span>
+        <template v-else>
+          <span>榜单读取失败。</span>
+          <BaseButton class="chart-more rounded-md px-2 py-1 hover:bg-white/10 focus-visible:outline-2"
+            @click="view.retry++">重试</BaseButton>
+        </template>
+      </div>
+    </Transition>
   </article>
 </template>
 
@@ -103,6 +129,7 @@ function fallbackCover(event: Event): void {
 /* 贴纸徽章：外圈白星作贴纸白边，内星黄底粗黑描边；倾斜与投影走共享 .pop-sticker，这里只管位置与尺寸，压住 tile 右上角。 */
 .chart-sticker {
   position: absolute;
+  pointer-events: none;
   top: -11px;
   right: 18px;
   z-index: 2;
@@ -146,6 +173,7 @@ function fallbackCover(event: Event): void {
 }
 .chart-rows {
   display: flex;
+  min-height: 176px;
   flex: 1;
   flex-direction: column;
   justify-content: space-evenly;
@@ -210,13 +238,7 @@ function fallbackCover(event: Event): void {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
-.chart-list-row img {
-  width: 34px;
-  height: 34px;
-  flex: none;
-  border-radius: 8px;
-  object-fit: cover;
-}
+.chart-more { color: rgb(255 255 255 / 72%); }
 .chart-row:hover,
 .chart-row:focus-visible {
   background: rgb(255 255 255 / 8%);
@@ -228,22 +250,23 @@ function fallbackCover(event: Event): void {
 .chart-row-motion {
   transition: background-color 150ms ease;
 }
-@media (prefers-reduced-motion: reduce) {
-  .chart-row {
-    transition: none;
-  }
-}
 .chart-empty {
-  margin: auto 0;
+  display: flex;
+  min-height: 176px;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   padding: 14px 2px;
   font-size: 12.5px;
   line-height: 1.6;
   color: rgb(255 255 255 / 58%);
+  text-align: center;
 }
-.chart-skeleton {
-  border: 1px dashed rgb(255 255 255 / 12%);
-  border-radius: 10px;
-  background: rgb(255 255 255 / 3%);
-  cursor: default;
+.chart-preview-enter-active, .chart-preview-leave-active { transition: opacity 170ms ease; }
+.chart-preview-leave-active { pointer-events: none; }
+.chart-preview-enter-from, .chart-preview-leave-to { opacity: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .chart-row, .chart-preview-enter-active, .chart-preview-leave-active { transition: none; }
 }
 </style>

@@ -6,7 +6,7 @@ import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createServer } from 'vite'
 
-// 运行 node scripts/library-playlists.browser.mjs；加 --song-tables-only 只检查随机重温和电台歌曲表格。
+// 运行 node scripts/library-playlists.browser.mjs；可用 --song-tables-only、--kugou-only 或 --local-only 单独执行。
 // MIRAI_TEST_BROWSER 可指定 Chromium 浏览器，MIRAI_TEST_OUTPUT_DIR 可指定截图目录。
 const platforms = { netease: '网易云音乐', kugou: '酷狗音乐', kuwo: '酷我音乐' }
 const publicIds = { netease: ['3779629', '3778678'], kugou: ['9095716', '9183003'], kuwo: ['1082685104', '2952464073'] }
@@ -39,6 +39,9 @@ const browseFilters = {
 const titles = new Map()
 const requests = []
 const slowSearch = Promise.withResolvers()
+const delayedFm = Promise.withResolvers()
+let delayPrivateFm = false
+let allowRecentHistory = false
 let failedSearch = false
 let legacyNeteaseHome = false
 
@@ -52,7 +55,7 @@ function playlist(platform, id, title, pageNum = 1, pageSize = 100) {
 
 // 模拟一次平台失败和一个可控的迟到响应，保留真实路由、Axios 和 Pinia。
 async function mockPlatform(method, url, headers) {
-  const [, platform, api, first, last] = url.pathname.replace('/api/v1', '').split('/')
+  const [, platform, api, first, last, mode] = url.pathname.replace('/api/v1', '').split('/')
   if (method === 'OPTIONS') return [204]
   const pageNum = Number(url.searchParams.get('pageNum') || 1)
   const pageSize = Number(url.searchParams.get('pageSize') || 20)
@@ -60,10 +63,42 @@ async function mockPlatform(method, url, headers) {
   const category = url.searchParams.get('category')
   const order = url.searchParams.get('order') || 'hot'
   const hasAuthorization = Object.keys(headers).some(name => name.toLowerCase() === 'authorization')
-  requests.push({ platform, api, first, last, pageNum, pageSize, query, category, order, hasAuthorization })
+  const historyOptIn = url.searchParams.get('history') === 'true'
+  requests.push({ method, platform, api, first, last, mode, pageNum, pageSize, query, category, order, hasAuthorization, historyOptIn })
+  if (platform === 'platforms' && api === 'account-recommendations')
+    return [200, { netease: ['heartbeat', 'private-fm'] }]
+  if (platform === 'platforms' && api === 'recent-history')
+    return allowRecentHistory ? [200, ['netease']] : [404, { detail: 'Not Found' }]
   if (platform === 'platforms') return [200, Object.keys(platforms)]
+  if (platform === 'netease' && api === 'auth' && first === 'qr' && method === 'POST') {
+    if (last === 'cancel') return [204]
+    if (last === 'status') return [200, { platform, status: 'waiting' }]
+    return [200, { platform, status: 'waiting', sessionId: (historyOptIn ? 'H' : 'R').repeat(43),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      qrCodeUrl: 'data:image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>').toString('base64') }]
+  }
+  if (platform === 'netease' && api === 'auth' && first === 'history' && last === 'recent') {
+    if (!hasAuthorization) return [401, { detail: { code: 'login_required' } }]
+    const items = ['71010', '71009'].map((id, index) => ({
+      track: playlist(platform, id, '账号历史样本').tracks[0],
+      playedAt: index === 0 ? 1769000000000 : null,
+    }))
+    return [200, { platform, items }]
+  }
   if (platform === 'netease' && api === 'auth' && first === 'recommendations' && last === 'daily') {
     return [200, playlist(platform, dailyPlaylistId, '账号每日推荐测试').tracks]
+  }
+  if (platform === 'netease' && api === 'auth' && first === 'recommendations' && last === 'modes') {
+    if (!hasAuthorization) return [401, { detail: { code: 'login_required' } }]
+    if (mode === 'heartbeat')
+      return [200, ['71005', '71004'].flatMap(id => playlist(platform, id, '官方心动示例').tracks)]
+    if (mode === 'private-fm') {
+      if (delayPrivateFm) {
+        await delayedFm.promise
+        return [200, playlist(platform, '71008', '过期的私人 FM 批次').tracks]
+      }
+      return [200, ['71007', '71006'].flatMap(id => playlist(platform, id, '私人 FM 示例').tracks)]
+    }
   }
   if (api === 'playlists' && first === 'filters') {
     return [200, { platform, ...browseFilters[platform] }]
@@ -136,6 +171,95 @@ const pending = new Map()
 const interceptors = new Map()
 const errors = []
 
+// 媒体数据经过真正的浏览器 WAV 解码，原生票据和文件选择使用隔离的 IPC 夹具。
+const localAudioWav = Buffer.alloc(44 + 8000 * 30 * 2)
+localAudioWav.write('RIFF', 0)
+localAudioWav.writeUInt32LE(localAudioWav.length - 8, 4)
+localAudioWav.write('WAVEfmt ', 8)
+localAudioWav.writeUInt32LE(16, 16)
+localAudioWav.writeUInt16LE(1, 20)
+localAudioWav.writeUInt16LE(1, 22)
+localAudioWav.writeUInt32LE(8000, 24)
+localAudioWav.writeUInt32LE(16000, 28)
+localAudioWav.writeUInt16LE(2, 32)
+localAudioWav.writeUInt16LE(16, 34)
+localAudioWav.write('data', 36)
+localAudioWav.writeUInt32LE(localAudioWav.length - 44, 40)
+
+function installLocalAudioIpc() {
+  const track = { id: 'a'.repeat(32), title: '本机测试 WAV', artist: null, album: null, fileName: 'test.wav',
+    format: 'wav', bytes: 480044, available: true, status: null }
+  const preview = { ...track, id: 'b'.repeat(32), title: '试听下载样本', status: 'preview' }
+  const downloaded = { key: 'test-preview', platform: 'netease', id: '6681', title: preview.title,
+    artist: '测试歌手', album: '', fileName: 'download.wav', bytes: track.bytes, status: 'preview', quality: null }
+  window.isTauri = true
+  window.localAudioIpc = { opens: [], picks: [] }
+  window.__TAURI_INTERNALS__ = {
+    metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
+    transformCallback() { return 1 },
+    convertFileSrc(ticket, protocol) {
+      if (protocol !== 'mirai-local-audio' || !/^[ab]{32}$/.test(ticket)) throw new Error('无效测试票据')
+      return location.origin + '/mirai-test-local-audio/' + ticket
+    },
+    async invoke(command, args) {
+      if (command === 'plugin:event|listen') return args.handler
+      if (command === 'list_local_audio_tracks')
+        return sessionStorage.getItem('test-local-picked') ? [track] : []
+      if (command === 'pick_local_audio_tracks') {
+        window.localAudioIpc.picks.push(args.kind)
+        if (args.kind === 'folder') return { tracks: [], skippedCount: 0 }
+        sessionStorage.setItem('test-local-picked', 'true')
+        return { tracks: [track], skippedCount: 0 }
+      }
+      if (command === 'list_downloads') return [downloaded]
+      if (command === 'register_downloaded_local_audio' && args.key === downloaded.key) return preview
+      if (command !== 'open_local_audio') return null
+      if (args.id !== track.id && args.id !== preview.id) throw new Error('本机清单没有这份音频')
+      window.localAudioIpc.opens.push(args.id)
+      return args.id
+    },
+  }
+  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} }
+}
+
+// 模拟已启动的原生酷狗服务，仅对测试账号和指定云歌单提供有快照的真实 IPC 形状。
+function installKugouPlaylistIpc() {
+  const reference = 'kugou:cloudlist:404:0:11'
+  const edition = 'standard'
+  const trackSnapshot = 'kugou-cloudlist-v3-' + 'a'.repeat(32)
+  const account = { uid: '404', edition, name: '酷狗测试账号', canAddFavorites: true }
+  window.kugouPlaylistIpc = { calls: [], changed: false }
+  window.isTauri = true
+  window.__TAURI_INTERNALS__ = {
+    metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
+    transformCallback() { return 1 },
+    async invoke(command, args) {
+      if (command === 'plugin:event|listen') return args.handler
+      if (command === 'tuneweave_account') return args.platform === 'kugou' ? account : null
+      if (command === 'tuneweave_favorites') return { items: [], nextOffset: null, snapshotId: null }
+      if (!command.startsWith('tuneweave_kugou_account_playlist')) return null
+      if (args.uid !== account.uid || args.edition !== edition) throw new Error('当前账号不匹配')
+      window.kugouPlaylistIpc.calls.push([command, args])
+      if (command === 'tuneweave_kugou_account_playlists')
+        return { uid: account.uid, edition, total: 1, nextOffset: null, snapshotId: '42',
+          items: [{ reference, kind: 'created', title: '原生账号歌单样本', trackCount: 61, coverUrl: null }] }
+      if (args.reference !== reference || args.offset > 0 && args.snapshotId !== trackSnapshot)
+        throw new Error('原生歌单版本不匹配')
+      const end = Math.min(61, args.offset + args.limit)
+      const tracks = Array.from({ length: end - args.offset }, (_, index) => {
+        const position = args.offset + index
+        const id = (position + 1).toString(16).padStart(32, '0')
+        return { platform: 'kugou', id, title: '账号歌曲 ' + position, artists: ['原生曲库'],
+          kugouAlbumAudioId: String(101 + position), album: null, durationMs: 10000, coverUrl: null,
+          sourceUrl: 'https://www.kugou.com/song/#hash=' + id }
+      })
+      return { uid: account.uid, edition, reference, tracks, total: 61, nextOffset: end < 61 ? end : null,
+        snapshotId: args.offset && window.kugouPlaylistIpc.changed ? trackSnapshot + 'new' : trackSnapshot }
+    },
+  }
+  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} }
+}
+
 // Chromium 的调试管道用 NUL 分隔消息，超时时告知正在运行的命令。
 function send(method, params = {}, sessionId) {
   if (launchError) throw launchError
@@ -154,19 +278,25 @@ function send(method, params = {}, sessionId) {
 
 
 // 使用独立浏览器上下文，测试数据通过应用已有的存储入口载入。
-async function open(width, height, theme, profiles, imports = [playlist('kuwo', '660', '本地导入样本')]) {
+async function open(width, height, theme, profiles, imports = [playlist('kuwo', '660', '本地导入样本')], native = '') {
   const { browserContextId } = await send('Target.createBrowserContext')
   const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId })
   const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true })
   const call = (method, params) => send(method, params, sessionId)
   interceptors.set(sessionId, async ({ requestId, request }) => {
     try {
+      if (request.url.includes('/mirai-test-local-audio/')) {
+        await call('Fetch.fulfillRequest', { requestId, responseCode: 200,
+          responseHeaders: [{ name: 'Content-Type', value: 'audio/wav' }],
+          body: localAudioWav.toString('base64') })
+        return
+      }
       const [responseCode, body] = await mockPlatform(request.method, new URL(request.url), request.headers)
       await call('Fetch.fulfillRequest', {
         requestId, responseCode,
         responseHeaders: Object.entries({ 'access-control-allow-origin': '*',
-          'access-control-allow-methods': 'GET, OPTIONS',
-          'access-control-allow-headers': 'accept, authorization', 'content-type': 'application/json' })
+          'access-control-allow-methods': 'GET, POST, OPTIONS',
+          'access-control-allow-headers': 'accept, authorization, content-type', 'content-type': 'application/json' })
           .map(([name, value]) => ({ name, value })),
         body: body === undefined ? undefined : Buffer.from(JSON.stringify(body)).toString('base64'),
       })
@@ -176,7 +306,7 @@ async function open(width, height, theme, profiles, imports = [playlist('kuwo', 
         errors.push(error.message)
     }
   })
-  await call('Fetch.enable', { patterns: [{ urlPattern: '*/api/v1/*' }] })
+  await call('Fetch.enable', { patterns: [{ urlPattern: '*/api/v1/*' }, { urlPattern: '*/mirai-test-local-audio/*' }] })
   await call('Runtime.enable')
   await call('Page.enable')
   await call('Page.bringToFront')
@@ -196,7 +326,9 @@ async function open(width, height, theme, profiles, imports = [playlist('kuwo', 
   }
   const source = "if (location.hostname === '127.0.0.1') { for (const [name, data] of Object.entries(" +
     JSON.stringify(setup) + ")) if (!localStorage.getItem(name)) localStorage.setItem(name, JSON.stringify(data)); }"
-  await call('Page.addScriptToEvaluateOnNewDocument', { source })
+  await call('Page.addScriptToEvaluateOnNewDocument', {
+    source: source + (native ? '\n(' + (native === 'local' ? installLocalAudioIpc : installKugouPlaylistIpc).toString() + ')()' : ''),
+  })
   // 同一会话切换到指定应用路由，保留当前曲库与播放队列。
   function navigate(path) {
     return call('Page.navigate', { url: origin + '/#' + path })
@@ -233,6 +365,8 @@ async function open(width, height, theme, profiles, imports = [playlist('kuwo', 
         Math.abs(previous.x - point.x) < 0.5 && Math.abs(previous.y - point.y) < 0.5
       if (ready) break
       previous = point
+      if (!point.ready)
+        await evaluate('(' + expression + ')?.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" })')
       await delay(65)
     }
     assert.ok(ready, '控件无法点击：' + JSON.stringify(point))
@@ -261,7 +395,7 @@ async function open(width, height, theme, profiles, imports = [playlist('kuwo', 
     const { data } = await call('Page.captureScreenshot', { fromSurface: true })
     await writeFile(resolve(outputDir, `library-playlists-${name}.png`), Buffer.from(data, 'base64'))
   }
-  return { evaluate, wait, click, search, key, screenshot, resize, reduceMotion, navigate }
+  return { evaluate, wait, click, search, key, screenshot, resize, reduceMotion, navigate, reload: () => call('Page.reload') }
 }
 
 const select = selector => 'document.querySelector(' + JSON.stringify(selector) + ')'
@@ -348,6 +482,12 @@ const queueMatches = expected => `(async () => {
   return JSON.stringify(ids) === ${JSON.stringify(JSON.stringify(expected))}
 })()`
 
+// 确认两项已移除的功能不再进入侧栏，保留歌曲电台入口。
+async function checkSidebar(view) {
+  await view.wait('新版侧栏已加载', `!!${select('.sidebar [data-nav="radio"]')}`)
+  assert.equal(await view.evaluate(`!!${select('.sidebar [data-nav="stats"], .sidebar [data-nav="mood"]')}`), false)
+}
+
 // 用同一导入曲库验证随机重温和电台表头、空态、播放菜单以及真实队列排序。
 async function checkSongTables() {
   const smart = '[data-panel="smart"] .smart-card'
@@ -361,6 +501,13 @@ async function checkSongTables() {
   const expectedHead = ['#', '标题', '专辑', '时长']
   const menuNext = select('.context-menu:not(.context-menu-leave-active) [data-action="play-next"]')
   const empty = await open(1140, 840, 'frosted', {}, [])
+  await checkSidebar(empty)
+  for (const path of ['/stats', '/mood']) {
+    await empty.navigate(path)
+    await empty.wait('已移除的旧地址返回首页', `location.hash === '#/' && !!${select('.sidebar [data-nav="home"].on')}`)
+  }
+  await empty.navigate('/recent')
+  await empty.wait('最近播放保留空态', `${select('[data-panel="recent"].active [data-empty-state]')}?.textContent.includes('还没有播放记录')`)
   await empty.navigate('/smart')
   await empty.click(smartToggle)
   await empty.wait('无曲库时随机重温展开显示空态', `${select(smart + ' [data-empty-state]')}?.textContent.includes('暂无可推荐的曲目') && ${smartPlay}?.disabled`)
@@ -375,6 +522,7 @@ async function checkSongTables() {
   }))
   library.total = library.tracks.length
   const member = await open(900, 720, 'liquid', {}, [library])
+  await checkSidebar(member)
   await member.reduceMotion()
   await member.navigate('/smart')
   await member.click(smartToggle)
@@ -442,7 +590,7 @@ async function checkSongTables() {
   await member.click(control(`《${upcomingTitles[0]}》的更多操作`, select(radio)))
   await member.wait('电台节目也提供标准曲目菜单', `${menuNext}?.textContent.trim() === '下一首播放'`)
   await member.key('Escape')
-  console.log('通过随机重温和电台曲目表头、毛玻璃空态、液态窄窗八首回归、统一菜单与电台拖放')
+  console.log('通过双材质侧栏、移除页面的旧地址、最近播放、随机重温、歌曲电台与队列拖放回归')
 }
 
 
@@ -474,11 +622,20 @@ try {
     }
   })
 
-  await checkSongTables()
-  if (!process.argv.includes('--song-tables-only')) await checkLibraryPlaylists()
+  if (process.argv.includes('--local-only')) await checkLocalAudio()
+  else if (process.argv.includes('--kugou-only')) await checkKugouAccountPlaylists()
+  else {
+    await checkSongTables()
+    if (!process.argv.includes('--song-tables-only')) {
+      await checkLibraryPlaylists()
+      await checkKugouAccountPlaylists()
+      await checkLocalAudio()
+    }
+  }
   assert.deepEqual(errors, [])
 } finally {
   slowSearch.resolve()
+  delayedFm.resolve()
   if (browser && !browser.killed && browser.exitCode === null && !launchError) {
     await Promise.race([send('Browser.close').catch(() => {}), delay(250)])
     await Promise.race([exited, delay(1200)])
@@ -697,4 +854,136 @@ async function checkLibraryPlaylists() {
   assert.ok(publicHomeRequests.every(request => !request.hasAuthorization))
   assert.ok(publicHomeRequests.every(request => request.api !== 'playlists' || !stationRadarIds.has(request.first)))
   console.log('通过首页卡片换位、单组心动与雷达、登录平台优先级、热门歌单分页和液态玻璃最小窗口')
+
+  await heartbeat.wait('已授权的心动卡片标出账号来源', `${heartbeatTile}?.textContent.includes('网易云账号推荐')`)
+  await heartbeat.evaluate(`${heartbeatTile}.focus()`)
+  await heartbeat.key('Enter')
+  await heartbeat.wait('网易云心动队列沿用平台顺序', queueMatches(['710051', '710041']))
+  await heartbeat.click(select('[data-nav="radio"]'))
+  const privateFm = control('播放网易云私人 FM')
+  await heartbeat.wait('歌曲电台可进入已授权的私人 FM', '!!' + privateFm)
+  await heartbeat.click(privateFm)
+  await heartbeat.wait('网易云私人 FM 点播当批节目原序', queueMatches(['710071', '710061']))
+  delayPrivateFm = true
+  await heartbeat.click(privateFm)
+  for (const end = Date.now() + 8000; requests.filter(request => request.mode === 'private-fm').length < 2 && Date.now() < end;)
+    await delay(25)
+  await heartbeat.evaluate(`(async () => {
+    const { clearPlaybackGrant } = await import('/src/services/player/playback-session.ts')
+    clearPlaybackGrant()
+  })()`)
+  delayedFm.resolve()
+  await heartbeat.wait('撤销会话后取消旧节目并撤下私人入口', '!' + privateFm)
+  assert.equal(await heartbeat.evaluate(queueMatches(['710071'])), true)
+  assert.equal(requests.filter(request => request.mode === 'private-fm').length, 2)
+  assert.ok(requests.filter(request => request.mode === 'heartbeat' || request.mode === 'private-fm')
+    .every(request => request.hasAuthorization))
+  console.log('通过网易云官方心动、私人 FM 播放顺序和撤销授权取消')
+
+  // 针对新网关单独验证默认私有权限、扫码申请和账号历史与本机记录的切换。
+  allowRecentHistory = true
+  const accountHistory = await open(950, 680, 'frosted', {})
+  const accountTab = control('网易云账号', select('[aria-label="最近播放来源"]'))
+  await accountHistory.evaluate('location.hash = "/recent"')
+  await accountHistory.wait('默认使用本机历史', `!!${select('[data-clear-recent]')} && !!(${accountTab})`)
+  await accountHistory.click(accountTab)
+  const prompt = control('前往扫码授权', select('[data-netease-recent]'))
+  await accountHistory.wait('无独立授权时引导扫码', '!!' + prompt)
+  assert.ok(!requests.some(request => request.first === 'history'))
+  await accountHistory.click(prompt)
+  const consent = select('#platform-connection-dialog input[type="checkbox"]')
+  await accountHistory.wait('打开扫码面板，历史权限默认关闭', `${consent}?.checked === false`)
+  for (const end = Date.now() + 8000; !requests.some(request => request.first === 'qr' && !request.last) && Date.now() < end;)
+    await delay(30)
+  assert.ok(requests.some(request => request.first === 'qr' && !request.last && !request.historyOptIn))
+  await accountHistory.click(consent)
+  for (const end = Date.now() + 8000; !requests.some(request => request.historyOptIn) && Date.now() < end;)
+    await delay(30)
+  assert.ok(requests.some(request => request.first === 'qr' && !request.last && request.historyOptIn))
+  await accountHistory.evaluate(`(async () => {
+    const { acceptPlaybackGrant } = await import('/src/services/player/playback-session.ts')
+    await acceptPlaybackGrant({ userId: '801', displayName: '最近播放账号', avatarUrl: null }, {
+      token: 'H'.repeat(43), expiresAt: new Date(Date.now() + 60000).toISOString(), isVip: false, vipLevel: null, history: true,
+    })
+    location.hash = '/recent'
+  })()`)
+  await accountHistory.click(accountTab)
+  const rows = select('[data-netease-recent] [data-vue-tracklist]')
+  await accountHistory.wait('通过独立授权读取按平台顺序排列的历史', `${rows}?.innerText.includes('账号历史样本') &&
+    ${rows}?.innerText.includes('播放于') && !${select('[data-clear-recent]')}`)
+  assert.ok(requests.some(request => request.first === 'history' && request.last === 'recent' && request.hasAuthorization))
+  await accountHistory.evaluate(`(async () => {
+    const { clearPlaybackGrant } = await import('/src/services/player/playback-session.ts')
+    clearPlaybackGrant()
+  })()`)
+  await accountHistory.wait('撤销后移除账号曲目并恢复授权提示', `!${rows} && !!(${prompt})`)
+  console.log('通过网易云最近播放的独立同意、Bearer 读取及注销清屏')
+}
+
+// 原生服务使用模拟 IPC，真实 Chromium 完成选歌单、保存和失败后保留此前版本。
+async function checkKugouAccountPlaylists() {
+  const native = await open(860, 600, 'liquid', {}, [], 'kugou')
+  await native.evaluate(`(async () => {
+    const { refreshTuneWeaveAccount } = await import('/src/services/player/tuneweave-session.ts')
+    await refreshTuneWeaveAccount('kugou')
+    location.hash = '/connect'
+  })()`)
+  const nativeDialog = select('dialog:has([data-kugou-account-playlists])')
+  await native.click(control('打开酷狗账号歌单'))
+  const nativeImport = control('导入 原生账号歌单样本', nativeDialog)
+  await native.wait('展示酷狗桌面帐号的真实歌单来源', `${nativeDialog}?.innerText.includes('标准版 · 酷狗测试账号') && !!(${nativeImport})`)
+  await native.click(nativeImport)
+  const savedNative = '(JSON.parse(localStorage.getItem("miraiMusic.publicPlaylists.v1") || "[]")[0])'
+  await native.wait('两页完整读取后一次保存原生副本', `${savedNative}?.tracks.length === 61`)
+  const saved = await native.evaluate(savedNative)
+  assert.deepEqual(saved.accountSource, { uid: '404', edition: 'standard', reference: 'kugou:cloudlist:404:0:11' })
+  assert.equal(saved.tracks[60].title, '账号歌曲 60')
+  const update = control('更新 原生账号歌单样本', nativeDialog)
+  await native.evaluate('window.kugouPlaylistIpc.changed = true')
+  await native.click(update)
+  await native.wait('快照变化后保留上一份副本', `!(${update})?.disabled && window.kugouPlaylistIpc.calls.length >= 5`)
+  assert.deepEqual(await native.evaluate(savedNative), saved)
+  await native.key('Escape')
+  await native.wait('原生目录可键盘关闭', `!${nativeDialog}?.open`)
+  assert.ok(!requests.some(request => request.platform === 'kugou' && request.first?.includes('cloudlist')))
+  console.log('通过酷狗原生账号歌单的 IPC 分页、快照校验和本机完整副本')
+}
+
+// 从选择或取消文件开始，通过音频元素确认真实播放及重启后只恢复队列。
+async function checkLocalAudio() {
+  const native = await open(920, 650, 'liquid', {}, [], 'local')
+  const media = select('audio[src]')
+  const localTrack = control('播放《本机测试 WAV》')
+  const bottomPlay = select('.win-bottom [data-play]')
+  await native.evaluate('location.hash = "/upload"')
+  await native.click(control('选择文件夹'))
+  await native.wait('取消系统目录选择后未加入曲目', 'window.localAudioIpc.picks[0] === "folder"')
+  assert.ok(!(await native.evaluate('!!(' + localTrack + ')')))
+  await native.click(select('[data-native-local-pick]'))
+  await native.wait('通过系统选择器取得可播放曲目', '!!(' + localTrack + ')')
+  await native.click(localTrack)
+  await native.wait('使用本机媒体票据解码实际 WAV', `${media}?.currentTime > 0.2 && ${media}?.duration === 30`)
+  assert.deepEqual(await native.evaluate('window.localAudioIpc.opens'), ['a'.repeat(32)])
+  await native.evaluate(`(() => {
+    const seek = document.querySelector('.win-bottom [data-seek]')
+    seek.value = '300'
+    seek.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+  await native.wait('本机音频使用播放器的拖动进度', `${media}?.currentTime >= 8.9`)
+  await native.click(bottomPlay)
+  await native.wait('暂停后保存本机曲目标识', `${media}?.paused &&
+    (() => {
+      const current = JSON.parse(localStorage.getItem('miraiMusic.preferences.v1')).current
+      return current?.key === 'local:' + 'a'.repeat(32) && current.time >= 8.9
+    })()`)
+  await native.reload()
+  await native.wait('重新载入找到上次的本机音频', `!!(${localTrack}) && !!${bottomPlay} && !${bottomPlay}.disabled`)
+  assert.deepEqual(await native.evaluate('window.localAudioIpc.opens'), [])
+  await native.click(bottomPlay)
+  await native.wait('重启后手动继续并恢复上一次实际进度', `${media}?.currentTime >= 8.9 && !${media}.paused`)
+  await native.evaluate('location.hash = "/downloads"')
+  await native.click(control('播放试听《试听下载样本》'))
+  await native.wait('试听下载仍由同一音频元素播放', `${media}?.src.endsWith('/' + 'b'.repeat(32)) && !${media}.paused`)
+  assert.deepEqual(await native.evaluate('window.localAudioIpc.opens'), ['a'.repeat(32), 'b'.repeat(32)])
+  console.log('通过本机真实 WAV 解码、系统选择取消、保持播放恢复和试听下载原生 IPC')
 }

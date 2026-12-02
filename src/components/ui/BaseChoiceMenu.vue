@@ -22,7 +22,9 @@ const props = withDefaults(
     contextKey?: string
     motion?: boolean
     enabled?: boolean
-    variant?: 'compact' | 'field'
+    busy?: boolean
+    variant?: 'compact' | 'field' | 'icon'
+    triggerIcon?: string
     descriptionId?: string
   }>(),
   { motion: true, enabled: true, variant: 'compact' }
@@ -32,6 +34,7 @@ const root = useTemplateRef<HTMLElement>('root')
 const menu = useTemplateRef<HTMLElement>('menu')
 const menuId = useId()
 const host = computed(() => root.value?.closest<HTMLElement>('[data-player]'))
+const stageLayer = computed(() => !!root.value?.closest('.fs'))
 // 选择器跟随最近的面板或主内容区滚动，避免弹层留在旧位置。
 const scrollport = computed(() =>
   root.value?.closest<HTMLElement>('.panel-scroll, main.main')
@@ -240,25 +243,26 @@ watch(() => props.options, alignMenu, { flush: 'post' })
     @keydown="keydown"
   >
     <BaseButton
-      class="choice-trigger flex max-w-full items-center gap-1.5 rounded-[9px] border border-white/14 font-semibold enabled:cursor-pointer disabled:opacity-55"
       :class="
-        field
-          ? 'min-h-9 min-w-24 justify-between px-2.5 text-xs text-white'
-          : 'h-[30px] px-2 text-[11px] text-white/80'
+        variant === 'icon'
+          ? 'choice-trigger-icon ctl small grid h-[36px] w-[36px] place-items-center rounded-full border-none bg-transparent text-inherit'
+          : ['choice-trigger flex max-w-full items-center gap-1.5 rounded-[9px] border border-white/14 font-semibold enabled:cursor-pointer disabled:opacity-55',
+             field ? 'min-h-9 min-w-24 justify-between px-2.5 text-xs text-white' : 'h-[30px] px-2 text-[11px] text-white/80']
       "
       :aria-label="`${label}，${visibleValue}`"
       :aria-describedby="descriptionId"
       :title="hint || label"
       :aria-haspopup="field ? 'listbox' : 'menu'"
       :aria-expanded="open"
+      :aria-busy="busy || undefined"
       :aria-controls="open ? menuId : undefined"
       :disabled="!canOpen"
       @click.stop="toggle"
     >
       <svg
-        v-if="visibleOption?.icon"
+        v-if="triggerIcon || visibleOption?.icon"
         viewBox="0 0 24 24"
-        class="size-3.5 shrink-0"
+        :class="variant === 'icon' ? 'size-[18px]' : 'size-3.5 shrink-0'"
         fill="none"
         stroke="currentColor"
         stroke-width="1.7"
@@ -266,11 +270,11 @@ watch(() => props.options, alignMenu, { flush: 'post' })
         stroke-linejoin="round"
         aria-hidden="true"
       >
-        <path :d="visibleOption.icon" />
+        <path :d="triggerIcon || visibleOption?.icon" />
       </svg>
-      <span class="min-w-0 truncate">{{ visibleValue }}</span>
+      <span v-if="variant !== 'icon'" class="min-w-0 truncate">{{ visibleValue }}</span>
       <svg
-        v-if="field || canOpen"
+        v-if="variant !== 'icon' && (field || canOpen)"
         viewBox="0 0 16 16"
         class="choice-indicator size-3 shrink-0 opacity-65"
         fill="none"
@@ -296,7 +300,7 @@ watch(() => props.options, alignMenu, { flush: 'post' })
           :aria-label="label"
           :inert="!open"
           class="choice-panel panel-scroll absolute z-20 flex w-max flex-col gap-0.5 overflow-y-auto rounded-xl border p-1.5 text-white"
-          :class="{ 'choice-calm': !motion }"
+          :class="{ 'choice-calm': !motion, 'choice-panel-stage': stageLayer }"
           @pointerdown.capture="keepDisabledOptionFocus"
           @keydown="keydown"
         >
@@ -361,6 +365,9 @@ watch(() => props.options, alignMenu, { flush: 'post' })
   backdrop-filter: blur(16px);
   box-shadow: 0 14px 28px rgb(0 0 0 / 38%);
 }
+.choice-panel-stage {
+  z-index: 35;
+}
 .liquid-win .choice-panel {
   background:
     linear-gradient(165deg, rgb(255 255 255 / 22%), rgb(255 255 255 / 7%) 55%),
@@ -402,7 +409,8 @@ watch(() => props.options, alignMenu, { flush: 'post' })
   background-color: rgb(255 255 255 / 15%);
   color: white;
 }
-.choice-trigger:focus-visible {
+.choice-trigger:focus-visible,
+.choice-trigger-icon:focus-visible {
   outline: 2px solid rgb(255 255 255 / 75%);
   outline-offset: 2px;
 }

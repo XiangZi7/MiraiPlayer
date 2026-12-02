@@ -22,6 +22,12 @@ export const router = createRouter({
           meta: { playerPage: 'daily' },
         },
         {
+          path: 'charts/:platform(netease|kugou|kuwo)?/:id([1-9][0-9]{0,19})?',
+          name: 'charts',
+          component: () => import('@/pages/charts.vue'),
+          meta: { playerPage: 'charts' },
+        },
+        {
           path: 'discovery/:platform(netease|kugou|kuwo)/:id',
           name: 'discovery',
           component: () => import('@/pages/discovery.vue'),
@@ -96,16 +102,6 @@ export const router = createRouter({
           path: 'radio',
           component: () => import('@/pages/radio.vue'),
           meta: { playerPage: 'radio' },
-        },
-        {
-          path: 'stats',
-          component: () => import('@/pages/stats.vue'),
-          meta: { playerPage: 'stats' },
-        },
-        {
-          path: 'mood',
-          component: () => import('@/pages/mood.vue'),
-          meta: { playerPage: 'mood' },
         },
         {
           path: 'connect',

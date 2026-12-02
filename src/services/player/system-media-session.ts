@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
-import { catalogPlaybackKey } from '@/services/player/preferences'
+import { playbackPreferenceKey } from '@/services/player/preferences'
+import { isPlayableTrack } from '@/services/player/local-audio'
 import type { PlayerState } from '@/stores/player'
 import type { SourceTrack } from '@/types/prototype'
 
@@ -53,7 +54,7 @@ export function createSystemMediaSession() {
 
   // 发布实际播放过的歌曲、当前音频时长和队列按钮状态，暂停时保留控制入口。
   function update(track: SourceTrack | undefined, state: PlaybackState): void {
-    if (!track?.catalog || state.catalogStatus === 'unavailable' || state.catalogStatus === 'error') {
+    if (!track || !isPlayableTrack(track) || state.catalogStatus === 'unavailable' || state.catalogStatus === 'error') {
       clear()
       return
     }
@@ -67,7 +68,7 @@ export function createSystemMediaSession() {
     const hasOtherTracks = (state.queue?.length ?? 0) > 1
     void publish({
       track: {
-        id: catalogPlaybackKey(track.catalog),
+        id: playbackPreferenceKey(track),
         title: track.title,
         artist: track.artist,
         album: track.album === '—' ? '' : track.album,

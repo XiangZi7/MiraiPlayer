@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import BaseButton from '@/components/ui/BaseButton.vue'
 import PlayerQueueMenu from '@/components/player/PlayerQueueMenu.vue'
+import PlayerOutputMenu from '@/components/player/PlayerOutputMenu.vue'
 import PlayerPlayButton from '@/components/player/PlayerPlayButton.vue'
 import PlayerTrackMetadata from '@/components/player/PlayerTrackMetadata.vue'
 import BaseChoiceMenu from '@/components/ui/BaseChoiceMenu.vue'
@@ -245,27 +246,7 @@ function selectPlaybackQuality(value: string): void {
       </BaseButton>
       <!-- 底栏队列：从当前按钮上方弹出，不改变全屏或页面状态。 -->
       <PlayerQueueMenu />
-      <BaseButton
-        class="ctl small grid h-[36px] w-[36px] flex-none place-items-center rounded-full border-none bg-transparent text-inherit"
-        disabled
-        aria-label="输出设备：系统默认"
-        title="输出设备 · 系统默认"
-        ><svg
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-        >
-          <rect
-            x="3"
-            y="4"
-            width="18"
-            height="12"
-            rx="2"
-          />
-          <path d="M8 20h8M12 16v4" /></svg
-      ></BaseButton>
+      <PlayerOutputMenu above />
       <BaseButton
         class="ctl small grid h-[36px] w-[36px] flex-none place-items-center rounded-full border-none bg-transparent text-inherit"
         data-volbtn

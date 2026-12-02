@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { computed, reactive } from 'vue'
+import { computed, onDeactivated, onUnmounted, reactive, watch } from 'vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import { usePlayer } from '@/composables/usePlayer'
 import { usePlayerStore } from '@/stores/player'
 import { getCatalogTrack, getSimilarTracks, type CatalogTrack } from '@/api'
+import { getNeteaseAccountMode } from '@/api/netease-home'
+import { accountRecommendationModes, useCatalogCapabilities } from '@/composables/useCatalogCapabilities'
 import { catalogKey } from '@/services/player/catalog'
+import { playbackAccount, playbackRevision } from '@/services/player/playback-session'
 import { notify } from '@/services/notification'
 
 const props = defineProps<{
@@ -13,6 +16,9 @@ const props = defineProps<{
 }>()
 const { state, tracks, controller } = usePlayer()
 const { registerCatalogTracks } = usePlayerStore()
+useCatalogCapabilities('accountRecommendations')
+const official = computed(() => !!playbackAccount.value && accountRecommendationModes.value.includes('heartbeat'))
+let pending: AbortController | undefined
 const view = reactive({
   // 正在拉取种子详情与相似歌曲，期间禁用重复开启。
   building: false,
@@ -30,10 +36,15 @@ const seedCovers = computed(() => {
 })
 // 种子说明：展示第一颗种子的歌名，让用户点之前就知道从哪首歌出发。
 const seedNote = computed(() => {
+  if (official.value) return '种子 · 网易云账号红心歌单'
   const first = likedCatalog.value[0]?.title ?? props.seeds[0]?.title
   return first ? `种子 · 《${first}》等` : '种子 · 今日推荐'
 })
 const subtitle = computed(() => {
+  if (official.value) {
+    if (view.building) return '正在读取网易云心动推荐…'
+    return view.generated ? `网易云心动队列 · ${view.generated} 首` : '网易云账号推荐 · 以红心歌单为种子'
+  }
   if (view.building) return '正在按你的红心现算心动队列…'
   if (view.generated) return `心动队列已生成 · ${view.generated} 首，喜欢与相似交替续播`
   return likedCatalog.value.length
@@ -53,13 +64,42 @@ async function collectSeeds(signal: AbortSignal): Promise<CatalogTrack[]> {
   return props.seeds.filter(track => track.platform === 'netease').slice(0, 3)
 }
 
-// 开启心动模式：种子与各自相似歌曲交替入队，从第一首种子开始播放。
+// 离开卡片或切换账号后取消推荐，防止已有曲目被旧请求替换。
+function cancelHeartbeat(): void {
+  pending?.abort()
+  pending = undefined
+  view.building = false
+  view.generated = 0
+}
+watch([playbackRevision, official], cancelHeartbeat, { flush: 'sync' })
+onDeactivated(cancelHeartbeat)
+onUnmounted(cancelHeartbeat)
+
+// 带设备授权时播放平台原序，其他场景按本机红心和相似曲生成队列。
 async function startHeartbeat(): Promise<void> {
   if (view.building) return
   view.building = true
   const request = new AbortController()
+  pending = request
+  const previousQueue = state.queue
+  const previousTrack = state.idx
+  const useOfficial = official.value
   try {
+    if (useOfficial) {
+      const songs = await getNeteaseAccountMode('heartbeat', request.signal)
+      if (request.signal.aborted || previousQueue !== state.queue || previousTrack !== state.idx) return
+      if (!songs.length) {
+        notify('网易云暂无心动曲目，可以先收藏喜欢的歌曲')
+        return
+      }
+      const indices = registerCatalogTracks(songs)
+      if (indices[0] === undefined) throw new Error('没有可用的心动曲目')
+      controller()?.playTracks(indices, indices[0])
+      view.generated = indices.length
+      return
+    }
     const seeds = await collectSeeds(request.signal)
+    request.signal.throwIfAborted()
     if (!seeds.length) throw new Error('暂无可用种子')
     const queue: CatalogTrack[] = []
     const seen = new Set<string>()
@@ -76,16 +116,22 @@ async function startHeartbeat(): Promise<void> {
         const similar = await getSimilarTracks(seed.id, request.signal)
         similar.slice(0, 3).forEach(push)
       } catch { /* 相似拉取失败时只保留种子本身 */ }
+      request.signal.throwIfAborted()
     }
+    if (previousQueue !== state.queue || previousTrack !== state.idx) return
     if (queue.length < 2) throw new Error('相似歌曲暂不可用')
     const indices = registerCatalogTracks(queue)
     controller()?.playTracks(indices, indices[0]!)
     view.generated = queue.length
     notify(`心动模式已开启 · ${queue.length} 首`)
   } catch {
-    notify('心动模式暂时开启失败，请稍后重试', 'error')
+    if (!request.signal.aborted)
+      notify(useOfficial ? '网易云心动推荐暂不可用，请稍后重试' : '心动模式暂时开启失败，请稍后重试', 'error')
   } finally {
-    view.building = false
+    if (pending === request) {
+      pending = undefined
+      view.building = false
+    }
   }
 }
 </script>

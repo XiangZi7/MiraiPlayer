@@ -10,8 +10,13 @@ import {
   type PublicPlaylistSummary,
 } from '@/api'
 import { useActiveMusicPlatform } from '@/composables/useActiveMusicPlatform'
+import {
+  catalogPlatformsReady,
+  onlineCatalogPlatforms,
+  playlistSearchPlatforms,
+  useCatalogCapabilities,
+} from '@/composables/useCatalogCapabilities'
 import { notify } from '@/services/notification'
-import { platformNames } from '@/services/player/catalog'
 
 type PlaylistRow = Pick<
   PublicPlaylistSummary,
@@ -55,6 +60,7 @@ function normalizeRows(items: PublicPlaylistSummary[]): PlaylistRow[] {
 export function usePlatformPlaylists() {
   const route = useRoute()
   const preferredPlatform = useActiveMusicPlatform()
+  useCatalogCapabilities('platforms', 'playlistSearch')
   const state = reactive({
     // 用户手动选择的平台，初次进入和登录平台变化时采用默认平台。
     platformOverride: null as MusicPlatform | null,
@@ -86,12 +92,16 @@ export function usePlatformPlaylists() {
   const { query, category, order, filterPhase, page, rows, total, hasMore } =
     toRefs(state)
   const active = computed(() => route.name === 'library-playlists')
-  const platform = computed(
-    () => state.platformOverride ?? preferredPlatform.value
-  )
-  const keyword = computed(() => state.query.trim().slice(0, 100))
+  const platform = computed(() => {
+    const wanted = state.platformOverride ?? preferredPlatform.value
+    return onlineCatalogPlatforms.value.find(source => source === wanted) ?? onlineCatalogPlatforms.value[0]
+  })
+  const canSearch = computed(() => !!platform.value && (
+    playlistSearchPlatforms.value === null || playlistSearchPlatforms.value.includes(platform.value)
+  ))
+  const keyword = computed(() => canSearch.value ? state.query.trim().slice(0, 100) : '')
   const searchMode = computed(() => !!keyword.value)
-  const filters = computed(() => state.browseFilters[platform.value])
+  const filters = computed(() => platform.value ? state.browseFilters[platform.value] : undefined)
   const categoryOptions = computed(() => [
     allCategories,
     ...(filters.value?.categories ?? []),
@@ -107,7 +117,7 @@ export function usePlatformPlaylists() {
     searchMode.value ? defaultOrder.value : state.order
   )
   const hasActiveFilters = computed(() =>
-    Boolean(state.query || state.category || state.order !== defaultOrder.value)
+    Boolean(platform.value && (keyword.value || state.category || state.order !== defaultOrder.value))
   )
   const settledKeyword = refDebounced(keyword, 250)
   const keywordReady = computed(
@@ -146,10 +156,10 @@ export function usePlatformPlaylists() {
 
   // 读取服务端支持的筛选项，切平台或离开时取消旧请求。
   watch(
-    [active, platform, () => state.filterRetryCount],
-    async ([visible, selected], _, onCleanup) => {
+    [active, platform, catalogPlatformsReady, () => state.filterRetryCount],
+    async ([visible, selected, ready], _, onCleanup) => {
       state.filterPhase = 'idle'
-      if (!visible || state.browseFilters[selected]) return
+      if (!visible || !ready || !selected || state.browseFilters[selected]) return
       const request = new AbortController()
       onCleanup(() => request.abort())
       state.filterPhase = 'loading'
@@ -182,9 +192,10 @@ export function usePlatformPlaylists() {
       keywordReady,
       page,
       () => state.retryCount,
+      catalogPlatformsReady,
     ],
     async (
-      [visible, selected, term, pickedCategory, pickedOrder, ready, pageNum],
+      [visible, selected, term, pickedCategory, pickedOrder, ready, pageNum, , platformsReady],
       previous,
       onCleanup
     ) => {
@@ -199,8 +210,8 @@ export function usePlatformPlaylists() {
         state.total = null
         state.hasMore = false
       }
-      state.phase = visible ? 'loading' : 'idle'
-      if (!visible || !ready) return
+      state.phase = visible && (!platformsReady || !!selected) ? 'loading' : 'idle'
+      if (!visible || !platformsReady || !selected || !ready) return
 
       const request = new AbortController()
       const { signal } = request
@@ -267,12 +278,8 @@ export function usePlatformPlaylists() {
 
   // 手动切换到所选平台，保留输入的关键词。
   function setPlatform(value: string): void {
-    if (
-      value === platform.value ||
-      !Object.prototype.hasOwnProperty.call(platformNames, value)
-    )
-      return
-    state.platformOverride = value as MusicPlatform
+    const selected = onlineCatalogPlatforms.value.find(source => source === value)
+    if (selected && selected !== platform.value) state.platformOverride = selected
   }
 
   // 只提交该平台公开支持的分类，固定排序的分类自动使用默认顺序。
@@ -316,6 +323,7 @@ export function usePlatformPlaylists() {
 
   return {
     platform,
+    canSearch,
     setPlatform,
     query,
     searchMode,

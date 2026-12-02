@@ -1,3 +1,4 @@
+import { convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core'
 import {
   getCatalogAudioUrl,
   getCatalogPlayback,
@@ -5,9 +6,12 @@ import {
 } from '@/api'
 import { notify } from '@/services/notification'
 import { playbackQualityOptions } from '@/constants/music'
-import type { CatalogSource } from '@/types/prototype'
+import type { CatalogSource, LocalAudioSource } from '@/types/prototype'
 import { catalogKey } from '@/services/player/catalog'
+import { localAudioKey, openLocalAudio } from '@/services/player/local-audio'
 import { getTuneWeavePlayback } from '@/services/player/tuneweave-session'
+import { apiBaseUrl } from '@/utils/http'
+import { routeAudioOutput } from '@/services/player/audio-output'
 import {
   createEqualizer,
   normalizeEqualizerConfig,
@@ -29,6 +33,16 @@ interface AudioEvents {
   quality?: (quality: string, bitrateKbps: number | null) => void
   ended: () => void
   equalizer?: (status: EqualizerStatus) => void
+  output?: (device: string) => void
+}
+
+// 播放请求被取消时保留原有交互处理，只有媒体读取或解码失败才尝试替代音源。
+function mediaLoadFailed(error: unknown, element: HTMLAudioElement): boolean {
+  return (
+    !!element.error ||
+    !(error instanceof DOMException) ||
+    error.name === 'NotSupportedError'
+  )
 }
 
 // 主窗口拥有唯一活动音频元素；EQ 默认不接管，上游签名地址只在当前曲目内存中保留。
@@ -39,11 +53,20 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
   let version = 0
   let nativeFallback = false
   let requestedPlaying = false
-  let removePositionListeners = () => {}
+  // 缓存读取中断时保留实际播放曲目、请求音质和已发布进度，供在线播放恢复。
+  let cachedPlayback:
+    | { track: CatalogSource; preferredQuality: string; position: number }
+    | undefined
+  // 更换媒体后的待恢复进度，元数据可用时优先于对外发布进度应用。
+  let pendingPosition: number | undefined
   let removeAudioListeners = () => {}
   let spectrumMotion = true
   let spectrumArtwork: [string, string, boolean] | undefined
   let spectrumPlayback: SpectrumPlayback | undefined
+  let outputDevice = ''
+  let outputVersion = 0
+  let outputQueue: Promise<unknown> = Promise.resolve()
+  let replacementOutput: Promise<void> | undefined
   let equalizerConfig = normalizeEqualizerConfig({
     enabled: false,
     preamp: 0,
@@ -65,6 +88,64 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
   let spectrum = canvas ? createSpectrum(canvas, audio) : undefined
   let equalizer = makeEqualizer(audio)
 
+  // 宿主的多次设备切换按顺序完成，旧请求不会晚于新选择覆盖活动设备。
+  function queueOutput<T>(operation: () => Promise<T>): Promise<T> {
+    const next = outputQueue.then(operation)
+    outputQueue = next.catch(() => undefined)
+    return next
+  }
+
+  // 同一个输出同时应用到原声元素和可能接管它的 Web Audio 图，旧元素销毁后重新核对。
+  async function routeCurrentOutput(device: string): Promise<boolean> {
+    while (!destroyed) {
+      const element = audio
+      const context = equalizer.outputContext
+      const targets = context ? [element, context] : [element]
+      const results = await Promise.allSettled(targets.map(target => routeAudioOutput(target, device)))
+      if (destroyed) return false
+      if (element === audio && context === equalizer.outputContext)
+        return results.every(result => result.status === 'fulfilled')
+    }
+    return false
+  }
+
+  // 只公布已切换的输出。切换被拒绝时还原原设备，已移除的设备回到系统默认。
+  function setOutputDevice(device: string): Promise<boolean> {
+    const request = ++outputVersion
+    return queueOutput(async () => {
+      if (destroyed || request !== outputVersion) return false
+      const applied = await routeCurrentOutput(device)
+      if (destroyed || request !== outputVersion) return false
+      if (applied) {
+        outputDevice = device
+        events.output?.(device)
+        return true
+      }
+      if (!device) {
+        outputDevice = ''
+        events.output?.('')
+        recoverNativePlayback()
+        return true
+      }
+      const restoredPrevious = await routeCurrentOutput(outputDevice)
+      if (destroyed || request !== outputVersion) return false
+      if (!restoredPrevious) {
+        const restoredDefault = await routeCurrentOutput('')
+        if (destroyed || request !== outputVersion) return false
+        outputDevice = ''
+        events.output?.('')
+        if (!restoredDefault) recoverNativePlayback()
+      }
+      return false
+    })
+  }
+
+  // 新建原声元素等待恢复已选设备；等待期间仍可以暂停或切歌，阻止迟到播放。
+  async function playElement(element: HTMLAudioElement, current: (element: HTMLAudioElement) => boolean): Promise<void> {
+    if (replacementOutput) await replacementOutput
+    if (current(element)) await element.play()
+  }
+
   // 每个音频图的状态和恢复回调都绑定对应元素，迟到的旧图不能修改新媒体。
   function makeEqualizer(element: HTMLAudioElement) {
     return createEqualizer(element, {
@@ -74,16 +155,34 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
       recover() {
         if (!destroyed && element === audio) recoverNativePlayback()
       },
+      prepareOutput: context => queueOutput(async () => {
+        if (destroyed || element !== audio) return false
+        try {
+          await routeAudioOutput(context, outputDevice)
+          return true
+        } catch {
+          return false
+        }
+      }),
     })
   }
 
-  // 用实际媒体时钟发布进度和时长，metadata 后根层可通过 seek 恢复已保存进度。
+  // 更换音源后先恢复当前时钟，再发布实际进度和时长给根层与歌词。
   function publishTime(element: HTMLAudioElement): void {
-    if (!destroyed && element === audio && loaded)
-      events.time(
-        element.currentTime,
-        Number.isFinite(element.duration) ? element.duration : 0
-      )
+    if (destroyed || element !== audio || !loaded) return
+    if (pendingPosition !== undefined && element.readyState > 0) {
+      const time = pendingPosition
+      pendingPosition = undefined
+      try {
+        element.currentTime = time
+      } catch {
+        // 未进入可定位状态时，根层仍可在媒体可用后恢复进度。
+      }
+    }
+    const time = element.currentTime
+    if (cachedPlayback && element.readyState > 0 && !element.error)
+      cachedPlayback.position = time
+    events.time(time, Number.isFinite(element.duration) ? element.duration : 0)
   }
 
   // 所有监听绑定单个具体元素并可移除，旧元素被替换后不再发布播放或进度事件。
@@ -120,17 +219,20 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     listen('waiting', () => spectrum?.stop())
     listen('ended', () => {
       spectrum?.stop()
-      if (loaded && element.ended) events.ended()
+      if (requestedPlaying && loaded && element.ended) events.ended()
     })
     listen('error', () => {
-      if (loaded && element.error && !pending)
-        fail('音频无法播放，请重试或前往原平台。')
+      if (!loaded || !element.error || pending) return
+      if (cachedPlayback) {
+        if (requestedPlaying)
+          void play(cachedPlayback.track, cachedPlayback.preferredQuality)
+        return
+      }
+      fail('音频无法播放，请重试或前往原平台。')
     })
-    const removePosition = removePositionListeners
     removeAudioListeners = () => {
       for (const [type, listener] of listeners)
         element.removeEventListener(type, listener)
-      removePosition()
     }
   }
   bindAudio(audio)
@@ -158,7 +260,21 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     old.load()
     old.remove()
     audio = makeAudio()
-    removePositionListeners = () => {}
+    const replacement = audio
+    const ready = queueOutput(async () => {
+      if (destroyed || audio !== replacement || !outputDevice) return
+      try {
+        await routeAudioOutput(replacement, outputDevice)
+      } catch {
+        if (destroyed || audio !== replacement) return
+        outputDevice = ''
+        events.output?.('')
+        notify('音频输出设备不可用，已切回系统默认。')
+      }
+    }).finally(() => {
+      if (replacementOutput === ready) replacementOutput = undefined
+    })
+    replacementOutput = ready
     audio.volume = saved.volume
     audio.muted = saved.muted
     nativeFallback = true
@@ -171,33 +287,9 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     if (spectrumArtwork) spectrum?.setArtwork(...spectrumArtwork)
     if (spectrumPlayback) spectrum?.setPlayback(spectrumPlayback)
     if (preserveSource && saved.src) {
-      const current = audio
-      // 恢复监听早于时钟发布，避免 metadata 首次回调把已有进度错误写回零。
-      const restore = () => {
-        if (
-          destroyed ||
-          current !== audio ||
-          loaded !== saved.key ||
-          current.readyState < 1
-        )
-          return
-        if (Number.isFinite(saved.time)) {
-          try {
-            current.currentTime = saved.time
-          } catch {
-            /* 未就绪时仍可由根层 seek 恢复。 */
-          }
-        }
-        removePositionListeners()
-      }
-      removePositionListeners = () => {
-        current.removeEventListener('loadedmetadata', restore)
-        current.removeEventListener('durationchange', restore)
-      }
-      current.addEventListener('loadedmetadata', restore)
-      current.addEventListener('durationchange', restore)
-      if (saved.crossOrigin) current.crossOrigin = saved.crossOrigin
-      current.src = saved.src
+      pendingPosition ??= Number.isFinite(saved.time) ? saved.time : undefined
+      if (saved.crossOrigin) audio.crossOrigin = saved.crossOrigin
+      audio.src = saved.src
     }
     bindAudio(audio)
     return { wasPlaying: saved.wasPlaying, key: saved.key }
@@ -212,7 +304,9 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     const restored = replaceWithNativeAudio(true)
     if (!restored.wasPlaying || !restored.key) return
     const current = audio
-    void current.play().catch(() => {
+    void playElement(current, element =>
+      !destroyed && requestedPlaying && element === audio && version === recoveryVersion && loaded === restored.key
+    ).catch(() => {
       if (
         !destroyed &&
         current === audio &&
@@ -230,6 +324,8 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     pending?.abort()
     pending = undefined
     loaded = null
+    cachedPlayback = undefined
+    pendingPosition = undefined
     events.quality?.('', null)
     events.loading?.(false)
     equalizer.setSourceSupported(null)
@@ -261,28 +357,54 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     notify(message, 'error')
   }
 
-  // 点击曲目后现取允许的音频地址；先激活 Context，但仅成功 CORS 播放后才接管。
-  async function play(track: CatalogSource, preferredQuality = 'auto'): Promise<void> {
+  // 在线音源先核查平台授权，本机音源由原生清单换取当前文件的媒体票据。
+  async function play(track: CatalogSource | LocalAudioSource, preferredQuality = 'auto'): Promise<void> {
     if (destroyed || pending) return
     requestedPlaying = true
     spectrum?.resume()
     const operation = new AbortController()
     const playVersion = version
     pending = operation
-    const key = catalogKey(track)
+    const local = 'localId' in track
+    const key = local ? localAudioKey(track) : catalogKey(track)
     const needsLoad = loaded !== key || !!audio.error
-    const availability = track.playbackQualities?.[preferredQuality]?.available
-    // 较高档位由新版目录提供，旧接口未确认时沿用自动点播。
-    const quality = availability === false || (preferredQuality === 'higher' && availability !== true)
-      ? undefined
-      : playbackQualityOptions(track.platform)
-          .find(option => option.value !== 'auto' && option.value === preferredQuality)?.value
+    const failedCache = loaded === key && audio.error ? cachedPlayback : undefined
+    const failedCachePosition = failedCache ? audio.currentTime || failedCache.position : undefined
     events.loading?.(needsLoad || audio.readyState < 3)
     if (needsLoad) equalizer.setSourceSupported(null)
     void equalizer.prepare()
+    // 每次取源、缓存查询或更换媒体后，核对当前操作是否仍拥有音频元素。
+    const current = (element = audio) =>
+      !destroyed && !operation.signal.aborted && playVersion === version && element === audio
     try {
       if (needsLoad) {
+        cachedPlayback = undefined
         events.status('loading')
+        if (local) {
+          const url = await openLocalAudio(track, operation.signal)
+          if (!current()) return
+          spectrum?.reset()
+          loaded = key
+          nativeFallback = false
+          events.status(track.status ?? 'full')
+          events.quality?.('', null)
+          audio.crossOrigin = 'anonymous'
+          audio.src = url
+          await playElement(audio, current)
+          return
+        }
+        const availability = track.playbackQualities?.[preferredQuality]?.available
+        const qualityOptions = playbackQualityOptions(track.platform)
+        // 较高档位由新版目录提供，旧接口未确认时沿用自动点播。
+        const quality = availability === false || (preferredQuality === 'higher' && availability !== true)
+          ? undefined
+          : qualityOptions.find(option => option.value !== 'auto' && option.value === preferredQuality)?.value
+        if (failedCache) {
+          loaded = null
+          audio.pause()
+          audio.removeAttribute('src')
+          audio.load()
+        }
         const nativeSource = quality && track.platform !== 'netease'
           ? await getTuneWeavePlayback(track, quality, operation.signal)
           : undefined
@@ -290,63 +412,95 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
         const response = nativeSource
           ? { ...nativeSource, accountPlayback: true }
           : await getCatalogPlayback(track.platform, track.id, operation.signal, publicQuality)
-        if (destroyed || operation.signal.aborted || playVersion !== version)
-          return
+        if (!current()) return
         if (!response.url || response.status === 'unavailable') {
           requestedPlaying = false
           equalizer.setSourceSupported(false)
           events.status('unavailable')
+          events.playing(false)
           notify('当前曲目没有可用的播放地址，可在原平台打开。', 'error')
           return
         }
         const stream = new URL(response.url)
         if (!['https:', 'http:'].includes(stream.protocol))
           throw new Error('平台返回了无效音频地址。')
+        const bitrateKbps = response.bitrateKbps && Number.isFinite(response.bitrateKbps) && response.bitrateKbps > 0
+          ? response.bitrateKbps
+          : null
+        const cacheBitrateKbps = bitrateKbps && Number.isSafeInteger(bitrateKbps) ? bitrateKbps : undefined
+        // 网易云登录后只匹配已确认的同音质同码率公开缓存，原生填充仍独立走匿名授权。
+        const canUsePublicCache = !response.accountPlayback || (
+          track.platform === 'netease' && cacheBitrateKbps !== undefined &&
+          qualityOptions.some(option => option.value !== 'auto' && option.value === response.quality)
+        )
+        const cacheInput =
+          isTauri() && !failedCache && canUsePublicCache && response.status === 'full'
+            ? {
+                apiBaseUrl,
+                platform: track.platform,
+                id: track.id,
+                quality: publicQuality ?? null,
+                actualQuality: response.quality ?? null,
+                bitrateKbps: cacheBitrateKbps,
+              }
+            : undefined
+        const ticket = cacheInput
+          ? await invoke<string | null>('find_playback_cache', { input: cacheInput })
+              .catch(() => null)
+          : null
+        if (!current()) return
         spectrum?.reset()
         loaded = key
         nativeFallback = false
         events.status(response.status)
-        const bitrateKbps = response.bitrateKbps && Number.isFinite(response.bitrateKbps) && response.bitrateKbps > 0
-          ? response.bitrateKbps
-          : null
         events.quality?.(response.quality ?? (bitrateKbps ? `${bitrateKbps} kbps` : ''), bitrateKbps)
         audio.crossOrigin = 'anonymous'
-        audio.src = response.accountPlayback
+        let restoreTime = response.status === 'full' ? failedCachePosition : undefined
+        if (ticket) {
+          const cacheElement = audio
+          try {
+            cacheElement.src = convertFileSrc(ticket, 'mirai-audio-cache')
+            cachedPlayback = { track, preferredQuality, position: 0 }
+            await playElement(cacheElement, current)
+            return
+          } catch (error) {
+            if (!current(cacheElement)) return
+            if (!mediaLoadFailed(error, cacheElement)) throw error
+            restoreTime = cacheElement.currentTime || cachedPlayback?.position
+            cachedPlayback = undefined
+          }
+        }
+        const proxyUrl = response.accountPlayback
           ? stream.href
           : getCatalogAudioUrl(track.platform, track.id, publicQuality)
+        pendingPosition = restoreTime
+        audio.src = proxyUrl
         const proxyElement = audio
         try {
-          await proxyElement.play()
+          await playElement(proxyElement, current)
         } catch (error) {
-          if (
-            destroyed ||
-            operation.signal.aborted ||
-            playVersion !== version ||
-            proxyElement !== audio
-          )
-            return
-          if (
-            error instanceof DOMException &&
-            error.name !== 'NotSupportedError' &&
-            !audio.error
-          )
-            throw error
+          if (!current(proxyElement)) return
+          if (!mediaLoadFailed(error, proxyElement)) throw error
           // 无 CORS 直链不能留在受 Web Audio 接管的元素上，否则浏览器会输出静音。
+          pendingPosition ??= proxyElement.currentTime || undefined
           if (equalizer.attached) replaceWithNativeAudio(false)
           nativeFallback = true
           equalizer.setSourceSupported(false)
           audio.removeAttribute('crossorigin')
           audio.src = response.url
-          await audio.play()
+          await playElement(audio, current)
         }
+        // 首次在线播放成功后再填充缓存，原生独立复核授权与文件内容。
+        if (cacheInput && !ticket && current())
+          void invoke('cache_playback_audio', { input: cacheInput }).catch(() => {})
         return
       }
-      await audio.play()
+      await playElement(audio, current)
     } catch (error) {
       if (!destroyed && !operation.signal.aborted && playVersion === version) {
         fail(
           error instanceof DOMException
-            ? '音频加载失败，请重新播放或前往原平台。'
+            ? local ? '无法解码这份本机音频，可重新选择文件。' : '音频加载失败，请重新播放或前往原平台。'
             : error instanceof Error
               ? error.message
               : '播放失败。'
@@ -362,8 +516,10 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
 
   // 拖动进度和根层的缓存恢复都直接控制唯一媒体时间；未就绪时等待 metadata 回调再调用。
   function seek(time: number): void {
-    if (loaded && audio.readyState > 0 && Number.isFinite(time))
+    if (loaded && audio.readyState > 0 && Number.isFinite(time)) {
       audio.currentTime = Math.max(0, time)
+      if (cachedPlayback) cachedPlayback.position = audio.currentTime
+    }
   }
 
   // 逐字填色读取当前媒体元素的位置，切源和原声回退后仍使用真实时钟。
@@ -429,6 +585,7 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     reset,
     seek,
     position,
+    setOutputDevice,
     setEqualizer,
     bindSpectrumViews,
     setSpectrumMotion,

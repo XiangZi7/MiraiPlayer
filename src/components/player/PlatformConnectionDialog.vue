@@ -31,6 +31,8 @@ const props = withDefaults(
     loginQrCodeUrl?: string
     loginError?: string
     loginProfile?: QrLoginProfile | null
+    historySupported?: boolean
+    historyOptIn?: boolean
   }>(),
   {
     busy: false,
@@ -49,6 +51,7 @@ const emit = defineEmits<{
   profile: [input: string]
   login: []
   modeChange: [mode: Mode]
+  'update:historyOptIn': [enabled: boolean]
   clearError: []
 }>()
 const id = useId()
@@ -313,18 +316,30 @@ function submitProfile(): void {
           </div>
         </form>
         <PlatformFavoriteLogin v-else-if="open && mode === 'favorites' && favoritePlatform" :key="favoritePlatform" :platform="favoritePlatform" />
-        <PlatformQrLogin
-          v-else-if="mode === 'login'"
-          :platform="platform"
-          :supported="loginSupported"
-          :status="loginStatus"
-          :qr-code-url="loginQrCodeUrl"
-          :error="loginError || error"
-          :profile="loginProfile"
-          :busy="busy"
-          @refresh="emit('login')"
-          @profile="emit('profile', $event)"
-        />
+        <div v-else-if="mode === 'login'">
+          <!-- 最近播放需要单独同意，选项改变后旧二维码会失效。 -->
+          <label v-if="historySupported" class="mt-3 flex min-h-9 cursor-pointer items-center gap-2 px-1 text-[13px] text-white/80">
+            <input
+              type="checkbox"
+              class="size-4 shrink-0 accent-white focus-visible:outline-2 focus-visible:outline-white"
+              :checked="historyOptIn"
+              :disabled="busy || loginStatus === 'authorized'"
+              @change="emit('update:historyOptIn', ($event.target as HTMLInputElement).checked)"
+            />
+            允许在音乐库读取网易云最近播放
+          </label>
+          <PlatformQrLogin
+            :platform="platform"
+            :supported="loginSupported"
+            :status="loginStatus"
+            :qr-code-url="loginQrCodeUrl"
+            :error="loginError || error"
+            :profile="loginProfile"
+            :busy="busy"
+            @refresh="emit('login')"
+            @profile="emit('profile', $event)"
+          />
+        </div>
       </Transition>
     </div>
   </BaseDialog>

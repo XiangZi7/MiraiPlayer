@@ -13,6 +13,7 @@ import BaseChoiceMenu from '@/components/ui/BaseChoiceMenu.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import PaginationBar from '@/components/ui/PaginationBar.vue'
 import SlidingTabs from '@/components/ui/SlidingTabs.vue'
+import { onlineCatalogPlatforms } from '@/composables/useCatalogCapabilities'
 import { usePlayer } from '@/composables/usePlayer'
 import PlaylistGrid from '@/pages/library/components/playlist-grid.vue'
 import { usePlatformPlaylists } from '@/pages/library/platform-playlists'
@@ -21,6 +22,7 @@ import { platformNames } from '@/services/player/catalog'
 const { state, controller } = usePlayer()
 const {
   platform,
+  canSearch,
   setPlatform,
   query,
   searchMode,
@@ -46,6 +48,7 @@ const {
 } = usePlatformPlaylists()
 const searchInput = useTemplateRef<HTMLInputElement>('searchInput')
 const list = useTemplateRef<HTMLElement>('list')
+const platformHeading = useTemplateRef<HTMLElement>('platformHeading')
 const filterContext = computed(() => [
   platform.value,
   query.value.trim(),
@@ -73,13 +76,28 @@ let cardToRestore:
       currentFocus?: Element | null
     }
   | undefined
-const platformOptions = Object.entries(platformNames).map(([value, label]) => ({
+const platformOptions = computed(() => onlineCatalogPlatforms.value.map(value => ({
   value,
-  label,
-}))
+  label: platformNames[value],
+})))
 const emptyMessage = computed(() =>
-  searchMode.value || category.value ? '没有匹配的歌单' : '此平台暂无歌单'
+  !platform.value ? '当前服务暂无可浏览的歌单平台' :
+    searchMode.value || category.value ? '没有匹配的歌单' : '此平台暂无歌单'
 )
+
+// 平台下线或关键词搜索关闭时，把已聚焦的控件交给可用的平台或标题。
+watch([onlineCatalogPlatforms, canSearch], async ([options, searchable]) => {
+  const focused = document.activeElement
+  const previous = focused instanceof HTMLElement && focused.dataset.slideValue
+  const removedPlatform = previous && platformHeading.value?.contains(focused) &&
+    !options.some(source => source === previous)
+  if (!removedPlatform && (searchable || focused !== searchInput.value)) return
+  await nextTick()
+  if (document.activeElement !== document.body && document.activeElement !== focused) return
+  const next = platformHeading.value?.querySelector<HTMLElement>('[aria-pressed="true"]') ??
+    platformHeading.value?.querySelector<HTMLElement>('h2')
+  if (next?.getClientRects().length) next.focus({ preventScroll: true })
+})
 
 // 改变筛选或翻页后，从新结果的顶部开始阅读。
 function resetScroll(): void {
@@ -111,7 +129,7 @@ function handleSearchEscape(event: KeyboardEvent): void {
 // 使用所选平台和歌单 ID 打开详情，返回时恢复原卡片焦点。
 function openPlaylist(id: string): void {
   const player = controller()
-  if (!player) return
+  if (!player || !platform.value) return
   cardToRestore = { id, context: filterContext.value }
   const path = `/discovery/${platform.value}/${encodeURIComponent(id)}`
   player.navigate('discovery', undefined, false, path)
@@ -178,11 +196,13 @@ function enableEnteringResults(element: Element): void {
 
       <!-- 歌单页头：标题和平台切换定义当前浏览范围。 -->
       <div
+        ref="platformHeading"
         class="playlist-heading flex flex-none flex-wrap items-center justify-between gap-x-4 gap-y-2"
       >
-        <h2>{{ searchMode ? '歌单搜索' : '发现歌单' }}</h2>
+        <h2 tabindex="-1">{{ searchMode ? '歌单搜索' : '发现歌单' }}</h2>
         <!-- 平台选择沿用双材质分段控件。 -->
         <SlidingTabs
+          v-if="platform"
           :model-value="platform"
           :options="platformOptions"
           kind="segment"
@@ -195,6 +215,7 @@ function enableEnteringResults(element: Element): void {
 
       <!-- 查询栏：关键词搜索独立于平台热门目录的分类和排序。 -->
       <div
+        v-if="platform"
         class="playlist-toolbar flex flex-none flex-wrap items-end gap-x-3 gap-y-2"
         role="group"
         aria-label="歌单查询条件"
@@ -203,7 +224,7 @@ function enableEnteringResults(element: Element): void {
           <label
             class="playlist-field-label"
             for="playlist-query"
-            >关键词</label
+            >{{ canSearch ? '关键词' : '当前平台暂不支持关键词搜索' }}</label
           >
           <!-- 歌单搜索和清除入口保持同一行。 -->
           <div
@@ -236,13 +257,14 @@ function enableEnteringResults(element: Element): void {
               type="search"
               autocomplete="off"
               maxlength="100"
+              :disabled="!canSearch"
               placeholder="搜索平台公开歌单"
               aria-label="筛选歌单"
               @keydown.esc="handleSearchEscape"
             />
             <!-- 清除关键词后回到当前平台的热门歌单。 -->
             <BaseButton
-              v-if="query"
+              v-if="query && canSearch"
               class="playlist-clear grid size-6 shrink-0 place-items-center rounded-full"
               aria-label="清除歌单搜索"
               @click="clearQuery"

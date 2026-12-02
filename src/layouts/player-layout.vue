@@ -22,7 +22,6 @@ import {
   type CommentCapabilities,
 } from '@/api/comments'
 import {
-  useIntervalFn,
   useMutationObserver,
   useThrottleFn,
   useEventListener,
@@ -48,11 +47,6 @@ import PlayerWindowFrame from '@/components/player/PlayerWindowFrame.vue'
 import { mountSourcePlayer } from '@/services/player/runtime'
 import { createSystemMediaSession } from '@/services/player/system-media-session'
 import {
-  recordListeningSeconds,
-  recordPlayStart,
-  syncPlayStats,
-} from '@/services/player/play-stats'
-import {
   openDesktop,
   openSettingsWindow,
   setCloseToTray,
@@ -60,6 +54,9 @@ import {
   setTrayMini,
 } from '@/services/desktop'
 import { notify } from '@/services/notification'
+import { createSleepTimer, sleepDeadlineFor } from '@/services/player/sleep-timer'
+import { audioOutputSupport, listAudioOutputs, requestAudioOutput } from '@/services/player/audio-output'
+import { canConfigureGlobalShortcuts, readGlobalShortcuts, registerGlobalShortcuts } from '@/services/player/global-shortcuts'
 import type { SourceAction, SourceSnapshot } from '@/types/prototype'
 import { getStorageInfo } from '@/services/storage'
 import { emptyTrack, playbackQualityKeys } from '@/constants/music'
@@ -78,7 +75,7 @@ const frame = useTemplateRef<InstanceType<typeof PlayerWindowFrame>>('frame')
 const root = computed(() => frame.value?.element ?? null)
 const route = useRoute()
 const router = useRouter()
-const { state, tracks, saveIslandPreferences, savePreferences, refreshFavorites, toggleFavorite } =
+const { state, tracks, saveIslandPreferences, savePreferences, refreshFavorites, toggleFavorite, registerCatalogTracks, loadLocalAudioLibrary } =
   usePlayerStore()
 const qualityPlatform = useActiveMusicPlatform()
 const unlisteners: UnlistenFn[] = []
@@ -241,8 +238,6 @@ function syncFavorites(): void {
   void refreshFavorites()
 }
 watch([() => playbackAccount.value?.userId, () => playbackAccount.value?.favorites, playbackRevision, () => state.linkedProfiles.netease?.userId], syncFavorites, { immediate: true })
-// 播放授权就绪后与服务端对账听歌统计：换电脑时从服务端恢复，本地积累随之上存。
-watch([() => playbackAccount.value?.userId, playbackRevision], () => void syncPlayStats(), { immediate: true })
 useEventListener(window, 'focus', syncFavorites)
 // 登录态、平台快照与本机曲库变化后，同步已挂载的底栏、全屏和桌面小窗。
 watch([
@@ -279,22 +274,6 @@ watch(
   },
   { immediate: true }
 )
-// 听歌统计：切到一首新歌并开始播放时计一次播放；同一首暂停后继续不重复计数。
-let lastCountedIndex = -1
-watch(
-  () => [state.idx, state.playing] as const,
-  ([index, playing]) => {
-    if (!playing || index < 0 || index === lastCountedIndex) return
-    const track = tracks[index]
-    if (!track) return
-    lastCountedIndex = index
-    recordPlayStart(track)
-  }
-)
-// 聆听时长按 10 秒粒度累加，只在实际播放时计入当天统计。
-useIntervalFn(() => {
-  if (state.playing) recordListeningSeconds(10)
-}, 10_000)
 // 设置窗与底栏选音质共用重新取源流程，暂停时只让旧音源失效。
 watch(() => {
   const platform = tracks[state.idx]?.catalog?.platform
@@ -305,6 +284,7 @@ watch(() => {
 })
 // 登录切换或撤销后立即释放属于上一身份的音源。
 watch(playbackRevision, () => {
+  if (state.radioMode === 'private-fm') player.value?.toggleRadio()
   if (tracks[state.idx]?.catalog?.platform === 'netease') player.value?.reloadPlayback(false)
 }, { flush: 'sync' })
 for (const platform of ['kugou', 'kuwo'] as const) {
@@ -336,14 +316,125 @@ provide(playerKey, {
   controller: () => player.value,
   setSetting,
   setNowPlaying,
+  requestOutputDevice: authorizeOutputDevice,
 })
+
+// 截止时间到达时取消等待中的音源与电台续播，保留队列与当前位置供手动继续。
+function expireSleepTimer(deadline: number): void {
+  if (state.sleepDeadline !== deadline) return
+  state.sleepDeadline = null
+  state.settings.sleep = '关闭'
+  player.value?.dispatch({ type: 'pause' })
+  notify('睡眠定时已结束。')
+}
+
+const sleepTimer = createSleepTimer(expireSleepTimer)
+// 浏览器从设置返回后恢复本次会话的计时，系统休眠或恢复焦点后用绝对时间复核。
+watch(() => state.sleepDeadline, sleepTimer.setDeadline, { immediate: true, flush: 'sync' })
+useEventListener(window, 'focus', sleepTimer.check)
+useEventListener(document, 'visibilitychange', sleepTimer.check)
+
+// 应用经过验证的定时选项，普通设置保存不会重置现有截止时间。
+function applySleepSetting(value: string): void {
+  const deadline = sleepDeadlineFor(value)
+  if (deadline === undefined) return
+  state.settings.sleep = value
+  state.sleepDeadline = deadline
+}
+
+let outputScan = 0
+let outputRequest = 0
+let requestedOutput: string | undefined
+let outputReceipt: string | undefined
+
+// 设备移除后复核当前选择，旧枚举结果不能覆盖后续刷新。
+async function refreshAudioOutputs(): Promise<void> {
+  const scan = ++outputScan
+  Object.assign(state.audioOutput, audioOutputSupport(window))
+  if (!state.audioOutput.supported) return
+  try {
+    const devices = await listAudioOutputs(window)
+    if (disposed || scan !== outputScan) return
+    state.audioOutput.devices = devices
+    const selected = requestedOutput ?? state.audioOutput.active
+    if (selected && !devices.some(device => device.value === selected)) {
+      const restored = await applyOutputDevice('')
+      if (restored && !disposed) notify('音频输出设备已断开，已切回系统默认。')
+    }
+  } catch {
+    // 暂时无法枚举时保留最近一次有效列表和现有输出。
+  }
+}
+
+// 主窗口只路由浏览器已列出的设备，处理异步切换时以最后一次选择为准。
+async function applyOutputDevice(device: string): Promise<boolean> {
+  const currentPlayer = player.value
+  if (!currentPlayer) return false
+  const request = ++outputRequest
+  requestedOutput = device
+  state.audioOutput.busy = true
+  try {
+    const allowed = !device || (state.audioOutput.supported && state.audioOutput.devices.some(item => item.value === device))
+    const applied = allowed && await currentPlayer.setOutputDevice(device).catch(() => false)
+    if (disposed || request !== outputRequest) return false
+    if (!applied) {
+      state.settings.output = state.audioOutput.active
+      notify('无法切换到所选输出设备。', 'error')
+    }
+    return applied
+  } finally {
+    if (!disposed && request === outputRequest) {
+      requestedOutput = undefined
+      state.audioOutput.busy = false
+    }
+  }
+}
+
+// 手势只在实际播放窗口触发系统授权，授权取消时保留正在使用的设备。
+async function authorizeOutputDevice(): Promise<void> {
+  if (!state.audioOutput.canRequest || state.audioOutput.busy) return
+  const request = ++outputRequest
+  state.audioOutput.busy = true
+  try {
+    const device = await requestAudioOutput(window)
+    if (!device || disposed || request !== outputRequest) return
+    if (device.value && !state.audioOutput.devices.some(item => item.value === device.value)) {
+      outputScan++
+      state.audioOutput.devices.push(device)
+    }
+    await applyOutputDevice(device.value)
+  } catch (error) {
+    if (!disposed && request === outputRequest && !(error instanceof DOMException && ['NotAllowedError', 'AbortError'].includes(error.name)))
+      notify('无法打开系统音频设备选择器。', 'error')
+  } finally {
+    if (!disposed && request === outputRequest) state.audioOutput.busy = false
+  }
+}
+
+useEventListener(navigator.mediaDevices, 'devicechange', refreshAudioOutputs)
+useEventListener(window, 'focus', refreshAudioOutputs)
+
+// 只恢复显式启用并持久保存的组合键，遇到系统占用时保留原设置供重新编辑。
+async function restoreGlobalShortcuts(): Promise<void> {
+  const saved = state.settings.globalShortcuts
+  if (!readGlobalShortcuts(saved).enabled || !(await canConfigureGlobalShortcuts()) || disposed) return
+  try {
+    await registerGlobalShortcuts(saved)
+    if (!disposed && state.settings.globalShortcuts === saved) state.globalShortcutsActive = true
+  } catch (error) {
+    if (!disposed && state.settings.globalShortcuts === saved)
+      notify(typeof error === 'string' ? error : '无法恢复全局快捷键。', 'error')
+  }
+}
 
 // 设置由主窗口统一应用，保留原稿材质、天气和动画等即时更新行为。
 function setSetting<K extends keyof PlayerSettings>(
   key: K,
   value: PlayerSettings[K]
 ): void {
-  state.settings[key] = value
+  if (key === 'sleep') applySleepSetting(String(value))
+  else if (key === 'output') void applyOutputDevice(String(value))
+  else state.settings[key] = value
   if (key === 'lyricIsland' || key === 'lyricIslandSnap')
     saveIslandPreferences()
   player.value?.render()
@@ -364,9 +455,15 @@ function publishSettings(): void {
     equalizerStatus: state.equalizerStatus,
     track: { ...(tracks[state.idx] || emptyTrack) },
     qualityPlatform: qualityPlatform.value,
+    sleepDeadline: state.sleepDeadline,
+    globalShortcutsActive: state.globalShortcutsActive,
   }
-  void emitTo('settings', 'settings-snapshot', snapshot)
-  void emitTo('tray', 'settings-snapshot', snapshot)
+  const { devices, ...output } = state.audioOutput
+  void emitTo('settings', 'settings-snapshot', {
+    ...snapshot, audioOutput: { ...output, devices: devices.map(device => ({ ...device })) },
+    outputReceipt,
+  })
+  void emitTo('tray', 'settings-snapshot', { ...snapshot, settings: { ...snapshot.settings, output: '' } })
 }
 
 // 窗口间仅接受已存在且类型相同的设置字段，防止无效值污染播放状态。
@@ -385,8 +482,17 @@ function applySettingsAction(action: SettingsAction): void {
     )
       return
     for (const key of Object.keys(state.settings) as (keyof PlayerSettings)[]) {
-      Object.assign(state.settings, { [key]: incoming[key] })
+      if (key !== 'sleep' && key !== 'output') Object.assign(state.settings, { [key]: incoming[key] })
     }
+    if (action.sleepChanged === true) applySleepSetting(incoming.sleep)
+    if (action.shortcutsApplied === true) state.globalShortcutsActive = readGlobalShortcuts(incoming.globalShortcuts).enabled
+    const intent = action.outputRequest
+    if (typeof intent === 'string' && intent.length <= 64)
+      void applyOutputDevice(incoming.output).finally(() => {
+        if (disposed) return
+        outputReceipt = intent
+        publishSettings()
+      })
     saveIslandPreferences()
     state.npOpen = action.npOpen
     savePreferences()
@@ -422,7 +528,7 @@ function openSettings(): void {
 }
 
 watch(
-  () => [state.settings, state.npOpen, state.idx, state.equalizerStatus, qualityPlatform.value],
+  () => [state.settings, state.npOpen, state.idx, state.equalizerStatus, state.sleepDeadline, state.audioOutput, state.globalShortcutsActive, qualityPlatform.value],
   publishSettings,
   {
     deep: true,
@@ -557,6 +663,7 @@ onMounted(async () => {
   player.value = mountSourcePlayer(root.value, {
     state,
     tracks,
+    registerCatalogTracks,
     toggleFavorite,
     onNavigate: navigate,
     currentPath: () => route.fullPath,
@@ -567,8 +674,15 @@ onMounted(async () => {
     onDesktop: openSourceDesktop,
     onSettings: openSettings,
   })
+  const desiredOutput = state.settings.output
+  state.audioOutput.active = ''
+  void refreshAudioOutputs().then(() => {
+    if (!disposed && state.settings.output === desiredOutput && desiredOutput) void applyOutputDevice(desiredOutput)
+  })
   await syncRoute()
   if (!isTauri()) return
+  void restoreGlobalShortcuts()
+  void loadLocalAudioLibrary().then(() => player.value?.refresh()).catch(() => {})
   void setTrayMini(state.settings.trayMini)
   await setCloseToTray(state.settings.closeToTray).catch(() => {
     notify('无法恢复窗口关闭设置，请重试', 'error')
@@ -614,6 +728,8 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  sleepTimer.setDeadline(null)
+  state.audioOutput.busy = false
   savePreferences()
   disposed = true
   systemMedia?.clear()
@@ -622,7 +738,7 @@ onUnmounted(() => {
 })
 const { page, idx, settings } = toRefs(state)
 const compactLibrary = computed(() =>
-  ['library', 'playlists', 'albums', 'album', 'artists', 'artist', 'liked', 'recent', 'smart', 'stats', 'mood'].includes(
+  ['library', 'playlists', 'albums', 'album', 'artists', 'artist', 'liked', 'recent', 'smart'].includes(
     page.value
   )
 )

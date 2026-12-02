@@ -1,5 +1,5 @@
 import { inject, type ComputedRef, type InjectionKey } from 'vue'
-import type { MusicPlatform } from '@/api'
+import type { CatalogTrack, MusicPlatform } from '@/api'
 import type { SourcePlayer, SourceTrack } from '@/types/prototype'
 import type { PlayerPage, PlayerState, PlayerSettings } from '@/stores/player'
 
@@ -11,7 +11,10 @@ export interface PlayerController extends SourcePlayer {
   openStage(trigger?: HTMLElement): void
   closeStage(): void
   reloadPlayback(resume?: boolean): void
+  setOutputDevice(device: string): Promise<boolean>
   playTracks(indices: number[], index: number): void
+  startRadio(index?: number): void
+  startPrivateFm(songs: CatalogTrack[]): boolean
   toggleRadio(): void
   setQuery(query: string, songPlatform?: MusicPlatform | 'local'): void
   playSmart(): void
@@ -34,6 +37,7 @@ export interface PlayerContext {
     value: PlayerSettings[K]
   ) => void
   setNowPlaying: (open: boolean) => void
+  requestOutputDevice?: () => void
 }
 
 export const playerKey: InjectionKey<PlayerContext> = Symbol('player')

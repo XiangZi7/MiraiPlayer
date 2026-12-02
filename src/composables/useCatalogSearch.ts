@@ -1,34 +1,53 @@
 import { computed, reactive, toRef, toRefs, watch } from 'vue'
 import {
-  getPlaylistSearchPlatforms,
-  getMvCapabilities,
   searchCatalog,
   searchCatalogPlaylists,
   searchMvs,
   type CatalogPage,
   type MusicPlatform,
-  type MvCapabilities,
   type MvSearchPage,
   type PlaylistSearchPage,
 } from '@/api'
+import { searchCatalogCollections, type CatalogSearchKind, type CollectionSearchPage } from '@/api/search-discovery'
+import {
+  catalogMvCapabilities,
+  catalogPlatformsReady,
+  catalogSearchDiscovery,
+  markCatalogSearchUnavailable,
+  playlistSearchPlatforms,
+  useCatalogCapabilities,
+  useSearchCatalogPlatform,
+} from '@/composables/useCatalogCapabilities'
 import type { PlayerState } from '@/stores/player'
 import { notify } from '@/services/notification'
+import { HttpError } from '@/utils/http'
 
 export const searchPageSize = 10
+type SearchResult = CatalogPage | PlaylistSearchPage | MvSearchPage | CollectionSearchPage
+
+// 核对类型与资源身份，避免把别的平台或分类结果写进当前列表。
+function matchesKind(result: SearchResult, kind: CatalogSearchKind, platform: MusicPlatform): boolean {
+  if (kind === 'mvs') return 'videos' in result && Array.isArray(result.videos) &&
+    result.videos.every(video => video?.platform === platform)
+  if (kind === 'playlists') return 'playlists' in result && Array.isArray(result.playlists)
+  if (kind === 'tracks') return 'tracks' in result && Array.isArray(result.tracks)
+  return 'items' in result && Array.isArray(result.items) && typeof result.hasMore === 'boolean' &&
+    result.items.every(item => typeof item?.id === 'string' && /^[1-9]\d{0,19}$/.test(item.id) &&
+      typeof item.title === 'string' && !!item.title.trim() &&
+      (item.description === null || typeof item.description === 'string') &&
+      (item.coverUrl === null || typeof item.coverUrl === 'string'))
+}
 
 // 在搜索页按平台和页码取结果，离开页面及更改查询时取消过期请求。
 export function useCatalogSearch(player: PlayerState) {
-  const platform = toRef(player, 'searchPlatform')
+  const platform = useSearchCatalogPlatform(player)
+  useCatalogCapabilities('playlistSearch', 'mvs', 'searchDiscovery')
   const kind = toRef(player, 'searchKind')
   const state = reactive({
-    /** 服务端声明支持歌单搜索的平台。 */
-    playlistPlatforms: null as MusicPlatform[] | null,
-    /** 服务端声明的 MV 平台能力，包含搜索与详情。 */
-    mvCapabilities: null as Record<MusicPlatform, MvCapabilities> | null,
     /** 当前搜索页码。 */
     pageNum: 1,
     /** 仅保存最新请求对应的结果页。 */
-    result: null as CatalogPage | PlaylistSearchPage | MvSearchPage | null,
+    result: null as SearchResult | null,
     /** 等待当前结果页。 */
     loading: false,
     /** 请求失败时允许原位重试。 */
@@ -40,43 +59,25 @@ export function useCatalogSearch(player: PlayerState) {
   const supportsPlaylists = computed(
     () =>
       platform.value !== 'local' &&
-      !!state.playlistPlatforms?.includes(platform.value)
+      !!playlistSearchPlatforms.value?.includes(platform.value)
   )
   const supportsMvs = computed(() => {
     if (platform.value === 'local') return false
-    const capability = state.mvCapabilities?.[platform.value]
+    const capability = catalogMvCapabilities.value?.[platform.value]
     return capability?.search === true && capability.detail === true
   })
-  const activeKind = computed(() => {
-    if (kind.value === 'playlists' && supportsPlaylists.value)
-      return 'playlists'
-    if (kind.value === 'mvs' && supportsMvs.value) return 'mvs'
-    return 'tracks'
+  const supportedKinds = computed(() => {
+    const choices: CatalogSearchKind[] = ['tracks']
+    if (supportsPlaylists.value) choices.push('playlists')
+    if (platform.value !== 'local') {
+      const discovery = catalogSearchDiscovery.value?.[platform.value]
+      if (discovery?.artists === true) choices.push('artists')
+      if (discovery?.albums === true) choices.push('albums')
+    }
+    if (supportsMvs.value) choices.push('mvs')
+    return choices
   })
-  // 两类能力独立读取，旧版服务端或暂时失败时保留当前可用的搜索入口。
-  watch(
-    () => player.page,
-    (page, _, onCleanup) => {
-      if (page !== 'search') return
-      const abort = new AbortController()
-      onCleanup(() => abort.abort())
-      if (state.playlistPlatforms === null)
-        void getPlaylistSearchPlatforms(abort.signal)
-          .then(platforms => {
-            if (!abort.signal.aborted && Array.isArray(platforms))
-              state.playlistPlatforms = platforms
-          })
-          .catch(() => undefined)
-      if (state.mvCapabilities === null)
-        void getMvCapabilities(abort.signal)
-          .then(capabilities => {
-            if (!abort.signal.aborted && capabilities)
-              state.mvCapabilities = capabilities
-          })
-          .catch(() => undefined)
-    },
-    { immediate: true }
-  )
+  const activeKind = computed(() => supportedKinds.value.includes(kind.value) ? kind.value : 'tracks')
   watch(
     [() => player.queryRevision, platform, activeKind],
     () => {
@@ -89,46 +90,32 @@ export function useCatalogSearch(player: PlayerState) {
     [
       () => player.page,
       platform,
+      catalogPlatformsReady,
       query,
       () => state.pageNum,
       activeKind,
       () => player.queryRevision,
       () => state.retry,
     ],
-    ([page, platform, keyword, pageNum, kind], _previous, onCleanup) => {
+    ([page, platform, ready, keyword, pageNum, kind], _previous, onCleanup) => {
       state.result = null
       state.failed = false
       state.loading = page === 'search' && platform !== 'local' && !!keyword
-      if (page !== 'search' || platform === 'local' || !keyword) return
+      if (page !== 'search' || platform === 'local' || !keyword || !ready) return
 
       const abort = new AbortController()
       // 仅在已提交搜索词、切换平台或操作分页时请求服务端，校验返回的身份及列表类型。
       async function load(platform: MusicPlatform) {
         try {
-          const search =
-            kind === 'playlists'
-              ? searchCatalogPlaylists
-              : kind === 'mvs'
-                ? searchMvs
-                : searchCatalog
-          const result = await search(
-            platform,
-            keyword,
-            pageNum,
-            searchPageSize,
-            abort.signal
-          )
+          const args = [keyword, pageNum, searchPageSize, abort.signal] as const
+          const result = kind === 'artists' || kind === 'albums'
+            ? await searchCatalogCollections(platform, kind, ...args)
+            : await (kind === 'playlists' ? searchCatalogPlaylists : kind === 'mvs' ? searchMvs : searchCatalog)(platform, ...args)
           if (abort.signal.aborted) return
           if (
             result.platform !== platform ||
             result.pageNum !== pageNum ||
-            (kind === 'mvs'
-              ? !('videos' in result) ||
-                !Array.isArray(result.videos) ||
-                result.videos.some(video => video.platform !== platform)
-              : kind === 'playlists'
-                ? !('playlists' in result)
-                : !('tracks' in result))
+            !matchesKind(result, kind, platform)
           )
             throw new Error('音乐服务返回的搜索结果不一致，请重试。')
           state.result = result
@@ -139,20 +126,22 @@ export function useCatalogSearch(player: PlayerState) {
             error instanceof Error &&
             error.name === 'playlist_search_unsupported'
           ) {
-            state.playlistPlatforms =
-              state.playlistPlatforms?.filter(source => source !== platform) ??
-              []
+            markCatalogSearchUnavailable(platform, 'playlists')
             return
           }
           if (
             kind === 'mvs' &&
-            state.mvCapabilities &&
             error instanceof Error &&
             ['mv_capability_unsupported', 'route_not_found'].includes(
               error.name
             )
           ) {
-            state.mvCapabilities[platform].search = false
+            markCatalogSearchUnavailable(platform, 'mvs')
+            return
+          }
+          if ((kind === 'artists' || kind === 'albums') && error instanceof HttpError &&
+            (error.name === 'route_not_found' || error.status === 501)) {
+            markCatalogSearchUnavailable(platform, kind)
             return
           }
           state.failed = true
@@ -174,8 +163,7 @@ export function useCatalogSearch(player: PlayerState) {
     query,
     platform,
     kind,
-    supportsPlaylists,
-    supportsMvs,
+    supportedKinds,
     activeKind,
     ...toRefs(state),
   }

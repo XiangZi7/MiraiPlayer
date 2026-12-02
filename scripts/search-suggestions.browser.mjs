@@ -27,6 +27,9 @@ let server
 let session
 let nextCommand = 0
 let browserError
+let catalogDeclaration
+let announceCatalog
+let searchDiscovery
 
 // 用独立浏览器的调试管道交互，每条命令都有独立超时。
 function send(method, params = {}, target = session) {
@@ -52,15 +55,42 @@ async function respond({ requestId, request }) {
   const { pathname, searchParams } = new URL(request.url)
   const [, , , platform, route, action] = pathname.split('/')
   const query = searchParams.get('q')
+  const pageNum = Number(searchParams.get('pageNum')) || 1
+  const pageSize = Number(searchParams.get('pageSize')) || 10
   const isLate = platform === 'netease' && action === 'suggestions' && query === '迟到'
   let status = request.method === 'OPTIONS' ? 204 : 404
   let body = { detail: 'Not Found' }
   if (request.method === 'GET') {
-    requests.push({ platform, route, action, query })
-    if (route === 'search' && action === 'suggestions') {
+    requests.push({ platform, route, action, query, pageNum })
+    if (platform === 'platforms' && !route && catalogDeclaration) {
+      await announceCatalog?.promise
+      status = 200
+      body = catalogDeclaration
+    } else if (route === 'search' && action === 'suggestions') {
       if (isLate) await lateResponse.promise
       status = query === '接口失败' ? 502 : query === '兼容词' ? 404 : 200
       if (status === 200) body = isLate ? [lateWord] : (suggestions[platform]?.[query] ?? [])
+    } else if (platform === 'platforms' && route === 'search-discovery' && searchDiscovery) {
+      status = 200
+      body = searchDiscovery
+    } else if (route === 'search' && action === 'trending' && searchDiscovery?.[platform]?.trending) {
+      status = 200
+      body = { platform, keywords: [history, '平台热搜', '平台热搜', '另一条热搜'] }
+    } else if (route === 'search' && action === 'default' && searchDiscovery?.[platform]?.defaultKeyword) {
+      status = 200
+      body = { platform, keyword: '平台默认词' }
+    } else if (route === 'search' && ['artists', 'albums'].includes(action) && searchDiscovery?.[platform]?.[action]) {
+      status = 200
+      const artists = action === 'artists'
+      const item = artists
+        ? { id: pageNum === 1 ? '101' : '102', title: pageNum === 1 ? '首位歌手' : '下一页歌手' }
+        : { id: '201', title: '一张专辑' }
+      body = { platform, pageNum, pageSize, total: artists ? null : 1, hasMore: artists && pageNum === 1,
+        items: [{ ...item, coverUrl: null, description: null }] }
+    } else if (route === 'albums' && action === '201') {
+      status = 200
+      body = { platform, kind: 'album', id: '201', name: '一张专辑详情', coverUrl: null, description: null,
+        sourceUrl: 'https://example.test/album/201', pageNum, pageSize, total: 0, tracks: [], hasMore: false }
     } else if (route === 'search' && !action) {
       const tracks = query === '兼容词' ? [{
         platform, id: '990', title: compatibilityWord, artists: ['歌手'],
@@ -73,7 +103,13 @@ async function respond({ requestId, request }) {
       body = []
     } else if (platform === 'platforms' && route === 'mv') {
       status = 200
-      body = {}
+      body = catalogDeclaration ? { kuwo: { search: true, detail: true } } : {}
+    } else if (route === 'playlists' && action === 'filters') {
+      status = 200
+      body = { platform, categories: [], orders: [], categoryOrders: true }
+    } else if (route === 'playlists' && action === 'popular') {
+      status = 200
+      body = { platform, pageNum: 1, pageSize: 20, total: 0, hasMore: false, playlists: [] }
     }
   }
   try {
@@ -105,7 +141,7 @@ async function wait(label, condition) {
     if (await (typeof condition === 'string' ? evaluate(condition) : condition())) return
     await delay(35)
   }
-  throw Error(label + '：' + await evaluate('document.body?.innerText.slice(-500)'))
+  throw Error(label + '：' + await evaluate('document.body?.innerText.slice(-500)') + '\n' + errors.join('\n'))
 }
 
 // 通过 Chromium 输入协议点击实际可见的元素。
@@ -151,6 +187,9 @@ const option = (input, word) => `[...((${listOf(input)})?.querySelectorAll('[rol
 // 在搜索页的曲库选择组定位平台按钮。
 const platformButton = label => `[...document.querySelectorAll('[role="group"][aria-label="搜索曲库"] button')]
   .find(item => item.textContent.includes(${JSON.stringify(label)}))`
+// 通过可读的标签定位歌手和专辑搜索入口。
+const kindButton = label => `[...document.querySelectorAll('[aria-label="搜索类型"] button')]
+  .find(item => item.textContent.trim() === ${JSON.stringify(label)})`
 // 检查联想或提交搜索是否使用预期平台及关键词。
 const requested = (platform, action, query) => requests.some(item =>
   item.platform === platform && item.route === 'search' && item.action === action && item.query === query)
@@ -210,7 +249,8 @@ try {
       const packet = JSON.parse(raw)
       pending.get(packet.id)?.(packet)
       if (packet.method === 'Fetch.requestPaused') void respond(packet.params).catch(error => errors.push(error.message))
-      if (packet.method === 'Runtime.exceptionThrown') errors.push(packet.params.exceptionDetails.text)
+      if (packet.method === 'Runtime.exceptionThrown')
+        errors.push(packet.params.exceptionDetails.exception?.description ?? packet.params.exceptionDetails.text)
     }
   })
   const { targetId } = await send('Target.createTarget', { url: 'about:blank' })
@@ -301,10 +341,74 @@ try {
   await evaluate(`(${topInput}).select()`)
   await press('Backspace')
   await wait('清空关键词后恢复最近搜索', `!!(${option(topInput, history)})`)
+
+  // 新服务只公布酷我，独立功能声明关闭歌单搜索但保留 MV。
+  catalogDeclaration = ['unknown-platform', 'kuwo', 'kuwo']
+  searchDiscovery = { kuwo: { artists: true, albums: true, trending: true, defaultKeyword: false } }
+  announceCatalog = Promise.withResolvers()
+  await send('Page.navigate', { url: origin + '/?platforms=subset#/search' })
+  await wait('等待平台探测时保留原曲库按钮', `!!(${platformButton('网易云')})`)
+  await evaluate(`(${platformButton('网易云')}).focus()`)
+  announceCatalog.resolve()
+  await wait('只展示受支持的酷我与本地曲库并恢复焦点',
+    `!(${platformButton('网易云')}) && !(${platformButton('酷狗')}) &&
+    document.activeElement === (${platformButton('酷我')}) &&
+    (${platformButton('酷我')})?.getAttribute('aria-pressed') === 'true'`)
+  await wait('MV 能力独立于歌单搜索',
+    `document.querySelector('[aria-label="搜索类型"]')?.textContent.includes('MV') &&
+    !document.querySelector('[aria-label="搜索类型"]')?.textContent.includes('歌单')`)
+  await wait('后端声明歌手和专辑能力', `!!(${kindButton('歌手')}) && !!(${kindButton('专辑')})`)
+  const start = requests.length
+  await click(topInput)
+  await wait('空输入保留历史并加载当前平台热搜', `!!(${option(topInput, history)}) && !!(${option(topInput, '平台热搜')})`)
+  assert.equal(await evaluate(`(${listOf(topInput)}).querySelectorAll('[role="option"]').length`), 3)
+  await typeText(topInput, '安静')
+  await wait('标题栏使用当前服务公布的曲库', `!!(${option(topInput, kuwoWord)})`)
+  await press('Enter')
+  await wait('搜索结果使用同一曲库', () => requested('kuwo', undefined, '安静'))
+  assert.ok(requests.slice(start).filter(item => item.route === 'search').every(item => item.platform === 'kuwo'))
+  await click(kindButton('歌手'))
+  await wait('歌手搜索显示真实结果', `document.querySelector('[aria-label="歌手搜索结果"]')?.innerText.includes('首位歌手')`)
+  await click(`document.querySelector('[aria-label="歌手 分页"] button:last-child')`)
+  await wait('未知总量按 hasMore 翻页', `document.querySelector('[aria-label="歌手搜索结果"]')?.innerText.includes('下一页歌手')`)
+  assert.ok(requests.some(item => item.platform === 'kuwo' && item.action === 'artists' && item.pageNum === 2))
+  await click(kindButton('专辑'))
+  await wait('切换类型时重置页码', `document.querySelector('[aria-label="专辑搜索结果"]')?.innerText.includes('一张专辑')`)
+  assert.ok(requests.some(item => item.platform === 'kuwo' && item.action === 'albums' && item.pageNum === 1))
+  await click(`document.querySelector('[aria-label="专辑搜索结果"] button[title="一张专辑"]')`)
+  await wait('专辑使用平台和稳定编号进入详情', `location.hash.startsWith('#/album?') && location.hash.includes('platform=kuwo') &&
+    location.hash.includes('id=201') && document.body.innerText.includes('一张专辑详情')`)
+  await evaluate('location.hash = "/playlists"')
+  await wait('歌单目录保留热门浏览并关闭未提供的搜索',
+    `document.querySelector('#playlist-query')?.disabled &&
+    document.querySelector('[aria-label="歌单平台"]')?.textContent.trim() === '酷我音乐'`)
+
+  // 支持默认词的平台允许按键选择，空输入本身不会自动提交默认词。
+  catalogDeclaration = ['netease']
+  searchDiscovery = { netease: { artists: true, albums: true, trending: false, defaultKeyword: true } }
+  await send('Page.navigate', { url: origin + '/?platforms=default#/search' })
+  await click(topInput)
+  await wait('默认词可主动选择', `(${topInput}).placeholder.includes('平台默认词') && !!(${option(topInput, '平台默认词')})`)
+  assert.ok(!requested('netease', undefined, '平台默认词'))
+  await press('ArrowDown')
+  await press('ArrowDown')
+  await press('Enter')
+  await wait('从下拉框提交平台默认词', () => requested('netease', undefined, '平台默认词'))
+
+  // 明确的空平台列表仍保留离线曲库，歌单页显示无平台状态。
+  catalogDeclaration = []
+  searchDiscovery = undefined
+  await send('Page.navigate', { url: origin + '/?platforms=empty#/search' })
+  await wait('服务无在线平台时只显示本地曲库',
+    `document.querySelectorAll('[data-search-source]').length === 1 &&
+    (${platformButton('本地曲库')})?.getAttribute('aria-pressed') === 'true'`)
+  await evaluate('location.hash = "/playlists"')
+  await wait('无平台歌单状态', `document.body.innerText.includes('当前服务暂无可浏览的歌单平台')`)
   assert.deepEqual(errors, [])
-  console.log('三平台搜索联想、最近搜索、键鼠提交、输入法、迟到响应及双材质验证通过')
+  console.log('搜索联想、键盘、输入法、双材质、平台能力、歌手与专辑分页、热搜和默认词验证通过')
 } finally {
   lateResponse.resolve()
+  announceCatalog?.resolve()
   if (browser?.pid && browser.exitCode === null) {
     if (!browserError) {
       const closed = once(browser, 'close').catch(() => {})

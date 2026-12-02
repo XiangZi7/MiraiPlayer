@@ -2,6 +2,7 @@ import { reactive, shallowRef, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { useLocalStorage } from '@vueuse/core'
 import type { SourceTrack } from '@/types/prototype'
+import type { CatalogSearchKind } from '@/api/search-discovery'
 import { publicAvatar } from '@/services/public-avatar'
 import { defaultCover, normalizeDownloadQuality, normalizePlaybackQuality } from '@/constants/music'
 import {
@@ -27,7 +28,10 @@ import {
 } from '@/services/player/catalog'
 import { normalizeBannerCharacter } from '@/services/player/banner-art'
 import { useTrackFavorites } from '@/services/player/favorites'
+import { currentKugouIdentity, readKugouAccountPlaylist, type KugouPlaylistSource } from '@/services/player/kugou-account-playlists'
+import { isPlayableTrack, listLocalAudio, toLocalSourceTrack, type LocalAudioTrack } from '@/services/player/local-audio'
 import { trackArtistNames } from '@/services/player/library'
+import type { AudioOutputState } from '@/services/player/audio-output'
 import { notify } from '@/services/notification'
 
 export interface Playlist {
@@ -58,7 +62,7 @@ interface ProfilePosition {
   index: number
 }
 
-type SavedPlaylist = CatalogPlaylist & { profilePosition?: ProfilePosition }
+type SavedPlaylist = CatalogPlaylist & { profilePosition?: ProfilePosition; accountSource?: KugouPlaylistSource }
 
 export type LinkedProfile = Pick<
   PublicUserPlaylists,
@@ -101,7 +105,7 @@ function readLinkedProfiles(): LinkedProfiles {
   }
 }
 
-// 恢复播放器自己保存的公开歌单，旧版本或损坏的缓存不会影响启动。
+// 恢复播放器自己保存的导入歌单，旧版本或损坏的缓存不会影响启动。
 function readImportedPlaylists(): SavedPlaylist[] {
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(importedKey) || '[]')
@@ -129,6 +133,7 @@ export interface UploadFile {
 export type PlayerPage =
   | 'home'
   | 'daily'
+  | 'charts'
   | 'discovery'
   | 'search'
   | 'mv'
@@ -148,8 +153,6 @@ export type PlayerPage =
   | 'downloads'
   | 'hub'
   | 'radio'
-  | 'stats'
-  | 'mood'
 export type SortMode = 'def' | 'title' | 'artist' | 'dur'
 
 // 设置弹窗重置和播放器首次启动共用原稿默认值，每次返回独立对象。
@@ -169,6 +172,7 @@ export function createDefaultSettings() {
     weather: true,
     motion: true,
     glassStyle: 'match',
+    language: 'zh-CN',
     // 首页横幅人物选择：'original' 原始人物 / 'mirai-blade' 栗山未来·血刃 /
     // 'pinkwave' 粉发波浪 / 'tealtwin' 青蓝双马尾 / 'custom' 自定义上传，
     // 选项列表与素材映射在 services/player/banner-art.ts，自定义图本体不进设置。
@@ -182,7 +186,8 @@ export function createDefaultSettings() {
     kuwoQuality: 'auto',
     // 主窗口底部频谱独立于首页横幅。
     bottomSpectrum: true,
-    output: '桌面音箱',
+    // 空串跟随系统，其他设备标识仅在本次窗口会话使用。
+    output: '',
     eq: '平直',
     eqEnabled: false,
     eqPreamp: 0,
@@ -193,6 +198,7 @@ export function createDefaultSettings() {
     cacheDirectory: '',
     downloadDirectory: '',
     rememberPlayback: true,
+    // 仅在本次窗口会话内有效的睡眠定时档位。
     sleep: '关闭',
     deskLyrics: true,
     deskLock: false,
@@ -202,6 +208,8 @@ export function createDefaultSettings() {
     lyricIslandSnap: true,
     trayMini: true,
     smtc: false,
+    // 系统快捷键缺省关闭，空值沿用可编辑的默认组合键。
+    globalShortcuts: '',
   }
 }
 
@@ -222,6 +230,8 @@ export const usePlayerStore = defineStore('player', () => {
     lyricIslandSnap: preferences.settings.lyricIslandSnap,
   })
   const catalogIndices = new Map<string, number>()
+  const localIndices = new Map<string, number>()
+  let localLibraryRevision = 0
   const kugouVersions = new Map<string, { known?: string | null; unresolved: Set<number> }>()
   const profilePages = new Map<string, Map<string, number>>()
   const savedPlaylists = shallowRef(readImportedPlaylists())
@@ -237,8 +247,14 @@ export const usePlayerStore = defineStore('player', () => {
       'bypassed' as 'active' | 'bypassed' | 'pending' | 'unavailable',
     /** 当前在线音频的实际时长与播放状态。 */
     streamDuration: 0,
+    /** 实际输出状态独立于设置草稿，设备标识不进持久化偏好。 */
+    audioOutput: { supported: false, canRequest: false, devices: [], active: '', busy: false } as AudioOutputState,
+    /** 系统快捷键是否已被当前原生进程实际注册。 */
+    globalShortcutsActive: false,
     /** 当前播放请求正在取源或等待媒体启动，供播放按钮显示加载状态。 */
     audioLoading: false,
+    // 主播放器共享的本次睡眠定时截止时间，仅在内存内保留。
+    sleepDeadline: null as number | null,
     /** 服务端为本曲实际返回的音质或码率。 */
     actualQuality: '',
     /** 当前音源返回的码率，用于估算音频数据量。 */
@@ -263,7 +279,7 @@ export const usePlayerStore = defineStore('player', () => {
     /** 搜索页当前曲库，快捷搜索歌名时跟随歌曲来源。 */
     searchPlatform: 'netease' as MusicPlatform | 'local',
     /** 当前搜索类别，手动提交关键词时保留用户的选择。 */
-    searchKind: 'tracks' as 'tracks' | 'playlists' | 'mvs',
+    searchKind: 'tracks' as CatalogSearchKind,
     /** 输入草稿与提交次数，编辑不触发搜索。 */
     queryDraft: '',
     queryRevision: 0,
@@ -294,8 +310,10 @@ export const usePlayerStore = defineStore('player', () => {
     /** 按实际播放顺序排列的曲库索引。 */ queue: null as number[] | null,
     /** 当前队列最近一次可撤销的移除，仅在本次会话保留。 */
     queueRemoval: null as QueueRemoval | null,
-    radioOn: false,
-    radioSeed: null as number | null,
+    /** 电台是否拥有当前播放队列。 */ radioOn: false,
+    /** 区分歌曲相似电台和当前授权账号的私人 FM。 */ radioMode: null as 'song' | 'private-fm' | null,
+    /** 当前电台锁定的起始曲目索引。 */ radioSeed: null as number | null,
+    /** 当前网易云电台是否正在读取平台相似歌曲。 */ radioLoading: false,
     smartOpen: null as string | null,
     /** 原稿导航、编辑和渲染缓存；不另建一套播放状态。 */
     _lyrKey: '',
@@ -373,19 +391,53 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   // 将保存的曲目转换为当前会话的播放器索引，并维持上游排列顺序。
-  function buildImportedPlaylist(item: CatalogPlaylist): Playlist {
+  function buildImportedPlaylist(item: SavedPlaylist): Playlist {
     return {
       id: catalogKey(item),
       name: item.title || `歌单 ${item.id}`,
-      source: platformNames[item.platform],
+      source: platformNames[item.platform] + (item.accountSource ? ' · 账号副本' : ''),
       count: item.tracks.length,
       cover: item.coverUrl || item.tracks[0]?.coverUrl || undefined,
       trackIndices: registerCatalogTracks(item.tracks, true),
     }
   }
 
+  // 原生清单用稳定曲目 ID 合并，索引保持不动，已有队列和红心仍指向同一文件。
+  function registerLocalTracks(items: LocalAudioTrack[]): number[] {
+    localLibraryRevision++
+    return items.map(item => {
+      const next = toLocalSourceTrack(item)
+      const index = localIndices.get(item.id)
+      if (index !== undefined) {
+        const track = tracks[index]!
+        Object.assign(track, { ...next, dur: track.dur })
+        return index
+      }
+      const added = tracks.length
+      tracks.push(next)
+      localIndices.set(item.id, added)
+      return added
+    })
+  }
+
+  // 曲库启动时以系统清单为准更新可用状态，本机标识只在原生选择后取得新授权。
+  async function loadLocalAudioLibrary(): Promise<void> {
+    const version = localLibraryRevision
+    const records = await listLocalAudio()
+    if (version !== localLibraryRevision) return
+    const ids = new Set(records.map(item => item.id))
+    for (const [id, index] of localIndices) {
+      const track = tracks[index]!
+      if (!ids.has(id) && track.localAudio) {
+        track.localAudio.available = false
+        track.subtitle = '文件不可用，可重新选择原始音频'
+      }
+    }
+    registerLocalTracks(records)
+  }
+
   // 只重排本次来源涉及的槽位，保留其他账号、平台及单独导入的歌单位置。
-  function commitPlaylists(items: SavedPlaylist[], order: string[], updated?: CatalogPlaylist): void {
+  function commitPlaylists(items: SavedPlaylist[], order: string[], updated?: SavedPlaylist): void {
     const ranks = new Map(order.map((key, index) => [key, index]))
     const matches = items.filter(item => ranks.has(catalogKey(item)))
     matches.sort((a, b) => ranks.get(catalogKey(a))! - ranks.get(catalogKey(b))!)
@@ -406,9 +458,10 @@ export const usePlayerStore = defineStore('player', () => {
   function updateImportedFavorite(owner: string, track: SourceTrack, liked: boolean): void {
     const source = track.catalog
     if (!source) return
-    const saved = savedPlaylists.value.find(
-      list => list.platform === source.platform && list.favoriteOwnerId === owner
-    )
+    const native = source.platform === 'kugou' ? currentKugouIdentity() : undefined
+    const saved = savedPlaylists.value.find(list => list.platform === source.platform &&
+      list.favoriteOwnerId === owner &&
+      (!list.accountSource || (native?.uid === list.accountSource.uid && native.edition === list.accountSource.edition)))
     if (!saved) return
     const { platform, id, kugouAlbumAudioId } = source
     // 酷狗的同一音频可对应不同收藏条目，只修改平台已经确认的那一版。
@@ -472,7 +525,7 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   // 完整导入成功后一次写入内容和顺序，失败重试沿用原账号位置或链接次序。
-  function savePublicPlaylist(item: CatalogPlaylist, userId?: string, linkOrder: string[] = []): Playlist {
+  function saveImportedPlaylist(item: SavedPlaylist, userId?: string, linkOrder: string[] = []): Playlist {
     const id = catalogKey(item)
     const index = savedPlaylists.value.findIndex(
       playlist => catalogKey(playlist) === id
@@ -492,7 +545,13 @@ export const usePlayerStore = defineStore('player', () => {
   async function refreshImportedPlaylist(id: string, signal: AbortSignal): Promise<void> {
     let saved = savedPlaylists.value.find(list => catalogKey(list) === id)
     while (saved) {
-      const fresh = await fetchLinkedPlaylist(saved.platform, saved.id, signal)
+      let fresh: SavedPlaylist
+      if (saved.accountSource) {
+        const active = currentKugouIdentity()
+        if (active?.uid !== saved.accountSource.uid || active.edition !== saved.accountSource.edition) return
+        const tracks = await readKugouAccountPlaylist(saved.accountSource, signal)
+        fresh = { ...saved, tracks, total: tracks.length, pageSize: tracks.length || 1 }
+      } else fresh = await fetchLinkedPlaylist(saved.platform, saved.id, signal)
       signal.throwIfAborted()
       const current = savedPlaylists.value.find(list => catalogKey(list) === id)
       if (!current) return
@@ -574,6 +633,11 @@ export const usePlayerStore = defineStore('player', () => {
     recordKugouVersion(index, track.catalog.kugouAlbumAudioId)
     restoredIndices.set(preferenceTrackKey(track), index)
   }
+  for (const track of preferences.localTracks ?? []) {
+    const id = track.localAudio?.localId
+    if (!id || localIndices.has(id)) continue
+    localIndices.set(id, tracks.push(track) - 1)
+  }
   tracks.forEach((track, index) => restoredIndices.set(playbackPreferenceKey(track), index))
   // 缓存不自动播放；失效曲目键忽略，不把旧数组索引强行指向新曲库。
   const currentIndex = preferences.current
@@ -585,7 +649,7 @@ export const usePlayerStore = defineStore('player', () => {
       preferences.current!.time,
       tracks[currentIndex]!.dur || preferences.current!.time
     )
-    state.resumeTime = tracks[currentIndex]?.catalog ? state.t : 0
+    state.resumeTime = isPlayableTrack(tracks[currentIndex]) ? state.t : 0
   }
   const queued = preferences.queue
     .map(key => restoredIndices.get(key))
@@ -625,12 +689,16 @@ export const usePlayerStore = defineStore('player', () => {
       catalogTracks: used
         .map(index => tracks[index])
         .filter((track): track is (typeof tracks)[number] => !!track?.catalog),
+      localTracks: used.map(index => tracks[index])
+        .filter((track): track is SourceTrack => !!track?.localAudio),
     })
   }
   return {
     state,
     tracks,
     registerCatalogTracks,
+    registerLocalTracks,
+    loadLocalAudioLibrary,
     refreshFavorites: favorites.refreshFavorites,
     neteaseFavoriteIds: favorites.neteaseFavoriteIds,
     refreshImportedPlaylist,
@@ -638,7 +706,7 @@ export const usePlayerStore = defineStore('player', () => {
     observeFavoritePlaylist: favorites.observeFavoritePlaylist,
     legacyFavoriteIndices: favorites.legacyIndices,
     profileTracks,
-    savePublicPlaylist,
+    saveImportedPlaylist,
     syncPublicPlaylistPage,
     setLinkedProfile,
     saveIslandPreferences,
@@ -647,4 +715,4 @@ export const usePlayerStore = defineStore('player', () => {
 })
 
 export type PlayerState = ReturnType<typeof usePlayerStore>['state']
-export type PlayerSettings = PlayerState['settings']
+export type PlayerSettings = P

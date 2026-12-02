@@ -31,6 +31,9 @@ const related = {
 }
 const missingId = '14298179'
 const playableWithoutDetailId = '104'
+const lookupTrackId = '1859245777'
+const lookupTrackTitle = '待查找 MV 的歌曲'
+const trackLookupPath = `/api/v1/netease/tracks/${lookupTrackId}/mv`
 const missingSourceUrl = `https://music.163.com/mv?id=${missingId}`
 const missingDetail = { detail: { code: 'not_found' } }
 const commentPageCursor = '1720000000015'
@@ -69,8 +72,8 @@ const linkedPlaylist = {
   title: 'MV 关联验证',
   coverUrl: null,
   pageNum: 1,
-  pageSize: 1,
-  total: 1,
+  pageSize: 2,
+  total: 2,
   sourceUrl: 'https://music.163.com/playlist?id=5103',
   tracks: [
     {
@@ -84,6 +87,16 @@ const linkedPlaylist = {
       sourceUrl: 'https://music.163.com/song?id=1859245776',
       mvid: Number(missingId),
     },
+    {
+      platform: 'netease',
+      id: lookupTrackId,
+      title: lookupTrackTitle,
+      artists: ['测试歌手'],
+      album: '测试专辑',
+      durationMs: 96000,
+      coverUrl: null,
+      sourceUrl: `https://music.163.com/song?id=${lookupTrackId}`,
+    },
   ],
 }
 const all = {
@@ -92,6 +105,7 @@ const all = {
   playback: true,
   comments: true,
   related: true,
+  trackLookup: true,
 }
 const noComments = { ...all, comments: false }
 const requests = []
@@ -235,6 +249,7 @@ function responseFor(url) {
           kuwo: noComments,
         }
   if (route === 'platforms/playlist-search') return ['netease']
+  if (url.pathname === trackLookupPath) return { id: related.id }
   const [platform, section, resource, operation, parentCommentId, collection] =
     route.split('/')
   const pageNum = Number(url.searchParams.get('pageNum') ?? 1)
@@ -1080,6 +1095,22 @@ try {
   await saveScreenshot('mv-source-unavailable.png')
   await wait('详情缺失时独立获取 MV 评论', body('第 1 页评论'))
   await wait('详情缺失时独立获取 MV 推荐', body(related.title))
+
+  await send('Page.navigate', {
+    url: `${origin}/#/playlist?playlist=netease%3A${linkedPlaylist.id}`,
+  })
+  const lookupTrackRow = `[...document.querySelectorAll('[data-vue-tracklist] .trow')].find(row => row.textContent.includes(${JSON.stringify(lookupTrackTitle)}))`
+  const lookupTrigger = `${lookupTrackRow}?.parentElement?.querySelector('.context-trigger')`
+  await wait('缺少 MV 编号的曲目出现', `!!(${lookupTrigger})`)
+  await evaluate(`${lookupTrigger}.focus()`)
+  await pressKey('ContextMenu', 'ContextMenu', 93)
+  await wait('键盘菜单显示查找 MV 命令', `${watchMv}?.textContent.includes('查找 MV')`)
+  assert.equal(requests.includes(trackLookupPath), false)
+  await pressKey('End', 'End', 35)
+  await wait('查找 MV 可通过键盘聚焦', `document.activeElement === ${watchMv}`)
+  await pressKey('Enter', 'Enter', 13)
+  await wait('从曲目查询到 MV 后沿用播放器历史打开', `location.hash.endsWith('/netease/${related.id}')`)
+  assert.equal(requests.filter(path => path === trackLookupPath).length, 1)
 
   await send('Page.navigate', {
     url: `${origin}/#/mv/netease/${playableWithoutDetailId}`,

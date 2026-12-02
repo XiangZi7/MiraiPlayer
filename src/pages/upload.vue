@@ -1,15 +1,58 @@
 <script setup lang="ts">
-import { toRefs } from 'vue'
+import { computed, onMounted, reactive, toRefs } from 'vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import PlayerTabs from '@/components/player/PlayerTabs.vue'
-import { computed } from 'vue'
 import TrackList from '@/components/player/TrackList.vue'
 import { usePlayer } from '@/composables/usePlayer'
+import { isNativeStorageSupported } from '@/services/storage'
+import { pickLocalAudio } from '@/services/player/local-audio'
+import { notify } from '@/services/notification'
+import { usePlayerStore } from '@/stores/player'
 const { state, tracks, controller } = usePlayer()
+const { registerLocalTracks, loadLocalAudioLibrary } = usePlayerStore()
+const native = isNativeStorageSupported()
+const view = reactive({
+  // 系统选择器保持单一活动操作，选择时给对应按钮显示进度。
+  picking: null as 'files' | 'folder' | null,
+  // 查询原生登记库时显示内容加载。
+  reading: false,
+})
 const uploadedIndices = computed(() =>
   tracks.map((_, index) => index).filter(index => tracks[index]!.mine)
 )
+const available = computed(() => uploadedIndices.value.filter(index => tracks[index]?.localAudio?.available).length)
 const { uploads, upAdded, upMsg } = toRefs(state)
+
+// 原生选择器只返回此次允许的文件资料，取消时保持原有曲库。
+async function chooseAudio(kind: 'files' | 'folder'): Promise<void> {
+  if (view.picking) return
+  view.picking = kind
+  try {
+    const result = await pickLocalAudio(kind)
+    registerLocalTracks(result.tracks)
+    const count = result.tracks.length
+    if (count || result.skippedCount)
+      notify(`已确认 ${count} 首本机曲目${result.skippedCount ? ` · 跳过 ${result.skippedCount} 个不可用文件` : ''}`)
+  } catch (error) {
+    notify(error instanceof Error ? error.message : '无法导入本机音频。', 'error')
+  } finally {
+    view.picking = null
+  }
+}
+
+// 进入页面时核对已登记文件的当前可用状态。
+async function refreshLocalFiles(): Promise<void> {
+  if (!native || view.reading) return
+  view.reading = true
+  try {
+    await loadLocalAudioLibrary()
+  } catch (error) {
+    notify(error instanceof Error ? error.message : '无法读取本机曲库。', 'error')
+  } finally {
+    view.reading = false
+  }
+}
+onMounted(refreshLocalFiles)
 </script>
 
 <template>
@@ -19,8 +62,8 @@ const { uploads, upAdded, upMsg } = toRefs(state)
     data-panel="upload"
   >
     <div class="pg-head">
-      <h3>本地曲目登记</h3>
-      <p>选择文件或手动填写曲目信息。当前只登记资料，暂未接入本地音频播放。</p>
+      <h3>本地曲目</h3>
+      <p>{{ native ? '选择音频文件或文件夹，原文件留在原处，可从音乐库播放。' : '网页可登记本次会话的曲目资料。桌面客户端支持直接播放本机文件。' }}</p>
     </div>
     <!-- 页面分类与排序组件：复用公共标签条和原稿滑动胶囊。 -->
     <PlayerTabs
@@ -34,6 +77,27 @@ const { uploads, upAdded, upMsg } = toRefs(state)
         { label: '下载管理', value: 'downloads' },
       ]"
     />
+    <template v-if="native">
+      <div class="up-drop mt-4 rounded-[18px] px-5 py-7 text-center">
+        <b>选择本机音频</b>
+        <p class="mt-2 text-[13px] text-white/65">支持 MP3、FLAC、AAC、M4A、WAV、OGG、OPUS，可一并读取子文件夹。</p>
+        <div class="up-pickrow flex flex-wrap justify-center gap-2">
+          <BaseButton class="banner-play min-h-[38px] rounded-full px-[18px] text-[13px] font-extrabold"
+            data-native-local-pick :loading="view.picking === 'files'" :disabled="!!view.picking"
+            @click="chooseAudio('files')">选择文件</BaseButton>
+          <BaseButton class="up-ghostbtn min-h-[38px] rounded-full px-[18px] text-[13px] font-extrabold"
+            :loading="view.picking === 'folder'" :disabled="!!view.picking" @click="chooseAudio('folder')">选择文件夹</BaseButton>
+        </div>
+      </div>
+      <div class="mt-5 flex flex-wrap items-center justify-between gap-2">
+        <h4 class="import-section-title">本机曲库 · {{ available }} 首可播放</h4>
+        <BaseButton class="up-ghostbtn min-h-8 rounded-full px-3 text-xs font-semibold" :disabled="view.reading"
+          @click="refreshLocalFiles">检查文件</BaseButton>
+      </div>
+      <div v-if="view.reading && !uploadedIndices.length" class="grid min-h-36 place-items-center text-[13px]" role="status">正在读取本机曲库…</div>
+      <TrackList v-else :indices="uploadedIndices" list-key="up" play-as-queue empty-art="/images/pop-boombox.webp" empty="选择音频以加入本机曲库。" />
+    </template>
+    <template v-else>
     <div
       class="up-drop mt-[16px] rounded-[18px] p-[26px_18px] text-center"
       data-drop
@@ -167,6 +231,7 @@ const { uploads, upAdded, upMsg } = toRefs(state)
       empty-art="/images/pop-radio.webp"
       empty="暂无已登记曲目"
     />
+    </template>
   </div>
 </template>
 

@@ -1,0 +1,131 @@
+import { computed, onActivated, onMounted, reactive } from 'vue'
+import {
+  getCatalogPlatforms,
+  getMvCapabilities,
+  getPlaylistSearchPlatforms,
+  musicPlatforms,
+  type MusicPlatform,
+  type MvCapabilities,
+} from '@/api'
+import { getSearchDiscoveryCapabilities, type SearchDiscoveryCapabilities } from '@/api/search-discovery'
+import { getAccountRecommendationModes, type AccountRecommendationMode } from '@/api/netease-home'
+import { getRecentHistoryPlatforms } from '@/api/recent-history'
+import type { PlayerState } from '@/stores/player'
+
+const discovery = reactive({
+  // 在线服务公布的曲库，旧服务不可用时仍可使用客户端内置的平台。
+  platforms: null as MusicPlatform[] | null,
+  // 首次平台探测结束后允许请求对应在线列表。
+  platformCheckFinished: false,
+  // 独立的公开歌单搜索能力，空数组表示已明确关闭。
+  playlistSearch: null as MusicPlatform[] | null,
+  // 独立的 MV 目录能力，缺失的平台不影响曲库或歌词。
+  mvs: null as Partial<Record<MusicPlatform, MvCapabilities>> | null,
+  // 歌手、专辑和热搜能力有独立的上线计划，只有服务明确声明才显示。
+  searchDiscovery: null as Partial<Record<MusicPlatform, SearchDiscoveryCapabilities>> | null,
+  // 已发布的网易云账号推荐入口，独立于公开的歌曲电台和搜索。
+  accountRecommendations: null as AccountRecommendationMode[] | null,
+  // 已开放读取账号最近播放的平台，与用户是否单独授权分开核对。
+  recentHistory: null as MusicPlatform[] | null,
+})
+type Feature = 'platforms' | 'playlistSearch' | 'mvs' | 'searchDiscovery' | 'accountRecommendations' | 'recentHistory'
+const requests = new Map<Feature, Promise<void>>()
+
+export const onlineCatalogPlatforms = computed(() => discovery.platforms ?? musicPlatforms)
+export const catalogPlatformsReady = computed(() => discovery.platformCheckFinished)
+export const playlistSearchPlatforms = computed(() => discovery.playlistSearch)
+export const catalogMvCapabilities = computed(() => discovery.mvs)
+export const catalogSearchDiscovery = computed(() => discovery.searchDiscovery)
+export const accountRecommendationModes = computed(() => discovery.accountRecommendations ?? [])
+export const recentHistoryPlatforms = computed(() => discovery.recentHistory ?? [])
+
+// 保留实际公布且客户端能够处理的标识，维持既有的标签顺序。
+function supportedPlatforms(value: unknown): MusicPlatform[] | null {
+  if (!Array.isArray(value) || !value.every(platform => typeof platform === 'string'))
+    return null
+  return musicPlatforms.filter(platform => value.includes(platform))
+}
+
+// 合并 MV 页面和搜索页取得的能力，旧服务缺少的新字段仍按未知处理。
+export function rememberCatalogMvCapabilities(value: unknown): void {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return
+  const result = value as Partial<Record<MusicPlatform, MvCapabilities>>
+  const supported: Partial<Record<MusicPlatform, MvCapabilities>> = {}
+  for (const platform of musicPlatforms) {
+    const item = result[platform]
+    if (item && typeof item.search === 'boolean' && typeof item.detail === 'boolean')
+      supported[platform] = item
+  }
+  discovery.mvs = supported
+}
+
+// 复用已确认的平台和功能声明，并发页面只发起一次同类能力读取。
+function discoverFeature(feature: Feature): void {
+  if (discovery[feature] !== null || requests.has(feature)) return
+  const signal = AbortSignal.timeout(2_200)
+  // 每条能力独立更新，服务未部署或临时失败时保持当前默认行为。
+  async function load(): Promise<void> {
+    if (feature === 'platforms')
+      discovery.platforms = supportedPlatforms(await getCatalogPlatforms(signal))
+    else if (feature === 'playlistSearch')
+      discovery.playlistSearch = supportedPlatforms(await getPlaylistSearchPlatforms(signal))
+    else if (feature === 'mvs') rememberCatalogMvCapabilities(await getMvCapabilities(signal))
+    else if (feature === 'recentHistory')
+      discovery.recentHistory = supportedPlatforms(await getRecentHistoryPlatforms(signal))
+    else if (feature === 'accountRecommendations') {
+      const capabilities = await getAccountRecommendationModes(signal)
+      if (Array.isArray(capabilities?.netease))
+        discovery.accountRecommendations = capabilities.netease.filter(mode => mode === 'heartbeat' || mode === 'private-fm')
+    } else {
+      const capabilities = await getSearchDiscoveryCapabilities(signal)
+      if (capabilities && typeof capabilities === 'object' && !Array.isArray(capabilities))
+        discovery.searchDiscovery = capabilities
+    }
+  }
+  requests.set(feature, load().catch(() => {}).finally(() => {
+    if (feature === 'platforms') discovery.platformCheckFinished = true
+    requests.delete(feature)
+  }))
+}
+
+// 页面只读取自己依赖的能力，返回页面时可重新探测临时失败的接口。
+export function useCatalogCapabilities(...features: Feature[]): void {
+  // 同次挂载和激活共用正在运行的请求。
+  function refresh(): void {
+    features.forEach(discoverFeature)
+  }
+  onMounted(refresh)
+  onActivated(refresh)
+}
+
+// 标题栏、搜索页和结果请求共用有效的曲库，保留本地搜索与用户原有偏好。
+export function useSearchCatalogPlatform(player: Pick<PlayerState, 'searchPlatform'>) {
+  useCatalogCapabilities('platforms')
+  return computed({
+    // 当前平台下线时只回退查询范围，保留已有的平台偏好值。
+    get: () => {
+      const selected = player.searchPlatform
+      if (selected === 'local' || onlineCatalogPlatforms.value.includes(selected)) return selected
+      return onlineCatalogPlatforms.value[0] ?? 'local'
+    },
+    // 限定为当前可选的曲库，过渡期间的旧选项不能被再次写入。
+    set: (value: PlayerState['searchPlatform']) => {
+      if (value === 'local' || onlineCatalogPlatforms.value.includes(value))
+        player.searchPlatform = value
+    },
+  })
+}
+
+// 路由与能力声明不同步时撤下具体搜索入口，其余平台能力继续可用。
+export function markCatalogSearchUnavailable(platform: MusicPlatform, kind: 'playlists' | 'mvs' | 'artists' | 'albums'): void {
+  if (kind === 'playlists' && discovery.playlistSearch)
+    discovery.playlistSearch = discovery.playlistSearch.filter(source => source !== platform)
+  if (kind === 'mvs') {
+    const capability = discovery.mvs?.[platform]
+    if (capability) capability.search = false
+  }
+  if (kind === 'artists' || kind === 'albums') {
+    const capability = discovery.searchDiscovery?.[platform]
+    if (capability) capability[kind] = false
+  }
+}

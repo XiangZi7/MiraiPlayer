@@ -14,6 +14,212 @@ interface LyricLine {
   trWords?: LyricWord[]
 }
 
+const lyricCacheDatabase = 'mirai_music_lyrics'
+const lyricCacheLifetime = 30 * 24 * 60 * 60 * 1000
+const maxCachedLyrics = 500
+const maxCachedLyricBytes = 256 * 1024
+const maxLyricCacheBytes = 12 * 1024 * 1024
+
+interface LyricCacheEntry {
+  /** 音乐服务地址与平台曲目的稳定编号。 */
+  key: string
+  /** 从音乐服务取得歌词的时间，用于过期与容量淘汰。 */
+  savedAt: number
+  /** 四条歌词文本的 UTF-8 字节数。 */
+  bytes: number
+}
+
+type LyricTracks = Required<CatalogLyrics>
+
+interface CachedLyrics {
+  /** 与容量索引中的缓存条目对应。 */
+  key: string
+  /** 校验过的歌词时间轴与译文文本。 */
+  lyrics: LyricTracks
+  /** 从音乐服务取得歌词的时间，读缓存时不顺延。 */
+  savedAt: number
+}
+
+let lyricDatabase: Promise<IDBDatabase> | undefined
+
+// 以音乐服务地址和稳定曲目标识隔离歌词，带凭据或查询参数的地址不进入磁盘。
+function lyricCacheKey(baseUrl: string, trackKey: string): string | null {
+  try {
+    const url = new URL(baseUrl, globalThis.location?.href)
+    if (
+      !/^https?:$/.test(url.protocol) ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash
+    )
+      return null
+    return JSON.stringify([url.origin + url.pathname.replace(/\/+$/, ''), trackKey])
+  } catch {
+    return null
+  }
+}
+
+// 只读取歌词轨道字段，保留旧后端缺少可选译文和逐字歌词时的兼容性。
+function lyricTracks(value: CatalogLyrics | undefined): LyricTracks {
+  return {
+    lrc: typeof value?.lrc === 'string' ? value.lrc : '',
+    translatedLrc: typeof value?.translatedLrc === 'string' ? value.translatedLrc : '',
+    yrc: typeof value?.yrc === 'string' ? value.yrc : '',
+    ytlrc: typeof value?.ytlrc === 'string' ? value.ytlrc : '',
+  }
+}
+
+// 打开专用歌词库，内容与容量索引用同一事务更新，避免跨窗口写入时丢失记录。
+function openLyricDatabase(): Promise<IDBDatabase> {
+  if (!lyricDatabase) {
+    lyricDatabase = new Promise<IDBDatabase>((resolve, reject) => {
+      const request = globalThis.indexedDB.open(lyricCacheDatabase, 1)
+      let blocked = false
+      request.onupgradeneeded = () => {
+        request.result.createObjectStore('lyrics', { keyPath: 'key' })
+        request.result.createObjectStore('entries', { keyPath: 'key' })
+      }
+      request.onblocked = () => {
+        blocked = true
+        reject(new Error('歌词缓存暂不可用'))
+      }
+      request.onerror = () => reject(request.error)
+      request.onsuccess = () => {
+        const database = request.result
+        if (blocked) {
+          database.close()
+          return
+        }
+        // 其它窗口升级或清理数据库后，下次取歌词重新打开连接。
+        function disconnectDatabase() {
+          database.close()
+          lyricDatabase = undefined
+        }
+        database.onversionchange = disconnectDatabase
+        database.onclose = disconnectDatabase
+        resolve(database)
+      }
+    }).catch(error => {
+      lyricDatabase = undefined
+      throw error
+    })
+  }
+  return lyricDatabase
+}
+
+// 使用有效期内的歌词快照，损坏或空白数据仍交给在线请求恢复。
+async function readCachedLyrics(key: string): Promise<LyricLine[] | undefined> {
+  const database = await openLyricDatabase()
+  return new Promise((resolve, reject) => {
+    const request = database.transaction('lyrics').objectStore('lyrics').get(key)
+    request.onerror = () => reject(request.error)
+    request.onsuccess = () => {
+      const item = request.result as CachedLyrics | undefined
+      if (
+        !item ||
+        !Number.isFinite(item.savedAt) ||
+        item.savedAt <= Date.now() - lyricCacheLifetime
+      ) {
+        resolve(undefined)
+        return
+      }
+      const lines = parseCatalogLyrics(lyricTracks(item.lyrics))
+      resolve(lines.length ? lines : undefined)
+    }
+  })
+}
+
+// 保存有效歌词，原子替换同曲记录，并按保存时间淘汰过期或超出容量的歌词。
+async function writeCachedLyrics(
+  key: string,
+  lyrics: LyricTracks,
+  bytes: number,
+  signal: AbortSignal
+): Promise<void> {
+  const database = await openLyricDatabase()
+  signal.throwIfAborted()
+  return new Promise((resolve, reject) => {
+    const savedAt = Date.now()
+    const transaction = database.transaction(['lyrics', 'entries'], 'readwrite')
+    const contents = transaction.objectStore('lyrics')
+    const entries = transaction.objectStore('entries')
+    const read = entries.getAll() as IDBRequest<LyricCacheEntry[]>
+    // 切歌只取消本次写入，事务回滚会保留上一版本及容量索引。
+    function abortWrite() {
+      try {
+        transaction.abort()
+      } catch {
+        /* 事务已经结束 */
+      }
+    }
+    signal.addEventListener('abort', abortWrite, { once: true })
+    transaction.oncomplete = () => {
+      signal.removeEventListener('abort', abortWrite)
+      resolve()
+    }
+    transaction.onabort = () => {
+      signal.removeEventListener('abort', abortWrite)
+      reject(transaction.error ?? signal.reason)
+    }
+    read.onsuccess = () => {
+      let count = 1
+      let totalBytes = bytes
+      const existing = read.result.sort((left, right) => right.savedAt - left.savedAt)
+      for (const entry of existing) {
+        if (entry.key === key) continue
+        if (
+          entry.savedAt > savedAt - lyricCacheLifetime &&
+          Number.isSafeInteger(entry.bytes) &&
+          entry.bytes > 0 &&
+          entry.bytes <= maxCachedLyricBytes &&
+          count < maxCachedLyrics &&
+          totalBytes + entry.bytes <= maxLyricCacheBytes
+        ) {
+          count++
+          totalBytes += entry.bytes
+        } else {
+          contents.delete(entry.key)
+          entries.delete(entry.key)
+        }
+      }
+      contents.put({ key, lyrics, savedAt } satisfies CachedLyrics)
+      entries.put({ key, bytes, savedAt } satisfies LyricCacheEntry)
+    }
+  })
+}
+
+// 点播时先查持久歌词，未命中时读取公开接口并只保存能解析出时间轴的响应。
+export async function loadCachedCatalogLyrics(
+  baseUrl: string,
+  trackKey: string,
+  signal: AbortSignal,
+  requestLyrics: (signal: AbortSignal) => Promise<CatalogLyrics>
+): Promise<LyricLine[]> {
+  signal.throwIfAborted()
+  const key = lyricCacheKey(baseUrl, trackKey)
+  const cached = key
+    ? await readCachedLyrics(key).catch(() => undefined)
+    : undefined
+  signal.throwIfAborted()
+  if (cached) return cached
+
+  const lyrics = lyricTracks(await requestLyrics(signal))
+  signal.throwIfAborted()
+  const lines = parseCatalogLyrics(lyrics)
+  if (key && lines.length) {
+    const combined =
+      lyrics.lrc + lyrics.translatedLrc + lyrics.yrc + lyrics.ytlrc
+    if (combined.length <= maxCachedLyricBytes) {
+      const bytes = new TextEncoder().encode(combined).byteLength
+      if (bytes <= maxCachedLyricBytes)
+        await writeCachedLyrics(key, lyrics, bytes, signal).catch(() => {})
+    }
+  }
+  signal.throwIfAborted()
+  return lines
+}
+
 // 读取同一句的多个 LRC 时间戳，忽略没有时间的元数据和空行。
 function parseLrc(lrc: string): Map<number, string> {
   const lines = new Map<number, string>()

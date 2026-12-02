@@ -1,29 +1,45 @@
 use std::{
     fs::{self, File, OpenOptions},
+    future::Future,
     io::{Read, Write},
     path::{Component, Path, PathBuf},
     sync::{
-        Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc, Mutex,
+        atomic::{AtomicU8, AtomicU64, Ordering},
     },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager};
+use tauri::{
+    AppHandle, Manager, Webview, WebviewWindow,
+    ipc::{Channel, JavaScriptChannelId},
+};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
+use tokio::sync::watch;
+
+#[cfg(test)]
+mod download_tests;
+pub(crate) mod local_audio;
+pub(crate) mod playback_cache;
 
 const CACHE_FOLDER: &str = ".mirai-music-audio-cache-v1";
 const DOWNLOAD_FOLDER: &str = ".mirai-music-downloads-v1";
 const OWNER_FILE: &str = ".owner";
 const MAX_AUDIO_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_PERMISSION_BYTES: usize = 256 * 1024;
+const DOWNLOAD_RUNNING: u8 = 0;
+const DOWNLOAD_CANCELLED: u8 = 1;
+const DOWNLOAD_CLOSED: u8 = 2;
+const DOWNLOAD_CANCELLED_MESSAGE: &str = "下载已取消。";
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Default)]
 pub(crate) struct StorageState {
     mutation: Mutex<()>,
-    downloading: AtomicBool,
+    downloading: Mutex<Option<Arc<DownloadJob>>>,
+    playback_cache: playback_cache::PlaybackCache,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -84,6 +100,13 @@ pub(crate) struct DownloadInput {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+pub(crate) struct DownloadProgress {
+    received_bytes: u64,
+    total_bytes: Option<u64>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct CacheClearResult {
     removed_files: u64,
     removed_bytes: u64,
@@ -96,14 +119,68 @@ struct PlaybackResponse {
     url: Option<String>,
 }
 
-// 仅在请求存活期间标记下载，成功或异常都会释放；不实现虚假的暂停恢复。
+struct DownloadJob {
+    task_id: Option<String>,
+    phase: AtomicU8,
+    interrupt: watch::Sender<bool>,
+}
+
+impl DownloadJob {
+    // 为单次活动下载创建取消信号，不与其他任务共享状态。
+    fn new(task_id: Option<String>) -> Self {
+        Self {
+            task_id,
+            phase: AtomicU8::new(DOWNLOAD_RUNNING),
+            interrupt: watch::channel(false).0,
+        }
+    }
+
+    // 只有文件尚未开始提交时才接受取消。
+    fn cancel(&self) -> bool {
+        let accepted = self
+            .phase
+            .compare_exchange(
+                DOWNLOAD_RUNNING,
+                DOWNLOAD_CANCELLED,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_ok();
+        if accepted {
+            self.interrupt.send_replace(true);
+        }
+        accepted
+    }
+
+    // 即使取消先于网络等待，也能立即唤醒或结束等待。
+    async fn wait_cancelled(&self) {
+        let mut interrupt = self.interrupt.subscribe();
+        let _ = interrupt.wait_for(|cancelled| *cancelled).await;
+    }
+
+    // 在原子发布前关闭取消入口，或终止已经取消的任务。
+    fn close(&self) -> Result<(), String> {
+        match self.phase.compare_exchange(
+            DOWNLOAD_RUNNING,
+            DOWNLOAD_CLOSED,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Err(DOWNLOAD_CANCELLED) => Err(DOWNLOAD_CANCELLED_MESSAGE.into()),
+            _ => Ok(()),
+        }
+    }
+}
+
+// 所有完成、取消或失败的任务都释放原生下载槽位。
 struct DownloadGuard(AppHandle);
 impl Drop for DownloadGuard {
+    // 放弃当前下载后才允许其他下载或切换保存目录。
     fn drop(&mut self) {
-        self.0
-            .state::<StorageState>()
-            .downloading
-            .store(false, Ordering::Release);
+        let state = self.0.state::<StorageState>();
+        if let Ok(mut active) = state.downloading.lock() {
+            *active = None;
+        }
     }
 }
 
@@ -522,8 +599,35 @@ fn publish_part(from: &Path, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
-// 下载只走配置后端，验证权限、响应、长度和文件头后才发布音频及元数据。
-fn download_track(app: &AppHandle, input: DownloadInput) -> Result<DownloadedTrack, String> {
+// 下载队列使用的任务标识仅用于控制当前任务。
+fn valid_task_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
+// 取消可以中止等待网络响应或下一批音频字节。
+async fn download_request<T>(
+    job: &DownloadJob,
+    request: impl Future<Output = Result<T, reqwest::Error>>,
+    error: &'static str,
+) -> Result<T, String> {
+    tokio::select! {
+        biased;
+        _ = job.wait_cancelled() => Err(DOWNLOAD_CANCELLED_MESSAGE.into()),
+        result = request => result.map_err(|_| error.into()),
+    }
+}
+
+// 预留唯一原生下载槽位，在任务结束前禁止切换存储目录。
+async fn download_track(
+    app: &AppHandle,
+    input: DownloadInput,
+    task_id: Option<String>,
+    progress: Option<Channel<DownloadProgress>>,
+) -> Result<DownloadedTrack, String> {
     if [&input.title, &input.artist, &input.album]
         .iter()
         .any(|value| value.chars().any(char::is_control))
@@ -535,32 +639,59 @@ fn download_track(app: &AppHandle, input: DownloadInput) -> Result<DownloadedTra
     {
         return Err("歌曲标识、音质或元数据无效。".into());
     }
+    if task_id.as_deref().is_some_and(|id| !valid_task_id(id)) {
+        return Err("下载任务标识无效。".into());
+    }
     let state = app.state::<StorageState>();
-    let config = {
+    let job = Arc::new(DownloadJob::new(task_id));
+    let _download = {
         let _lock = state.mutation.lock().map_err(|_| "存储状态异常。")?;
-        if state.downloading.swap(true, Ordering::AcqRel) {
+        let mut active = state.downloading.lock().map_err(|_| "下载状态异常。")?;
+        if active.is_some() {
             return Err("已有歌曲正在下载，请等待完成。".into());
         }
-        match load_config_unlocked(app).and_then(normalize_config) {
-            Ok(config) => config,
-            Err(error) => {
-                state.downloading.store(false, Ordering::Release);
-                return Err(error);
-            }
+        *active = Some(job.clone());
+        DownloadGuard(app.clone())
+    };
+    let report = |received_bytes, total_bytes| {
+        if let Some(channel) = &progress {
+            let _ = channel.send(DownloadProgress {
+                received_bytes,
+                total_bytes,
+            });
         }
     };
-    let _download = DownloadGuard(app.clone());
-    let client = reqwest::blocking::Client::builder()
+    report(0, None);
+    let result = match config_for(app) {
+        Ok(config) => fetch_download(&config, input, &job, report).await,
+        Err(error) => Err(error),
+    };
+    job.close()?;
+    result
+}
+
+// 用原有平台权限和代理响应下载音频，并在发布前验证完整字节。
+async fn fetch_download(
+    config: &StorageConfig,
+    input: DownloadInput,
+    job: &DownloadJob,
+    report: impl Fn(u64, Option<u64>),
+) -> Result<DownloadedTrack, String> {
+    let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(180))
         .build()
         .map_err(|_| "无法建立下载连接。")?;
-    let permission = client
-        .get(backend_url(&input.api_base_url, &input, "playback")?)
-        .header("Accept", "application/json")
-        .send()
-        .map_err(|_| "无法读取平台当前播放权限。")?;
+    let mut permission = download_request(
+        job,
+        client
+            .get(backend_url(&input.api_base_url, &input, "playback")?)
+            .header("Accept", "application/json")
+            .send(),
+        "无法读取平台当前播放权限。",
+    )
+    .await?;
     if !permission.status().is_success() {
         return Err(format!(
             "平台拒绝下载权限检查（HTTP {}）。",
@@ -568,12 +699,13 @@ fn download_track(app: &AppHandle, input: DownloadInput) -> Result<DownloadedTra
         ));
     }
     let mut permission_bytes = Vec::new();
-    permission
-        .take(256 * 1024 + 1)
-        .read_to_end(&mut permission_bytes)
-        .map_err(|_| "无法读取播放权限响应。")?;
-    if permission_bytes.len() > 256 * 1024 {
-        return Err("播放权限响应过大。".into());
+    while let Some(chunk) =
+        download_request(job, permission.chunk(), "无法读取播放权限响应。").await?
+    {
+        if chunk.len() > MAX_PERMISSION_BYTES - permission_bytes.len() {
+            return Err("播放权限响应过大。".into());
+        }
+        permission_bytes.extend_from_slice(&chunk);
     }
     let playback: PlaybackResponse =
         serde_json::from_slice(&permission_bytes).map_err(|_| "平台没有返回有效播放权限。")?;
@@ -582,11 +714,15 @@ fn download_track(app: &AppHandle, input: DownloadInput) -> Result<DownloadedTra
     {
         return Err("平台当前不提供可下载的音频，不会绕过会员或版权限制。".into());
     }
-    let mut response = client
-        .get(backend_url(&input.api_base_url, &input, "audio")?)
-        .header("Accept-Encoding", "identity")
-        .send()
-        .map_err(|_| "下载音频请求失败或超时。")?;
+    let mut response = download_request(
+        job,
+        client
+            .get(backend_url(&input.api_base_url, &input, "audio")?)
+            .header("Accept-Encoding", "identity")
+            .send(),
+        "下载音频请求失败或超时。",
+    )
+    .await?;
     if response.status() != reqwest::StatusCode::OK
         || response.headers().contains_key("content-range")
     {
@@ -616,6 +752,9 @@ fn download_track(app: &AppHandle, input: DownloadInput) -> Result<DownloadedTra
     if expected.is_some_and(|size| !(1024..=MAX_AUDIO_BYTES).contains(&size)) {
         return Err("音频文件为空、过小或超过 512MB 限制。".into());
     }
+    if expected.is_some() {
+        report(0, expected);
+    }
     // 旧后端的 /audio 未回传权限状态；未知不能冒充已验证的整曲，已知试听仍标为试听。
     let status = if playback.status == "preview" {
         "preview".to_string()
@@ -641,7 +780,7 @@ fn download_track(app: &AppHandle, input: DownloadInput) -> Result<DownloadedTra
     let record_part = records.join(format!("{token}.json.part"));
     let mut part_created = false;
     let mut record_created = false;
-    let result = (|| {
+    let result = async {
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -650,28 +789,32 @@ fn download_track(app: &AppHandle, input: DownloadInput) -> Result<DownloadedTra
         part_created = true;
         let mut total = 0u64;
         let mut prefix = Vec::new();
-        let mut buffer = [0u8; 65536];
-        loop {
-            let size = response
-                .read(&mut buffer)
-                .map_err(|_| "音频下载中断，未标记完成。")?;
-            if size == 0 {
-                break;
-            }
-            total += size as u64;
+        let mut reported: Option<Instant> = None;
+        while let Some(chunk) =
+            download_request(job, response.chunk(), "音频下载中断，未标记完成。").await?
+        {
+            total += chunk.len() as u64;
             if total > MAX_AUDIO_BYTES {
                 return Err("音频超过 512MB 限制，已停止下载。".into());
             }
-            if prefix.len() < 64 {
-                prefix.extend_from_slice(&buffer[..size.min(64 - prefix.len())]);
+            if expected.is_some_and(|bytes| total > bytes) {
+                return Err("下载字节数不完整，未标记完成。".into());
             }
-            file.write_all(&buffer[..size])
+            if prefix.len() < 64 {
+                prefix.extend_from_slice(&chunk[..chunk.len().min(64 - prefix.len())]);
+            }
+            file.write_all(&chunk)
                 .map_err(|_| "下载目录写入失败，请检查剩余空间。")?;
+            if reported.is_none_or(|sent| sent.elapsed() >= Duration::from_millis(100)) {
+                report(total, expected);
+                reported = Some(Instant::now());
+            }
         }
         if total < 1024 || expected.is_some_and(|expected| expected != total) {
             return Err("下载字节数不完整，未标记完成。".into());
         }
         let extension = audio_extension(&prefix).ok_or("无法识别有效音频文件头，未标记完成。")?;
+        report(total, expected);
         file.sync_all().map_err(|_| "无法同步音频文件。")?;
         drop(file);
         let name = format!(
@@ -708,11 +851,13 @@ fn download_track(app: &AppHandle, input: DownloadInput) -> Result<DownloadedTra
             .and_then(|_| metadata.sync_all())
             .map_err(|_| "无法保存下载记录。")?;
         drop(metadata);
+        job.close()?;
         publish_part(&part, &destination)?;
         publish_part(&record_part, &records.join(format!("{token}.json")))
             .map_err(|_| "音频已保存，但下载记录提交失败；请打开下载目录检查。".to_string())?;
         Ok(record)
-    })();
+    }
+    .await;
     // 只删除本请求 create_new 创建的临时文件，从不删除已发布的下载文件。
     if result.is_err() {
         if part_created {
@@ -742,15 +887,24 @@ pub(crate) async fn update_storage_config(
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<StorageState>();
         let _lock = state.mutation.lock().map_err(|_| "存储状态异常。")?;
-        if state.downloading.load(Ordering::Acquire) {
+        if state
+            .downloading
+            .lock()
+            .map_err(|_| "下载状态异常。")?
+            .is_some()
+        {
             return Err("下载进行中不能切换目录。".into());
         }
         let old = load_config_unlocked(&app)?;
+        let old_cache_directory = old.cache_directory.clone();
         let next = normalize_config(StorageConfig {
             cache_directory: config.cache_directory.unwrap_or(old.cache_directory),
             download_directory: config.download_directory.unwrap_or(old.download_directory),
         })?;
         save_config(&app, &next)?;
+        if next.cache_directory != old_cache_directory {
+            state.playback_cache.invalidate();
+        }
         info_for(&next)
     })
     .await
@@ -812,6 +966,8 @@ pub(crate) async fn clear_audio_cache(app: AppHandle) -> Result<CacheClearResult
         let _lock = state.mutation.lock().map_err(|_| "存储状态异常。")?;
         let config = normalize_config(load_config_unlocked(&app)?)?;
         let root = owned_directory(Path::new(&config.cache_directory), CACHE_FOLDER)?;
+        state.playback_cache.invalidate();
+        playback_cache::clear_temporary_files(&root);
         let candidates = cache_candidates(&root)?;
         let mut result = CacheClearResult {
             removed_files: 0,
@@ -840,13 +996,37 @@ pub(crate) async fn list_downloads(app: AppHandle) -> Result<Vec<DownloadedTrack
         .map_err(|_| "读取下载列表失败。".to_string())?
 }
 
-// 一次下载由后台工作线程执行，没有假进度、假暂停或假完成回调。
+// 在后台线程执行文件写入，用异步 HTTP 响应支持取消网络等待。
 #[tauri::command]
 pub(crate) async fn download_catalog_track(
     app: AppHandle,
+    webview: Webview,
     input: DownloadInput,
+    task_id: Option<String>,
+    on_progress: Option<JavaScriptChannelId>,
 ) -> Result<DownloadedTrack, String> {
-    tauri::async_runtime::spawn_blocking(move || download_track(&app, input))
-        .await
-        .map_err(|_| "下载工作线程失败。".to_string())?
+    let on_progress = on_progress.map(|id| id.channel_on(webview));
+    tauri::async_runtime::spawn_blocking(move || {
+        tauri::async_runtime::block_on(download_track(&app, input, task_id, on_progress))
+    })
+    .await
+    .map_err(|_| "下载工作线程失败。".to_string())?
+}
+
+// 只取消匹配任务 ID 的活动下载，提交开始后由原结果确认。
+#[tauri::command]
+pub(crate) fn cancel_catalog_download(
+    app: AppHandle,
+    window: WebviewWindow,
+    task_id: String,
+) -> bool {
+    if window.label() != "main" || !valid_task_id(&task_id) {
+        return false;
+    }
+    app.state::<StorageState>()
+        .downloading
+        .lock()
+        .ok()
+        .and_then(|active| active.clone())
+        .is_some_and(|job| job.task_id.as_deref() == Some(&task_id) && job.cancel())
 }

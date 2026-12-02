@@ -398,8 +398,8 @@ export function usePlatformImport() {
           if (!identities.has(key)) {
             if (task.kind === 'link') linkKeys[task.position] = key
             const item = task.kind === 'link'
-              ? player.savePublicPlaylist(playlist, undefined, [...new Set(linkKeys.filter(Boolean))])
-              : player.savePublicPlaylist(playlist, task.userId)
+              ? player.saveImportedPlaylist(playlist, undefined, [...new Set(linkKeys.filter(Boolean))])
+              : player.saveImportedPlaylist(playlist, task.userId)
             firstSavedId = item.id
             identities.add(key)
             saved++

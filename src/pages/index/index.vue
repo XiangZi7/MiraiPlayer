@@ -17,6 +17,7 @@ import RecommendedPlaylists from '@/pages/index/components/recommended-playlists
 import TrackRow from '@/components/player/TrackRow.vue'
 import { usePlayer } from '@/composables/usePlayer'
 import { useActiveMusicPlatform } from '@/composables/useActiveMusicPlatform'
+import { catalogPlatformsReady, onlineCatalogPlatforms, useCatalogCapabilities } from '@/composables/useCatalogCapabilities'
 import { usePlayerStore } from '@/stores/player'
 import { getAccountDailyTracks, getPopularPlaylists, getRecommendedPlaylists, type CatalogPlaylist, type CatalogTrack, type MusicPlatform, type PublicPlaylistSummary } from '@/api'
 import { getNeteaseRecommendedPlaylists } from '@/api/netease-home'
@@ -28,11 +29,14 @@ const props = defineProps<{ detail?: boolean }>()
 const { state, tracks, controller } = usePlayer()
 const { registerCatalogTracks, profileTracks } = usePlayerStore()
 const activePlatform = useActiveMusicPlatform()
-const neteaseHome = computed(() => activePlatform.value === 'netease')
+useCatalogCapabilities('platforms')
+const popularPlatform = computed(() =>
+  onlineCatalogPlatforms.value.find(platform => platform === activePlatform.value) ?? onlineCatalogPlatforms.value[0]
+)
+const neteaseHome = computed(() => popularPlatform.value === 'netease')
+const neteaseCatalogAvailable = computed(() => onlineCatalogPlatforms.value.includes('netease'))
 const route = useRoute()
 const discovery = reactive({
-  // 榜单和发现卡片逐个显示，已展示的日推选曲保留到本轮全部完成。
-  previews: [] as CatalogPlaylist[],
   // 公开内容按来源保存，浏览时独立于本机曲库。
   playlists: [] as CatalogPlaylist[],
   // 首次加载或重试的状态。
@@ -75,8 +79,8 @@ const recommended = reactive({
   retry: 0,
 })
 // 推荐歌单按推荐接口独立读取，离开首页时取消在途请求。
-watch([() => route.name, () => recommended.retry], async ([page], _, onCleanup) => {
-  if (page !== 'home') return
+watch([() => route.name, () => recommended.retry, catalogPlatformsReady, neteaseCatalogAvailable], async ([page, , ready, available], _, onCleanup) => {
+  if (page !== 'home' || !ready || !available) return
   const request = new AbortController()
   onCleanup(() => request.abort())
   recommended.loading = true
@@ -96,11 +100,13 @@ const neteaseDay = computed(() => neteaseRecommendationDate(now.value))
 const playlistDate = computed(() => playbackAccount.value ? neteaseDay.value :
   [now.value.getFullYear(), String(now.value.getMonth() + 1).padStart(2, '0'), String(now.value.getDate()).padStart(2, '0')].join('-'))
 // 日期或重试次数变化后更新公开资料，离开首页时取消在途请求。
-watch([day, () => discovery.retry], async ([today], _, onCleanup) => {
+watch([day, () => discovery.retry, catalogPlatformsReady, onlineCatalogPlatforms, () => route.name], async ([today, , ready, platforms, page], _, onCleanup) => {
+  if (!ready || (page !== 'home' && page !== 'daily')) return
   const request = new AbortController()
   onCleanup(() => request.abort())
   discovery.loading = true
-  const result = await loadPublicPlaylists(today, request.signal, lists => { discovery.previews = lists })
+  discovery.playlists = discovery.playlists.filter(playlist => platforms.includes(playlist.platform))
+  const result = await loadPublicPlaylists(today, request.signal, undefined, platforms)
   if (request.signal.aborted) return
   discovery.playlists = result.playlists
   discovery.incomplete = result.incomplete
@@ -108,8 +114,8 @@ watch([day, () => discovery.retry], async ([today], _, onCleanup) => {
 }, { immediate: true })
 
 // 网易云读取平台推荐，其它分站和旧版服务沿用公开热门歌单。
-watch([activePlatform, () => route.name, () => popular.retry], async ([platform, page], _, onCleanup) => {
-  if (page !== 'home') return
+watch([popularPlatform, () => route.name, () => popular.retry, catalogPlatformsReady], async ([platform, page, , ready], _, onCleanup) => {
+  if (page !== 'home' || !ready || !platform) return
   const request = new AbortController()
   onCleanup(() => request.abort())
   if (popular.platform !== platform) {
@@ -257,7 +263,7 @@ function focusDailyView(element: Element): void {
       </div>
       <div class="home-featured-column">
         <!-- 右侧依次展示榜单、歌曲电台和私人雷达。 -->
-        <ChartTile :playlists="discovery.previews" :loading="discovery.loading" @play="playPublic" />
+        <ChartTile :platform="popularPlatform" :enabled="route.name === 'home' && catalogPlatformsReady" @play="playPublic" />
         <RadioTile />
         <RadarTile :seeds="dailyPicks" />
       </div>
@@ -272,8 +278,8 @@ function focusDailyView(element: Element): void {
       <ArtistTile class="bento-artists" :playlists="discovery.playlists" :preview="publicPreview"
         :loading="discovery.loading" @play="playPublic" />
       <!-- 发现歌单横滑区：只展示当前平台，更多入口进入音乐库歌单。 -->
-      <div v-if="!neteaseHome" class="tile bento-rail">
-        <RecommendedAlbums :platform="activePlatform" :playlists="popular.platform === activePlatform ? popular.playlists : []" :loading="popular.loading"
+      <div v-if="!neteaseHome && popularPlatform" class="tile bento-rail">
+        <RecommendedAlbums :platform="popularPlatform" :playlists="popular.platform === popularPlatform ? popular.playlists : []" :loading="popular.loading"
           :failed="popular.failed" @retry="popular.retry++" @play-public="playPublic" />
       </div>
     </div>
@@ -297,7 +303,7 @@ function focusDailyView(element: Element): void {
       </div>
     </section>
     <!-- 推荐歌单：网易云推荐接口的真实歌单，与发现区热门歌单分开成区。 -->
-    <RecommendedPlaylists :playlists="recommended.playlists" :loading="recommended.loading"
+    <RecommendedPlaylists v-if="neteaseCatalogAvailable" :playlists="recommended.playlists" :loading="recommended.loading"
       :failed="recommended.failed" @retry="recommended.retry++" />
     <ListeningShelves :playlists="discovery.playlists" :preview="publicPreview" @play="playPublic" />
   </div>

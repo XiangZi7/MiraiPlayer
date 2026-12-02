@@ -28,6 +28,9 @@ import {
   type PlayerSettings,
 } from '@/stores/player'
 import { notify } from '@/services/notification'
+import { sleepDeadlineFor } from '@/services/player/sleep-timer'
+import { audioOutputSupport, listAudioOutputs } from '@/services/player/audio-output'
+import { readGlobalShortcuts, registerGlobalShortcuts } from '@/services/player/global-shortcuts'
 import { isValidUpdateProxy } from '@/services/update-preferences'
 import { useAppUpdaterStore } from '@/stores/app-updater'
 import { setCloseToTray } from '@/services/desktop'
@@ -131,6 +134,7 @@ const state = reactive({
     ...playerState.settings,
   },
   /** 已应用的正在播放面板展开状态。 */ baselinePanel: playerState.npOpen,
+  /** 已提交给桌面主窗口、等待对应回执的输出选择。 */ pendingOutput: null as { request: string; device: string } | null,
 })
 const { ready, saving, cover } = toRefs(state)
 const section = computed(() => state.history[state.historyIndex]!)
@@ -199,15 +203,29 @@ function resetSettings(): void {
 // 主窗口持续更新背景和已应用快照，保留用户尚未提交的表单内容。
 function applySnapshot(snapshot: SettingsSnapshot): void {
   const keepDraft = state.ready && hasChanges.value && !state.saving
+  const keepSleepDraft = keepDraft && playerState.settings.sleep !== state.baseline.sleep
+  const outputDraft = playerState.settings.output
+  const keepOutputDraft = state.pendingOutput === null && keepDraft && outputDraft !== state.baseline.output
   Object.assign(state.baseline, snapshot.settings)
   state.baselinePanel = snapshot.npOpen
   state.cover = snapshot.track.cover
   state.qualityPlatform = snapshot.qualityPlatform
+  playerState.sleepDeadline = typeof snapshot.sleepDeadline === 'number' && Number.isFinite(snapshot.sleepDeadline)
+    ? snapshot.sleepDeadline : null
   if (snapshot.equalizerStatus)
     playerState.equalizerStatus = snapshot.equalizerStatus
+  if (snapshot.audioOutput) Object.assign(playerState.audioOutput, snapshot.audioOutput)
+  playerState.globalShortcutsActive = snapshot.globalShortcutsActive === true
   if (!keepDraft) {
     Object.assign(playerState.settings, snapshot.settings)
     playerState.npOpen = snapshot.npOpen
+  } else if (!keepSleepDraft) playerState.settings.sleep = snapshot.settings.sleep
+  if (state.pendingOutput && snapshot.outputReceipt !== state.pendingOutput.request) {
+    playerState.settings.output = state.pendingOutput.device
+    playerState.audioOutput.busy = true
+  } else {
+    state.pendingOutput = null
+    playerState.settings.output = keepOutputDraft ? outputDraft : snapshot.settings.output
   }
   state.ready = true
 }
@@ -223,10 +241,15 @@ async function applySettings(): Promise<boolean> {
   }
   playerState.settings.updateDownloadProxy = isValidUpdateProxy(proxy) ? proxy : ''
   state.saving = true
+  const outputChanged = playerState.settings.output !== state.baseline.output
+  const previousShortcuts = state.baseline.globalShortcuts
+  const shortcutsChanged = playerState.settings.globalShortcuts !== previousShortcuts
   const action: SettingsAction = {
     kind: 'apply',
     settings: { ...playerState.settings },
     npOpen: playerState.npOpen,
+    sleepChanged: playerState.settings.sleep !== state.baseline.sleep,
+    outputRequest: isTauri() && outputChanged && !state.pendingOutput ? crypto.randomUUID() : undefined,
   }
   try {
     if (isTauri()) {
@@ -246,18 +269,36 @@ async function applySettings(): Promise<boolean> {
       if (action.settings.closeToTray !== state.baseline.closeToTray) {
         await setCloseToTray(action.settings.closeToTray)
       }
+      if (shortcutsChanged) {
+        try {
+          await registerGlobalShortcuts(action.settings.globalShortcuts)
+        } catch (error) {
+          selectSection('shortcuts')
+          notify(typeof error === 'string' ? error : '无法注册全局快捷键。', 'error')
+          return false
+        }
+        action.shortcutsApplied = true
+        playerState.globalShortcutsActive = readGlobalShortcuts(action.settings.globalShortcuts).enabled
+      }
       Object.assign(playerState.settings, action.settings)
+      if (action.outputRequest) state.pendingOutput = { request: action.outputRequest, device: action.settings.output }
       await emitTo('main', 'settings-change', action)
     } else {
+      if (action.sleepChanged) playerState.sleepDeadline = sleepDeadlineFor(action.settings.sleep) ?? null
       saveIslandPreferences()
       savePreferences()
       updater.applyPreferences(action.settings)
     }
+    const appliedOutput = state.baseline.output
     Object.assign(state.baseline, action.settings)
+    if (isTauri() && outputChanged) state.baseline.output = appliedOutput
     state.baselinePanel = action.npOpen
-    notify('设置已应用')
+    if (!isTauri() || !outputChanged) notify('设置已应用')
     return true
   } catch {
+    if (action.shortcutsApplied)
+      await registerGlobalShortcuts(previousShortcuts).catch(() => undefined)
+    state.pendingOutput = null
     notify('设置同步失败，请重试', 'error')
     return false
   } finally {
@@ -297,9 +338,29 @@ useEventListener('keydown', event => {
   if (event.key === 'Escape') void closeSettings()
 })
 
+let outputScan = 0
+
+// 浏览器预览进入此路由时主播放器会卸载，由当前页面读取宿主已授权设备。
+async function refreshLocalOutputs(): Promise<void> {
+  if (isTauri()) return
+  const scan = ++outputScan
+  Object.assign(playerState.audioOutput, audioOutputSupport(window))
+  try {
+    const devices = await listAudioOutputs(window)
+    if (!disposed && scan === outputScan) playerState.audioOutput.devices = devices
+  } catch {
+    // 暂时无法获取列表时保留最近一次成功枚举。
+  }
+}
+
+useEventListener(navigator.mediaDevices, 'devicechange', refreshLocalOutputs)
+
 // 先建立快照订阅再通知主窗口，避免新窗口错过首帧设置。
 onMounted(async () => {
-  if (!isTauri()) return
+  if (!isTauri()) {
+    void refreshLocalOutputs()
+    return
+  }
   try {
     const stop = await listen<SettingsSnapshot>('settings-snapshot', event =>
       applySnapshot(event.payload)
@@ -319,6 +380,10 @@ onMounted(async () => {
 onUnmounted(() => {
   disposed = true
   stopSnapshot?.()
+  if (!isTauri()) {
+    playerState.settings.sleep = state.baseline.sleep
+    playerState.settings.output = state.baseline.output
+  }
 })
 </script>
 

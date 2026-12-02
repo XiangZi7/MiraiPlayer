@@ -4,6 +4,7 @@ import { isTauri } from '@tauri-apps/api/core'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import QueuePanelContent from '@/components/player/QueuePanelContent.vue'
+import PlayerOutputMenu from '@/components/player/PlayerOutputMenu.vue'
 import { usePlayer } from '@/composables/usePlayer'
 import { notify } from '@/services/notification'
 
@@ -71,7 +72,7 @@ async function openSource(event: MouseEvent): Promise<void> {
     </div>
     <div class="subrow mt-[12px] flex gap-[7px]">
       <BaseButton data-lyricbtn>歌词</BaseButton
-      ><BaseButton disabled>输出 · 系统默认</BaseButton>
+      ><PlayerOutputMenu variant="compact" />
     </div>
     <!-- 在线曲目状态及原平台入口。 -->
     <div

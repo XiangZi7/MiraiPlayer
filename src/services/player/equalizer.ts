@@ -222,6 +222,8 @@ export function equalizerHeadroom(
 
 interface EqualizerEvents {
   status: (status: EqualizerStatus) => void
+  // 输出设备就绪后才让 Web Audio 接管可听的原声。
+  prepareOutput?: (context: AudioContext) => Promise<boolean>
   // MediaElementSource 无法解绑元素，调用方必须恢复唯一未接管的原声元素。
   recover: () => void
 }
@@ -411,6 +413,16 @@ export function createEqualizer(
       apply()
       return
     }
+    const candidate = context
+    if (events.prepareOutput) {
+      const ready = await events.prepareOutput(candidate)
+      if (destroyed || requestVersion !== version || context !== candidate || audio.paused || !config.enabled || supported !== true) return
+      if (!ready || candidate.state !== 'running') {
+        unavailable()
+        return
+      }
+      if (source) return
+    }
     try {
       preamp = context.createGain()
       dry = context.createGain()
@@ -530,6 +542,9 @@ export function createEqualizer(
     destroy,
     get attached() {
       return !!source
+    },
+    get outputContext() {
+      return context
     },
     get status() {
       return status

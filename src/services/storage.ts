@@ -1,4 +1,4 @@
-import { invoke, isTauri } from '@tauri-apps/api/core'
+import { Channel, invoke, isTauri } from '@tauri-apps/api/core'
 import type { MusicPlatform } from '@/api'
 import type { SourceTrack } from '@/types/prototype'
 import { apiBaseUrl } from '@/utils/http'
@@ -37,6 +37,11 @@ export interface DownloadedTrack {
 export interface CacheClearResult {
   removedFiles: number
   removedBytes: number
+}
+
+export interface DownloadProgress {
+  receivedBytes: number
+  totalBytes: number | null
 }
 
 // 浏览器预览不具备原生文件系统，调用方可据此禁用目录与下载入口。
@@ -99,11 +104,13 @@ export function listDownloads(): Promise<DownloadedTrack[]> {
 // 使用当前配置后端下载平台实际允许的音频。
 export function downloadCatalogTrack(
   track: SourceTrack,
-  options: { quality?: string } = {}
+  options: { quality?: string; taskId?: string; onProgress?: (progress: DownloadProgress) => void } = {}
 ): Promise<DownloadedTrack> {
   if (!track.catalog)
     return Promise.reject(new Error('此曲目没有可下载的音源。'))
   return storageCommand('download_catalog_track', {
+    taskId: options.taskId,
+    onProgress: options.onProgress ? new Channel(options.onProgress) : undefined,
     input: {
       apiBaseUrl,
       platform: track.catalog.platform,
@@ -114,4 +121,9 @@ export function downloadCatalogTrack(
       quality: options.quality ?? null,
     },
   })
+}
+
+// 取消指定下载的未提交部分，原生端返回是否仍可取消。
+export function cancelCatalogDownload(taskId: string): Promise<boolean> {
+  return storageCommand('cancel_catalog_download', { taskId })
 }

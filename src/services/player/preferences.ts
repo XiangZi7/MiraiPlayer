@@ -1,6 +1,7 @@
 import type { CatalogSource, SourceTrack } from '@/types/prototype'
 import type { CatalogRef } from '@/api'
 import { defaultCover } from '@/constants/music'
+import { localAudioKey } from '@/services/player/local-audio'
 import { isUpdateSource, isValidUpdateProxy } from '@/services/update-preferences'
 
 type SettingValue = string | number | boolean
@@ -15,6 +16,7 @@ export interface PlayerPreferences<T extends Record<string, SettingValue>> {
   recent: string[]
   searchHistory: string[]
   catalogTracks: SourceTrack[]
+  localTracks?: SourceTrack[]
 }
 export const preferencesKey = 'miraiMusic.preferences.v1'
 const maxSavedTracks = 3000
@@ -38,9 +40,35 @@ export function recentSearches(value: unknown): string[] {
 
 // 兼容旧版本机红心和队列使用的平台 ID；本机曲目按内容标识。
 export function preferenceTrackKey(track: SourceTrack): string {
+  if (track.localAudio) return localAudioKey(track.localAudio)
   return track.catalog
     ? `${track.catalog.platform}:${track.catalog.id}`
     : `demo:${encodeURIComponent([track.title, track.artist, track.album].join('|'))}`
+}
+
+// 保存真正在原生曲库里登记的稳定标识和显示资料，路径与播放票据由原生端管理。
+function localTrack(value: unknown): SourceTrack | undefined {
+  const row = object(value)
+  const local = object(row.localAudio)
+  if (typeof local.localId !== 'string' || !/^[\da-f]{32}$/.test(local.localId) ||
+    typeof row.title !== 'string' || !row.title.trim()) return
+  const available = local.available === true
+  return {
+    title: row.title.slice(0, 500),
+    artist: typeof row.artist === 'string' ? row.artist.slice(0, 500) : '未知歌手',
+    album: typeof row.album === 'string' ? row.album.slice(0, 500) : '—',
+    q: typeof row.q === 'string' ? row.q.slice(0, 100) : '本机音频',
+    subtitle: available ? null : '文件不可用，可重新选择原始音频',
+    dur: typeof row.dur === 'number' && Number.isFinite(row.dur) ? Math.max(0, Math.min(86400, row.dur)) : 0,
+    cover: defaultCover,
+    glow: 'rgba(110,140,255,.55)',
+    mine: true,
+    localAudio: {
+      localId: local.localId,
+      status: local.status === 'full' || local.status === 'preview' || local.status === 'unknown' ? local.status : null,
+      available,
+    },
+  }
 }
 
 // 酷狗文件可在不同专辑重复收录；优先用专辑曲目编号区分，缺失时使用已知专辑编号。
@@ -169,6 +197,7 @@ export function readPlayerPreferences<T extends Record<string, SettingValue>>(
     recent: [],
     searchHistory: [],
     catalogTracks: [],
+    localTracks: [],
   }
   try {
     const text = localStorage.getItem(preferencesKey)
@@ -177,6 +206,8 @@ export function readPlayerPreferences<T extends Record<string, SettingValue>>(
     if (saved.version !== 1) return result
     const settings = object(saved.settings)
     for (const key of Object.keys(defaults)) {
+      // 睡眠定时和音频设备均从会话缺省值开始，忽略旧版写入的展示名称。
+      if (key === 'sleep' || key === 'output') continue
       const value = settings[key]
       if (
         typeof value !== typeof defaults[key] ||
@@ -217,6 +248,10 @@ export function readPlayerPreferences<T extends Record<string, SettingValue>>(
         .slice(0, maxSavedTracks)
         .map(publicTrack)
         .filter((track): track is SourceTrack => !!track)
+    if (Array.isArray(saved.localTracks))
+      result.localTracks = saved.localTracks.slice(0, maxSavedTracks)
+        .map(localTrack)
+        .filter((track): track is SourceTrack => !!track)
   } catch {
     /* 无本机存储权限或损坏 JSON 时维持默认设置。 */
   }
@@ -246,13 +281,13 @@ export function writePlayerPreferences<T extends Record<string, SettingValue>>(
             'weather',
             'motion',
             'glassStyle',
+            'language',
             'bannerCharacter',
             'crossfade',
             'quality',
             'kugouQuality',
             'kuwoQuality',
             'bottomSpectrum',
-            'output',
             'eq',
             'eqEnabled',
             'eqPreamp',
@@ -263,13 +298,13 @@ export function writePlayerPreferences<T extends Record<string, SettingValue>>(
             'cacheDirectory',
             'downloadDirectory',
             'rememberPlayback',
-            'sleep',
             'deskLyrics',
             'deskLock',
             'lyricIsland',
             'lyricIslandSnap',
             'trayMini',
             'smtc',
+            'globalShortcuts',
           ].includes(key)
         )
       ),
@@ -284,11 +319,12 @@ export function writePlayerPreferences<T extends Record<string, SettingValue>>(
       recent: keys(preferences.recent),
       searchHistory: recentSearches(preferences.searchHistory),
       catalogTracks,
+      localTracks: (preferences.localTracks ?? []).slice(0, maxSavedTracks)
+        .map(localTrack)
+        .filter((track): track is SourceTrack => !!track),
     })
     if (serialized.length > maxPreferenceLength) return false
     localStorage.setItem(preferencesKey, serialized)
     return true
   } catch {
-    return false
-  }
-}
+ 

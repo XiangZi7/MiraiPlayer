@@ -28,6 +28,7 @@ import MusicComments from '@/components/player/comments/music-comments.vue'
 import MvVideoPlayer from '@/pages/mv/components/mv-video-player.vue'
 import { notify } from '@/services/notification'
 import { platformNames } from '@/services/player/catalog'
+import { rememberCatalogMvCapabilities } from '@/composables/useCatalogCapabilities'
 import { formatTime } from '@/utils/format'
 
 defineOptions({ name: 'MvView' })
@@ -142,6 +143,7 @@ watch(
     try {
       const result = await getMvCapabilities(request.signal)
       if (request.signal.aborted) return
+      rememberCatalogMvCapabilities(result)
       state.capabilities = result[platform] ?? null
       state.capabilityStatus = 'ready'
     } catch {

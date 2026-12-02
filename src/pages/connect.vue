@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onDeactivated, reactive, toRefs, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onDeactivated, reactive, toRefs, watch } from 'vue'
 import type { MusicPlatform } from '@/api'
 import { useRoute } from 'vue-router'
 import BaseButton from '@/components/ui/BaseButton.vue'
@@ -10,9 +10,11 @@ import PlatformConnectionDialog from '@/components/player/PlatformConnectionDial
 import EmptyState from '@/components/ui/EmptyState.vue'
 import { usePlatformImport } from '@/composables/usePlatformImport'
 import { usePlatformQrLogin } from '@/composables/usePlatformQrLogin'
+import { recentHistoryPlatforms, useCatalogCapabilities } from '@/composables/useCatalogCapabilities'
 import { defaultCover, platformNames } from '@/services/player/catalog'
 import { kugouEditionNames, tuneWeaveAccounts, tuneWeaveDesktop, type TuneWeavePlatform } from '@/services/player/tuneweave-session'
 
+const KugouAccountPlaylists = defineAsyncComponent(() => import('@/pages/connect-account-playlists.vue'))
 const route = useRoute()
 const importer = usePlatformImport()
 const {
@@ -52,12 +54,18 @@ const state = reactive({
   dialogMode: 'profile' as 'profile' | 'login' | 'favorites',
   // 账号歌单只在独立选择弹窗展示，不占据平台页主体。
   selectionOpen: false,
+  // 每次打开连接弹窗时单独选择，本次扫码才会申请平台最近播放权限。
+  historyOptIn: false,
+  // 原生酷狗账号目录按已登录版型独立打开。
+  accountPlaylistsOpen: false,
 })
 const { dialogOpen, dialogPlatform, dialogMode, selectionOpen } = toRefs(state)
+useCatalogCapabilities('recentHistory')
+const historySupported = computed(() => state.dialogPlatform === 'netease' && recentHistoryPlatforms.value.includes('netease'))
 const loginEnabled = computed(
   () => state.dialogOpen && state.dialogMode === 'login'
 )
-const login = usePlatformQrLogin(dialogPlatform, loginEnabled)
+const login = usePlatformQrLogin(dialogPlatform, loginEnabled, computed(() => historySupported.value && state.historyOptIn))
 const {
   status: loginStatus,
   qrCodeUrl: loginQrCodeUrl,
@@ -111,6 +119,8 @@ function openConnectionDialog(
   mode: 'profile' | 'login' | 'favorites' = platform === 'kuwo' ? 'profile' : 'login'
 ): void {
   state.selectionOpen = false
+  state.accountPlaylistsOpen = false
+  state.historyOptIn = false
   state.dialogMode = mode
   state.dialogPlatform = platform
   clearProfileError()
@@ -291,6 +301,12 @@ onDeactivated(() => {
             @click="openConnectionDialog(card.id, 'favorites')"
           >{{ nativeAccountLabel(card.id) }}</BaseButton>
         </div>
+        <BaseButton
+          v-if="card.id === 'kugou' && tuneWeaveDesktop && tuneWeaveAccounts.kugou?.edition"
+          class="mt-2 min-h-8 rounded-full border border-white/20 px-3 text-xs font-bold text-white hover:bg-white/10"
+          aria-haspopup="dialog"
+          @click="state.accountPlaylistsOpen = true"
+        >打开酷狗账号歌单</BaseButton>
         <!-- 卡片按钮展开连接表单，或读取已关联的公开歌单。 -->
         <BaseButton
           class="plat-btn min-h-[36px] rounded-full text-[12.5px] font-extrabold"
@@ -532,7 +548,7 @@ onDeactivated(() => {
         id="playlist-share-help"
         class="src-note mt-[8px] text-[12px]"
       >
-        自动识别平台并去重；已导入歌单会更新。支持公开歌单详情链接，短链接暂不展开。
+        自动识别平台并去重，已导入的歌单会更新。支持公开歌单详情链接和网易云 163cn.tv 歌单分享短链。
       </p>
     </form>
     <!-- 批次操作区：公共按钮停止任务或仅重试未完成项，不重复展示错误通知。 -->
@@ -560,6 +576,7 @@ onDeactivated(() => {
         >重试未完成项（{{ retryTasks.length }}）</BaseButton
       >
     </div>
+    <KugouAccountPlaylists v-if="tuneWeaveDesktop && tuneWeaveAccounts.kugou?.edition" v-model="state.accountPlaylistsOpen" />
     <!-- 平台连接区：公共弹窗提供扫码确认身份或主页链接关联。 -->
     <PlatformConnectionDialog
       v-model="dialogOpen"
@@ -573,6 +590,9 @@ onDeactivated(() => {
       :login-qr-code-url="loginQrCodeUrl"
       :login-error="loginError"
       :login-profile="loginProfile"
+      :history-supported="historySupported"
+      :history-opt-in="state.historyOptIn"
+      @update:history-opt-in="state.historyOptIn = $event"
       @mode-change="dialogMode = $event"
       @login="refreshLogin"
       @profile="submitProfile"

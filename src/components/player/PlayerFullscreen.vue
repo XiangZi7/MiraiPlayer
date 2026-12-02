@@ -20,6 +20,7 @@ import BaseButton from '@/components/ui/BaseButton.vue'
 import SlidingTabs from '@/components/ui/SlidingTabs.vue'
 import PlayerPlayButton from '@/components/player/PlayerPlayButton.vue'
 import PlayerTrackMetadata from '@/components/player/PlayerTrackMetadata.vue'
+import PlayerOutputMenu from '@/components/player/PlayerOutputMenu.vue'
 import FullscreenScenery from '@/components/player/FullscreenScenery.vue'
 import { isQueueNavigationKey } from '@/components/player/QueueList.vue'
 import QueuePanelContent from '@/components/player/QueuePanelContent.vue'
@@ -794,27 +795,7 @@ const dust = [
                 fill="currentColor"
                 stroke="none"
               /></svg></BaseButton
-          ><BaseButton
-            class="ctl small grid h-[36px] w-[36px] flex-none place-items-center rounded-full border-none bg-transparent text-inherit"
-            disabled
-            aria-label="输出设备：系统默认"
-            title="输出设备 · 系统默认"
-            ><svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-            >
-              <rect
-                x="3"
-                y="4"
-                width="18"
-                height="12"
-                rx="2"
-              />
-              <path d="M8 20h8M12 16v4" /></svg
-          ></BaseButton>
+          ><PlayerOutputMenu above />
           <div
             class="fs-vol flex flex-none items-center gap-[8px] opacity-[.9]"
           >

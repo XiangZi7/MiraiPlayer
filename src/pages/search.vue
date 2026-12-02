@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import BaseButton from '@/components/ui/BaseButton.vue'
 import PlayerSearchBox from '@/components/player/PlayerSearchBox.vue'
-import { computed } from 'vue'
+import { computed, nextTick, useTemplateRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import type { MvSummary } from '@/api'
+import type { CatalogSearchKind, CollectionSearchItem } from '@/api/search-discovery'
 import TrackList from '@/components/player/TrackList.vue'
 import TrackRow from '@/components/player/TrackRow.vue'
 import TrackTableHeader from '@/components/player/TrackTableHeader.vue'
@@ -13,6 +14,7 @@ import {
   searchPageSize,
   useCatalogSearch,
 } from '@/composables/useCatalogSearch'
+import { onlineCatalogPlatforms } from '@/composables/useCatalogCapabilities'
 import { usePlayer } from '@/composables/usePlayer'
 import {
   catalogKey,
@@ -37,22 +39,30 @@ const {
   retry,
   kind,
   activeKind,
-  supportsPlaylists,
-  supportsMvs,
+  supportedKinds,
 } = useCatalogSearch(state)
-const sources = { ...platformNames, local: '本地曲库' } as const
-const kinds = computed(() => [
-  { label: '歌曲', value: 'tracks' },
-  ...(supportsPlaylists.value ? [{ label: '歌单', value: 'playlists' }] : []),
-  ...(supportsMvs.value ? [{ label: 'MV', value: 'mvs' }] : []),
-])
-const searchInputLabel = computed(() =>
-  activeKind.value === 'mvs'
-    ? '搜索 MV、歌手'
-    : activeKind.value === 'playlists'
-      ? '搜索歌单'
-      : '搜索歌曲、歌手'
-)
+const sources = computed(() => [...onlineCatalogPlatforms.value, 'local' as const])
+const sourceButtons = useTemplateRef<HTMLElement>('sourceButtons')
+// 后端移除已聚焦的平台时，把焦点交给当前有效曲库。
+watch(sources, async options => {
+  const focused = document.activeElement
+  const previous = focused instanceof HTMLElement && focused.dataset.searchSource
+  if (!previous || !sourceButtons.value?.contains(focused) || options.some(source => source === previous)) return
+  await nextTick()
+  if (document.activeElement !== document.body) return
+  const next = sourceButtons.value?.querySelector<HTMLElement>('[aria-pressed="true"]')
+  if (next?.getClientRects().length) next.focus({ preventScroll: true })
+})
+const kindLabels: Record<CatalogSearchKind, string> = {
+  tracks: '歌曲', playlists: '歌单', artists: '歌手', albums: '专辑', mvs: 'MV',
+}
+const kinds = computed(() => supportedKinds.value.map(value => ({ label: kindLabels[value], value })))
+const resultLabel = computed(() => kindLabels[activeKind.value])
+const searchInputLabel = computed(() => {
+  if (activeKind.value === 'tracks') return '搜索歌曲、歌手'
+  if (activeKind.value === 'mvs') return '搜索 MV、歌手'
+  return `搜索${resultLabel.value}`
+})
 const songPage = computed(() =>
   result.value && 'tracks' in result.value ? result.value : null
 )
@@ -62,20 +72,13 @@ const playlistPage = computed(() =>
 const mvPage = computed(() =>
   result.value && 'videos' in result.value ? result.value : null
 )
-const unit = computed(() =>
-  activeKind.value === 'mvs'
-    ? '个 MV'
-    : activeKind.value === 'playlists'
-      ? '个歌单'
-      : '首'
+const collectionPage = computed(() =>
+  result.value && 'items' in result.value ? result.value : null
 )
-const emptyMessage = computed(() =>
-  activeKind.value === 'mvs'
-    ? '没有找到匹配的 MV'
-    : activeKind.value === 'playlists'
-      ? '没有找到匹配的歌单'
-      : '没有找到匹配的歌曲'
-)
+const hasMore = computed(() => mvPage.value?.hasMore || collectionPage.value?.hasMore || false)
+const units = { tracks: '首', playlists: '个歌单', artists: '位歌手', albums: '张专辑', mvs: '个 MV' } as const
+const unit = computed(() => units[activeKind.value])
+const emptyMessage = computed(() => `没有找到匹配的${activeKind.value === 'mvs' ? ' ' : ''}${resultLabel.value}`)
 const onlineRows = computed(() =>
   (songPage.value?.tracks || []).map(toSourceTrack)
 )
@@ -117,14 +120,22 @@ function openPlaylist(id: string): void {
   )
 }
 
+// 用目录结果的稳定平台编号打开现有歌手或专辑详情，保留搜索页的分页位置。
+function openCollection(item: CollectionSearchItem): void {
+  const page = collectionPage.value
+  if (!page || (activeKind.value !== 'artists' && activeKind.value !== 'albums')) return
+  const kind = activeKind.value === 'artists' ? 'artist' : 'album'
+  const { fullPath } = router.resolve({
+    path: '/' + kind,
+    query: { platform: page.platform, id: item.id, name: item.title },
+  })
+  controller()?.navigate(kind, undefined, false, fullPath)
+}
+
 // 只接受当前平台提供的搜索类型，并将分页交给搜索状态处理。
 function selectKind(value: string): void {
-  if (
-    value === 'tracks' ||
-    (value === 'playlists' && supportsPlaylists.value) ||
-    (value === 'mvs' && supportsMvs.value)
-  )
-    kind.value = value
+  const selected = supportedKinds.value.find(option => option === value)
+  if (selected) kind.value = selected
 }
 
 // MV 链接携带视频自己的平台和编号，可独立打开或复制。
@@ -172,22 +183,24 @@ const searchLabel = computed(() =>
       :label="searchInputLabel"
     />
     <div class="mt-3 flex flex-wrap items-center justify-between gap-3">
-      <!-- 曲库选择区：三个在线平台共用关键词，保留本地曲库筛选。 -->
+      <!-- 曲库选择区：使用服务端公布的在线平台，并保留本地曲库筛选。 -->
       <div
+        ref="sourceButtons"
         class="search-tags flex flex-wrap items-center gap-[7px]"
         role="group"
         aria-label="搜索曲库"
       >
         <BaseButton
-          v-for="(label, key, order) in sources"
+          v-for="key in sources"
           :key="key"
+          :data-search-source="key"
           class="src-chip"
           :class="{ on: platform === key }"
           :aria-pressed="platform === key"
           @click="platform = key"
-          >{{ label
+          >{{ key === 'local' ? '本地曲库' : platformNames[key]
           }}<span
-            v-if="order === 0"
+            v-if="key === 'netease'"
             class="pop-hot-tag pop-sticker"
             style="--pop-sticker-angle: 6deg"
             aria-hidden="true"
@@ -262,7 +275,8 @@ const searchLabel = computed(() =>
           v-else-if="
             !onlineRows.length &&
             !playlistPage?.playlists.length &&
-            !mvPage?.videos.length
+            !mvPage?.videos.length &&
+            !collectionPage?.items.length
           "
           class="pop-search-empty"
           role="img"
@@ -367,6 +381,26 @@ const searchLabel = computed(() =>
             </div>
           </BaseButton>
         </div>
+        <!-- 歌手与专辑摘要复用搜索结果卡片，完整作品由详情页按需读取。 -->
+        <div
+          v-else-if="collectionPage"
+          class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,260px),1fr))] gap-2"
+          :aria-label="resultLabel + '搜索结果'"
+        >
+          <BaseButton
+            v-for="item in collectionPage.items"
+            :key="item.id"
+            class="artist-card playlist-hit"
+            :title="item.title"
+            @click="openCollection(item)"
+          >
+            <img :src="item.coverUrl || defaultCover" alt="" loading="lazy" decoding="async" />
+            <div class="min-w-0">
+              <strong class="block truncate text-[13px]">{{ item.title }}</strong>
+              <small v-if="item.description" class="block truncate text-xs opacity-70">{{ item.description }}</small>
+            </div>
+          </BaseButton>
+        </div>
         <template v-else>
           <!-- 在线歌曲继续按服务端分页，表头和行与曲库列表共用。 -->
           <TrackTableHeader v-if="onlineRows.length" />
@@ -391,9 +425,9 @@ const searchLabel = computed(() =>
           :unit="unit"
         />
         <nav
-          v-else-if="mvPage && (pageNum > 1 || mvPage.hasMore)"
+          v-else-if="(mvPage || collectionPage) && (pageNum > 1 || hasMore)"
           class="mt-4 flex items-center justify-center gap-3 text-xs"
-          aria-label="MV 分页"
+          :aria-label="resultLabel + ' 分页'"
         >
           <BaseButton
             class="mv-page-button"
@@ -404,7 +438,7 @@ const searchLabel = computed(() =>
           <span>第 {{ pageNum }} 页</span>
           <BaseButton
             class="mv-page-button"
-            :disabled="!mvPage.hasMore"
+            :disabled="!hasMore"
             @click="pageNum++"
             >下一页</BaseButton
           >

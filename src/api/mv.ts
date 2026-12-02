@@ -1,13 +1,14 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import type { MusicPlatform } from '@/api'
 import type { CommentCapabilities } from '@/api/comments'
-import { httpGet } from '@/utils/http'
+import { HttpError, httpGet } from '@/utils/http'
 
 export interface MvCapabilities extends CommentCapabilities {
   search: boolean
   detail: boolean
   playback: boolean
   related: boolean
+  trackLookup?: boolean
 }
 
 export interface MvSummary {
@@ -50,6 +51,46 @@ export interface MvSearchPage extends MvPage {
 export interface MvRelated {
   kind: 'related' | 'artist'
   videos: MvSummary[]
+}
+
+type TrackMvLookup =
+  | { status: 'found'; id: string }
+  | { status: 'missing' | 'unsupported' }
+
+// 按所选歌曲的原平台与发行版本查询 MV，区分无关联和旧服务缺少此入口。
+export async function getTrackMv(
+  platform: MusicPlatform,
+  trackId: string,
+  signal: AbortSignal,
+  kugouAlbumAudioId?: string
+): Promise<TrackMvLookup> {
+  signal.throwIfAborted()
+  try {
+    const result = await httpGet<{ id: string | null }>(
+      `/${platform}/tracks/${encodeURIComponent(trackId)}/mv`,
+      {
+        signal,
+        params: platform === 'kugou' && kugouAlbumAudioId ? { kugouAlbumAudioId } : undefined,
+      }
+    )
+    signal.throwIfAborted()
+    if (result?.id == null) return { status: 'missing' }
+    if (typeof result.id !== 'string' || !/^[1-9]\d{0,19}$/.test(result.id))
+      throw new Error('音乐服务没有返回有效的 MV 编号，请重试。')
+    return { status: 'found', id: result.id }
+  } catch (error) {
+    signal.throwIfAborted()
+    if (error instanceof HttpError) {
+      if (
+        error.status === 501 ||
+        error.name === 'route_not_found' ||
+        error.name === 'mv_capability_unsupported'
+      )
+        return { status: 'unsupported' }
+      if (error.status === 404) return { status: 'missing' }
+    }
+    throw error
+  }
 }
 
 // 网易云桌面端从当前设备读取平台公开的 MV 详情和播放许可。
