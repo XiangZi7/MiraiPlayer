@@ -11,7 +11,7 @@ import { getNeteaseAccountMode } from '@/api/netease-home'
 import { defaultCover, emptyTrack, isLinkedMusicPlatform, playbackQualityKeys } from '@/constants/music'
 import { notify } from '@/services/notification'
 import { catalogPlaybackKey, playbackPreferenceKey, recentSearches } from '@/services/player/preferences'
-import { isPlayableTrack } from '@/services/player/local-audio'
+import { isBrowserAudioFile, isPlayableTrack, toBrowserAudioTrack } from '@/services/player/local-audio'
 import { favoriteHint, favoriteKey, favoriteTarget } from '@/services/player/favorites'
 import { apiBaseUrl } from '@/utils/http'
 
@@ -976,28 +976,24 @@ export function mountSourcePlayer(root, options = {}) {
     if (b > 1024) return Math.round(b / 1024) + ' KB'
     return b + ' B'
   }
-  // 保留本地文件条目的录入流程，无封面时使用通用占位图。
+  // 将单个或全部已选择的网页文件加入本次会话曲库，队列行不再持有已登记的文件引用。
   function addUploadToLibrary(i) {
-    var f = state.uploads[i]
-    if (!f || f.added) return
-    var base = f.name.replace(/\.[^.]+$/, '')
-    TRACKS.push({
-      title: base,
-      artist: '本地文件',
-      album: '我上传的',
-      dur: 0,
-      cover: defaultCover,
-      q: '本地资料',
-      glow: 'rgba(140,160,255,.5)',
-      mine: true,
-    })
-    f.added = true
-    state.upAdded++
-    state.upMsg = '已登记《' + base + '》的文件信息。'
+    const items = i === undefined ? state.uploads : [state.uploads[i]]
+    let added = 0
+    for (const item of items) {
+      if (!item?.file || item.added) continue
+      TRACKS.push(toBrowserAudioTrack(item.file))
+      delete item.file
+      item.added = true
+      added++
+    }
+    if (!added) return
+    state.upAdded += added
     buildLists()
     state._pageKey = ''
     state._srcKey = ''
     render()
+    notify(`已加入 ${added} 首本机音频。`)
   }
 
   /* fullscreen ambience colours: three tints derived from the track's own glow colour —
@@ -1558,23 +1554,13 @@ export function mountSourcePlayer(root, options = {}) {
     state.queue = [...new Set(indices.filter(index => isPlayableTrack(TRACKS[index])))]
     selectTrack(index, true)
   }
-  // 按实际位置开始播放，保留交换歌单里的重复项与顺序。
+  // 按实际位置开始播放，保留本机歌单副本里的重复项与顺序。
   function playOrderedTracks(indices, position) {
     if (!isPlayableTrack(TRACKS[indices[position]])) return
     const playable = index => isPlayableTrack(TRACKS[index])
     radio.reset()
     state.queue = indices.filter(playable)
     selectQueuePosition(indices.slice(0, position).filter(playable).length)
-  }
-  // 在保留当前播放的情况下，把交换歌单的可播放项按顺序追加到末尾。
-  function appendTracks(indices) {
-    const playable = indices.filter(index => isPlayableTrack(TRACKS[index]))
-    if (!playable.length) return
-    const current = qpos()
-    radio.reset()
-    state.queue = [...state.queue, ...playable]
-    state.queuePosition = current
-    render()
   }
   // 点击、键盘和循环切歌都选择实际队列位置。
   function selectQueuePosition(position, direction) {
@@ -2067,11 +2053,13 @@ export function mountSourcePlayer(root, options = {}) {
       })
     }
     var fi = p.querySelector('[data-file-input]')
+    // 选择或拖入文件后只保留有效格式，实际内容等用户加入本机曲库后再解码。
     function takeFiles(list) {
-      if (!list || !list.length) return
-      for (var i = 0; i < list.length; i++) {
-        var f = list[i]
-        var folder = ''
+      if (destroyed || !list?.length) return
+      let selected = 0
+      for (const f of list) {
+        if (!isBrowserAudioFile(f)) continue
+        let folder = ''
         if (f.webkitRelativePath) folder = f.webkitRelativePath.split('/')[0]
         else if (f._fold) folder = f._fold
         state.uploads.push({
@@ -2080,12 +2068,12 @@ export function mountSourcePlayer(root, options = {}) {
           ext: (f.name.split('.').pop() || '').toUpperCase(),
           added: false,
           folder: folder,
+          file: f,
         })
+        selected++
       }
-      state.upMsg =
-        '已读取 ' +
-        list.length +
-        ' 个文件，可登记文件名和大小。'
+      const skipped = list.length - selected
+      if (skipped) notify(selected ? `跳过 ${skipped} 个空文件或不支持的格式。` : '未找到所支持格式的非空音频文件。', selected ? 'info' : 'error')
       state._srcKey = ''
       render()
     }
@@ -2553,7 +2541,6 @@ export function mountSourcePlayer(root, options = {}) {
     closeStage,
     playTracks,
     playOrderedTracks,
-    appendTracks,
     startRadio: radio.start,
     startPrivateFm,
     toggleRadio,

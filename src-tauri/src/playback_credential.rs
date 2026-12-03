@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use tauri::Manager;
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -7,12 +8,12 @@ pub struct PlaybackCredential {
     token: String,
 }
 
-// 限定为主窗口和当前音乐服务，防止不同服务共用设备授权。
+// 限定为主窗口、当前应用标识和音乐服务，隔离开发版的设备授权。
 fn credential_target(window: &tauri::WebviewWindow, server: &str) -> Result<String, String> {
     if window.label() != "main" || server.len() > 512 || server.chars().any(char::is_control) {
         return Err("无法访问网易云播放授权".into());
     }
-    Ok(format!("com.admin.miraimusic/netease/{server}"))
+    Ok(format!("{}/netease/{server}", window.config().identifier))
 }
 
 // 启动时只读取本应用的设备授权，普通应用设置中不包含凭证。

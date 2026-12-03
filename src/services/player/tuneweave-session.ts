@@ -78,7 +78,7 @@ type Challenge = {
   transactionId: string
   qrUrl?: string
   qrImage?: string
-  expiresIn?: number
+  expiresAt?: string | null
 }
 type LoginResult = {
   status: 'waiting' | 'scanned' | 'confirmed' | 'expired' | 'failed'
@@ -116,7 +116,7 @@ export async function refreshTuneWeaveAccount(
   else tuneWeaveAccounts[platform] = favoriteAccount(account)
 }
 
-// 用户点击后才请求酷狗二维码或酷我验证码；短信注册许可取自本次明确勾选。
+// 进入酷狗扫码流程时申请二维码；酷我验证码需在用户明确同意注册后申请。
 export function beginTuneWeaveLogin(
   options:
     | { platform: 'kuwo'; phone: string; allowAccountCreation: boolean }

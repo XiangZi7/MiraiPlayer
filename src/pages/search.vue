@@ -2,8 +2,8 @@
 import BaseButton from '@/components/ui/BaseButton.vue'
 import PlayerSearchBox from '@/components/player/PlayerSearchBox.vue'
 import { computed, nextTick, useTemplateRef, watch } from 'vue'
-import { useRouter } from 'vue-router'
-import type { MvSummary } from '@/api'
+import { useRoute, useRouter } from 'vue-router'
+import { musicPlatforms, type MvSummary } from '@/api'
 import type { CatalogSearchKind, CollectionSearchItem } from '@/api/search-discovery'
 import TrackList from '@/components/player/TrackList.vue'
 import TrackRow from '@/components/player/TrackRow.vue'
@@ -27,8 +27,21 @@ import { firstTrackIndices } from '@/services/player/library'
 import { formatTime } from '@/utils/format'
 
 const router = useRouter()
+const route = useRoute()
 const { state, tracks, controller } = usePlayer()
 const { registerCatalogTracks } = usePlayerStore()
+const linkedSource = computed(() => {
+  if (route.meta.playerPage !== 'search') return undefined
+  const requested = musicPlatforms.find(source => source === route.query.platform)
+  return requested && onlineTrackPlatforms.value.includes(requested) ? requested : undefined
+})
+// 服务确认曲库可用后打开歌曲类别，跨平台进入时清除上一个曲库的查词。
+watch(linkedSource, source => {
+  if (!source) return
+  if (state.searchPlatform !== source) state.query = ''
+  state.searchPlatform = source
+  state.searchKind = 'tracks'
+}, { immediate: true, flush: 'sync' })
 const {
   query,
   platform,

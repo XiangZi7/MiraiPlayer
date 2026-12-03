@@ -1,4 +1,5 @@
 import { convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core'
+import { toRaw } from 'vue'
 import { defaultCover } from '@/constants/music'
 import { replayGainScale } from '@/services/player/replay-gain'
 import type { AuthorizedPcmFile } from '@/services/player/local-audio-transition'
@@ -21,7 +22,40 @@ interface LocalAudioImport {
   skippedCount: number
 }
 
-// 稳定键只包含原生清单 ID，可用于队列、进度和本机红心。
+const browserFileExtensions = new Set(['mp3', 'flac', 'aac', 'm4a', 'wav', 'ogg', 'opus'])
+const browserAudioIdPrefix = 'browser-'
+const browserFiles = new WeakMap<LocalAudioSource, File>()
+let nextBrowserId = 0
+
+// 只将非空音频文件送入选取队列，格式能否解码仍由浏览器确认。
+export function isBrowserAudioFile(file: File): boolean {
+  const extension = /\.([a-z0-9]+)$/i.exec(file.name)?.[1]
+  return file.size > 0 && !!extension && browserFileExtensions.has(extension.toLowerCase())
+}
+
+// 浏览器的播放标识只存在当前文档，用于区分可持久化的原生清单标识。
+export function isBrowserAudioKey(key: string): boolean {
+  return key.startsWith('local:' + browserAudioIdPrefix)
+}
+
+// 将文件引用与当前会话曲目关联，文件内容及播放地址不进入响应式曲库。
+export function toBrowserAudioTrack(file: File): SourceTrack {
+  const localAudio: LocalAudioSource = { localId: browserAudioIdPrefix + ++nextBrowserId, status: null, available: true }
+  browserFiles.set(localAudio, file)
+  return {
+    title: file.name.replace(/\.[^.]+$/, '') || file.name,
+    artist: '本地文件',
+    album: '—',
+    cover: defaultCover,
+    q: `${file.name.slice(file.name.lastIndexOf('.') + 1).toUpperCase()} · 本机音频`,
+    dur: 0,
+    glow: 'rgba(110,140,255,.55)',
+    mine: true,
+    localAudio,
+  }
+}
+
+// 本机曲目键只包含清单或当前网页标识，用于队列和本机红心。
 export function localAudioKey(source: LocalAudioSource): string {
   return 'local:' + source.localId
 }
@@ -77,9 +111,15 @@ export function registerDownloadedLocalAudio(key: string): Promise<LocalAudioTra
   return callLocal('register_downloaded_local_audio', { key })
 }
 
-// 点播时换取短期的原生媒体票据，统一交给当前音频元素读取。
-export async function openLocalAudio(source: LocalAudioSource, signal: AbortSignal): Promise<{ url: string; gain: number } | null> {
+// 点播时取得当前音频元素使用的地址，浏览器对象 URL 由该元素的播放生命周期释放。
+export async function openLocalAudio(source: LocalAudioSource, signal: AbortSignal): Promise<{ url: string; gain: number; release?: () => void } | null> {
   signal.throwIfAborted()
+  if (isBrowserAudioKey(localAudioKey(source))) {
+    const file = browserFiles.get(toRaw(source))
+    if (!file) return null
+    const url = URL.createObjectURL(file)
+    return { url, gain: 1, release: () => URL.revokeObjectURL(url) }
+  }
   const result = await callLocal<string | { ticket: string; replayGain?: unknown } | null>('open_local_audio', { id: source.localId })
   signal.throwIfAborted()
   if (result === null) return null

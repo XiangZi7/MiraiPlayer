@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, useId } from 'vue'
+import { computed, onBeforeUnmount, reactive, useId, watch } from 'vue'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import SlidingTabs from '@/components/ui/SlidingTabs.vue'
+import PlatformLoginQr from '@/components/player/PlatformLoginQr.vue'
 import { notify } from '@/services/notification'
 import { platformNames } from '@/services/player/catalog'
 import {
@@ -19,6 +21,10 @@ import {
 const props = defineProps<{ platform: TuneWeavePlatform }>()
 const id = useId()
 const setupUrl = 'https://github.com/MOPELotus/TuneWeave#快速开始'
+const kugouEditions = [
+  { value: 'standard', label: kugouEditionNames.standard },
+  { value: 'concept', label: kugouEditionNames.concept },
+] as const
 const account = computed(() => tuneWeaveAccounts[props.platform])
 const name = computed(() => platformNames[props.platform])
 const state = reactive({
@@ -38,13 +44,27 @@ const state = reactive({
   qr: '',
   /** 酷狗已扫码、正在等待手机确认。 */
   scanned: false,
-  /** 当前按钮触发的用户操作。 */
+  /** 当前酷狗二维码失败或过期时在扫码框显示的原因。 */
+  qrError: '',
+  /** 当前请求中的登录、验证或退出操作。 */
   busy: '' as '' | 'starting' | 'verifying' | 'logout',
 })
 const editionName = computed(() => kugouEditionNames[state.edition])
+const qrMessage = computed(() => {
+  if (state.qrError) return state.qrError
+  if (state.scanned) return '已扫码，请在手机上确认。'
+  if (state.qr) return `请使用酷狗${editionName.value} App 扫码。`
+  return '正在向酷狗申请二维码…'
+})
 let generation = 0
 let poll: ReturnType<typeof setTimeout> | undefined
 let expiry: ReturnType<typeof setTimeout> | undefined
+
+// 切换酷狗版本时，自动用对应的新二维码替换上一次扫码。
+function selectEdition(value: string): void {
+  const edition = kugouEditions.find(option => option.value === value)
+  if (edition) state.edition = edition.value
+}
 
 // 结束当前二维码或短信流程，并使迟到的响应不能重新打开旧流程。
 function cancelChallenge(): void {
@@ -56,21 +76,22 @@ function cancelChallenge(): void {
   state.transaction = ''
   state.qr = ''
   state.scanned = false
-  state.intent = 'login'
+  state.qrError = ''
   state.code = ''
   state.busy = ''
 }
 
-// 统一通过播放器通知反馈连接、验证及注销错误。
-function showError(error: unknown): void {
-  notify(
-    error instanceof Error
-      ? error.message
-      : typeof error === 'string'
-        ? error
-        : '平台账号连接失败，请重试。',
-    'error'
-  )
+// 将原生登录错误转换为供扫码状态或播放器通知使用的文本。
+function errorMessage(error: unknown): string {
+  const message = error instanceof Error ? error.message : error
+  return typeof message === 'string' && message ? message : '平台账号连接失败。'
+}
+
+// 扫码错误保留在二维码区域；短信错误沿用播放器通知。
+function failChallenge(error: unknown): void {
+  cancelChallenge()
+  if (props.platform === 'kugou') state.qrError = errorMessage(error)
+  else notify(errorMessage(error), 'error')
 }
 
 // 桌面端在系统浏览器打开 TuneWeave 项目的本机启动说明。
@@ -86,22 +107,26 @@ function openSetup(event: MouseEvent): void {
 async function verify(): Promise<void> {
   const version = generation
   const platform = props.platform
+  const edition = state.edition
   if (!state.transaction || state.busy) return
   if (platform === 'kuwo') {
     if (!/^\d{5}$/.test(state.code)) return
     state.busy = 'verifying'
   }
   try {
+    // 版本切换时立即禁止旧二维码更新账号，不等待观察器取消旧事务。
+    const isCurrent = () => version === generation && edition === state.edition
     const status = await finishTuneWeaveLogin(
       platform,
       state.transaction,
       platform === 'kuwo' ? state.code : undefined,
-      () => version === generation
+      isCurrent
     )
-    if (version !== generation) return
+    if (!isCurrent()) return
     if (status === 'confirmed') {
       state.transaction = ''
       cancelChallenge()
+      state.intent = 'login'
       state.phone = ''
       state.allowCreation = false
       return
@@ -116,17 +141,16 @@ async function verify(): Promise<void> {
     }
     throw new Error(
       status === 'expired'
-        ? '本次登录已过期，请重新获取。'
-        : '平台未确认本次登录，请重新获取。'
+        ? '本次登录已过期。'
+        : '平台未确认本次登录。'
     )
   } catch (error) {
     if (version !== generation) return
-    cancelChallenge()
-    showError(error)
+    failChallenge(error)
   }
 }
 
-// 明确点击后才联系本机服务，迟到的事务立即取消，二维码始终在设备本地显示。
+// 自动请求酷狗二维码或按明确许可发起短信，迟到的事务到达后立即取消。
 async function start(): Promise<void> {
   const platform = props.platform
   if (
@@ -173,19 +197,22 @@ async function start(): Promise<void> {
         state.qr =
           'data:image/svg+xml;charset=utf-8,' +
           encodeURIComponent(renderSVG(challenge.qrUrl, { border: 4 }))
-      } else throw new Error('酷狗未返回可用二维码，请重新获取。')
+      } else throw new Error('酷狗未返回可用二维码。')
       poll = setTimeout(verify, 2500)
     }
-    if (challenge.expiresIn && challenge.expiresIn > 0)
+    const expiresAt = Date.parse(challenge.expiresAt ?? '')
+    if (Number.isFinite(expiresAt))
       expiry = setTimeout(() => {
         if (version !== generation) return
-        cancelChallenge()
-        notify('本次登录已过期，请重新获取。')
-      }, challenge.expiresIn * 1000)
+        if (platform === 'kugou') failChallenge('登录二维码已过期。')
+        else {
+          cancelChallenge()
+          notify('本次登录已过期，请重新获取。')
+        }
+      }, Math.min(Math.max(0, expiresAt - Date.now()), 2_147_483_647))
   } catch (error) {
     if (version !== generation) return
-    cancelChallenge()
-    showError(error)
+    failChallenge(error)
   } finally {
     if (version === generation) state.busy = ''
   }
@@ -199,8 +226,22 @@ function startKugouAuthorization(intent: 'replace' | 'supplement'): void {
     intent === 'supplement' || account.value.edition === 'concept'
       ? 'standard'
       : 'concept'
-  if (intent === 'supplement') void start()
 }
+
+// 进入酷狗扫码或切换版本时生成二维码，已有会话只在用户选择补充授权或切换版本时申请。
+watch(
+  [() => state.edition, () => state.intent, () => !!account.value],
+  () => {
+    if (props.platform !== 'kugou' || !tuneWeaveDesktop) return
+    cancelChallenge()
+    if (!account.value && state.intent !== 'login') {
+      state.intent = 'login'
+      return
+    }
+    if (!account.value || state.intent !== 'login') void start()
+  },
+  { immediate: true }
+)
 
 // 结束此平台的播放与收藏授权，释放当前账号的音源。
 async function logout(): Promise<void> {
@@ -209,9 +250,9 @@ async function logout(): Promise<void> {
   try {
     await logoutTuneWeave(props.platform)
   } catch (error) {
-    showError(error)
+    notify(errorMessage(error), 'error')
   } finally {
-    state.busy = ''
+    if (state.busy === 'logout') state.busy = ''
   }
 }
 
@@ -312,71 +353,26 @@ onBeforeUnmount(cancelChallenge)
               account?.userId
             }}）。确认两端的喜欢歌单相同后，喜欢与取消喜欢都会同步到该歌单。
           </p>
-          <fieldset
-            v-else
-            class="mb-3 flex flex-wrap gap-2 border-0 p-0"
-            :disabled="!!state.transaction || !!state.busy"
-          >
-            <legend class="mb-2 text-[12px] font-bold">酷狗版本</legend>
-            <label
-              v-for="(label, edition) in kugouEditionNames"
-              :key="edition"
-              class="favorite-edition"
-              :class="{ active: state.edition === edition }"
-            >
-              <input
-                v-model="state.edition"
-                :name="id + '-edition'"
-                type="radio"
-                :value="edition"
-                class="sr-only"
-              />{{ label }}
-            </label>
-          </fieldset>
+          <div v-else class="mb-3">
+            <p class="mb-2 text-[12px] font-bold">酷狗版本</p>
+            <SlidingTabs kind="segment" role="group" aria-label="酷狗版本" data-kugou-editions arrow-navigation
+              class="set-seg inline-flex max-w-full flex-wrap" :model-value="state.edition" :options="kugouEditions"
+              @update:model-value="selectEdition" />
+          </div>
           <p
             v-if="state.edition === 'concept'"
             class="my-2 text-[12px] leading-relaxed text-white/70"
           >
             概念版可读取收藏。若系统歌单仍名为「我喜欢」，可以取消其中只出现一次的歌曲。登录后可授权同账号标准版，开启双向同步。
           </p>
-          <img
-            v-if="state.qr"
+          <PlatformLoginQr
             :src="state.qr"
-            class="mx-auto size-48 rounded-[12px] bg-white p-2"
-            width="192"
-            height="192"
             :alt="'请使用酷狗' + editionName + ' App 扫码确认收藏账号'"
+            :message="qrMessage"
+            :loading="!state.qr && !state.qrError"
+            :failed="!!state.qrError"
+            :data-kugou-login-qr="state.edition"
           />
-          <p
-            v-if="state.qr"
-            role="status"
-            class="mt-2 text-center text-[12px] text-white/75"
-          >
-            {{
-              state.scanned
-                ? '已扫码，请在手机上确认。'
-                : '请使用酷狗' + editionName + ' App 扫码。'
-            }}
-          </p>
-          <BaseButton
-            v-if="state.transaction && !state.busy"
-            class="favorite-action"
-            @click="cancelChallenge"
-            >取消扫码</BaseButton
-          >
-          <BaseButton
-            v-else
-            class="favorite-action primary"
-            :loading="state.busy === 'starting'"
-            @click="start"
-            >获取{{ editionName }}登录二维码</BaseButton
-          >
-          <BaseButton
-            v-if="state.intent !== 'login' && !state.transaction"
-            class="favorite-action ml-2"
-            @click="cancelChallenge"
-            >返回当前账号</BaseButton
-          >
         </template>
         <form
           v-else-if="!state.transaction"
@@ -498,41 +494,16 @@ onBeforeUnmount(cancelChallenge)
 .favorite-action:disabled {
   opacity: 0.45;
 }
-.favorite-edition {
-  cursor: pointer;
-  border: 1px solid #ffffff20;
-  border-radius: 999px;
-  padding: 6px 14px;
-  font-size: 12px;
-  line-height: 1.45;
-}
-.favorite-edition.active {
-  border-color: #ffffff60;
-  background: #ffffff20;
-}
-.liquid-win .favorite-edition.active,
 .liquid-win .favorite-action:not(.primary) {
   border-color: #ffffff57;
   background: linear-gradient(150deg, #ffffff2b, #ffffff0b);
   box-shadow: inset 0 1px 0 #ffffff40;
-}
-.favorite-edition:focus-within {
-  outline: 2px solid #ffffffbf;
-  outline-offset: 2px;
-}
-fieldset:disabled .favorite-edition {
-  cursor: default;
 }
 .favorite-login :focus-visible {
   outline: 2px solid #ffffffbf;
   outline-offset: 2px;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .favorite-edition {
-    transition:
-      background-color 150ms ease,
-      border-color 150ms ease;
-  }
   .favorite-stage-enter-active,
   .favorite-stage-leave-active {
     transition: opacity 160ms ease;
@@ -541,7 +512,6 @@ fieldset:disabled .favorite-edition {
   .favorite-stage-leave-to {
     opacity: 0;
   }
-  .calm .favorite-edition,
   .calm .favorite-stage-enter-active,
   .calm .favorite-stage-leave-active {
     transition: none;

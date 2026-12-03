@@ -324,7 +324,7 @@ fn save_config(app: &AppHandle, config: &StorageConfig) -> Result<(), String> {
     result
 }
 
-// 默认 app cache 与 Downloads/MiraiPlayer；损坏配置明确失败，不静默重置用户路径。
+// 新配置按应用身份使用默认缓存与下载目录；损坏配置明确失败，不重置已选目录。
 fn load_config_unlocked(app: &AppHandle) -> Result<StorageConfig, String> {
     let path = config_path(app)?;
     if path.exists() {
@@ -340,11 +340,16 @@ fn load_config_unlocked(app: &AppHandle) -> Result<StorageConfig, String> {
         .path()
         .app_cache_dir()
         .map_err(|_| "无法取得应用缓存目录。")?;
+    let download_folder = if cfg!(desktop) && tauri::is_dev() {
+        "MiraiPlayer Dev"
+    } else {
+        "MiraiPlayer"
+    };
     let downloads = app
         .path()
         .download_dir()
         .map_err(|_| "系统没有可用的下载目录，请选择目录。")?
-        .join("MiraiPlayer");
+        .join(download_folder);
     let config = normalize_config(StorageConfig {
         cache_directory: display_path(&cache),
         download_directory: display_path(&downloads),

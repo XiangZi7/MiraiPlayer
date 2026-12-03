@@ -15,7 +15,6 @@ export interface PlayerController extends SourcePlayer {
   setOutputDevice(device: string): Promise<boolean>
   playTracks(indices: number[], index: number): void
   playOrderedTracks(indices: number[], position: number): void
-  appendTracks(indices: number[]): void
   startRadio(index?: number): void
   startPrivateFm(songs: CatalogTrack[]): boolean
   toggleRadio(): void
@@ -27,7 +26,7 @@ export interface PlayerController extends SourcePlayer {
   removeQueue(index: number, position?: number): void
   undoQueueRemoval(): number | undefined
   render(): void
-  addUploadToLibrary(index: number): void
+  addUploadToLibrary(index?: number): void
 }
 
 export interface PlayerContext {

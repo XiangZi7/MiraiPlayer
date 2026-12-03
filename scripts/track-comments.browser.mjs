@@ -734,7 +734,7 @@ async function checkCommentActions(origin) {
   assert.equal(writeCalls().length, 0)
   await click(authLink)
   const consent = `([...(${dialog}?.querySelectorAll('label') ?? [])].find(label => label.textContent.includes('提交评论') || label.textContent.includes('发表评论'))?.querySelector('input'))`
-  await wait('评论用途必须独立勾选', `${consent}?.checked === false`)
+  await wait('评论授权入口展示独立勾选项', `${consent}?.checked === false && !!${consent}.getClientRects().length`)
   await click(consent)
   for (const end = Date.now() + 8000; !requests.some(entry => entry.params.get('comments') === 'true') && Date.now() < end;)
     await delay(50)

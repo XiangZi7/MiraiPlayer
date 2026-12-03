@@ -1,17 +1,27 @@
 <script setup lang="ts">
-import { toRefs } from 'vue'
+import { toRef, toRefs } from 'vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import { computed, nextTick, watch, useTemplateRef } from 'vue'
 import { useRouter } from 'vue-router'
 import type { Playlist } from '@/stores/player'
 import { usePlayer } from '@/composables/usePlayer'
 import { useI18n } from 'vue-i18n'
-import { podcastPlatforms, useCatalogCapabilities } from '@/composables/useCatalogCapabilities'
-import { defaultCover } from '@/constants/music'
+import { contentImportPlatforms, podcastPlatforms, useCatalogCapabilities } from '@/composables/useCatalogCapabilities'
+import { useContentImportAccounts } from '@/composables/useContentImportAccounts'
+import { defaultCover, isLinkedMusicPlatform } from '@/constants/music'
+import { catalogAccountDesktop, refreshCatalogAccount } from '@/services/player/catalog-account-session'
 import { firstTrackIndices } from '@/services/player/library'
 const { state, tracks, controller } = usePlayer()
 const { t } = useI18n()
-useCatalogCapabilities('podcasts')
+useCatalogCapabilities('podcasts', 'platforms', 'trackCatalog')
+const { accounts, accountPlatforms } = useContentImportAccounts(toRef(state, 'linkedProfiles'))
+// 页面重载时从原生内存恢复账号摘要，打开内容导入之前也能看到实际计数。
+watch(contentImportPlatforms, platforms => {
+  if (!catalogAccountDesktop) return
+  for (const platform of platforms) {
+    if (!isLinkedMusicPlatform(platform)) void refreshCatalogAccount(platform).catch(() => {})
+  }
+}, { immediate: true })
 const router = useRouter()
 const sidebarRoot = useTemplateRef<HTMLElement>('sidebarRoot')
 const albums = computed(() => firstTrackIndices(tracks, 'album', true))
@@ -93,7 +103,6 @@ watch(
   { flush: 'post' }
 )
 const {
-  linkedProfiles,
   page,
   customPl,
   playlistIdx,
@@ -147,7 +156,7 @@ const {
       data-hub="src"
       icon="link"
     >
-      {{ t('nav.connect') }}<span class="count">{{ Object.keys(linkedProfiles).length }}/3</span>
+      {{ t('nav.connect') }}<span class="count" :title="t('nav.connectedPlatforms', { linked: accounts.size, total: accountPlatforms.length, available: contentImportPlatforms.length })">{{ accounts.size }}/{{ accountPlatforms.length }}</span>
     </BaseButton>
     <BaseButton
       class="navitem flex min-h-[38px] w-full items-center gap-[10px] rounded-[11px] border-none bg-transparent p-[9px_10px] text-left text-[13.5px] font-bold text-inherit"

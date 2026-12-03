@@ -60,6 +60,7 @@ function mediaLoadFailed(error: unknown, element: HTMLAudioElement): boolean {
 export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
   let destroyed = false
   let loaded: string | null = null
+  let releaseLocalSource: (() => void) | undefined
   let pending: AbortController | undefined
   let pendingLocalSeek = false
   let version = 0
@@ -347,6 +348,11 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     events.time(time, Number.isFinite(element.duration) ? element.duration : 0)
   }
 
+  // 媒体错误反馈区分本机文件与在线音源，非原生浏览器可重新从选择器打开。
+  function localAudioError(): string {
+    return isTauri() ? '本机音频无法播放，可在曲目菜单重新定位。' : '本机音频无法播放，请重新选择可解码的文件。'
+  }
+
   // 所有监听绑定单个具体元素并可移除，旧元素被替换后不再发布播放或进度事件。
   function bindAudio(element: HTMLAudioElement): void {
     const listeners: [string, EventListener][] = []
@@ -390,7 +396,7 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
           void play(cachedPlayback.track, cachedPlayback.preferredQuality)
         return
       }
-      fail('音频无法播放，请重试或前往原平台。')
+      fail(loaded.startsWith('local:') ? localAudioError() : '音频无法播放，请重试或前往原平台。')
     })
     removeAudioListeners = () => {
       for (const [type, listener] of listeners)
@@ -514,6 +520,8 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     audio.pause()
     audio.removeAttribute('src')
     audio.load()
+    releaseLocalSource?.()
+    releaseLocalSource = undefined
   }
 
   // 暂停本曲并取消未完成的请求与 EQ 激活，保留已加载音频供下一次继续播放。
@@ -548,7 +556,7 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     notify(message, 'error')
   }
 
-  // 在线音源先核查平台授权，本机音源由原生清单换取当前文件的媒体票据。
+  // 在线音源先核查平台授权，本机音源使用授权票据或当前网页选择的文件。
   async function play(track: CatalogSource | LocalAudioSource, preferredQuality = 'auto', position = 0): Promise<void> {
     if (destroyed || pending) return
     requestedPlaying = true
@@ -566,6 +574,8 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     if (needsLoad) {
       equalizer.setSourceSupported(null)
       equalizer.setReplayGain()
+      releaseLocalSource?.()
+      releaseLocalSource = undefined
     }
     const pcmGraph = local && needsLoad && transitionTarget && events.handoff && eligibleLocalPcm(track) && isTauri() &&
       typeof AbortSignal.any === 'function' && typeof AbortSignal.timeout === 'function'
@@ -581,10 +591,13 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
         events.status('loading')
         if (local) {
           const playback = await openLocalAudio(track, operation.signal)
-          if (!current()) return
+          if (!current()) {
+            playback?.release?.()
+            return
+          }
           if (!playback) {
             track.available = false
-            fail('本机音频文件不可用，可在曲目菜单重新定位。')
+            fail(localAudioError())
             return
           }
           spectrum?.reset()
@@ -603,6 +616,7 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
           }
           loaded = key
           audio.crossOrigin = 'anonymous'
+          releaseLocalSource = playback.release
           audio.src = playback.url
           equalizer.setReplayGain(playback.gain)
           void equalizer.prepare()
@@ -730,7 +744,7 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
       if (!destroyed && !operation.signal.aborted && playVersion === version) {
         fail(
           error instanceof DOMException
-            ? local ? '无法解码这份本机音频，可重新选择文件。' : '音频加载失败，请重新播放或前往原平台。'
+            ? local ? localAudioError() : '音频加载失败，请重新播放或前往原平台。'
             : error instanceof Error
               ? error.message
               : '播放失败。'

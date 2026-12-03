@@ -9,6 +9,7 @@ use std::{
 use tauri::{State, WebviewWindow};
 
 pub(crate) mod account_playlists;
+pub(crate) mod catalog_auth;
 
 const BASE: &str = "http://127.0.0.1:7832";
 const UNAVAILABLE: &str = "无法连接本机 TuneWeave，请确认服务已在 127.0.0.1:7832 启动";
@@ -107,7 +108,12 @@ impl Slot {
 
 // 用平台身份和不透明凭据格式检查每次交付的调用方凭据。
 fn credential<'a>(value: &'a Value, platform: Platform) -> Option<&'a str> {
-    (value["platform"] == platform.name() && value["format"] == "tuneweave_credential_v1")
+    credential_for(value, platform.name())
+}
+
+// 新旧账号入口共用平台绑定和凭据格式检查。
+fn credential_for<'a>(value: &'a Value, platform: &str) -> Option<&'a str> {
+    (value["platform"] == platform && value["format"] == "tuneweave_credential_v1")
         .then(|| value["value"].as_str())
         .flatten()
         .filter(|text| valid_secret(text))
@@ -190,6 +196,17 @@ async fn request(
     body: Option<Value>,
     token: Option<&str>,
 ) -> Result<Reply, String> {
+    request_for(platform.name(), method, path, body, token).await
+}
+
+// 由各自的已知平台枚举调用，凭据只能发给固定的本机服务。
+async fn request_for(
+    platform: &str,
+    method: Method,
+    path: &str,
+    body: Option<Value>,
+    token: Option<&str>,
+) -> Result<Reply, String> {
     let client = Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
@@ -219,7 +236,7 @@ async fn request(
     for header in response.headers().get_all("X-TuneWeave-Updated-Credential") {
         for item in header.to_str().map_err(|_| INVALID)?.split(',') {
             if let Some((p, secret)) = item.trim().split_once('=') {
-                if p == platform.name() {
+                if p == platform {
                     if !valid_secret(secret) {
                         return Err(INVALID.into());
                     }
@@ -237,7 +254,7 @@ async fn request(
     }
     let body: Value = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
     if rotated.is_none() {
-        rotated = credential(&body["meta"]["caller_credential"], platform).map(str::to_owned);
+        rotated = credential_for(&body["meta"]["caller_credential"], platform).map(str::to_owned);
     }
     Ok(Reply {
         status,

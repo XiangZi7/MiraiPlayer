@@ -1,8 +1,6 @@
 import audioLines from '@iconify-icons/lucide/audio-lines'
 import chevronLeft from '@iconify-icons/lucide/chevron-left'
 import chevronRight from '@iconify-icons/lucide/chevron-right'
-import fileDown from '@iconify-icons/lucide/file-down'
-import fileUp from '@iconify-icons/lucide/file-up'
 import house from '@iconify-icons/lucide/house'
 import link from '@iconify-icons/lucide/link'
 import list from '@iconify-icons/lucide/list'
@@ -23,8 +21,6 @@ export const uiIcons = {
   'audio-lines': audioLines,
   'chevron-left': chevronLeft,
   'chevron-right': chevronRight,
-  'file-down': fileDown,
-  'file-up': fileUp,
   house,
   link,
   list,

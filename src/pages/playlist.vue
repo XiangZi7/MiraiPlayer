@@ -6,8 +6,6 @@ import BaseButton from '@/components/ui/BaseButton.vue'
 import PlaylistLayout from '@/components/player/PlaylistLayout.vue'
 import TrackList from '@/components/player/TrackList.vue'
 import { usePlayer } from '@/composables/usePlayer'
-import { notify } from '@/services/notification'
-import { createUniPlaylist, downloadUniPlaylist } from '@/services/player/uni-playlist'
 import { formatTime } from '@/utils/format'
 import { usePlayerStore } from '@/stores/player'
 
@@ -21,7 +19,6 @@ const sync = reactive({
   error: '',
 })
 const openId = computed(() => route.path === '/playlist' && typeof route.query.playlist === 'string' ? route.query.playlist : '')
-const uniDocument = computed(() => store.getUniPlaylistDocument(state.customPl?.id))
 // 已导入歌单由平台和原始编号组成，本地合辑没有线上评论入口。
 const commentSource = computed(() => {
   if (state.customPl?.id !== openId.value) return
@@ -32,7 +29,7 @@ const commentSource = computed(() => {
 watch([openId, () => state.playlistReload], async ([id], _, onCleanup) => {
   sync.pending = false
   sync.error = ''
-  if (!id || store.getUniPlaylistDocument(id)) return
+  if (!id || state.imported.some(item => item.id === id && item.localCopy)) return
   const request = new AbortController()
   onCleanup(() => request.abort())
   sync.pending = true
@@ -64,7 +61,7 @@ const meta = computed(() => {
 // 搜索结果按当前排序播放，整份导入歌单仍按保存的顺序入队。
 function playAll(indices: number[], searching: boolean): void {
   if (searching) list.value?.playFirst()
-  else if (uniDocument.value && indices.length) controller()?.playOrderedTracks(indices, 0)
+  else if (state.customPl?.localCopy && indices.length) controller()?.playOrderedTracks(indices, 0)
   else if (indices.length) controller()?.playTracks(indices, indices[0]!)
 }
 
@@ -76,26 +73,8 @@ function playShuffled(): void {
     const j = Math.floor(Math.random() * (i + 1))
     ;[order[i], order[j]] = [order[j]!, order[i]!]
   }
-  if (uniDocument.value) controller()?.playOrderedTracks(order, 0)
+  if (state.customPl?.localCopy) controller()?.playOrderedTracks(order, 0)
   else controller()?.playTracks(order, order[0]!)
-}
-
-// 导出整份歌单，已导入的 Uni 文档沿用原来的条目编号。
-function exportPlaylist(): void {
-  if (!state.customPl || !imported.value) return
-  try {
-    if (uniDocument.value) {
-      downloadUniPlaylist(uniDocument.value)
-      return
-    }
-    const songs = imported.value.flatMap(index => tracks[index] ? [tracks[index]!] : [])
-    const { document, omitted } = createUniPlaylist(state.customPl.name, songs)
-    if (omitted && !document.item_count) throw new Error('歌单中没有可交换的歌曲。')
-    downloadUniPlaylist(document)
-    if (omitted) notify(`已导出 ${document.item_count} 首，跳过 ${omitted} 首不支持交换的曲目。`)
-  } catch (error) {
-    notify(error instanceof Error ? error.message : '无法导出歌单。', 'error')
-  }
 }
 </script>
 
@@ -107,14 +86,11 @@ function exportPlaylist(): void {
       :cover="state.customPl?.cover || first?.cover" :description="description" :meta="meta"
       :playable="!!imported?.length" :comment-source="commentSource" show-list-tools @play="playAll" @shuffle="playShuffled">
       <template #sync-status>
-        <BaseButton v-if="imported" data-uni-export-playlist icon="file-down"
-          class="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-3 text-xs font-semibold hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/80"
-          @click="exportPlaylist">导出 Uni Playlist</BaseButton>
         <span v-if="sync.pending || sync.error" role="status">{{ sync.pending ? '正在同步…' : '显示上次保存的歌单。' + sync.error }}</span>
         <BaseButton v-if="sync.error" class="rounded-full border border-white/20 px-3 py-1" @click="state.playlistReload++">重新同步</BaseButton>
       </template>
       <template #default="{ indices }">
-        <TrackList ref="list" :indices="indices" :play-as-queue="!!imported" :preserve-occurrences="!!uniDocument"
+        <TrackList ref="list" :indices="indices" :play-as-queue="!!imported" :preserve-occurrences="!!state.customPl?.localCopy"
           :empty="sync.pending ? '正在读取歌单…' : imported ? '歌单里没有可读取的曲目。' : undefined" list-key="pl" />
       </template>
     </PlaylistLayout>

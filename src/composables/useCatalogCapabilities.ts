@@ -68,6 +68,10 @@ export const onlineTrackPlatforms = computed<MusicPlatform[]>(() => {
     platforms.push('soda')
   return platforms
 })
+// 内容导入保留三个账号平台，再加入网关已开放的公开曲库，侧栏和卡片复用此顺序。
+export const contentImportPlatforms = computed(() =>
+  [...new Set<MusicPlatform>([...linkedMusicPlatforms, ...onlineTrackPlatforms.value])]
+)
 export const catalogPlatformsReady = computed(() => discovery.platformCheckFinished)
 export const playlistSearchPlatforms = computed(() => discovery.playlistSearch)
 export const catalogMvCapabilities = computed(() => discovery.mvs)

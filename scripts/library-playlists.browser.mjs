@@ -5,10 +5,18 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createServer } from 'vite'
+import { renderSVG } from 'uqr'
 
-// 运行 node scripts/library-playlists.browser.mjs，可单独使用 --local-only、--local-transition-only 或 --replay-gain-only。
+// 可单独运行 --platform-connect-only、--catalog-accounts-only、--browser-local-only 或 --replay-gain-only。
 // MIRAI_TEST_BROWSER 可指定 Chromium 浏览器，MIRAI_TEST_OUTPUT_DIR 可指定截图目录。
 const platforms = { netease: '网易云音乐', kugou: '酷狗音乐', kuwo: '酷我音乐' }
+const publicMusicPlatforms = ['qq', 'bilibili', 'migu', 'soda']
+const publicPlatformQueries = {
+  qq: { query: '试听测试', id: '003OUlho2HcRHC' },
+  bilibili: { query: 'https://www.bilibili.com/audio/au13598', id: '13598' },
+  migu: { query: '公开音乐测试', id: '1100112351' },
+  soda: { query: '7156178782404093955', id: '7156178782404093955' },
+}
 const publicIds = { netease: ['3779629', '3778678'], kugou: ['9095716', '9183003'], kuwo: ['1082685104', '2952464073'] }
 const popularIds = Object.fromEntries(Object.keys(platforms).map((platform, index) => [
   platform, Array.from({ length: 8 }, (_, cardIndex) => String(74101 + index * 100 + cardIndex)),
@@ -25,6 +33,8 @@ const dailyPlaylistId = '71003'
 const similarTrackId = '710021'
 const captureNeteaseHome = process.env.MIRAI_CAPTURE_NETEASE_HOME === '1'
 const outputDir = resolve(process.env.MIRAI_TEST_OUTPUT_DIR || '.tmp')
+// 只用于截图的二维码没有登录凭据，扫码只会得到固定测试文字。
+const testQrCode = 'data:image/svg+xml;base64,' + Buffer.from(renderSVG('mirai-test:fixture', { border: 4 })).toString('base64')
 const hot = { value: 'hot', label: '热门' }
 const browseFilters = {
   netease: { categoryOrders: true, orders: [hot],
@@ -43,7 +53,9 @@ const delayedFm = Promise.withResolvers()
 let delayPrivateFm = false
 let allowRecentHistory = false
 let allowPodcasts = false
+let enablePublicMusicPlatforms = false
 let accountLibraryFixture
+const publicShareAttempts = []
 let failedSearch = false
 let legacyNeteaseHome = false
 
@@ -69,6 +81,16 @@ async function mockPlatform(method, url, headers, postData) {
   const libraryOptIn = url.searchParams.get('library') === 'true'
   const payload = first === 'library' && postData ? JSON.parse(postData) : undefined
   requests.push({ method, platform, api, first, last, mode, pageNum, pageSize, query, category, order, hasAuthorization, historyOptIn, libraryOptIn, payload })
+  if (platform === 'playlists' && api === 'resolve' && method === 'POST') {
+    const { url } = JSON.parse(postData)
+    const attempt = publicShareAttempts.filter(value => value === url).length
+    publicShareAttempts.push(url)
+    if (url === 'https://www.kuwo.cn/playlist/87020')
+      return attempt ? [200, playlist('kuwo', '87020', '酷我分享导入', 1, pageSize)] : [502, { detail: { code: 'upstream_error' } }]
+    if (url === 'https://music.163.com/playlist?id=87021')
+      return [200, playlist('netease', '87021', '网易云分享导入', 1, pageSize)]
+    return [400, { detail: { code: 'invalid_playlist_url' } }]
+  }
   if (platform === 'platforms' && api === 'account-recommendations')
     return [200, { netease: ['heartbeat', 'private-fm'] }]
   if (platform === 'platforms' && api === 'recent-history')
@@ -78,7 +100,18 @@ async function mockPlatform(method, url, headers, postData) {
   if (platform === 'platforms' && api === 'account-library')
     return accountLibraryFixture ? [200, [{ platform: 'netease', playlistRead: true, playlistCreate: true,
       playlistRename: true, playlistTrackAdd: true, playlistTrackRemove: true, playlistTrackReorder: true }]] : [404, { detail: 'Not Found' }]
-  if (platform === 'platforms') return [200, Object.keys(platforms)]
+  if (platform === 'platforms' && api === 'catalog') {
+    if (!enablePublicMusicPlatforms) return [404, { detail: 'Not Found' }]
+    const trackCatalog = { trackSearch: true, trackDetail: true, lyrics: true, playlists: false, charts: false }
+    return [200, {
+      qq: { ...trackCatalog, playback: 'preview-only' },
+      bilibili: { ...trackCatalog, playback: 'standard', queryMode: 'identifier' },
+      migu: { ...trackCatalog, playback: 'standard' },
+      soda: { ...trackCatalog, playback: 'standard', queryMode: 'identifier' },
+    }]
+  }
+  if (platform === 'platforms') return [200, api || !enablePublicMusicPlatforms
+    ? Object.keys(platforms) : [...Object.keys(platforms), ...publicMusicPlatforms]]
   if (platform === 'netease' && api === 'auth' && first === 'library') {
     if (!hasAuthorization || !accountLibraryFixture) return [401, { detail: { code: 'login_required' } }]
     const { playlists, tracks } = accountLibraryFixture
@@ -119,12 +152,18 @@ async function mockPlatform(method, url, headers, postData) {
       track: playlist(platform, '91000', '节目音源').tracks[0] }
     return [200, { platform, pageNum, pageSize, podcast, hasMore: pageNum === 1, total: 21, items: [program] }]
   }
-  if (platform === 'netease' && api === 'auth' && first === 'qr' && method === 'POST') {
+  if ((platform === 'netease' || platform === 'kugou') && api === 'auth' && first === 'qr' && method === 'POST') {
     if (last === 'cancel') return [204]
-    if (last === 'status') return [200, { platform, status: 'waiting' }]
-    return [200, { platform, status: 'waiting', sessionId: (historyOptIn ? 'H' : 'R').repeat(43),
+    if (last === 'status') {
+      if (platform === 'netease' && accountLibraryFixture?.authorize && JSON.parse(postData || '{}').sessionId === 'A'.repeat(43)) {
+        return [200, { platform, status: 'authorized', profile: { userId: '801', displayName: '写回测试账号', avatarUrl: null },
+          playback: { token: 'L'.repeat(43), expiresAt: new Date(Date.now() + 90000).toISOString(), isVip: false, vipLevel: null, library: true } }]
+      }
+      return [200, { platform, status: 'waiting' }]
+    }
+    return [200, { platform, status: 'waiting', sessionId: (platform === 'kugou' ? 'K' : libraryOptIn ? 'A' : historyOptIn ? 'H' : 'R').repeat(43),
       expiresAt: new Date(Date.now() + 60_000).toISOString(),
-      qrCodeUrl: 'data:image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>').toString('base64') }]
+      qrCodeUrl: testQrCode }]
   }
   if (platform === 'netease' && api === 'auth' && first === 'history' && last === 'recent') {
     if (!hasAuthorization) return [401, { detail: { code: 'login_required' } }]
@@ -163,6 +202,11 @@ async function mockPlatform(method, url, headers, postData) {
     titles.set(platform + ':' + id, title)
     return [200, { platform, pageNum, pageSize, total: 1, playlists: [{ id, title, coverUrl: null, trackCount: 1 }] }]
   }
+  if (enablePublicMusicPlatforms && api === 'search' && !first && publicPlatformQueries[platform]?.query === query) {
+    const result = playlist(platform, publicPlatformQueries[platform].id, `平台入口 ${platform}`, pageNum, pageSize)
+    result.tracks[0].id = publicPlatformQueries[platform].id
+    return [200, result]
+  }
   if (api === 'playlists' && first === 'popular') {
     const selectedCategory = browseFilters[platform].categories.find(choice => choice.value === category)
     const selectedOrder = browseFilters[platform].orders.find(choice => choice.value === order)
@@ -190,6 +234,16 @@ async function mockPlatform(method, url, headers, postData) {
     })]
   }
   if (api === 'playlists') {
+    if (accountLibraryFixture && platform === 'netease' && first === '87011') {
+      if (pageNum === 2 && accountLibraryFixture.rejectPublicPage)
+        return [502, { detail: { code: 'upstream_error' } }]
+      const title = '收藏的公开歌单'
+      const offset = (pageNum - 1) * pageSize
+      const tracks = Array.from({ length: Math.min(pageSize, Math.max(0, 103 - offset)) }, (_, index) =>
+        playlist(platform, String(89000 + offset + index), `公开导入样本 ${offset + index + 1}`).tracks[0])
+      if (pageNum === 2 && accountLibraryFixture.shortPublicPage) tracks.pop()
+      return [200, { ...playlist(platform, first, title, pageNum, pageSize), tracks, total: 103 }]
+    }
     const title = titles.get(platform + ':' + first) ||
       platforms[platform] + '公开歌单 ' + (publicIds[platform].indexOf(first) + 1)
     return [200, playlist(platform, first, title, pageNum, pageSize)]
@@ -348,7 +402,7 @@ function installLocalAudioIpc(format = 'wav', transition = false) {
   const callbacks = new Map()
   let callbackId = 0
   window.isTauri = true
-  window.localAudioIpc = { opens: [], picks: [], downloads: [], relocations: [], mediaUpdates: [], cancelRelocation: true, moveBeforeNextOpen: false }
+  window.localAudioIpc = { opens: [], picks: [], downloads: [], downloadReads: 0, relocations: [], mediaUpdates: [], cancelRelocation: true, moveBeforeNextOpen: false }
   window.__TAURI_INTERNALS__ = {
     metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
     transformCallback(callback) {
@@ -392,7 +446,10 @@ function installLocalAudioIpc(format = 'wav', transition = false) {
         sessionStorage.setItem('test-local-relocated', 'true')
         return current()
       }
-      if (command === 'list_downloads') return [downloaded]
+      if (command === 'list_downloads') {
+        window.localAudioIpc.downloadReads++
+        return [downloaded]
+      }
       if (command === 'download_catalog_track') {
         const ticket = Promise.withResolvers()
         window.localAudioIpc.downloads.push({ id: args.taskId, ticket, input: args.input })
@@ -512,6 +569,90 @@ function installKugouPlaylistIpc() {
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} }
 }
 
+// 只模拟桌面进程 IPC 的入参与返回值；浏览器不会发真实短信或连接平台认证接口。
+function installCatalogAccountIpc(qrImage) {
+  const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAFgAI/ScLbtAAAAABJRU5ErkJggg=='
+  const identities = { qq: { uid: '901', name: 'QQ 样本' }, bilibili: { uid: '902', name: 'B 站样本' },
+    soda: { uid: '903', name: '汽水样本' }, migu: { uid: '904', name: '咪咕样本' } }
+  const sessions = new Map()
+  const active = new Map()
+  const deferred = new Map()
+  window.catalogAccountIpc = { calls: [], delayBilibili: true, delayed: false, delayBilibiliBegin: false,
+    waitingForBilibiliBegin: false, failNextBilibiliBegin: false, holdQQPoll: true, expireNextSodaPoll: false,
+    legacyBegins: [], legacyCancels: [],
+    release() { for (const done of deferred.values()) done() } }
+  window.isTauri = true
+  window.__TAURI_INTERNALS__ = {
+    metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
+    transformCallback() { return 1 },
+    async invoke(command, args) {
+      if (command === 'plugin:event|listen') return args.handler
+      if (command === 'tuneweave_begin_login') {
+        const starts = window.catalogAccountIpc.legacyBegins
+        const transactionId = `legacy-mock-${starts.length + 1}`
+        starts.push({ ...args, transactionId })
+        return args.platform === 'kugou' ? { transactionId, qrUrl: 'mirai-test:kugou-' + args.edition, expiresIn: 60 }
+          : { transactionId, expiresIn: 60 }
+      }
+      if (command === 'tuneweave_cancel_login') { window.catalogAccountIpc.legacyCancels.push(args); return }
+      if (command === 'tuneweave_finish_login') return { status: 'waiting' }
+      if (!command.startsWith('tuneweave_catalog_')) return null
+      const { platform, flowId, mode, action, phone, code, answer } = args
+      window.catalogAccountIpc.calls.push({ command, platform, flowId, mode, action, phone, code, answer })
+      const identity = identities[platform]
+      if (!identity) throw new Error('平台错误')
+      if (command === 'tuneweave_catalog_account') return sessions.get(platform) ?? null
+      if (command === 'tuneweave_catalog_logout') { sessions.delete(platform); active.delete(platform); return }
+      if (command === 'tuneweave_catalog_cancel_login') {
+        if (active.get(platform) === flowId) active.delete(platform)
+        return
+      }
+      const expiresAt = new Date(Date.now() + 70_000).toISOString()
+      if (command === 'tuneweave_catalog_begin_login') {
+        if (!flowId) throw new Error('缺少事务标识')
+        const fixture = window.catalogAccountIpc
+        if (platform === 'bilibili' && fixture.failNextBilibiliBegin) {
+          fixture.failNextBilibiliBegin = false
+          throw new Error('测试二维码暂不可用。')
+        }
+        active.set(platform, flowId)
+        if (platform === 'bilibili' && fixture.delayBilibiliBegin) {
+          fixture.waitingForBilibiliBegin = true
+          await new Promise(resolve => deferred.set(flowId, resolve))
+          deferred.delete(flowId)
+          fixture.waitingForBilibiliBegin = false
+        }
+        return platform === 'migu' ? { status: 'image', image, imagePrompt: 'arithmetic', expiresAt }
+          : { status: 'waiting', qrImage, expiresAt }
+      }
+      if (command !== 'tuneweave_catalog_advance_login' || active.get(platform) !== flowId) throw new Error('事务已结束')
+      if (platform === 'soda' && action === 'poll' && window.catalogAccountIpc.expireNextSodaPoll) {
+        window.catalogAccountIpc.expireNextSodaPoll = false
+        return { status: 'expired' }
+      }
+      if (platform === 'migu' && action === 'submit_image') {
+        if (answer !== '9') throw new Error('图形验证码不正确，请重试。')
+        return { status: 'sms_code', expiresAt }
+      }
+      if (platform === 'migu' && action === 'refresh_image') return { status: 'image', image, imagePrompt: 'arithmetic', expiresAt }
+      if (platform === 'soda' && (action === 'poll' || action === 'send_sms'))
+        return { status: 'qr_sms', smsOptions: ['sms'], maskedPhone: '138****0000', expiresAt }
+      if ((platform === 'bilibili' && window.catalogAccountIpc.delayBilibili) ||
+        (platform === 'qq' && window.catalogAccountIpc.holdQQPoll)) {
+        if (platform === 'bilibili') window.catalogAccountIpc.delayed = true
+        await new Promise(resolve => deferred.set(flowId, resolve))
+        deferred.delete(flowId)
+      }
+      if (active.get(platform) === flowId) {
+        sessions.set(platform, identity)
+        active.delete(platform)
+      }
+      return { status: 'confirmed', account: identity }
+    },
+  }
+  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} }
+}
+
 // Chromium 的调试管道用 NUL 分隔消息，超时时告知正在运行的命令。
 function send(method, params = {}, sessionId) {
   if (launchError) throw launchError
@@ -596,7 +737,8 @@ async function open(width, height, theme, profiles, imports = [playlist('kuwo', 
     source: source + (native.startsWith('local-replaygain')
       ? `\n(${installLocalAudioIpc})('flac');\n(${installReplayGainProbe})()`
       : native === 'local-transition' ? `\n(${installLocalAudioIpc})('wav', true);\n(${installLocalTransitionProbe})()`
-        : native ? '\n(' + (native === 'local' ? installLocalAudioIpc : installKugouPlaylistIpc).toString() + ')()' : ''),
+        : native === 'catalog-accounts' ? `\n(${installCatalogAccountIpc})(${JSON.stringify(testQrCode)})`
+          : native ? '\n(' + (native === 'local' ? installLocalAudioIpc : installKugouPlaylistIpc).toString() + ')()' : ''),
   })
   // 同一会话切换到指定应用路由，保留当前曲库与播放队列。
   function navigate(path) {
@@ -653,9 +795,9 @@ async function open(width, height, theme, profiles, imports = [playlist('kuwo', 
   }
 
   // 用浏览器键盘事件验证默认按钮行为和菜单焦点，不直接修改页面选择。
-  async function key(name) {
-    const keyCode = { Enter: 13, Escape: 27, End: 35 }[name]
-    const event = { key: name, code: name, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode }
+  async function key(name, { shift = false } = {}) {
+    const keyCode = { Tab: 9, Enter: 13, Escape: 27, End: 35, ArrowLeft: 37, ArrowRight: 39 }[name]
+    const event = { key: name, code: name, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode, modifiers: shift ? 8 : 0 }
     const character = name === 'Enter' ? { text: '\r', unmodifiedText: '\r' } : {}
     await call('Input.dispatchKeyEvent', { type: 'keyDown', ...event, ...character })
     await call('Input.dispatchKeyEvent', { type: 'keyUp', ...event })
@@ -668,12 +810,33 @@ async function open(width, height, theme, profiles, imports = [playlist('kuwo', 
     const { data } = await call('Page.captureScreenshot', { fromSurface: true })
     await writeFile(resolve(outputDir, `library-playlists-${name}.png`), Buffer.from(data, 'base64'))
   }
-  return { evaluate, wait, click, search, key, screenshot, resize, reduceMotion, navigate, reload: () => call('Page.reload') }
+  // CDP 接受 reload 时旧页面可能仍然存在，等新文档开始加载后再点控件。
+  async function reload() {
+    const timeOrigin = await evaluate('performance.timeOrigin')
+    await call('Page.reload')
+    await wait('等待重新加载后的文档', `performance.timeOrigin !== ${timeOrigin} && document.readyState !== 'loading'`)
+  }
+  return { evaluate, wait, click, search, key, screenshot, resize, reduceMotion, navigate, reload }
 }
 
 const select = selector => 'document.querySelector(' + JSON.stringify(selector) + ')'
 const control = (label, scope = 'document') => '[...((' + scope + ')?.querySelectorAll("button, a") ?? [])].find(element => ' +
   '(element.getAttribute("aria-label") || element.textContent).trim() === ' + JSON.stringify(label) + ')'
+const connectionPanel = select('[data-panel="connect"]')
+const platformCards = '[...document.querySelectorAll(\'[data-panel="connect"] [data-plat-card]\')]'
+const platformOptions = id => select(`[data-platform-options="${id}"]`)
+const platformConnectionDialog = select('#platform-connection-dialog[open]:not([data-closing])')
+const platformOptionsToggle = select('#platform-connection-dialog [data-platform-options-toggle]')
+const platformScopeToggle = select('#platform-connection-dialog [data-platform-scope-toggle]')
+const connectionMode = mode => select(`#platform-connection-dialog [data-platform-connection-mode] button[data-slide-value="${mode}"]`)
+const qqLoginMode = mode => select(`#platform-connection-dialog [data-catalog-methods] button[data-slide-value="${mode}"]`)
+const kugouEdition = edition => select(`#platform-connection-dialog [data-kugou-editions] button[data-slide-value="${edition}"]`)
+const qrStatus = select('#platform-connection-dialog [data-platform-qr-status]')
+const noQrActionButtons = `!Array.from(${platformConnectionDialog}?.querySelectorAll('button') ?? []).some(button =>
+  button.getClientRects().length && /(?:生成|获取|刷新|重新生成|重新获取|重试).*二维码|^停止验证$|^取消扫码$|^重新扫码$/.test(button.textContent.replace(/\\s+/g, '')))`
+const sidebarAccountCount = select('[data-nav="connect"] .count')
+const platformAccountCount = `([...${connectionPanel}.querySelectorAll('.platform-stats dt')]
+  .find(label => label.textContent.trim() === '已关联账号')?.nextElementSibling?.textContent.replace(/\\s/g, ''))`
 const panel = select('[data-panel="playlists"]')
 const platformButton = value => select('[aria-label="歌单平台"] [data-slide-value="' + value + '"]')
 const homeCards = '[...document.querySelectorAll("#home-recommend-albums [data-card-key]")].map(card => card.dataset.cardKey)'
@@ -895,12 +1058,15 @@ try {
     }
   })
 
-  if (process.argv.includes('--podcast-only')) await checkPodcasts()
+  if (process.argv.includes('--platform-connect-only')) await checkPlatformConnections()
+  else if (process.argv.includes('--catalog-accounts-only')) await checkCatalogAccountLogin()
+  else if (process.argv.includes('--podcast-only')) await checkPodcasts()
   else if (process.argv.includes('--radio-alignment-only')) await checkRadioAlignment()
   else if (process.argv.includes('--romanization-only')) await checkRomanization()
   else if (process.argv.includes('--account-library-only')) await checkAccountLibrary()
   else if (process.argv.includes('--download-only')) await checkDownloadQueue()
   else if (process.argv.includes('--language-only')) await checkLanguage()
+  else if (process.argv.includes('--browser-local-only')) await checkBrowserLocalAudio()
   else if (process.argv.includes('--local-only')) await checkLocalAudio()
   else if (process.argv.includes('--local-transition-only')) await checkLocalTransition()
   else if (process.argv.includes('--replay-gain-only')) await checkReplayGain()
@@ -910,6 +1076,7 @@ try {
     if (!process.argv.includes('--song-tables-only')) {
       await checkLibraryPlaylists()
       await checkKugouAccountPlaylists()
+      await checkBrowserLocalAudio()
       await checkLocalAudio()
       await checkLocalTransition()
       await checkReplayGain()
@@ -918,7 +1085,9 @@ try {
       await checkPodcasts()
       await checkRadioAlignment()
       await checkRomanization()
+      await checkPlatformConnections()
       await checkAccountLibrary()
+      await checkCatalogAccountLogin()
     }
   }
   assert.deepEqual(errors, [])
@@ -931,6 +1100,357 @@ try {
     if (browser.exitCode === null) browser.kill()
   }
   await server?.close()
+}
+
+// 从单个卡片进入共享平台连接弹窗，按需展开账号选项。
+async function openPlatformOptions(page, platform) {
+  await page.click(platformOptions(platform))
+  await page.wait('共享平台连接弹窗已打开', `!!${platformConnectionDialog}`)
+  await expandPlatformOptions(page)
+}
+
+// 保持已打开的弹窗，展开其中的账号操作区。
+async function expandPlatformOptions(page) {
+  await page.wait('账号选项可见', `!!${platformOptionsToggle}`)
+  if (await page.evaluate(`${platformOptionsToggle}.getAttribute('aria-expanded') === 'false'`))
+    await page.click(platformOptionsToggle)
+  await page.wait('账号选项已展开', `${platformOptionsToggle}?.getAttribute('aria-expanded') === 'true'`)
+}
+
+// 两种玻璃材质使用同一实际页面，验证能力过滤、卡片排列与点击后的搜索来源。
+async function checkPlatformConnections() {
+  const legacy = await open(1280, 780, 'frosted', {})
+  await legacy.navigate('/connect')
+  await legacy.wait('旧服务的三个账号平台仍在', `${platformCards}.length === 3`)
+  assert.deepEqual(await legacy.evaluate(`${platformCards}.map(card => card.dataset.platCard)`), Object.keys(platforms))
+  assert.equal(await legacy.evaluate(`${sidebarAccountCount}?.textContent.replace(/\\s/g, '')`), '0/3')
+  assert.match(await legacy.evaluate(`${sidebarAccountCount}?.title`), /3 个可用音乐平台/)
+  assert.equal(await legacy.evaluate(platformAccountCount), '0/3')
+  await legacy.click(platformOptions('netease'))
+  await legacy.wait('旧服务仍可打开统一平台连接入口', `!!${platformConnectionDialog}`)
+  assert.equal(await legacy.evaluate(`!!(${control('授权网易云账号歌单', platformConnectionDialog)})`), false)
+  const loginMode = connectionMode('login')
+  const profileMode = connectionMode('profile')
+  await legacy.wait('共享连接胶囊默认选中登录平台', `${loginMode}?.getAttribute('aria-pressed') === 'true'`)
+  await legacy.evaluate(`${loginMode}.focus()`)
+  await legacy.key('ArrowRight')
+  await legacy.wait('右方向键切换并聚焦主页链接', `${profileMode}?.getAttribute('aria-pressed') === 'true' &&
+    document.activeElement === ${profileMode} && !!${select('#platform-connection-dialog input[type="text"]')}`)
+  await legacy.key('ArrowLeft')
+  await legacy.wait('左方向键返回扫码方式并保持聚焦', `${loginMode}?.getAttribute('aria-pressed') === 'true' &&
+    document.activeElement === ${loginMode}`)
+  await legacy.key('Escape')
+
+  enablePublicMusicPlatforms = true
+  const expectedPlatforms = [...Object.keys(platforms), ...publicMusicPlatforms]
+  const identifierLabels = { bilibili: '搜索 B 站音频编号或链接', soda: '搜索汽水音乐歌曲编号或链接' }
+  try {
+    for (const theme of ['frosted', 'liquid']) {
+      const page = await open(1400, 860, theme, {
+        kuwo: { userId: '907', syncedAt: 2, displayName: '酷我账号' },
+      })
+      await page.navigate('/connect')
+      const material = select(theme === 'liquid' ? '.liquid-win' : '.glass-win')
+      await page.wait('当前服务的七个已接入平台和对应玻璃材质可用 ' + theme,
+        `${connectionPanel}?.getClientRects().length && ${material} && ${platformCards}.length === 7 && ${sidebarAccountCount}?.textContent.replace(/\\s/g, '') === '1/3'`)
+      assert.deepEqual(await page.evaluate(`${platformCards}.map(card => card.dataset.platCard)`), expectedPlatforms)
+      assert.match(await page.evaluate(`${sidebarAccountCount}?.title`), /7 个可用音乐平台/)
+      assert.equal(await page.evaluate(platformAccountCount), '1/3')
+      const artworkReady = `${platformCards}.every(card => {
+        const logo = card.querySelector('.plat-logo')
+        const dots = card.querySelector('.platform-halftone')
+        const hasArtwork = logo?.matches('svg') || (logo?.matches('img') && logo.naturalWidth > 0 && logo.src.endsWith('/' + card.dataset.platCard + '.png'))
+        return hasArtwork && dots && getComputedStyle(dots).backgroundImage.startsWith('radial-gradient(')
+      })`
+      await page.wait('七张卡片都有对应图标和点阵底纹 ' + theme, artworkReady)
+      const layout = `(() => {
+        const cards = ${platformCards}
+        const boxes = cards.map(card => card.getBoundingClientRect())
+        if (boxes.some(box => !box.width || box.left < -1 || box.right > innerWidth + 1)) return 0
+        if (document.documentElement.scrollWidth > innerWidth + 1) return 0
+        return boxes.filter(box => Math.abs(boxes[0].top - box.top) < 1).length
+      })()`
+      assert.equal(await page.evaluate(layout), 4, '宽窗以四列对齐紧凑卡片')
+      assert.equal(await page.evaluate(`${platformCards}.every(card => card.querySelectorAll('.plat-btn').length === 1 && card.querySelectorAll('a,button').length === 1)`), true)
+      assert.equal(await page.evaluate(`${platformCards}.filter(card => card.querySelector('[data-platform-options]')).length`), 3)
+      assert.equal(await page.evaluate(`document.querySelectorAll('[data-platform-account]').length`), 0)
+      if (process.env.MIRAI_CAPTURE_PLATFORM_CONNECTIONS === '1')
+        await page.screenshot('platform-connections-' + theme + '-wide', artworkReady)
+
+      const moreOptions = platformOptions('netease')
+      await page.evaluate(`${moreOptions}.focus()`)
+      await page.key('Enter')
+      await page.wait('键盘可打开共享平台连接弹窗', `!!${platformConnectionDialog}`)
+      await page.key('Escape')
+      await page.wait('关闭平台连接后焦点恢复', `!${platformConnectionDialog} && document.activeElement === ${moreOptions}`)
+
+      await page.click(platformOptions('kuwo'))
+      const viewPlaylist = control('查看歌单', platformConnectionDialog)
+      await page.wait('已关联平台在同一弹窗提供查看歌单', `!!(${viewPlaylist}) && (${viewPlaylist}).getClientRects().length`)
+      await page.key('Escape')
+      await page.wait('已收起已关联酷我面板', `!${platformConnectionDialog}`)
+
+      await page.resize(620, 690)
+      await page.wait('窄窗平台卡片自动折行且无横向溢出 ' + theme, `${layout} >= 1 && ${layout} <= 2`)
+      if (process.env.MIRAI_CAPTURE_PLATFORM_CONNECTIONS === '1')
+        await page.screenshot('platform-connections-' + theme + '-narrow', artworkReady)
+
+      for (const platform of publicMusicPlatforms) {
+        await page.click(select(`[data-platform-search="${platform}"]`))
+        const pressed = select(`[data-panel="search"] [data-search-source="${platform}"][aria-pressed="true"]`)
+        await page.wait('公开曲库卡片打开对应歌曲搜索 ' + platform,
+          `location.hash === '#/search?platform=${platform}&kind=tracks' && !!${pressed}`)
+        if (identifierLabels[platform]) {
+          const input = select(`[data-panel="search"] input[aria-label="${identifierLabels[platform]}"]`)
+          await page.wait('编号或链接搜索输入与平台一致 ' + platform, `!!${input}`)
+        }
+        if (theme === 'frosted') {
+          const input = select('[data-panel="search"] [data-search-input]')
+          const { query } = publicPlatformQueries[platform]
+          await page.evaluate(`{
+            const input = ${input}; input.focus(); input.value = ${JSON.stringify(query)};
+            input.dispatchEvent(new InputEvent('input', { bubbles: true }));
+          }`)
+          await page.key('Enter')
+          await page.wait('搜索通过面板选中的公开平台请求 ' + platform,
+            `!!${select(`[data-panel="search"] button[aria-label="播放《歌曲 平台入口 ${platform}》"]`)}`)
+          assert.ok(requests.some(request => request.platform === platform && request.api === 'search' && !request.first && request.query === query))
+        }
+        await page.navigate('/connect')
+      }
+    }
+    assert.ok(!requests.some(request => publicMusicPlatforms.includes(request.platform) && request.api === 'auth'))
+    console.log('通过七平台能力发现、侧栏账号计数与总量提示、旧网关回退、双材质宽窄布局、共享弹窗焦点和公开曲库搜索跳转')
+  } finally {
+    enablePublicMusicPlatforms = false
+  }
+}
+
+// 复用真实页面、键盘和弹窗，仅替换原生 IPC，覆盖四种登录及事务取消。
+async function checkCatalogAccountLogin() {
+  enablePublicMusicPlatforms = true
+  const dialog = platformConnectionDialog
+  const start = select('[data-catalog-login-start]')
+  const code = select('[data-catalog-code]')
+  const phone = select('[data-catalog-phone]')
+  const answer = select('[data-catalog-image-answer]')
+  const qrImage = select('#platform-connection-dialog img[data-catalog-qr]')
+  const qrIsReady = `${qrImage}?.naturalWidth > 0 && ${qrImage}.src.startsWith('data:image/svg+xml;base64,')`
+  const beginRequests = platform => `window.catalogAccountIpc.calls.filter(call => call.command === 'tuneweave_catalog_begin_login' && call.platform === ${JSON.stringify(platform)})`
+  const cancelled = (platform, index) => `window.catalogAccountIpc.calls.some(call => call.command === 'tuneweave_catalog_cancel_login' &&
+    call.flowId === ${beginRequests(platform)}[${index}]?.flowId && call.platform === ${JSON.stringify(platform)})`
+  const action = id => select(`[data-catalog-action="${id}"]`)
+  const trigger = platform => select(`[data-platform-account="${platform}"]`)
+  const connected = (platform, name) => `${select(`[data-plat-card="${platform}"]`)}?.innerText.includes(${JSON.stringify(name)})`
+  try {
+    const page = await open(940, 680, 'liquid', {}, [], 'catalog-accounts')
+    await page.navigate('/connect')
+    await page.reduceMotion()
+    await page.wait('桌面七个平台均可进入账号连接', `${platformCards}.length === 7 && document.querySelectorAll('[data-platform-account]').length === 4 &&
+      ${sidebarAccountCount}?.textContent.replace(/\\s/g, '') === '0/7'`)
+    assert.equal(await page.evaluate(platformAccountCount), '0/7')
+    assert.equal(await page.evaluate(`${platformCards}.every(card => card.querySelectorAll('.plat-btn').length === 1 && card.querySelectorAll('a,button').length === 1)`), true)
+    // 填写隔离的模拟输入，不调用真实平台。
+    async function fill(input, value) {
+      await page.wait('等待认证表单', `!!${input}`)
+      await page.evaluate(`{
+        const input = ${input}; input.value = ${JSON.stringify(value)};
+        input.dispatchEvent(new InputEvent('input', { bubbles: true }));
+      }`)
+    }
+    // 从平台卡片打开同一个连接面板，由平台决定验证启动方式。
+    async function openAccount(platform) {
+      const entry = publicMusicPlatforms.includes(platform) ? trigger(platform) : platformOptions(platform)
+      await page.click(entry)
+      const platformName = platforms[platform] ?? { qq: 'QQ 音乐', bilibili: 'B 站音频', migu: '咪咕音乐', soda: '汽水音乐' }[platform]
+      await page.wait('统一账号弹窗切换到所选平台', `${dialog}?.querySelector('h2')?.textContent.includes(${JSON.stringify(platformName)})`)
+    }
+    // 关闭后同一原生对话框不会阻挡其他平台入口。
+    async function closeAccount() {
+      if (await page.evaluate(`!!${dialog}`)) await page.key('Escape')
+      await page.wait('账号弹窗已收起', `!${dialog}`)
+    }
+
+    for (const platform of Object.keys(platforms)) {
+      await openAccount(platform)
+      if (platform === 'kugou') {
+        const publicQrImage = select('#platform-connection-dialog img[alt*="登录二维码"]')
+        await page.wait('酷狗公开资料登录打开即扫码且没有取码按钮', `${publicQrImage}?.naturalWidth > 0 && ${noQrActionButtons}`)
+        await page.click(connectionMode('favorites'))
+        const standard = kugouEdition('standard')
+        const concept = kugouEdition('concept')
+        const legacyBegins = `window.catalogAccountIpc.legacyBegins.filter(call => call.platform === 'kugou')`
+        const editionImage = edition => select(`#platform-connection-dialog img[data-kugou-login-qr="${edition}"]`)
+        const legacyCancelled = index => `window.catalogAccountIpc.legacyCancels.some(call => call.platform === 'kugou' && call.transactionId === ${legacyBegins}[${index}].transactionId)`
+        await page.wait('酷狗标准版自动显示二维码', `${standard}?.getAttribute('aria-pressed') === 'true' &&
+          ${editionImage('standard')}?.naturalWidth > 0 && ${legacyBegins}.length === 1 && ${noQrActionButtons}`)
+        await page.evaluate(`${standard}.focus()`)
+        await page.key('ArrowRight')
+        await page.wait('酷狗右方向键换到概念版新码并取消原码', `document.activeElement === ${concept} &&
+          ${concept}?.getAttribute('aria-pressed') === 'true' && ${editionImage('concept')}?.naturalWidth > 0 &&
+          ${legacyBegins}.length === 2 && ${legacyCancelled(0)}`)
+        await page.key('ArrowLeft')
+        await page.wait('酷狗左方向键返回标准版并自动换码', `document.activeElement === ${standard} &&
+          ${standard}?.getAttribute('aria-pressed') === 'true' && ${editionImage('standard')}?.naturalWidth > 0 &&
+          ${legacyBegins}.length === 3 && ${legacyCancelled(1)}`)
+        await page.key('Tab')
+        await page.wait('键盘可以聚焦酷狗概念版', `document.activeElement === ${concept}`)
+        await page.key('Enter')
+        await page.wait('键盘选择酷狗概念版自动显示对应二维码', `${concept}?.getAttribute('aria-pressed') === 'true' &&
+          ${editionImage('concept')}?.naturalWidth > 0 && ${legacyBegins}.length === 4 && ${legacyCancelled(2)} && ${noQrActionButtons}`)
+        assert.deepEqual(await page.evaluate(`${legacyBegins}.map(call => [call.edition, call.forConceptFavorites])`),
+          [['standard', false], ['concept', false], ['standard', false], ['concept', false]])
+        if (process.env.MIRAI_CAPTURE_CATALOG_ACCOUNTS === '1')
+          await page.screenshot('catalog-account-kugou-editions-liquid', `${editionImage('concept')}?.naturalWidth > 0`)
+        await closeAccount()
+        await page.wait('关闭酷狗面板撤销最后一张二维码', legacyCancelled(3))
+      } else if (platform === 'kuwo') {
+        await page.click(connectionMode('favorites'))
+        const kuwoPhone = select('#platform-connection-dialog input[type="tel"]')
+        const canCreate = select('#platform-connection-dialog input[type="checkbox"]')
+        const sendCode = control('发送验证码', dialog)
+        const kuwoSends = `window.catalogAccountIpc.legacyBegins.filter(call => call.platform === 'kuwo')`
+        await fill(kuwoPhone, '13800138000')
+        await page.wait('填写酷我手机号不发送短信且需勾选许可', `(${sendCode})?.disabled === true && ${kuwoSends}.length === 0`)
+        await page.click(canCreate)
+        assert.equal(await page.evaluate(`${kuwoSends}.length`), 0)
+        await page.click(sendCode)
+        await page.wait('用户点发送后才提交酷我短信请求', `${kuwoSends}.length === 1 &&
+          !!${select('#platform-connection-dialog input[autocomplete="one-time-code"]')}`)
+      }
+      await closeAccount()
+    }
+
+    const qq = qqLoginMode('qq')
+    const wechat = qqLoginMode('wechat')
+    const qqBegins = beginRequests('qq')
+    const noLoginSearch = `!${select('#platform-connection-dialog [data-platform-search]')} &&
+      !(${control('搜索歌曲', dialog)}) && !(${control('打开音频', dialog)}) && !(${control('打开歌曲', dialog)})`
+    await openAccount('qq')
+    await page.wait('打开 QQ 即自动显示默认方式的二维码，不显示取码或搜索按钮',
+      `${qrIsReady} && ${noQrActionButtons} && ${noLoginSearch} && ${qqBegins}.length === 1 && ${qqBegins}[0].mode === 'qq'`)
+    await closeAccount()
+    await page.wait('退出 QQ 扫码弹窗取消原事务', cancelled('qq', 0))
+
+    await openAccount('qq')
+    await page.wait('重新打开 QQ 只自动取一次默认二维码', `${qrIsReady} && ${qq}?.getAttribute('aria-pressed') === 'true' &&
+      ${qqBegins}.length === 2 && ${qqBegins}[1].mode === 'qq'`)
+    if (process.env.MIRAI_CAPTURE_CATALOG_ACCOUNTS === '1')
+      await page.screenshot('catalog-account-qq-liquid', `${qrIsReady} && !!${wechat} && ${noQrActionButtons} && ${noLoginSearch}`)
+    await page.evaluate(`${qq}.focus()`)
+    await page.key('ArrowRight')
+    await page.wait('QQ 右方向键自动换成微信二维码', `document.activeElement === ${wechat} && ${wechat}?.getAttribute('aria-pressed') === 'true' &&
+      ${qrIsReady} && ${qqBegins}.length === 3 && ${qqBegins}[2].mode === 'wechat' && ${cancelled('qq', 1)}`)
+    await page.key('ArrowLeft')
+    await page.wait('QQ 左方向键自动换回 QQ 二维码', `document.activeElement === ${qq} && ${qq}?.getAttribute('aria-pressed') === 'true' &&
+      ${qrIsReady} && ${qqBegins}.length === 4 && ${qqBegins}[3].mode === 'qq' && ${cancelled('qq', 2)}`)
+    await page.key('Tab')
+    await page.wait('键盘可聚焦 QQ 微信方式', `document.activeElement === ${wechat}`)
+    await page.evaluate('window.catalogAccountIpc.holdQQPoll = false')
+    await page.key('Enter')
+    await page.wait('回车换微信二维码，等待扫码时不出现手动操作按钮', `${wechat}?.getAttribute('aria-pressed') === 'true' &&
+      ${qq}?.getAttribute('aria-pressed') === 'false' && ${qrIsReady} && ${noQrActionButtons} &&
+      ${qqBegins}.length === 5 && ${qqBegins}[4].mode === 'wechat' && ${cancelled('qq', 3)}`)
+    await page.evaluate('window.catalogAccountIpc.release()')
+    await page.wait('QQ 回读身份显示在平台卡片', connected('qq', 'QQ 样本'))
+    assert.equal(await page.evaluate(`new Set(${qqBegins}.map(call => call.flowId)).size`), 5)
+    await closeAccount()
+
+    const bilibiliBegins = beginRequests('bilibili')
+    await openAccount('bilibili')
+    await page.wait('打开 B 站即渲染二维码，不出现手动二维码控件或搜索链接', `${qrIsReady} && ${noQrActionButtons} && ${noLoginSearch}`)
+    assert.equal(await page.evaluate(`${bilibiliBegins}.length`), 1)
+    if (process.env.MIRAI_CAPTURE_CATALOG_ACCOUNTS === '1')
+      await page.screenshot('catalog-account-bilibili-qr-liquid', qrIsReady)
+    await page.wait('B 站授权回调可控', 'window.catalogAccountIpc.delayed')
+    await closeAccount()
+    await page.wait('关闭弹窗只取消该次 B 站事务', cancelled('bilibili', 0))
+    await page.evaluate('window.catalogAccountIpc.release()')
+    assert.equal(await page.evaluate(connected('bilibili', 'B 站样本')), false)
+
+    await page.evaluate('window.catalogAccountIpc.failNextBilibiliBegin = true')
+    await openAccount('bilibili')
+    await page.wait('自动获取失败只提示关闭重开，不提供取码按钮', `!${qrImage} && ${noQrActionButtons} &&
+      ${bilibiliBegins}.length === 2 && ${qrStatus}?.innerText.includes('关闭后重新打开可重试')`)
+    await closeAccount()
+    await page.evaluate('window.catalogAccountIpc.delayBilibiliBegin = true')
+    await openAccount('bilibili')
+    await page.wait('关闭重开只请求一次，加载时无取码按钮', `window.catalogAccountIpc.waitingForBilibiliBegin &&
+      ${bilibiliBegins}.length === 3 && !${qrImage} && ${noQrActionButtons}`)
+    await closeAccount()
+    await page.wait('关闭时可取消尚未返回二维码的事务', cancelled('bilibili', 2))
+    await page.evaluate('window.catalogAccountIpc.delayBilibiliBegin = false; window.catalogAccountIpc.delayBilibili = false')
+    await openAccount('bilibili')
+    await page.wait('快速重新打开只获取一张新的二维码', `${qrIsReady} && ${bilibiliBegins}.length === 4`)
+    await page.evaluate('window.catalogAccountIpc.release()')
+    await page.wait('重新扫码只接受本次 B 站身份', connected('bilibili', 'B 站样本'))
+    await closeAccount()
+    await openAccount('bilibili')
+    const biliAccount = select('#platform-connection-dialog [data-catalog-account]')
+    await page.wait('已登录后重开 B 站只显示当前账号', `${biliAccount}?.innerText.includes('B 站样本') && !${start}`)
+    assert.equal(await page.evaluate(`${bilibiliBegins}.length`), 4)
+    assert.equal(await page.evaluate(`new Set(${bilibiliBegins}.map(call => call.flowId)).size`), 4)
+    await closeAccount()
+
+    const sodaBegins = beginRequests('soda')
+    await page.evaluate('window.catalogAccountIpc.expireNextSodaPoll = true')
+    await openAccount('soda')
+    await page.wait('汽水打开时自动出码，没有手动取码或搜索控件', `${qrIsReady} && ${noQrActionButtons} && ${noLoginSearch} && ${sodaBegins}.length === 1`)
+    await page.wait('汽水二维码过期只提示关闭重开', `!${qrImage} && ${qrStatus}?.innerText.includes('关闭后重新打开可重试') &&
+      ${noQrActionButtons} && ${sodaBegins}.length === 1`)
+    await closeAccount()
+    await openAccount('soda')
+    await page.wait('重新打开汽水仅自动取一次二维码', `${qrIsReady} && ${sodaBegins}.length === 2`)
+    await page.wait('汽水扫码后进入原事务二次短信验证', `!!${action('send_sms')}`)
+    assert.equal(await page.evaluate(`${sodaBegins}.length`), 2)
+    assert.equal(await page.evaluate(`!!${start}`), false)
+    assert.equal(await page.evaluate(`window.catalogAccountIpc.calls.some(call => call.platform === 'soda' && call.action === 'send_sms')`), false)
+    await page.click(action('send_sms'))
+    await fill(code, '123456')
+    await page.click(action('submit_sms'))
+    await page.wait('汽水验证码确认显示账号', connected('soda', '汽水样本'))
+    const sodaRequests = await page.evaluate(`window.catalogAccountIpc.calls.filter(call => call.platform === 'soda' &&
+      (call.action === 'send_sms' || call.action === 'submit_sms')).map(call => call.flowId)`)
+    assert.deepEqual(sodaRequests, await page.evaluate(`[${sodaBegins}[1].flowId, ${sodaBegins}[1].flowId]`))
+    await closeAccount()
+
+    await openAccount('migu')
+    await page.wait('咪咕登录不附带搜索，空手机号时不可发送短信', `${start}?.disabled === true && ${noLoginSearch}`)
+    assert.equal(await page.evaluate(`${beginRequests('migu')}.length`), 0)
+    await fill(phone, '13800138000')
+    await page.click(start)
+    await fill(answer, '8')
+    await page.click(action('submit_image'))
+    await page.wait('图形验证码错误后可以重新填写', `${answer}?.value === '' && document.body.innerText.includes('图形验证码不正确')`)
+    await fill(answer, '9')
+    await page.click(action('submit_image'))
+    await fill(code, '123456')
+    await page.click(action('submit_sms'))
+    await page.wait('咪咕完成图形验证和短信后显示账号', connected('migu', '咪咕样本'))
+    await closeAccount()
+    assert.equal(await page.evaluate(platformAccountCount), '4/7')
+    assert.equal(await page.evaluate(`${sidebarAccountCount}?.textContent.replace(/\\s/g, '')`), '4/7')
+    assert.match(await page.evaluate(`${sidebarAccountCount}?.title`), /7 个可用音乐平台/)
+    assert.equal(await page.evaluate(`Object.values(localStorage).some(value => /13800138000|咪咕样本|QQ 样本|汽水样本|twc1_/.test(value))`), false)
+
+    await openAccount('qq')
+    await page.click(select('[data-catalog-login-logout]'))
+    await page.wait('退出仅清空所选 QQ 身份', `!(${connected('qq', 'QQ 样本')}) && ${connected('soda', '汽水样本')}`)
+    await closeAccount()
+
+    const narrow = await open(620, 640, 'frosted', {}, [], 'catalog-accounts')
+    await narrow.navigate('/connect')
+    await narrow.click(trigger('migu'))
+    await narrow.wait('毛玻璃窄窗可操作咪咕账号面板', `!!${phone} && ${dialog}.getBoundingClientRect().bottom <= innerHeight &&
+      ${start}.getBoundingClientRect().bottom <= ${dialog}.getBoundingClientRect().bottom`)
+    if (process.env.MIRAI_CAPTURE_CATALOG_ACCOUNTS === '1')
+      await narrow.screenshot('catalog-account-migu-frosted', `!!${phone}`)
+    await narrow.key('Escape')
+    await narrow.wait('窄窗关闭账号面板后把焦点还给原按钮', `!${dialog} && document.activeElement === ${trigger('migu')}`)
+    console.log('通过平台自动二维码、换码事务取消、失败过期的重开提示、显式短信、侧栏计数和账号会话隔离')
+  } finally {
+    enablePublicMusicPlatforms = false
+  }
 }
 
 // 保留首页推荐、三平台歌单目录和心动模式的原有回归入口。
@@ -1180,7 +1700,10 @@ async function checkLibraryPlaylists() {
   await accountHistory.wait('无独立授权时引导扫码', '!!' + prompt)
   assert.ok(!requests.some(request => request.first === 'history'))
   await accountHistory.click(prompt)
-  const consent = select('#platform-connection-dialog input[type="checkbox"]')
+  const consent = `([...${platformConnectionDialog}.querySelectorAll('label')].find(label => label.textContent.includes('允许在音乐库读取网易云最近播放'))?.querySelector('input'))`
+  await accountHistory.wait('显示历史授权或可展开授权项', `!!${platformConnectionDialog} && (!!${platformScopeToggle} || !!(${consent}))`)
+  if (await accountHistory.evaluate(`${platformScopeToggle}?.getAttribute('aria-expanded') === 'false'`))
+    await accountHistory.click(platformScopeToggle)
   await accountHistory.wait('打开扫码面板，历史权限默认关闭', `${consent}?.checked === false`)
   for (const end = Date.now() + 8000; !requests.some(request => request.first === 'qr' && !request.last) && Date.now() < end;)
     await delay(30)
@@ -1218,7 +1741,8 @@ async function checkKugouAccountPlaylists() {
     location.hash = '/connect'
   })()`)
   const nativeDialog = select('dialog:has([data-kugou-account-playlists])')
-  await native.click(control('打开酷狗账号歌单'))
+  await openPlatformOptions(native, 'kugou')
+  await native.click(control('打开酷狗账号歌单', platformConnectionDialog))
   const nativeImport = control('导入 原生账号歌单样本', nativeDialog)
   await native.wait('展示酷狗桌面帐号的真实歌单来源', `${nativeDialog}?.innerText.includes('标准版 · 酷狗测试账号') && !!(${nativeImport})`)
   await native.click(nativeImport)
@@ -1236,6 +1760,65 @@ async function checkKugouAccountPlaylists() {
   await native.wait('原生目录可键盘关闭', `!${nativeDialog}?.open`)
   assert.ok(!requests.some(request => request.platform === 'kugou' && request.first?.includes('cloudlist')))
   console.log('通过酷狗原生账号歌单的 IPC 分页、快照校验和本机完整副本')
+}
+
+// 在实际浏览器会话中导入文件和子文件夹，检查播放、进度、切歌释放及重载边界。
+async function checkBrowserLocalAudio() {
+  const page = await open(1020, 760, 'frosted', {}, [])
+  const upload = select('[data-panel="upload"]')
+  const first = control('播放《网页第一首》', upload)
+  const second = control('播放《网页子目录》', upload)
+  const invalid = control('播放《网页损坏音频》', upload)
+  const media = select('audio[src]')
+  const saved = `localStorage.getItem('miraiMusic.preferences.v1')`
+  await page.navigate('/upload')
+  await page.wait('网页本机曲库可使用', `${upload}?.getClientRects().length && !!${select('[data-file-input]')}`)
+  await page.evaluate(`(() => {
+    const bytes = Uint8Array.from(atob('${localAudioWav.toString('base64')}'), character => character.charCodeAt(0))
+    for (const [selector, file, relativePath] of [
+      ['[data-file-input]', new File([bytes], '网页第一首.wav', { type: 'audio/wav' }), ''],
+      ['[data-dir-input]', new File([bytes], '网页子目录.wav', { type: 'audio/wav' }), '测试文件夹/子目录/网页子目录.wav'],
+    ]) {
+      if (relativePath) Object.defineProperty(file, 'webkitRelativePath', { value: relativePath })
+      const selection = new DataTransfer()
+      selection.items.add(file)
+      selection.items.add(new File(['说明'], '不要导入.txt'))
+      const input = document.querySelector(selector)
+      input.files = selection.files
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+    const dragged = new DataTransfer()
+    dragged.items.add(new File(['invalid WAV contents'], '网页损坏音频.wav', { type: 'audio/wav' }))
+    document.querySelector('[data-drop]').dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dragged }))
+  })()`)
+  const addAll = control('全部加入', upload)
+  await page.wait('音频进入导入队列并拒绝非音频', `${upload}.textContent.includes('网页第一首.wav') && ${upload}.textContent.includes('文件夹「测试文件夹」') && !${upload}.textContent.includes('不要导入.txt')`)
+  await page.evaluate(`(${addAll}).focus()`)
+  await page.key('Enter')
+  await page.wait('选择和拖放的文件进入同一曲库且避免重复提交', `!!(${first}) && !!(${second}) && !!(${invalid}) && (${addAll}).disabled`)
+  await page.click(first)
+  await page.wait('通过浏览器实际解码本机 WAV', `${media}?.src.startsWith('blob:') && ${media}?.duration === 30 && ${media}?.currentTime > 0.15`)
+  const source = await page.evaluate(`${media}.src`)
+  await page.evaluate(`(() => {
+    const seek = document.querySelector('.win-bottom [data-seek]')
+    seek.value = '300'
+    seek.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+  await page.wait('网页播放使用公共进度条定位', `${media}?.currentTime >= 8.9`)
+  await page.click(select('.win-bottom [data-next]'))
+  await page.wait('下一首进入同一播放器并释放前一地址', `(${second}).getAttribute('aria-current') === 'true' && ${media}?.src.startsWith('blob:') && ${media}.src !== ${JSON.stringify(source)} && ${media}.currentTime > 0.15`)
+  assert.equal(await page.evaluate(`fetch(${JSON.stringify(source)}).then(() => false, () => true)`), true)
+  await page.navigate('/downloads')
+  await page.wait('网页下载页无刷新空操作', `${select('[data-panel="downloads"]')}?.getClientRects().length`)
+  assert.equal(await page.evaluate(`!!(${control('刷新记录', select('[data-panel="downloads"]'))})`), false)
+  await page.navigate('/upload')
+  await page.wait('路由往返保持本机曲库和当前会话播放', `!!(${second}) && ${media}?.currentTime > 0.15`)
+  assert.equal(await page.evaluate(`!/blob:|local:browser-|网页第一首|网页子目录/.test(${saved})`), true)
+  await page.click(invalid)
+  await page.wait('损坏音频显示本机解码错误且清除旧音源', `document.body.textContent.includes('本机音频无法播放，请重新选择可解码的文件。') && !${media}`)
+  await page.reload()
+  await page.wait('重载后本机音频需要重新选择', `${upload}?.getClientRects().length && !(${first}) && !(${second}) && !${media}`)
+  console.log('通过网页文件和目录导入、真实 WAV 播放、公共队列及时钟、对象 URL 释放和重载隔离')
 }
 
 // 从选择文件开始检查真实解码、文件移走和重新定位后的队列恢复。
@@ -1460,7 +2043,12 @@ async function checkDownloadQueue() {
     artist: '测试歌手', album: '', fileName: 'queue.wav', bytes: 1024, status: 'full', quality: null,
   })`)
   await native.wait('只在原生提交完成后加入下载记录', `!${task} && document.body.innerText.includes('队列测试完成记录')`)
-  console.log('通过下载队列真实回调字节显示、取消、暂停接续、重试和完成记录')
+  assert.equal(await native.evaluate('window.localAudioIpc.downloadReads'), 1)
+  await native.evaluate('location.hash = "/connect"')
+  await native.wait('离开下载页', `${select('[data-panel="connect"]')}?.getClientRects().length`)
+  await native.evaluate('location.hash = "/downloads"')
+  await native.wait('重新进入下载页读取当前记录', 'window.localAudioIpc.downloadReads === 2')
+  console.log('通过下载队列真实回调字节显示、取消、暂停接续、重试、完成记录与重入刷新')
 }
 
 // 通过能力发现进入公开播客，按上游节目原序点播并保留目录返回路径。
@@ -1573,12 +2161,27 @@ async function checkRadioAlignment() {
 
 // 使用正常扫码授权入口和模拟网关，验证目录、写入确认、读回、撤销和旧服务。
 async function checkAccountLibrary() {
-  const libraryButton = control('授权网易云账号歌单')
-  const manage = control('管理网易云账号歌单')
+  const libraryButton = control('授权网易云账号歌单', platformConnectionDialog)
   const page = await open(760, 620, 'liquid', {})
   await page.navigate('/connect')
   await page.wait('旧网关的内容导入页面可用', `!!${select('#public-playlist-link')}`)
+  await page.click(platformOptions('netease'))
+  await page.wait('旧网关统一平台连接弹窗已打开', `!!${platformConnectionDialog}`)
   assert.equal(await page.evaluate(`!!(${libraryButton})`), false)
+  await page.key('Escape')
+  await page.wait('已关闭平台连接', `!${platformConnectionDialog}`)
+  const shareInput = select('#public-playlist-link')
+  const firstLink = 'https://www.kuwo.cn/playlist/87020'
+  const secondLink = 'https://music.163.com/playlist?id=87021'
+  const shareText = `「分享歌单」${firstLink}\n${secondLink}\n${secondLink}`
+  const savedShares = `JSON.parse(localStorage.getItem('miraiMusic.publicPlaylists.v1') || '[]').filter(item => /^8702[01]$/.test(item.id)).map(item => item.id)`
+  await page.evaluate(`${shareInput}.value = ${JSON.stringify(shareText)}; ${shareInput}.dispatchEvent(new InputEvent('input', { bubbles: true }))`)
+  await page.click(control('导入 / 更新歌单'))
+  const retryShare = control('重试未完成项（1）')
+  await page.wait('失败项可重试，成功项已保存', `!!(${retryShare}) && (${savedShares}).join() === '87021'`)
+  await page.click(retryShare)
+  await page.wait('重试成功后清空原输入并恢复导入次序', `${shareInput}.value === '' && (${savedShares}).join() === '87020,87021'`)
+  assert.deepEqual(publicShareAttempts, [firstLink, secondLink, firstLink])
   accountLibraryFixture = {
     playlists: [
       { id: '87010', title: '自己的私密歌单', coverUrl: null, trackCount: 2, owned: true, editable: true, visibility: 'private' },
@@ -1587,33 +2190,83 @@ async function checkAccountLibrary() {
     tracks: new Map([['87010', [...playlist('netease', '88110', '写回样本').tracks, ...playlist('netease', '88111', '重新排列样本').tracks]]]),
   }
   await page.reload()
-  await page.click(libraryButton)
-  const consent = `([...${loginDialog}.querySelectorAll('label')].find(label => label.textContent.includes('允许查看账号歌单'))?.querySelector('input'))`
-  await page.wait('歌单授权默认为关闭', `${consent}?.checked === false`)
+  await page.click(platformOptions('netease'))
+  const collapsedLogin = `(() => {
+    const dialog = ${platformConnectionDialog}
+    const options = ${platformOptionsToggle}
+    const scopes = ${platformScopeToggle}
+    if (!dialog || !options || !scopes || options.getAttribute('aria-expanded') !== 'false' ||
+      scopes.getAttribute('aria-expanded') !== 'false') return false
+    const [bounds, first, second] = [dialog, options, scopes].map(element => element.getBoundingClientRect())
+    return Math.abs(first.top - second.top) < 1 && first.right <= second.left + 1 &&
+      [first, second].every(box => box.height > 0 && box.top >= bounds.top && box.bottom <= bounds.bottom)
+  })()`
+  await page.wait('普通登录的次级开关并排收起，窄弹窗中均可见', collapsedLogin)
+  const qrImage = select('#platform-connection-dialog img[alt*="登录二维码"]')
+  await page.wait('网易云打开时自动出码，无获取或刷新按钮', `${qrImage}?.naturalWidth > 0 && ${noQrActionButtons}`)
+  if (process.env.MIRAI_CAPTURE_PLATFORM_CONNECTIONS === '1') {
+    await page.screenshot('platform-connection-netease-standard', `${collapsedLogin} && ${qrImage}?.naturalWidth > 0`)
+  }
+  await page.evaluate(`${platformOptionsToggle}.focus()`)
+  await page.key('Tab')
+  await page.wait('收起内容时 Tab 直接到另一开关', `document.activeElement === ${platformScopeToggle}`)
+  await page.key('Tab', { shift: true })
+  await page.wait('Shift+Tab 返回账号选项', `document.activeElement === ${platformOptionsToggle}`)
+  await page.key('Enter')
+  await page.wait('账号选项展开而授权选项仍收起', `${platformOptionsToggle}?.getAttribute('aria-expanded') === 'true' &&
+    ${platformScopeToggle}?.getAttribute('aria-expanded') === 'false'`)
+  await page.key('Tab')
+  await page.wait('展开后下一站仍为授权开关', `document.activeElement === ${platformScopeToggle}`)
+  await page.key('Enter')
+  await page.wait('快速切换授权选项会关闭账号区', `${platformOptionsToggle}?.getAttribute('aria-expanded') === 'false' &&
+    ${platformScopeToggle}?.getAttribute('aria-expanded') === 'true'`)
+  await page.key('Tab')
+  await page.wait('跳过正在淡出的账号区进入授权复选框', `document.activeElement.matches('input[type="checkbox"]') &&
+    document.activeElement.closest('[role="group"]')?.id === ${platformScopeToggle}.getAttribute('aria-controls')`)
+  await page.key('Tab', { shift: true })
+  await page.wait('授权选项内的 Shift+Tab 回到开关', `document.activeElement === ${platformScopeToggle}`)
+  await expandPlatformOptions(page)
+  await page.wait('歌单授权可从账号选项进入', `!!(${libraryButton})`)
+  await page.evaluate(`(${libraryButton}).focus()`)
+  await page.key('Enter')
+  const consent = `([...${platformConnectionDialog}.querySelectorAll('label')].find(label => label.textContent.includes('允许查看账号歌单'))?.querySelector('input'))`
+  await page.wait('专项歌单授权接替账号选项、保持焦点且默认未勾选',
+    `${platformScopeToggle}?.getAttribute('aria-expanded') === 'true' && ${consent}?.checked === false &&
+      ${platformOptionsToggle}?.getAttribute('aria-expanded') === 'false' && document.activeElement === ${platformOptionsToggle}`)
   const firstRequest = requests.length
   await page.click(consent)
   for (const end = Date.now() + 8000; !requests.slice(firstRequest).some(request => request.libraryOptIn) && Date.now() < end;)
     await delay(30)
   assert.ok(requests.slice(firstRequest).some(request => request.first === 'qr' && request.last === undefined && request.libraryOptIn && !request.historyOptIn))
   assert.equal(requests.filter(request => request.first === 'library').length, 0)
-  await page.evaluate(`(async () => {
-    const { acceptPlaybackGrant } = await import('/src/services/player/playback-session.ts')
-    await acceptPlaybackGrant({ userId: '801', displayName: '写回测试账号', avatarUrl: null }, {
-      token: 'L'.repeat(43), expiresAt: new Date(Date.now() + 90000).toISOString(), isVip: false, vipLevel: null, library: true,
-    })
-  })()`)
-  await page.key('Escape')
-  await page.wait('扫码弹窗已关闭', `!${loginDialog}`)
-  await page.click(manage)
-  await page.wait('私密歌单目录显示已授权的账号', `${loginDialog}?.innerText.includes('UID 801') && ${loginDialog}?.innerText.includes('自己的私密歌单')`)
+  accountLibraryFixture.authorize = true
+  await page.wait('扫码成功直接进入已授权账号的歌单目录', `${loginDialog}?.innerText.includes('UID 801') && ${loginDialog}?.innerText.includes('自己的私密歌单')`)
   assert.equal(await page.evaluate(`${loginDialog}.getBoundingClientRect().bottom <= innerHeight`), true)
   await page.click(control('查看 收藏的公开歌单', loginDialog))
   await page.wait('收藏歌单只读', `${loginDialog}?.innerText.includes('当前页没有可显示的歌曲')`)
   assert.equal(await page.evaluate(`!!${select('[aria-label="歌单新名称"]')}`), false)
+  const importButton = control('导入 / 更新公开歌单', loginDialog)
+  const savedPublicList = `JSON.parse(localStorage.getItem('miraiMusic.publicPlaylists.v1') || '[]').find(item => item.id === '87011')`
+  accountLibraryFixture.rejectPublicPage = true
+  await page.click(importButton)
+  await page.wait('第二页读取失败后恢复重试操作', `!!(${importButton}) && !(${importButton}).disabled`)
+  assert.equal(await page.evaluate(`!!(${savedPublicList})`), false)
+  accountLibraryFixture.rejectPublicPage = false
+  await page.click(importButton)
+  await page.wait('分页完整才保存公开歌单', `(${savedPublicList})?.tracks.length === 103`)
+  assert.deepEqual(requests.filter(request => request.api === 'playlists' && request.first === '87011')
+    .map(request => [request.pageNum, request.hasAuthorization]), [[1, false], [2, false], [1, false], [2, false]])
+  const original = await page.evaluate(`JSON.stringify(${savedPublicList})`)
+  accountLibraryFixture.shortPublicPage = true
+  await page.click(importButton)
+  await page.wait('非空短页也拒绝覆盖本机副本', `document.body.innerText.includes('分页不完整') && !!(${importButton}) && !(${importButton}).disabled`)
+  assert.equal(await page.evaluate(`JSON.stringify(${savedPublicList})`), original)
+  accountLibraryFixture.shortPublicPage = false
   await page.click(control('返回歌单', loginDialog))
   await page.click(control('查看 自己的私密歌单', loginDialog))
   const nameInput = select('[aria-label="歌单新名称"]')
   await page.wait('自建歌单支持改名和按行移除', `!!${nameInput} && ${loginDialog}?.innerText.includes('写回样本')`)
+  assert.equal(await page.evaluate(`!!(${importButton})`), false)
   await page.evaluate(`${nameInput}.value = '刷新后的歌单'; ${nameInput}.dispatchEvent(new InputEvent('input', { bubbles: true }))`)
   await page.click(control('改名', loginDialog))
   assert.ok(!requests.some(request => request.first === 'library' && request.method === 'POST'))
@@ -1663,7 +2316,9 @@ async function checkAccountLibrary() {
     const { clearPlaybackGrant } = await import('/src/services/player/playback-session.ts')
     clearPlaybackGrant()
   })()`)
-  await page.wait('退出账号立即清除私密目录', `!${loginDialog} && !document.body.innerText.includes('新歌单样本') && !!(${libraryButton})`)
+  await page.wait('退出账号立即清除私密目录', `!${loginDialog} && !document.body.innerText.includes('新歌单样本')`)
+  await openPlatformOptions(page, 'netease')
+  await page.wait('退出后回到发起授权入口', `!!(${libraryButton})`)
   assert.equal(await page.evaluate(`Object.values(localStorage).some(entry => entry.includes('新歌单样本') || entry.includes('自己的私密歌单'))`), false)
-  console.log('通过网易云歌单独立授权、只读收藏、写入确认与读回、未确认刷新和撤销清屏')
+  console.log('通过网易云歌单独立授权直达目录、公开歌单完整导入、写入确认与读回、未确认刷新和撤销清屏')
 }

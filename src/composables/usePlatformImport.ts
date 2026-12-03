@@ -111,9 +111,7 @@ export function usePlatformImport() {
   })
   let pending: AbortController | undefined
   let linkKeys: string[] = []
-  const connections = computed(
-    () => Object.keys(player.state.linkedProfiles).length
-  )
+  let linkInput = ''
   const importedCount = computed(() =>
     player.state.imported.reduce((sum, item) => sum + item.count, 0)
   )
@@ -362,10 +360,14 @@ export function usePlatformImport() {
       return
     }
     if (!tasks.length) return
-    if (mode === 'link') linkKeys = []
+    const kind = tasks[0]!.kind
+    if (mode === 'link') {
+      linkKeys = []
+      linkInput = state.link
+    }
     const request = new AbortController()
     pending = request
-    state.loading = mode === 'retry' ? 'selection' : mode
+    state.loading = kind
     state.loaded = 0
     state.importDone = 0
     state.importTotal = tasks.length
@@ -417,7 +419,7 @@ export function usePlatformImport() {
         state.importDone++
         state.retryTasks = tasks.filter(item => !completed.has(item))
       }
-      if (mode === 'link' && !state.retryTasks.length) state.link = ''
+      if (kind === 'link' && !state.retryTasks.length && state.link === linkInput) state.link = ''
       notify(
         state.retryTasks.length
           ? `已保存 ${saved} 份歌单，${state.retryTasks.length} 项未完成，可仅重试未完成项。${failureMessage}`
@@ -466,7 +468,6 @@ export function usePlatformImport() {
     ...toRefs(state),
     linkedProfiles,
     imported,
-    connections,
     importedCount,
     latestSync,
     openPlatform,

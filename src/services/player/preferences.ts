@@ -1,7 +1,7 @@
 import type { CatalogSource, SourceTrack } from '@/types/prototype'
 import type { CatalogRef } from '@/api'
 import { defaultCover } from '@/constants/music'
-import { localAudioKey } from '@/services/player/local-audio'
+import { isBrowserAudioKey, localAudioKey } from '@/services/player/local-audio'
 import { isUpdateSource, isValidUpdateProxy } from '@/services/update-preferences'
 
 type SettingValue = string | number | boolean
@@ -229,6 +229,7 @@ export function readPlayerPreferences<T extends Record<string, SettingValue>>(
     const current = object(saved.current)
     if (
       typeof current.key === 'string' &&
+      !isBrowserAudioKey(current.key) &&
       current.key.length <= 2000 &&
       typeof current.time === 'number' &&
       Number.isFinite(current.time)
@@ -267,6 +268,11 @@ export function writePlayerPreferences<T extends Record<string, SettingValue>>(
     const catalogTracks = preferences.catalogTracks.slice(0, maxSavedTracks)
       .map(publicTrack)
       .filter((track): track is SourceTrack => !!track)
+    const current = preferences.current
+    const queue = preferences.queue.filter(key => !isBrowserAudioKey(key))
+    // 网页本机曲目随文档结束释放，混合队列保留其余曲目的相对位置。
+    const queuePosition = current?.queuePosition === undefined ? undefined
+      : preferences.queue.slice(0, current.queuePosition).filter(key => !isBrowserAudioKey(key)).length
     const serialized = JSON.stringify({
       version: 1,
       settings: Object.fromEntries(
@@ -312,19 +318,19 @@ export function writePlayerPreferences<T extends Record<string, SettingValue>>(
       volume: preferences.volume,
       muted: preferences.muted,
       panelOpen: preferences.panelOpen,
-      current: preferences.current
+      current: current && !isBrowserAudioKey(current.key)
         ? {
-            key: preferences.current.key,
-            time: preferences.current.time,
-            queuePosition: preferences.current.queuePosition,
+            key: current.key,
+            time: current.time,
+            queuePosition,
           }
         : null,
-      queue: keys(preferences.queue, true),
-      liked: keys(preferences.liked),
-      recent: keys(preferences.recent),
+      queue: keys(queue, true),
+      liked: keys(preferences.liked.filter(key => !isBrowserAudioKey(key))),
+      recent: keys(preferences.recent.filter(key => !isBrowserAudioKey(key))),
       searchHistory: recentSearches(preferences.searchHistory),
       catalogTracks,
-      localTracks: (preferences.localTracks ?? []).slice(0, maxSavedTracks)
+      localTracks: (preferences.localTracks ?? []).filter(track => !track.localAudio || !isBrowserAudioKey(localAudioKey(track.localAudio))).slice(0, maxSavedTracks)
         .map(localTrack)
         .filter((track): track is SourceTrack => !!track),
     })

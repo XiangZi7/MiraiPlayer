@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { Icon, type IconifyIcon } from '@iconify/vue/offline'
 import type { LinkedMusicPlatform, MusicPlatform } from '@/api'
-import { uiIcons } from '@/components/ui/icon-data'
 import { isLinkedMusicPlatform } from '@/constants/music'
 
 defineProps<{ platform: MusicPlatform }>()
@@ -37,11 +36,13 @@ const logos: Record<LinkedMusicPlatform, IconifyIcon> = {
     ].join(''),
   },
 }
-const catalogIcons = {
-  qq: { icon: uiIcons.music, color: '#16875b' },
-  bilibili: { icon: uiIcons['tv-minimal-play'], color: '#087da1' },
-  migu: { icon: uiIcons['audio-lines'], color: '#5766b5' },
-  soda: { icon: uiIcons.music, color: '#8258bc' },
+
+// 四个平台的官方 App Store 发行图标存放在本地，离线也能辨认来源。
+const catalogLogos: Record<Exclude<MusicPlatform, LinkedMusicPlatform>, string> = {
+  qq: '/images/platforms/qq.png', // apps.apple.com/cn/app/id414603431
+  bilibili: '/images/platforms/bilibili.png', // apps.apple.com/cn/app/id736536022
+  migu: '/images/platforms/migu.png', // apps.apple.com/cn/app/id725215315
+  soda: '/images/platforms/soda.png', // apps.apple.com/cn/app/id1605585211
 }
 </script>
 
@@ -54,8 +55,13 @@ const catalogIcons = {
     class="plat-logo size-[40px] flex-none"
     aria-hidden="true"
   />
-  <span v-else class="plat-logo grid size-10 flex-none place-items-center rounded-[11px] text-white"
-    :style="{ backgroundColor: catalogIcons[platform].color }" aria-hidden="true">
-    <Icon :icon="catalogIcons[platform].icon" class="size-[22px]" />
-  </span>
+  <img
+    v-else
+    :src="catalogLogos[platform]"
+    width="40"
+    height="40"
+    alt=""
+    aria-hidden="true"
+    class="plat-logo size-10 flex-none rounded-[11px] object-contain"
+  />
 </template>

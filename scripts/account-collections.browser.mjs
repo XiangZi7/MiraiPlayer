@@ -216,7 +216,8 @@ async function inspect(theme, width) {
   const paint = await page.evaluate(`getComputedStyle(${action}).backgroundImage`)
   await page.evaluate(`${action}.click()`)
   const consent = `[...document.querySelectorAll('#platform-connection-dialog label')].find(label => label.textContent.includes('允许管理网易云专辑收藏和艺人关注'))?.querySelector('input')`
-  await page.wait(`${consent}?.checked === false`)
+  const scopeToggle = find('#platform-connection-dialog [data-platform-scope-toggle]')
+  await page.wait(`${scopeToggle}?.getAttribute('aria-expanded') === 'true' && ${consent}?.checked === false`)
   for (const end = Date.now() + 8000; !requests.slice(start).some(item => item.path.endsWith('/qr')) && Date.now() < end;) await delay(30)
   await page.evaluate(`(${consent}).click()`)
   for (const end = Date.now() + 8000; !requests.slice(start).some(item => item.query.collections) && Date.now() < end;) await delay(30)
@@ -259,14 +260,26 @@ async function inspect(theme, width) {
     read.release()
   }
   await page.navigate('/connect')
-  const browse = `[...document.querySelectorAll('[data-plat-card="netease"] button')].find(item => item.textContent.trim() === '查看网易云收藏与关注')`
-  await page.wait(`!!(${browse})`)
-  await page.evaluate(`(${browse}).click()`)
+  const options = find('[data-platform-options="netease"]')
+  const optionsToggle = find('#platform-connection-dialog[open]:not([data-closing]) [data-platform-options-toggle]')
+  const browse = `[...document.querySelectorAll('#platform-connection-dialog[open]:not([data-closing]) button')].find(item => item.textContent.trim() === '查看网易云收藏与关注')`
+  // 从统一平台弹窗展开账号选项，再打开账号目录。
+  async function openCollections() {
+    await page.wait(`!!${options}`)
+    await page.evaluate(`${options}.click()`)
+    await page.wait(`!!${optionsToggle}`)
+    if (await page.evaluate(`${optionsToggle}.getAttribute('aria-expanded') === 'false'`))
+      await page.evaluate(`${optionsToggle}.click()`)
+    await page.wait(`${optionsToggle}?.getAttribute('aria-expanded') === 'true'`)
+    await page.wait(`!!(${browse})`)
+    await page.evaluate(`(${browse}).click()`)
+  }
+  await openCollections()
   const rows = `[...document.querySelectorAll('${modal} a[data-netease-account-collection]')]`
   await page.wait(`${rows}.length === 50`)
   await key(page, 'Escape')
   await page.wait(`!${find(modal)}`)
-  await page.evaluate(`(${browse}).click()`)
+  await openCollections()
   const next = find(modal + ' [aria-label="下一页"]')
   await page.wait(`${rows}.length === 50 && ${next}?.disabled === false`)
   await page.evaluate(`${next}.click()`)

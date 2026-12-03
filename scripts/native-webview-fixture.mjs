@@ -82,7 +82,8 @@ export async function buildNativeFixture(fixture, page, permissions, buildEnviro
   }
   const child = spawn('cargo', [
     'build', '--locked', '--offline', '--manifest-path', 'src-tauri/Cargo.toml',
-    '--target-dir', target, '--bin', 'miraiplayer', '--features', 'tauri/custom-protocol',
+    '--target-dir', target, '--bin', 'miraiplayer',
+    ...(fixture.development ? [] : ['--features', 'tauri/custom-protocol']),
   ], { cwd: workspace, env: {
     ...process.env, ...buildEnvironment, TAURI_CONFIG: JSON.stringify(tauriConfig), CARGO_PROFILE_DEV_DEBUG: '0',
   }, windowsHide: true, stdio: 'inherit' })

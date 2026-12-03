@@ -69,25 +69,29 @@ useEventListener(dialog, 'keydown', event => {
   event.stopPropagation()
   if (event.key !== 'Tab' || event.ctrlKey || event.altKey || event.metaKey)
     return
-  const controls = Array.from(
+  const available = Array.from(
     element.querySelectorAll<HTMLElement>(
       'button, input, select, textarea, a[href], [tabindex]'
     )
-  ).filter(control => {
-    if (
-      control.tabIndex < 0 ||
-      control.matches(':disabled, [type="hidden"]') ||
-      !control.getClientRects().length
-    )
-      return false
+  ).filter(control => control.tabIndex >= 0 &&
+    !control.matches(':disabled, [type="hidden"]') &&
+    !control.closest('[inert]') &&
+    control.getClientRects().length > 0 &&
+    getComputedStyle(control).visibility === 'visible'
+  )
+  const controls = available.filter(control => {
     if (
       control instanceof HTMLInputElement &&
       control.type === 'radio' &&
       control.name &&
       !control.checked
     )
-      return !element.querySelector(
-        `input[type="radio"][name="${CSS.escape(control.name)}"]:checked`
+      return !available.some(candidate =>
+        candidate instanceof HTMLInputElement &&
+        candidate.type === 'radio' &&
+        candidate.name === control.name &&
+        candidate.form === control.form &&
+        candidate.checked
       )
     return true
   })

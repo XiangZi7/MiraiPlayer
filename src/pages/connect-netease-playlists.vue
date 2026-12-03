@@ -8,6 +8,7 @@ import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseDialog from '@/components/ui/BaseDialog.vue'
 import { usePlayer } from '@/composables/usePlayer'
 import { notify } from '@/services/notification'
+import { fetchLinkedPlaylist } from '@/services/player/catalog'
 import { playbackAccount, playbackRevision } from '@/services/player/playback-session'
 import { usePlayerStore } from '@/stores/player'
 
@@ -42,10 +43,13 @@ const view = reactive({
   confirmation: null as { change: AccountPlaylistChange; label: string } | null,
   // 写入与读回期间避免再次提交。
   writing: false,
+  // 当前公开歌单正在完整读取并保存到本机。
+  importing: false,
   // 完成写入或主动刷新后重新读取当前页。
   refresh: 0,
 })
 let mutation: AbortController | undefined
+let pendingImport: AbortController | undefined
 const account = computed(() => playbackAccount.value?.library ? playbackAccount.value : null)
 const currentTrackId = computed(() => {
   const track = tracks[state.idx]?.catalog
@@ -73,8 +77,10 @@ const buttonClass = 'imp-pick min-h-8 shrink-0 rounded-full border border-white/
 function reset(): void {
   mutation?.abort()
   mutation = undefined
+  pendingImport?.abort()
+  pendingImport = undefined
   Object.assign(view, { page: 1, selected: null, directory: [], detail: null, more: false, loading: false,
-    error: '', name: '', move: null, confirmation: null, writing: false })
+    error: '', name: '', move: null, confirmation: null, writing: false, importing: false })
 }
 
 watch([open, () => account.value?.userId, playbackRevision], ([visible, userId], previous) => {
@@ -131,9 +137,32 @@ function playTrack(position: number): void {
   if (track !== undefined) controller()?.playTracks(queue, track)
 }
 
+// 完整读取公开歌单后更新本机副本，关闭弹窗或授权变化时取消读取。
+async function importPublicPlaylist(): Promise<void> {
+  const playlist = view.detail?.playlist
+  if (!open.value || !account.value || playlist?.visibility !== 'public' || pendingImport) return
+  const request = new AbortController()
+  pendingImport = request
+  view.importing = true
+  try {
+    const publicPlaylist = await fetchLinkedPlaylist('netease', playlist.id, request.signal)
+    request.signal.throwIfAborted()
+    player.saveImportedPlaylist(publicPlaylist)
+    notify(`已保存《${publicPlaylist.title || playlist.title}》 · ${publicPlaylist.tracks.length} 首`)
+  } catch (error) {
+    if (!request.signal.aborted)
+      notify(error instanceof Error ? error.message : '无法导入公开歌单。', 'error')
+  } finally {
+    if (pendingImport === request) {
+      pendingImport = undefined
+      view.importing = false
+    }
+  }
+}
+
 // 从歌单中一个确切的位置发起移动，保留同一歌曲的重复出现。
 function startMove(from: number): void {
-  if (!canReorder.value) return
+    if (!canReorder.value || view.importing) return
   view.move = { from, to: '' }
 }
 
@@ -152,7 +181,7 @@ function prepareMove(): void {
 // 生成创建或改名确认内容，确认之前不向平台发请求。
 function prepareName(): void {
   const title = view.name.trim()
-  if (!canSetName.value || !title) return
+    if (!canSetName.value || !title || view.importing) return
   const id = view.detail?.playlist.id
   view.confirmation = id
     ? { change: { id, title }, label: `将《${view.detail?.playlist.title}》改名为《${title}》` }
@@ -173,7 +202,7 @@ function cancelConfirmation(): void {
 // 曲目变更锁定账号、歌单和歌曲，切歌后确认仍使用打开时的歌曲。
 function prepareTrack(action: 'add' | 'remove', trackId: string, title: string): void {
   const playlist = view.detail?.playlist
-  if (!playlist || !editable.value || !/^[1-9]\d{0,19}$/.test(trackId)) return
+  if (!playlist || !editable.value || view.importing || !/^[1-9]\d{0,19}$/.test(trackId)) return
   if (action === 'add' ? props.capability.playlistTrackAdd !== true : props.capability.playlistTrackRemove !== true) return
   view.confirmation = {
     change: { id: playlist.id, action, trackIds: [trackId] },
@@ -289,14 +318,17 @@ async function confirmWrite(): Promise<void> {
         </form>
       </Transition>
       <div class="flex flex-wrap items-center gap-2">
-        <BaseButton v-if="view.selected" :class="buttonClass" :disabled="!!view.confirmation" @click="selectPlaylist(null)">返回歌单</BaseButton>
-        <BaseButton v-if="editable && capability.playlistTrackAdd === true && currentTrackId" :class="buttonClass" :disabled="!!view.confirmation"
+        <BaseButton v-if="view.selected" :class="buttonClass" :disabled="view.importing || !!view.confirmation" @click="selectPlaylist(null)">返回歌单</BaseButton>
+        <BaseButton v-if="view.detail?.playlist.visibility === 'public'" :class="buttonClass"
+          :loading="view.importing" :disabled="view.writing || !!view.confirmation || !!view.move"
+          @click="importPublicPlaylist">{{ view.importing ? '正在导入…' : '导入 / 更新公开歌单' }}</BaseButton>
+        <BaseButton v-if="editable && capability.playlistTrackAdd === true && currentTrackId" :class="buttonClass" :disabled="view.importing || !!view.confirmation"
           @click="prepareTrack('add', currentTrackId, tracks[state.idx]?.title || currentTrackId)">添加当前歌曲</BaseButton>
-        <BaseButton :class="buttonClass" :disabled="view.loading || !!view.confirmation" @click="view.refresh++">刷新</BaseButton>
+        <BaseButton :class="buttonClass" :disabled="view.loading || view.importing || !!view.confirmation" @click="view.refresh++">刷新</BaseButton>
         <div v-if="view.page > 1 || view.more" class="ml-auto flex items-center gap-2" aria-label="账号歌单分页">
-          <BaseButton :class="buttonClass" :disabled="view.page === 1 || view.loading || !!view.confirmation" @click="view.page--">上一页</BaseButton>
+          <BaseButton :class="buttonClass" :disabled="view.page === 1 || view.loading || view.importing || !!view.confirmation" @click="view.page--">上一页</BaseButton>
           <span class="text-xs" aria-current="page">第 {{ view.page }} 页</span>
-          <BaseButton :class="buttonClass" :disabled="!view.more || view.loading || !!view.confirmation" @click="view.page++">下一页</BaseButton>
+          <BaseButton :class="buttonClass" :disabled="!view.more || view.loading || view.importing || !!view.confirmation" @click="view.page++">下一页</BaseButton>
         </div>
       </div>
     </footer>

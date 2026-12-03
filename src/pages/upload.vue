@@ -22,6 +22,7 @@ const uploadedIndices = computed(() =>
 )
 const available = computed(() => uploadedIndices.value.filter(index => tracks[index]?.localAudio?.available).length)
 const { uploads, upAdded, upMsg } = toRefs(state)
+const pendingFiles = computed(() => uploads.value.filter(item => !!item.file && !item.added).length)
 
 // 原生选择器只返回此次允许的文件资料，取消时保持原有曲库。
 async function chooseAudio(kind: 'files' | 'folder'): Promise<void> {
@@ -63,7 +64,7 @@ onMounted(refreshLocalFiles)
   >
     <div class="pg-head">
       <h3>本地曲目</h3>
-      <p>{{ native ? '选择音频文件或文件夹，原文件留在原处，可从音乐库播放。' : '网页可登记本次会话的曲目资料。桌面客户端支持直接播放本机文件。' }}</p>
+      <p>{{ native ? '选择音频文件或文件夹，原文件留在原处，可从音乐库播放。' : '选择或拖入音频文件，可在当前网页播放。重新载入后需要再次选择。' }}</p>
     </div>
     <!-- 页面分类与排序组件：复用公共标签条和原稿滑动胶囊。 -->
     <PlayerTabs
@@ -121,7 +122,7 @@ onMounted(refreshLocalFiles)
       </span>
       <b>把音频文件或整个文件夹拖到这里</b>
       <p>
-        支持 FLAC · WAV · MP3 · M4A · OGG · APE — 单个文件建议 ≤ 200MB<br />选文件夹会连同子文件夹里的音频一起读进来，整个歌单文件夹一次搬完
+        可选择 MP3、FLAC、AAC、M4A、WAV、OGG、OPUS 及子文件夹，播放取决于浏览器支持的编码。
       </p>
       <div class="up-pickrow flex flex-wrap justify-center gap-[9px]">
         <!-- 页面操作按钮：选择文件。 -->
@@ -139,7 +140,7 @@ onMounted(refreshLocalFiles)
       <input
         type="file"
         data-file-input
-        accept="audio/*,.flac,.ape,.wav,.mp3,.m4a,.ogg"
+        accept=".mp3,.flac,.aac,.m4a,.wav,.ogg,.opus"
         multiple
         hidden
       />
@@ -155,12 +156,16 @@ onMounted(refreshLocalFiles)
         <b>{{ uploads.length }}</b><span>队列文件</span>
       </div>
       <div>
-        <b>{{ upAdded }}</b><span>已加入曲库</span>
+        <b>{{ available }}</b><span>本机音频</span>
       </div>
-      <div><b>6 种</b><span>支持格式</span></div>
+      <div><b>{{ pendingFiles }}</b><span>待加入曲库</span></div>
       <div><b class="stat-text">本次会话</b><span>保留时长</span></div>
     </div>
-    <h4 class="import-section-title">导入队列</h4>
+    <div class="mt-5 flex flex-wrap items-center justify-between gap-2">
+      <h4 class="import-section-title">导入队列</h4>
+      <BaseButton v-if="uploads.length" icon="plus" class="up-ghostbtn inline-flex min-h-8 items-center gap-1.5 rounded-full px-3 text-xs font-semibold"
+        :disabled="!pendingFiles" @click="controller()?.addUploadToLibrary()">全部加入</BaseButton>
+    </div>
     <!-- 本地文件队列：展示真实文件名与大小，加入同一曲库。 -->
     <div>
       <div
@@ -181,10 +186,7 @@ onMounted(refreshLocalFiles)
           :class="{ on: file.added }"
           :disabled="file.added"
           @click="controller()?.addUploadToLibrary(index)"
-          >{{ file.added ? '已登记' : '登记资料' }}</BaseButton><span
-          class="st"
-          >{{ file.added ? '已登记' : '待登记' }}</span
-        >
+          >{{ file.added ? '已加入' : '加入曲库' }}</BaseButton>
       </div>
     </div>
     <!-- 导入队列空态：复用收音机波普贴纸，配合文案说明登记入口。 -->
@@ -201,7 +203,7 @@ onMounted(refreshLocalFiles)
         loading="lazy"
         decoding="async"
       />
-      <p>文件队列为空，选择音频文件后可登记资料</p>
+      <p>选择音频文件后，可从队列加入本机曲库。</p>
     </div>
     <h4 class="import-section-title">手动登记曲目信息</h4>
     <form class="up-form grid items-end gap-2" @submit.prevent>
@@ -222,12 +224,13 @@ onMounted(refreshLocalFiles)
       {{ upMsg }}
     </div>
     <h4 class="import-section-title">
-      已登记曲目 · <span>{{ upAdded }}</span> 首
+      本机曲库 · <span>{{ upAdded }}</span> 首
     </h4>
     <!-- 歌曲列表组件：统一曲目选择、排序、分页及播放状态。 -->
     <TrackList
       :indices="uploadedIndices"
       list-key="up"
+      play-as-queue
       empty-art="/images/pop-radio.webp"
       empty="暂无已登记曲目"
     />

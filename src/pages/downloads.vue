@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, toRefs, watch } from 'vue'
+import { computed, onActivated, reactive, toRefs, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { isTauri } from '@tauri-apps/api/core'
 import PlayerTabs from '@/components/player/PlayerTabs.vue'
@@ -124,7 +124,7 @@ function openSettings(): void {
   if (isTauri()) void openSettingsWindow()
   else void router.push('/settings')
 }
-onMounted(refresh)
+onActivated(refresh)
 </script>
 
 <template>
@@ -184,7 +184,9 @@ onMounted(refresh)
       >
       <BaseButton
         class="imp-pick rounded-full px-[12px] py-[7px] text-[12px]"
+        v-if="supported"
         :disabled="loading"
+        :loading="loading"
         @click="refresh"
         >刷新记录</BaseButton
       >

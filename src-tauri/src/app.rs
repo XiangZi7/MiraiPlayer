@@ -22,6 +22,11 @@ fn restore_existing_window(app: &AppHandle, pending: &AtomicBool) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let mut context = tauri::generate_context!();
+    // 单实例插件按应用标识区分进程，开发模式在注册插件前使用独立标识。
+    #[cfg(desktop)]
+    if tauri::is_dev() {
+        context.config_mut().identifier.push_str(".dev");
+    }
     #[cfg(target_os = "windows")]
     crate::desktop::media_session::set_app_identity(&context.config().identifier);
     context.set_default_window_icon(Some(tauri::include_image!("./icons/128x128.png")));
@@ -54,6 +59,7 @@ pub fn run() {
         .manage(storage::StorageState::default())
         .manage(storage::local_audio::LocalAudioState::default())
         .manage(crate::tuneweave::Accounts::default())
+        .manage(crate::tuneweave::catalog_auth::CatalogAccounts::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -74,6 +80,11 @@ pub fn run() {
             crate::tuneweave::tuneweave_cancel_login,
             crate::tuneweave::tuneweave_logout,
             crate::tuneweave::tuneweave_account,
+            crate::tuneweave::catalog_auth::tuneweave_catalog_account,
+            crate::tuneweave::catalog_auth::tuneweave_catalog_begin_login,
+            crate::tuneweave::catalog_auth::tuneweave_catalog_advance_login,
+            crate::tuneweave::catalog_auth::tuneweave_catalog_cancel_login,
+            crate::tuneweave::catalog_auth::tuneweave_catalog_logout,
             crate::tuneweave::tuneweave_playback,
             crate::tuneweave::tuneweave_favorites,
             crate::tuneweave::account_playlists::tuneweave_kugou_account_playlists,

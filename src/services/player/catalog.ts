@@ -87,7 +87,8 @@ async function fetchFollowingPages(
   onProgress?: (count: number) => void
 ): Promise<CatalogPlaylist> {
   const pageSize = first.pageSize
-  if (first.tracks.some(track => track.platform !== first.platform) || (!first.tracks.length && (first.total ?? 0) > 0))
+  if (first.pageNum !== 1 || !Number.isSafeInteger(pageSize) || pageSize <= 0 ||
+    !hasCompletePlaylistPage(first, first.total))
     throw new Error('音乐平台未返回这份歌单的完整曲目，请重试。')
   const tracks = [...first.tracks]
   onProgress?.(tracks.length)
@@ -110,16 +111,23 @@ async function fetchFollowingPages(
     if (
       page.id !== first.id ||
       page.platform !== first.platform ||
-      page.pageNum !== pageNum || page.pageSize !== pageSize ||
-      page.tracks.some(track => track.platform !== first.platform)
+      page.pageNum !== pageNum || page.pageSize !== pageSize
     ) {
       throw new Error('音乐平台返回了其他歌单的曲目，请重试。')
     }
-    if (page.total !== first.total || (!page.tracks.length && (first.total ?? 0) > (pageNum - 1) * pageSize))
+    if (page.total !== first.total || !hasCompletePlaylistPage(page, first.total))
       throw new Error('歌单在读取期间发生变化或分页不完整，请重试。')
     tracks.push(...page.tracks)
     onProgress?.(tracks.length)
     previous = page
   }
   return { ...first, tracks }
+}
+
+// 上游给出总数时核对每一页的实际长度，短页或越界曲目都不能覆盖已保存歌单。
+function hasCompletePlaylistPage(page: CatalogPlaylist, total: number | null): boolean {
+  if (page.tracks.length > page.pageSize || page.tracks.some(track => track.platform !== page.platform)) return false
+  if (total === null) return true
+  const expected = Math.min(page.pageSize, total - (page.pageNum - 1) * page.pageSize)
+  return Number.isSafeInteger(total) && total >= 0 && page.tracks.length === expected
 }

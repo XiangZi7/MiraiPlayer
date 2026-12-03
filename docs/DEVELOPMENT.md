@@ -126,14 +126,21 @@ pnpm tauri build --debug --no-bundle
 - `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib storage::playback_cache::tests` 检查 Rust 文件和媒体响应逻辑。桌面实测可从「设置 → 缓存与下载」查看占用，重启后用同一曲目验证命中与进度拖动。
 - `node scripts/playback-cache.native.mjs` 使用带真实原生命令的独立 Windows WebView2，首次从公开接口缓存一首明确许可的整曲，重启后恢复所选目录，并读取 Range、解码和拖动。首次运行需要联网。
 - `node scripts/global-shortcuts.native.mjs` 验证原生注册成功后，独立窗口收到 `WM_HOTKEY` 并将播放／暂停事件发给最小化 WebView2。物理按键到系统消息的链路仍待在交互式 Windows 实机上验收。
+- `node scripts/single-instance.native.mjs` 用两种真实的 Windows 启动模式检查并行运行、配置路径隔离，以及同类重复启动恢复已有的最小化窗口。桌面开发版应用标识带 `.dev`，正式版沿用原标识。开发版首次使用自己的默认下载目录 `MiraiPlayer Dev`。
 
-这两个原生检查顺序运行，共用 `.tmp` 内的 Cargo 构建缓存。每次使用专属应用标识和独立 WebView 数据目录。缓存、下载及测试二进制均在 `.tmp`，缓存检查的初始目录配置写入专属测试标识的 Windows 应用数据目录。已安装应用的配置、账号和歌单不参与测试。
+这些原生检查共用 `.tmp` 内的 Cargo 构建缓存，请顺序运行。每次使用专属应用标识和独立 WebView 数据目录。缓存、下载及测试二进制均在 `.tmp`，缓存检查的初始目录配置写入专属测试标识的 Windows 应用数据目录。已安装应用的配置、账号和歌单不参与测试。
 
 睡眠定时应用后计时，到期暂停当前曲目并取消待播。浏览器回归使用 `node scripts/sleep-timer.browser.mjs`。本机 WAV 解码、拖动和恢复使用 `node scripts/library-playlists.browser.mjs --local-only`，原生文件选择和媒体票据由 IPC 夹具提供。带 ReplayGain 和峰值标签的 FLAC 音量标准化使用 `--replay-gain-only` 验证实际响度。下载队列回归使用 `node --test scripts/download-queue.test.mjs`。断点续传等续验内容记录在路线图。[功能路线图](ROADMAP.md)
 
 `node scripts/library-playlists.browser.mjs --radio-alignment-only` 检查表头与左侧卡片顶边、列名与内容的对齐，覆盖两种玻璃材质和窄窗。`--podcast-only` 同时检查离线图标和节目播放。按钮可直接传入 `icon="search"`，名称来自本地图标表。
 
 `node scripts/charts.browser.mjs --language-only` 验证榜单、电台、播客、最近播放以及共享控件的英文界面。`node scripts/track-comments.browser.mjs --with-actions` 另测评论的独立扫码用途、提交回执和点赞读回。写操作由浏览器夹具提供响应。
+
+`node scripts/context-menu.browser.mjs --saved-playlist-only` 验证旧版已保存的歌单可通过原地址打开，覆盖重复曲目、顺序、重启恢复和原始记录保留。`node scripts/context-menu.browser.mjs` 检查两种材质下的菜单及队列，包含 733 首队列的虚拟渲染。
+
+`node scripts/library-playlists.browser.mjs --browser-local-only` 使用浏览器实际解码本机 WAV，验证文件加入、正常点播和重载后的会话清理。`--account-library-only` 使用模拟网关覆盖批量分享导入和失败重试、独立扫码、公开歌单完整分页、歌单写入读回和授权撤销。
+
+`node scripts/library-playlists.browser.mjs --catalog-accounts-only` 用 Chromium 和模拟原生 IPC 验证 QQ、B 站和汽水扫码、咪咕短信、补充验证、退出及取消后的迟到回执。真实账号联调需要在本机运行 TuneWeave，汽水还需要相应的签名链。
 
 ### 本机 PCM 播放衔接引擎
 

@@ -4,8 +4,6 @@ import QueueList, { queueRowHeight } from '@/components/player/QueueList.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import { usePlayer } from '@/composables/usePlayer'
-import { notify } from '@/services/notification'
-import { createUniPlaylist, downloadUniPlaylist } from '@/services/player/uni-playlist'
 
 const props = defineProps<{ compact?: boolean; showCurrent?: boolean }>()
 const { state, tracks, controller } = usePlayer()
@@ -69,19 +67,6 @@ async function undoRemoval(): Promise<void> {
   await nextTick()
   if (!(await list.value?.revealPosition(restored)))
     input.value?.focus({ preventScroll: true })
-}
-
-// 导出完整队列，保留实际顺序和重复项，并告知不支持的曲目数量。
-function exportQueue(): void {
-  const songs = (state.queue ?? []).flatMap(index => tracks[index] ? [tracks[index]!] : [])
-  try {
-    const { document, omitted } = createUniPlaylist('播放队列', songs)
-    if (!document.item_count) throw new Error('队列中没有可交换的歌曲。')
-    downloadUniPlaylist(document)
-    if (omitted) notify(`已导出 ${document.item_count} 首，跳过 ${omitted} 首不支持交换的曲目。`)
-  } catch (error) {
-    notify(error instanceof Error ? error.message : '无法导出播放队列。', 'error')
-  }
 }
 
 // 键盘从搜索框进入首末匹配项，编辑键与输入法选词交由浏览器处理。
@@ -246,15 +231,6 @@ defineExpose({ browse, containsMenu })
           /></svg
         >撤销
       </BaseButton>
-      <BaseButton
-        v-if="total"
-        data-uni-export-queue
-        icon="file-down"
-        aria-label="将播放队列导出为 Uni Playlist"
-        title="导出 Uni Playlist"
-        class="queue-action inline-flex h-8 shrink-0 items-center gap-1 rounded-lg px-1.5"
-        @click="exportQueue"
-      >导出</BaseButton>
     </div>
     <!-- 用完整队列确定面板高度，使输入、清空或出现零结果时搜索框都留在原位。 -->
     <div

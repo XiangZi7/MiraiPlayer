@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
-// node scripts/context-menu.browser.mjs 使用真实浏览器和模拟平台；--uni-only 单独验证交换歌单。
+// 使用真实浏览器和模拟平台。传入 --saved-playlist-only 单独验证旧版已保存的歌单。
 const titles = ['测试歌曲壹', '测试歌曲贰', '测试歌曲叁', '测试歌曲肆']
 const mvFields = [{ mvid: 9001 }, { mvid: 0 }, {}, { mvId: '9001' }]
 const artistRefs = [{ id: '901', name: '测试歌手' }, { id: '902', name: '合作歌手' }]
@@ -637,68 +637,45 @@ async function assertLongQueue() {
   console.log(`733 首队列翻页后，底栏挂载 ${mainRows} 行，全屏挂载 ${stageRows} 行。`)
 }
 
-// 在正式页面导入同一首歌两次，验证按位置播放、编辑、导出和重载。
-async function checkUniPlaylist() {
+// 从旧版存储恢复歌单，验证界面去除旧入口并保留按位置播放、编辑与重载。
+async function checkSavedPlaylist() {
   const refs = ['netease:301', 'netease:302', 'netease:301', 'netease:303']
+  const savedKey = 'miraiMusic.uniPlaylists.v1'
+  const savedId = 'uni:94023973-8753-4401-a2ec-11961c20f292'
   const playlistDoc = {
-    format: 'tuneweave_uni_playlist_v1', id: 'portable-document-1', name: '测试交换合辑', description: '保留重复曲目',
+    format: 'tuneweave_uni_playlist_v1', id: 'portable-document-1', name: '旧版保存的合辑', description: '保留重复曲目',
     item_count: refs.length, created_at_ms: 1, updated_at_ms: 2, extensions: { duplicates_preserved: true },
     items: refs.map((source_ref, position) => ({
       id: `portable-entry-0${position}`, position, kind: 'track', source_ref, added_at_ms: 2, extensions: {},
-      snapshot: { title: '互通歌曲 ' + source_ref, artists: ['测试歌手'], album: null, duration_ms: 120000,
-        isrc: null, cover_url: 'https://untrusted.example/cover?signature=volatile', version_tags: [],
-        extensions: { available_qualities: [], playable: true } },
+      snapshot: { title: '已保存歌曲 ' + source_ref, artists: ['测试歌手'], album: null, duration_ms: 120000,
+        isrc: null, cover_url: null, version_tags: [], extensions: { available_qualities: [] } },
     })),
   }
-  const opener = 'Array.from(document.querySelectorAll(\'[data-panel="connect"] button\')).find(button => button.textContent.trim() === "导入 Uni Playlist")'
-  const save = select('dialog[open] [data-uni-save-playlist]')
-  const add = select('dialog[open] [data-uni-add-queue]')
+  const oldValue = JSON.stringify([{ id: savedId, document: playlistDoc }])
   const queue = select('.main-queue')
   const queueButton = select('[data-bottom-queue-toggle]')
   const positions = ids => `JSON.stringify(Array.from(${queue}?.querySelectorAll('.qrow .qt b') ?? [], row => Number(row.textContent.split(':').at(-1)))) === ${JSON.stringify(JSON.stringify(ids))}`
   const current = position => `${queue}?.querySelector('.qrow[aria-current="true"]')?.dataset.qpos === '${position}'`
   const row = position => select(`.main-queue .qrow[data-qpos="${position}"]`)
   // 底栏播放控制在队列浮层外；查看选择结果时从触发按钮重新打开队列。
-  const openQueue = async () => {
+  async function openQueue() {
     if (!await evaluate(`${queueButton}?.getAttribute('aria-expanded') === 'true'`)) await pointer(queueButton)
   }
 
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+  const seed = await send('Page.addScriptToEvaluateOnNewDocument', {
+    source: `if (location.hostname === '127.0.0.1') localStorage.setItem(${JSON.stringify(savedKey)}, ${JSON.stringify(oldValue)});`,
+  })
   await send('Page.navigate', { url: origin + '/#/connect' })
-  await wait('平台页显示交换歌单入口', `!!(${opener})`, 40000)
-  // 用测试 File 模拟系统选取文件，保存和队列动作依旧通过页面控件。
-  const scan = async file => {
-    await evaluate(`(${opener}).scrollIntoView({ block: 'center' })`)
-    await pointer(opener)
-    await wait('确认浮层出现', `!!${save}`)
-    await evaluate(`(() => {
-      const field = document.querySelector('dialog[open] input[type=file]')
-      const files = new DataTransfer()
-      files.items.add(new File([${JSON.stringify(JSON.stringify(file))}], 'transfer.json', { type: 'application/json' }))
-      field.files = files.files
-      field.dispatchEvent(new Event('change', { bubbles: true }))
-    })()`)
-  }
-  await scan({ ...playlistDoc, format: 'unknown' })
-  await wait('错误版本阻止导入', `${save}.disabled && document.body.textContent.includes('请选择 TuneWeave Uni Playlist v1 文件')`)
-  await key('Escape')
-  await wait('按 Escape 后关闭并回到导入入口', `!${save} && document.activeElement === (${opener})`)
-  await scan(playlistDoc)
-  await wait('可保存通过验证的文档', `${save}?.matches(':enabled')`)
-  await pointer(save)
-  await wait('打开已保存的本地歌单', `location.hash.includes('/playlist?playlist=uni') && ${select('[data-pl-name]')}?.textContent === '测试交换合辑'`)
+  await wait('内容导入页仍提供分享链接入口', `!!${select('#public-playlist-link')}`, 40000)
+  await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: seed.identifier })
+  assert.doesNotMatch(await evaluate(`${select('[data-panel="connect"]')}.textContent`), /Uni Playlist/i)
+  await send('Page.navigate', { url: origin + '/#/playlist?playlist=' + encodeURIComponent(savedId) })
+  await wait('旧的歌单地址仍能打开原副本', `${select('[data-pl-name]')}?.textContent === ${JSON.stringify(playlistDoc.name)}`)
+  assert.doesNotMatch(await evaluate(`${select('[data-panel="playlist"]')}.textContent`), /Uni Playlist/i)
+  assert.equal(await evaluate(`!!${select('[data-uni-export-playlist]')}`), false)
   assert.equal(playbackCount, 0)
-  await evaluate(`(() => {
-    const create = URL.createObjectURL
-    URL.createObjectURL = file => { window.testUniBlob = file; return create.call(URL, file) }
-    document.addEventListener('click', event => {
-      if (event.target.matches('a[download$=".uni-playlist.json"]')) event.preventDefault()
-    }, { capture: true })
-  })()`)
-  await pointer(select('[data-uni-export-playlist]'))
-  const exported = await evaluate('window.testUniBlob.text()')
-  assert.deepEqual(JSON.parse(exported).items.map(item => item.source_ref), refs)
-  assert.doesNotMatch(exported, /signature|untrusted|\"playable\"/)
+  assert.equal(await evaluate(`localStorage.getItem(${JSON.stringify(savedKey)})`), oldValue)
 
   await pointer(select('[data-panel="playlist"] .banner-play'))
   await wait('播放歌单使用同一目录授权接口', `${select('[data-panel="playlist"] .trow.on')}?.textContent.includes('301')`)
@@ -706,6 +683,8 @@ async function checkUniPlaylist() {
   assert.ok(playbackPaths.some(path => path.endsWith('/netease/tracks/301/playback')))
   await openQueue()
   await wait('完整队列保留重复歌曲', positions([301, 302, 301, 303]))
+  assert.equal(await evaluate(`!!${select('.main-queue [data-uni-export-queue]')}`), false)
+  assert.doesNotMatch(await evaluate(`Array.from(${queue}.querySelectorAll('button'), button => [button.title, button.getAttribute('aria-label')].join(' ')).join(' ')`), /Uni Playlist/i)
   await evaluate(`${row(1)}.focus()`)
   await key('ArrowDown')
   await wait('方向键选中第二次出现的歌曲', `document.activeElement === ${row(2)}`)
@@ -724,10 +703,10 @@ async function checkUniPlaylist() {
   await pointer(queueControl(queue, 'undo'))
   await wait('撤销恢复原位与原焦点', `${positions([301, 302, 301, 303])} && ${current(2)} && document.activeElement === ${row(0)}`)
   const shuffle = select('.win-bottom [data-shuffle]')
-  await evaluate('window.testUniRandom = Math.random; Math.random = () => 0')
+  await evaluate('window.testPlaylistRandom = Math.random; Math.random = () => 0')
   await pointer(shuffle)
   await pointer(select('.win-bottom [data-next]'))
-  await evaluate('Math.random = window.testUniRandom')
+  await evaluate('Math.random = window.testPlaylistRandom')
   await openQueue()
   await wait('随机下一首允许抽到同一歌曲的另一次出现', current(0))
   await pointer(shuffle)
@@ -737,25 +716,14 @@ async function checkUniPlaylist() {
   await wait('当前项可下移且仍受移除保护', `${action('move-down')}?.matches(':enabled') && ${action('remove')}?.disabled`)
   await pointer(action('move-down'))
   await wait('移动后保持当前播放的那次出现', `${positions([301, 302, 303, 301])} && ${current(3)}`)
-  await pointer(select('.main-queue [data-uni-export-queue]'))
-  assert.deepEqual(JSON.parse(await evaluate('window.testUniBlob.text()')).items.map(item => item.source_ref),
-    ['netease:301', 'netease:302', 'netease:303', 'netease:301'])
   const beforeReload = playbackCount
   await send('Page.reload')
-  await wait('重载后可打开本地歌单', `${select('[data-pl-name]')}?.textContent === '测试交换合辑'`, 30000)
+  await wait('重载后可打开本地歌单', `${select('[data-pl-name]')}?.textContent === ${JSON.stringify(playlistDoc.name)}`, 30000)
   await openQueue()
   await wait('重启保留队列顺序、重复项与当前项', `${positions([301, 302, 303, 301])} && ${current(3)}`)
   assert.equal(playbackCount, beforeReload)
-  await key('Escape')
-  await pointer(select('[data-nav="connect"]'))
-  await wait('回到内容导入页', `!!(${opener})`)
-  await scan(playlistDoc)
-  await wait('可追加通过验证的文档', `${add}?.matches(':enabled')`)
-  await pointer(add)
-  await openQueue()
-  await wait('追加不打断当前项并保留批次顺序', `${positions([301, 302, 303, 301, 301, 302, 301, 303])} && ${current(3)}`)
-  assert.equal(playbackCount, beforeReload)
-  console.log('Chromium 交换歌单通过：导入验证、重复项键盘播放、逐项移除与撤销、排序、导出、恢复和追加。')
+  assert.equal(await evaluate(`localStorage.getItem(${JSON.stringify(savedKey)})`), oldValue)
+  console.log('Chromium 旧歌单通过：无交换入口，旧地址仍有效，重复项可用键盘按位置播放并在重载后保留。')
 }
 
 try {
@@ -794,8 +762,8 @@ try {
     await send('Page.bringToFront')
     await send('Fetch.enable', { patterns: [{ urlPattern: '*/api/v1/*' }] })
     await send('Emulation.setDeviceMetricsOverride', { width: 1080, height: 740, deviceScaleFactor: 1, mobile: false })
-    if (process.argv.includes('--uni-only')) {
-      await checkUniPlaylist()
+    if (process.argv.includes('--saved-playlist-only')) {
+      await checkSavedPlaylist()
       assert.deepEqual(exceptions, [])
     } else {
     const source = "if (location.hostname === '127.0.0.1') {" +
@@ -805,6 +773,7 @@ try {
     const initialSeed = await send('Page.addScriptToEvaluateOnNewDocument', { source })
     await send('Page.navigate', { url: origin + '/#/playlist?playlist=netease%3A10002' })
     await wait('导入歌单载入', song(2) + '?.textContent.includes(' + JSON.stringify(titles[2]) + ')', 40000)
+    assert.doesNotMatch(await evaluate(`${select('[data-panel="playlist"]')}.textContent`), /Uni Playlist/i)
     await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: initialSeed.identifier })
     const bottomQueue = select('[data-bottom-queue-toggle]')
     await pointer(bottomQueue)
