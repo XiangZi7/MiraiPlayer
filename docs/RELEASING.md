@@ -31,7 +31,7 @@ Windows 免安装版需要系统具备 WebView2 Runtime，安装版可在缺少�
 
 ### 找到要下载的文件
 
-每个运行有四个 Actions 归档，名称后缀分别为 `windows_x64`、`macos_x64`、`macos_arm64`、`linux_x64`。GitHub 下载的外层 ZIP 是归档容器；先解压，再打开内部的安装文件或免安装 ZIP。GitHub Releases 提供六个安装文件、汇总的 `version.json` 和 `SHA256SUMS.txt`，直接点击即可下载。
+每个运行有四个 Actions 归档，名称后缀分别为 `windows_x64`、`macos_x64`、`macos_arm64`、`linux_x64`。从 Actions 下载后先解压外层 ZIP，再打开对应的安装文件或免安装 ZIP。GitHub Releases 可直接下载六个用户分发包，并提供汇总的 `version.json`、`SHA256SUMS.txt` 和应用内更新附件。
 
 ### 缓存和构建环境
 
@@ -58,7 +58,7 @@ Windows 免安装版需要系统具备 WebView2 Runtime，安装版可在缺少�
 
 ### 启用应用内更新
 
-应用通过 GitHub Releases 的 `version.json` 检查版本，用 `src-tauri/tauri.conf.json` 中内置的 MiraiPlayer 公钥验证更新包。内置公钥的 Windows 安装版在发现较新正式版后，可从右上角或「设置 → 关于」下载更新，验签完成后由用户确认安装。Windows 免安装版和 Linux DEB 通过发行页更新。
+桌面应用从 GitHub Releases 的 `version.json` 检查正式版，用 `src-tauri/tauri.conf.json` 中内置的 MiraiPlayer 公钥验证更新包。支持应用内安装的分发形式包括 Windows x64 NSIS 安装版、已从 DMG 复制到磁盘的 macOS 应用和直接运行的 Linux x64 AppImage。发现更新后，可从右上角或「设置 → 关于」下载，验签完成后由用户确认安装。Windows 免安装版、Linux DEB 和浏览器预览通过发行页获取新版。
 
 已安装的旧版本如果没有内置更新公钥，需要重新打包并覆盖安装一次，或从发行页下载安装一次包含公钥的版本。
 

@@ -1,6 +1,6 @@
 # 🎵 MiraiPlayer
 
-一款融合简约美学、毛玻璃、Liquid Glass 液态玻璃与 Pop Art 波普艺术风格的高颜值桌面音乐播放器，支持网易云音乐、酷狗音乐、酷我音乐。
+MiraiPlayer 是一款桌面音乐播放器，支持在线曲库、本机音乐和全屏同步歌词。界面可在毛玻璃与液态玻璃之间切换，保留波普艺术点缀。
 
 <p align="center"><a href="#-下载"><strong>下载桌面版 ↓</strong></a> · <a href="#-功能">功能</a> · <a href="#-本地开发">本地开发</a> · <a href="README.en.md">English</a></p>
 
@@ -24,7 +24,7 @@
 
 ## 📦 下载
 
-| 系统 | 下载 v0.1.10 |
+| 系统 | 正式版 v0.1.21 |
 | --- | --- |
 | **Windows** | [![安装版 x64](docs/images/badges/windows-setup.svg)][windows-setup] [![免安装 ZIP x64](docs/images/badges/windows-portable.svg)][windows-portable] |
 | **macOS** | [![DMG Apple Silicon](docs/images/badges/macos-arm64.svg)][macos-arm64] [![DMG Intel x64](docs/images/badges/macos-x64.svg)][macos-x64] |
@@ -36,26 +36,32 @@
 
 | 功能 | 支持内容 |
 | --- | --- |
-| 🎵 [在线曲库](docs/platforms.md) | 网易云音乐、酷狗音乐、酷我音乐搜索，公开歌单导入与音乐库 |
-| 🎧 [播放与音效](docs/playback.md) | 播放队列、歌曲电台、十段均衡器 |
-| 🎤 [同步歌词](docs/lyrics.md) | 逐字歌词与译文，时尚、手书、字幕、对话四款全屏舞台 |
-| 🎨 [界面风格](docs/appearance.md) | 毛玻璃、液态玻璃、波普艺术点缀 |
-| 🖥️ [桌面小窗](docs/desktop.md) | 桌面歌词、灵动岛、迷你播放器 |
-| 💾 [曲目下载](docs/storage.md) | 下载平台允许提供的曲目 |
+| 🎵 [在线曲库](docs/platforms.md) | 搜索网易云、酷狗和酷我。服务开放时可查询 QQ 音乐、哔哩哔哩音频、咪咕和汽水曲目，点播范围由来源决定 |
+| 📂 [内容导入与音乐库](docs/platforms.md) | 批量导入公开歌单分享链接，从已授权账号选择歌单，也可导入本机音乐并创建歌单 |
+| 💬 [发现与评论](docs/playback.md#阅读和回复评论) | 浏览每日推荐、榜单、播客和 MV。网易云评论可展开楼中楼，授权后可在服务支持的范围内发表、回复和点赞 |
+| 🎧 [播放与音效](docs/playback.md) | 搜索和整理播放队列、开启歌曲电台、使用十段均衡器和睡眠定时。兼容的本机 WAV 可启用无缝衔接或交叉淡化 |
+| 🎤 [同步歌词](docs/lyrics.md) | 逐字歌词、译文和平台提供的罗马音，提供时尚、手书、字幕、对话四款全屏舞台 |
+| 🎨 [界面风格](docs/appearance.md) | 毛玻璃、液态玻璃、专辑配色和真实音频频谱 |
+| 🖥️ [桌面小窗](docs/desktop.md) | 桌面歌词、灵动岛、迷你播放器和媒体控制卡片。Windows 支持系统媒体控制与全局快捷键 |
+| 💾 [下载与缓存](docs/storage.md) | 下载平台允许提供的音源，管理桌面播放缓存和下载目录 |
 
 ## 📷 界面预览
 
-![播放中的首页、底栏频谱和展开的正在播放面板](docs/images/home-playback.gif)
+以下画面取自 Windows v0.1.20 正式包，账号头像、私人歌单和评论用户信息已遮挡。
+
+![播放中的首页、底栏频谱和展开的播放队列](docs/images/home-playback.gif)
 
 ![播放中切换时尚、手书、字幕和对话歌词舞台](docs/images/fullscreen-lyrics.gif)
 
-| 搜索 | 我的歌单 |
+| 搜索 | 公开歌单 |
 | --- | --- |
-| [![搜索结果](docs/images/feature-search.png)](docs/images/feature-search.png) | [![歌单详情](docs/images/feature-playlist.png)](docs/images/feature-playlist.png) |
-| **播放队列** | **平台对接** |
-| [![播放队列](docs/images/feature-queue.png)](docs/images/feature-queue.png) | [![平台对接](docs/images/feature-platforms.png)](docs/images/feature-platforms.png) |
-| **十段均衡器** | **桌面设置** |
-| [![十段均衡器](docs/images/feature-equalizer.png)](docs/images/feature-equalizer.png) | [![桌面设置](docs/images/feature-desktop.png)](docs/images/feature-desktop.png) |
+| [![搜索结果](docs/images/feature-search.png)](docs/images/feature-search.png) | [![公开歌单详情](docs/images/feature-playlist.png)](docs/images/feature-playlist.png) |
+| **播放队列** | **内容导入** |
+| [![播放队列](docs/images/feature-queue.png)](docs/images/feature-queue.png) | [![平台连接与内容导入](docs/images/feature-platforms.png)](docs/images/feature-platforms.png) |
+| **评论** | **榜单** |
+| [![网易云评论区](docs/images/feature-comments.png)](docs/images/feature-comments.png) | [![在线榜单](docs/images/feature-charts.png)](docs/images/feature-charts.png) |
+| **通用设置** | **对话歌词** |
+| [![通用设置与播放选项](docs/images/feature-general.png)](docs/images/feature-general.png) | [![对话歌词舞台](docs/images/feature-chat.png)](docs/images/feature-chat.png) |
 
 ## 💻 本地开发
 
@@ -64,7 +70,9 @@ pnpm install --frozen-lockfile
 pnpm tauri dev
 ```
 
-[开发环境](docs/DEVELOPMENT.md) · [功能路线图](docs/ROADMAP.md) · [打包与发布](docs/RELEASING.md) · [反馈问题](https://github.com/XiangZi7/MiraiPlayer/issues)
+仅预览前端时可运行 `pnpm dev`。浏览器预览和桌面开发使用 `http://127.0.0.1:1420`，在线曲库连接 MiraiMusic-Server。
+
+[开发与验证](docs/DEVELOPMENT.md) · [前端架构](docs/FRONTEND_ARCHITECTURE.md) · [功能路线图](docs/ROADMAP.md) · [打包与发布](docs/RELEASING.md) · [反馈问题](https://github.com/XiangZi7/MiraiPlayer/issues)
 
 ## ⚠️ 免责声明
 
@@ -93,9 +101,9 @@ pnpm tauri dev
 [latest]: https://github.com/XiangZi7/MiraiPlayer/releases/latest
 [releases]: https://github.com/XiangZi7/MiraiPlayer/releases
 [dev-builds]: https://github.com/XiangZi7/MiraiPlayer/actions/workflows/release.yml?query=branch%3Amain
-[windows-setup]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.10/MiraiPlayer_0.1.10_windows_x64_setup.exe
-[windows-portable]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.10/MiraiPlayer_0.1.10_windows_x64_portable.zip
-[macos-arm64]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.10/MiraiPlayer_0.1.10_macos_arm64.dmg
-[macos-x64]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.10/MiraiPlayer_0.1.10_macos_x64.dmg
-[linux-appimage]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.10/MiraiPlayer_0.1.10_linux_x64.AppImage
-[linux-deb]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.10/MiraiPlayer_0.1.10_linux_x64.deb
+[windows-setup]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.21/MiraiPlayer_0.1.21_windows_x64_setup.exe
+[windows-portable]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.21/MiraiPlayer_0.1.21_windows_x64_portable.zip
+[macos-arm64]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.21/MiraiPlayer_0.1.21_macos_arm64.dmg
+[macos-x64]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.21/MiraiPlayer_0.1.21_macos_x64.dmg
+[linux-appimage]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.21/MiraiPlayer_0.1.21_linux_x64.AppImage
+[linux-deb]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.21/MiraiPlayer_0.1.21_linux_x64.deb
