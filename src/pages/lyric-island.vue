@@ -352,6 +352,12 @@ function focusPlayer(): void {
   if (isTauri())
     void emitTo<SourceAction>('main', 'player-action', { type: 'focus' })
 }
+
+// 从控制面板返回主播放器，收起歌词岛时不把焦点拉回岛上的按钮。
+function openMainPlayer(): void {
+  void closePanel(false)
+  focusPlayer()
+}
 </script>
 
 <template>
@@ -434,10 +440,7 @@ function focusPlayer(): void {
         open-label="返回主播放器"
         @action="controlPlayer"
         @close="closePanel()"
-        @open="
-          closePanel(false)
-          focusPlayer()
-        "
+        @open="openMainPlayer"
       />
     </div>
     <!-- 展开时显示玻璃快捷菜单，独立于播放器内容层。 -->
