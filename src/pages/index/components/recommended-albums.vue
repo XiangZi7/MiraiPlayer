@@ -83,7 +83,7 @@ onActivated(async () => {
   actions.opened = ''
 })
 
-// 快捷播放先取完全部分页，失败保留原队列，多个请求以最后一次为准。
+// 快捷播放取完分页后只将实际可播放的曲目入队，失败时保留原队列。
 async function playFull(playlist: PlaylistRef): Promise<void> {
   cancelPlay()
   const request = new AbortController()
@@ -92,7 +92,8 @@ async function playFull(playlist: PlaylistRef): Promise<void> {
   try {
     const full = await loadDiscoveryPlaylist(playlist.platform, playlist.id, request.signal)
     if (request.signal.aborted) return
-    if (full.tracks.length) emit('playPublic', full.tracks)
+    const songs = full.tracks.filter(track => track.metadataUnavailable !== true)
+    if (songs.length) emit('playPublic', songs)
     else notify('歌单里没有可播放的曲目。')
   } catch (error) {
     if (!request.signal.aborted) notify(error instanceof Error ? error.message : '无法读取整份歌单，请重试。', 'error')

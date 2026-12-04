@@ -61,6 +61,9 @@ const accountId = computed(() => playbackAccount.value?.history ? playbackAccoun
 const kindOptions = computed(() => kinds.value.filter(option => option.value === 'track' || view.availableKinds?.includes(option.value)))
 const activeKind = computed(() => kindOptions.value.some(option => option.value === view.kind) ? view.kind : 'track')
 const historyScope = computed(() => `${accountId.value ?? ''}:${playbackRevision.value}`)
+const visible = computed(() => route.meta.playerPage === 'recent')
+// 只复用当前账号、授权版本和类别刚刚成功读取的历史。
+let lastResult: { key: string; expires: number } | undefined
 const date = computed(() => new Intl.DateTimeFormat(locale.value, { dateStyle: 'short', timeStyle: 'short' }))
 
 // 使用平台给出的播放时间，缺失或无效值保留为空。
@@ -89,8 +92,8 @@ const collectionRows = computed(() => view.collections.map(item => {
 }))
 
 // 用户打开账号视图后探测可用类别，旧网关仍可显示原有歌曲记录。
-watch([showPlatform, () => route.meta.playerPage], async ([show, page], _, onCleanup) => {
-  if (!show || page !== 'recent' || view.availableKinds !== null) return
+watch([showPlatform, visible], async ([show, opened], _, onCleanup) => {
+  if (!show || !opened || view.availableKinds !== null) return
   const request = new AbortController()
   onCleanup(() => request.abort())
   try {
@@ -104,13 +107,17 @@ watch([showPlatform, () => route.meta.playerPage], async ([show, page], _, onCle
   }
 }, { immediate: true, flush: 'sync' })
 
-// 来源、类别、账号或页面改变时移除旧记录并取消旧请求，防止晚到响应覆盖新视图。
-watch([showPlatform, accountId, playbackRevision, () => route.meta.playerPage, activeKind, () => view.retry],
-  async ([show, uid, , page, kind], _, onCleanup) => {
+// 来源或授权改变时立即清除私有记录；短时间返回相同类别时保留分页和内容。
+watch([showPlatform, accountId, playbackRevision, visible, activeKind, () => view.retry],
+  async ([show, uid, revision, opened, kind, retry], _, onCleanup) => {
+    const key = JSON.stringify([uid, revision, kind, retry])
+    if (show && uid && lastResult?.key === key && (!opened || Date.now() < lastResult.expires)) return
+    const sameResult = lastResult?.key === key
+    lastResult = undefined
     view.items = []
     view.collections = []
     view.phase = 'idle'
-    if (!show || page !== 'recent') return
+    if (!show || !opened) return
     if (!uid) {
       view.phase = 'permission'
       return
@@ -120,7 +127,7 @@ watch([showPlatform, accountId, playbackRevision, () => route.meta.playerPage, a
     view.phase = 'loading'
     try {
       if (kind === 'track') {
-        state.pg['netease-recent'] = 1
+        if (!sameResult) state.pg['netease-recent'] = 1
         const response = await getNeteaseRecentHistory(request.signal)
         if (request.signal.aborted) return
         if (response?.platform !== 'netease' || !Array.isArray(response.items))
@@ -136,6 +143,7 @@ watch([showPlatform, accountId, playbackRevision, () => route.meta.playerPage, a
           typeof item.title === 'string' && item.title.trim()
         )
       }
+      lastResult = { key, expires: Date.now() + 60_000 }
       view.phase = 'idle'
     } catch (error) {
       if (!request.signal.aborted)

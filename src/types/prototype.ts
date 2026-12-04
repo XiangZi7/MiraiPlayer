@@ -11,6 +11,8 @@ export interface CatalogSource {
   albumRef?: CatalogRef | null
   /** 当前会话已确认的逐曲音源档位。 */
   playbackQualities?: CatalogPlaybackQualities | null
+  /** 歌单确认了曲目编号，但暂未取得可用于播放的公开曲目资料。 */
+  metadataUnavailable?: boolean
   /** 酷狗账号收藏使用的专辑曲目编号，null 表示同一 hash 曾对应多个编号。 */
   kugouAlbumAudioId?: string | null
 }

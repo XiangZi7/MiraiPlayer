@@ -1,7 +1,6 @@
 import {
   searchCatalog,
   type CatalogTrack,
-  type PublicPlaylistSummary,
 } from '@/api'
 import { httpGet } from '@/utils/http'
 import { playbackBearer } from '@/services/player/playback-session'
@@ -20,13 +19,6 @@ export function getNeteaseAccountMode(mode: AccountRecommendationMode, signal: A
   return httpGet<CatalogTrack[]>(`/netease/auth/recommendations/modes/${mode}`, {
     signal,
     headers: { Authorization: `Bearer ${token}` },
-  })
-}
-// 读取网易云公开推荐歌单的排序与封面，不发送账号凭据。
-export function getNeteaseRecommendedPlaylists(signal: AbortSignal) {
-  return httpGet<PublicPlaylistSummary[]>('/netease/playlists/recommended', {
-    params: { pageSize: 8 },
-    signal,
   })
 }
 

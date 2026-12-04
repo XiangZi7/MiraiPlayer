@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, toRefs, watch } from 'vue'
+import { computed, onScopeDispose, shallowRef, toRefs, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { isTauri } from '@tauri-apps/api/core'
 import { useRoute, useRouter } from 'vue-router'
@@ -20,6 +20,9 @@ const { t } = useI18n()
 const { settings, linkedProfiles } = toRefs(state)
 const router = useRouter()
 const route = useRoute()
+// 标题栏与浏览器共用已经提交的历史条目，快速取消的导航不会产生空白后退步骤。
+const navigation = shallowRef(router.options.history.state)
+onScopeDispose(router.afterEach(() => { navigation.value = router.options.history.state }))
 const { setLinkedProfile } = usePlayerStore()
 const title = computed(() => {
   const pageTitle = t('nav.' + state.page)
@@ -27,7 +30,7 @@ const title = computed(() => {
   const track = tracks[state.playlistIdx]
   const catalogName = typeof route.query.name === 'string' ? route.query.name.trim() :
     route.query.platform !== undefined ? '' : typeof route.query.artist === 'string' ? route.query.artist.trim() : undefined
-  const detail = state.page === 'playlist' ? state.customPl?.name ?? track?.album :
+  const detail = state.page === 'playlist' ? state.customPl?.name ?? (route.query.playlist === undefined ? track?.album : '') :
     catalogName ?? (state.page === 'artist' ? track?.artist : track?.album)
   return detail ? pageTitle + ' · ' + detail : pageTitle
 })
@@ -86,6 +89,8 @@ function openSettings(): void {
     <div class="chrome-nav flex flex-none items-center gap-[4px]">
       <BaseButton
         data-nav-back
+        :disabled="!navigation.back"
+        @click="router.back()"
         :aria-label="t('nav.back')"
         ><svg
           viewBox="0 0 24 24"
@@ -99,6 +104,8 @@ function openSettings(): void {
       ></BaseButton>
       <BaseButton
         data-nav-fwd
+        :disabled="!navigation.forward"
+        @click="router.forward()"
         :aria-label="t('nav.forward')"
         ><svg
           viewBox="0 0 24 24"

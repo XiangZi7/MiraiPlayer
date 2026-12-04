@@ -439,8 +439,9 @@ onBeforeUnmount(cancelChallenge)
   border-radius: 12px;
   background: #0002;
   padding: 10px 14px;
-  font: inherit;
+  font-family: inherit;
   font-size: 13px;
+  line-height: 20px;
 }
 .favorite-action {
   display: inline-flex;

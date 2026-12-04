@@ -53,7 +53,8 @@ const sourceLabels: Record<EntrySource, string> = {
   suggestion: '搜索联想', history: '最近搜索', default: '猜你想搜', trending: '热搜',
 }
 const entries = computed<{ word: string; source: EntrySource }[]>(() => {
-  if (ui.composing) return []
+  // 标题栏和搜索页共用草稿，仅为当前展开的输入框扫描本地曲库。
+  if (!ui.open || ui.composing) return []
   if (!keyword.value) {
     const seen = new Set(state.searchHistory)
     const result: { word: string; source: EntrySource }[] = state.searchHistory.map(word => ({ word, source: 'history' }))

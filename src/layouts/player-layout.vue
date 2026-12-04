@@ -72,6 +72,7 @@ import type { SettingsAction, SettingsSnapshot } from '@/types/settings'
 import { HttpError } from '@/utils/http'
 
 const frame = useTemplateRef<InstanceType<typeof PlayerWindowFrame>>('frame')
+const main = useTemplateRef<HTMLElement>('main')
 const root = computed(() => frame.value?.element ?? null)
 const route = useRoute()
 const router = useRouter()
@@ -588,17 +589,14 @@ useMutationObserver(
   { childList: true, subtree: true }
 )
 
-// 原稿导航统一落到真实路由，保留前进、后退和歌单索引。
+// 由真实路由提交页面变化，歌单和专辑各自携带稳定的详情参数。
 function navigate(page: PlayerPage, index: number, fullPath?: string): void {
-  if (fullPath) {
-    void router.push(fullPath)
-    return
-  }
   const path = page === 'home' ? '/' : `/${page}`
   const query = ['playlist', 'album', 'artist'].includes(page)
     ? { index: String(index) }
     : {}
-  void router.push({ path, query })
+  const target = fullPath ?? router.resolve({ path, query }).fullPath
+  void router.push(target)
 }
 
 // 独立窗口只接收主播放器快照，避免出现第二套播放时钟。
@@ -621,14 +619,56 @@ async function handleAction(action: SourceAction): Promise<void> {
   } else player.value?.dispatch(action)
 }
 
-// 路由视图更新后再测量胶囊、歌词和横幅，防止读取已卸载节点。
+// 在当前窗口记住最近 24 个地址的主栏位置，限制连续浏览不同详情的内存占用。
+const scrollPositions = new Map<string, number>()
+let scrollObserver: ResizeObserver | undefined
+let displayedPath = route.fullPath
+// 已到达目标、用户开始操作或离开路由时停止等待内容展开。
+function stopScrollRestore(): void {
+  scrollObserver?.disconnect()
+  scrollObserver = undefined
+}
+useEventListener(main, ['wheel', 'touchstart', 'pointerdown', 'keydown'], stopScrollRestore, { passive: true })
+watch(() => route.fullPath, (_path, previous) => {
+  if (state.stage || state.stageLoading) player.value?.closeStage()
+  // 页面尚未撑开就再次离开时，保留原目标，避免临时高度覆盖较深的浏览位置。
+  const top = scrollObserver ? scrollPositions.get(previous) : main.value?.scrollTop
+  stopScrollRestore()
+  if (top === undefined || previous !== displayedPath) return
+  scrollPositions.delete(previous)
+  scrollPositions.set(previous, top)
+  if (scrollPositions.size > 24) scrollPositions.delete(scrollPositions.keys().next().value!)
+}, { flush: 'sync' })
+
+// 在视图就绪后恢复共享滚动区；每日推荐的切换动画可能稍后才撑开首页。
+function restoreMainScroll(path: string): void {
+  const element = main.value
+  if (!element || route.fullPath !== path) return
+  displayedPath = path
+  stopScrollRestore()
+  const top = scrollPositions.get(path) ?? 0
+  // 延迟加载或过渡改变内容高度后，再尝试到达上次的位置。
+  function restore(): void {
+    if (!element || route.fullPath !== path) return
+    element.scrollTop = top
+    if (Math.abs(element.scrollTop - top) < 1) stopScrollRestore()
+  }
+  restore()
+  if (element.scrollTop + 1 < top && element.firstElementChild) {
+    scrollObserver = new ResizeObserver(restore)
+    scrollObserver.observe(element.firstElementChild)
+  }
+}
+
+// 路由视图更新后重新绑定控件并恢复滚动，沿用当前音轨、歌词与队列。
 async function syncRoute(): Promise<void> {
+  const location = router.currentRoute.value
   const page = (route.meta.playerPage || 'home') as PlayerPage
-  if (page === 'playlist' && typeof route.query.playlist === 'string') {
-    state.customPl =
-      state.imported.find(item => item.id === route.query.playlist) ?? null
-  } else if (state.customPl?.id) {
-    state.customPl = null
+  if (page === 'playlist') {
+    const id = route.query.playlist
+    state.customPl = typeof id === 'string'
+      ? state.imported.find(item => item.id === id) ?? state.myLists.find(item => item.id === id) ?? null
+      : null
   }
   const index =
     route.query.index === undefined
@@ -636,10 +676,12 @@ async function syncRoute(): Promise<void> {
       : Math.max(0, Math.min(tracks.length - 1, Number(route.query.index) || 0))
   player.value?.navigate(page, index, true)
   await nextTick()
-  player.value?.refresh()
+  if (disposed || router.currentRoute.value !== location) return
+  player.value?.bind()
+  restoreMainScroll(location.fullPath)
 }
 
-watch(() => route.fullPath, syncRoute, { flush: 'post' })
+watch(router.currentRoute, syncRoute, { flush: 'post' })
 
 // 进入视频页时先暂停主音轨，保留曲目、进度和队列供用户返回。
 watch(() => route.name, name => {
@@ -668,7 +710,6 @@ onMounted(async () => {
     registerCatalogTracks,
     toggleFavorite,
     onNavigate: navigate,
-    currentPath: () => route.fullPath,
     onStateChange: isTauri() ? publishSnapshot : undefined,
     prepareStage,
     onDesktop: openSourceDesktop,
@@ -729,6 +770,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  stopScrollRestore()
   sleepTimer.setDeadline(null)
   state.audioOutput.busy = false
   savePreferences()
@@ -759,6 +801,7 @@ const compactLibrary = computed(() =>
     >
       <PlayerSidebar />
       <main
+        ref="main"
         class="main min-w-[0] overflow-y-auto p-[18px_22px_20px]"
         :class="{ 'show-page': page !== 'home' }"
       >
@@ -813,6 +856,10 @@ const compactLibrary = computed(() =>
 </template>
 
 <style scoped>
+/* 舞台完全覆盖侧栏和主栏；保留布局和滚动位置，退出时原位恢复。 */
+.win-body[inert] {
+  visibility: hidden;
+}
 .track-comments-transition-enter-active,
 .track-comments-transition-leave-active {
   transition: opacity 175ms ease, transform 175ms ease;

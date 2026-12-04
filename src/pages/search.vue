@@ -2,6 +2,7 @@
 import BaseButton from '@/components/ui/BaseButton.vue'
 import PlayerSearchBox from '@/components/player/PlayerSearchBox.vue'
 import { computed, nextTick, useTemplateRef, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { musicPlatforms, type MvSummary } from '@/api'
 import type { CatalogSearchKind, CollectionSearchItem } from '@/api/search-discovery'
@@ -28,6 +29,7 @@ import { formatTime } from '@/utils/format'
 
 const router = useRouter()
 const route = useRoute()
+const { t } = useI18n()
 const { state, tracks, controller } = usePlayer()
 const { registerCatalogTracks } = usePlayerStore()
 const linkedSource = computed(() => {
@@ -105,22 +107,17 @@ const onlineRows = computed(() =>
   (songPage.value?.tracks || []).map(toSourceTrack)
 )
 const activeCatalog = computed(() => tracks[state.idx]?.catalog)
-const searchIndices = computed(() =>
-  tracks
-    .map((_, index) => index)
-    .filter(index => {
-      const track = tracks[index]!
-      return (
-        !track.catalog &&
-        (!state.query.trim() ||
-          [track.title, track.artist, track.album, track.subtitle]
-            .filter(Boolean)
-            .join(' ')
-            .toLowerCase()
-            .includes(state.query.trim().toLowerCase()))
-      )
-    })
-)
+// 一次遍历取得匹配的本地曲目位置，输入词仅在每次筛选开始时规范化。
+const searchIndices = computed(() => {
+  const keyword = query.value.toLowerCase()
+  const indices: number[] = []
+  tracks.forEach((track, index) => {
+    if (track.catalog) return
+    if (!keyword || [track.title, track.artist, track.album, track.subtitle]
+      .filter(Boolean).join(' ').toLowerCase().includes(keyword)) indices.push(index)
+  })
+  return indices
+})
 const artistCards = computed(() => firstTrackIndices(tracks, 'artist', true))
 
 // 用搜索结果页建立播放队列，从用户点选的位置开始播放。
@@ -196,11 +193,10 @@ const searchLabel = computed(() =>
     class="page-panel hidden"
     data-panel="search"
   >
-    <div class="pg-head">
-      <h3>搜索</h3>
-      <p>选择曲库，输入关键词搜索。</p>
-    </div>
+    <h3 class="sr-only">{{ t('nav.search') }}</h3>
+    <!-- 搜索框直接放在页首，桌面宽度下留出右侧面板按钮的位置。 -->
     <PlayerSearchBox
+      class="search-page-box"
       variant="page"
       :label="searchInputLabel"
     />
@@ -512,9 +508,13 @@ const searchLabel = computed(() =>
 </template>
 
 <style scoped>
-/* 页头标题与首页版块标题同规格。 */
-.pg-head h3 {
-  font-size: 17px;
+.search-page-box {
+  margin-block-start: 0;
+}
+@media (min-width: 1021px) {
+  .search-page-box {
+    margin-inline-end: 26px;
+  }
 }
 /* 来源 chip 本体保持玻璃，首个 chip 右上角压一枚黄色小贴纸作唯一波普点缀。 */
 .src-chip {

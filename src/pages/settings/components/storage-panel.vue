@@ -287,11 +287,11 @@ onMounted(refresh)
         </p>
         <div class="mt-[16px] flex justify-end gap-[8px]">
           <BaseButton
-            class="imp-pick rounded-full px-[13px] py-[7px]"
+            class="imp-pick rounded-full px-[13px] py-[7px] text-xs leading-5"
             @click="confirmClear = false"
             >取消</BaseButton
           ><BaseButton
-            class="banner-play rounded-full px-[13px] py-[7px]"
+            class="banner-play rounded-full px-[13px] py-[7px] text-xs leading-5"
             @click="clearCache"
             >确认清理</BaseButton
           >

@@ -61,7 +61,7 @@ function readUid(input: string, platform: PublicProfilePlatform): string {
 
 type ImportTask =
   | { kind: 'link'; text: string; position: number }
-  | { kind: 'selection'; platform: LinkedMusicPlatform; id: string; userId?: string }
+  | { kind: 'selection'; platform: LinkedMusicPlatform; id: string; title?: string; userId?: string }
 
 // 提取批量分享文本中的链接并去重；无协议的单行地址仍兼容原入口。
 export function readPlaylistLinks(text: string): string[] {
@@ -349,6 +349,7 @@ export function usePlatformImport() {
                   kind: 'selection' as const,
                   platform: state.active!,
                   id,
+                  title: state.page?.playlists.find(item => item.id === id)?.title,
                   userId: state.page?.userId,
                 }))
               : []
@@ -373,6 +374,7 @@ export function usePlatformImport() {
     state.importTotal = tasks.length
     state.retryTasks = [...tasks]
     let saved = 0
+    let unavailable = 0
     let firstSavedId: string | undefined
     let failureMessage = ''
     const completed = new Set<ImportTask>()
@@ -405,27 +407,29 @@ export function usePlatformImport() {
             firstSavedId = item.id
             identities.add(key)
             saved++
+            unavailable += playlist.tracks.filter(track => track.metadataUnavailable === true).length
           }
           completed.add(task)
           if (task.kind === 'selection' && state.active === task.platform)
             state.selected = state.selected.filter(id => id !== task.id)
         } catch (error) {
           if (request.signal.aborted || pending !== request) return
-          if (!failureMessage)
-            failureMessage =
-              error instanceof Error ? error.message : '读取或保存歌单失败。'
+          if (!failureMessage) {
+            const label = task.kind === 'link' ? `第 ${task.position + 1} 个链接` : `《${task.title || `歌单 ${task.id}`}》`
+            const reason = error instanceof Error ? error.message : '读取或保存歌单失败。'
+            failureMessage = `${label}未完成。${reason}`
+          }
           // 单项失败保留在重试列表，不让它阻断剩余歌单。
         }
         state.importDone++
         state.retryTasks = tasks.filter(item => !completed.has(item))
       }
       if (kind === 'link' && !state.retryTasks.length && state.link === linkInput) state.link = ''
-      notify(
-        state.retryTasks.length
-          ? `已保存 ${saved} 份歌单，${state.retryTasks.length} 项未完成，可仅重试未完成项。${failureMessage}`
-          : `已导入或更新 ${saved} 份歌单，可在左侧「我的歌单」查看。`,
-        state.retryTasks.length ? 'error' : 'info'
-      )
+      const summary = state.retryTasks.length
+        ? `已保存 ${saved} 份歌单，${state.retryTasks.length} 项未完成，可仅重试未完成项。${failureMessage}`
+        : `已导入或更新 ${saved} 份歌单，可在左侧「我的歌单」查看。`
+      const missing = unavailable ? `平台未返回 ${unavailable} 个位置的曲目信息，已保留原位置。` : ''
+      notify(summary + missing, state.retryTasks.length ? 'error' : 'info')
       // 仅单链接全部成功时沿用自动打开歌单，批量导入留在当前页。
       if (
         mode === 'link' &&

@@ -2,6 +2,8 @@ import type { LinkedMusicPlatform, MusicPlatform } from '@/api'
 import type { SourceTrack } from '@/types/prototype'
 
 export const defaultCover = '/images/music-placeholder.svg'
+// 普通目录、搜索和详情在当前窗口内复用刚加载的结果；账号与日推使用各自的更新周期。
+export const catalogPageFreshnessMs = 5 * 60_000
 
 // 已接通账号或公开资料的三个平台提供各自的音质、下载及歌单入口。
 export function isLinkedMusicPlatform(platform: MusicPlatform | undefined): platform is LinkedMusicPlatform {

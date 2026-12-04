@@ -7,6 +7,7 @@ import { usePlayer } from '@/composables/usePlayer'
 import { defaultCover } from '@/constants/music'
 import type { SourceTrack } from '@/types/prototype'
 import { artworkColor } from '@/services/player/artwork-color'
+import { isPlayableTrack } from '@/services/player/local-audio'
 import { playlistCommentsKey, type PlaylistCommentSource } from '@/components/player/comments/playlist-comments'
 
 const props = defineProps<{
@@ -57,6 +58,7 @@ const matches = computed(() => {
     return words.every(word => text.includes(word))
   })
 })
+const canPlayMatches = computed(() => props.playable && matches.value.some(index => isPlayableTrack(props.tracks[index])))
 watch(keyword, () => { state.pg[props.listKey] = 1 }, { immediate: true })
 
 // 清空筛选并把键盘焦点交还输入框，便于继续查找下一首。
@@ -142,7 +144,7 @@ watch(
         <p v-if="description" data-pl-desc>{{ description }}</p>
         <div class="pl-actions mt-[14px] flex flex-wrap items-center gap-x-3 gap-y-2">
           <BaseButton class="banner-play inline-flex min-h-[38px] items-center gap-2 rounded-full border-none p-[9px_18px] text-[13px] font-extrabold"
-            :disabled="!playable || !matches.length" @click="emit('play', matches, !!keyword)">
+            :disabled="!canPlayMatches" @click="emit('play', matches, !!keyword)">
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" /></svg>
             {{ keyword ? '播放搜索结果' : '播放全部' }}
           </BaseButton>

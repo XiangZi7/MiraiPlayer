@@ -11,6 +11,8 @@ export interface PlayerController extends SourcePlayer {
   selectQueuePosition(position: number, direction?: number): void
   openStage(trigger?: HTMLElement): void
   closeStage(): void
+  /** 舞台布局变化后，只对齐当前唱句和可视歌词分组。 */
+  alignStageLyrics(): void
   reloadPlayback(resume?: boolean): void
   setOutputDevice(device: string): Promise<boolean>
   playTracks(indices: number[], index: number): void

@@ -253,7 +253,7 @@ onActivated(refresh)
       :aria-busy="loading"
     >
       <div
-        v-if="loading"
+        v-if="loading && !records.length"
         class="absolute inset-0 grid place-items-center"
         role="status"
         aria-label="正在读取下载记录"

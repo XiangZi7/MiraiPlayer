@@ -9,10 +9,11 @@ import {
   watch,
 } from 'vue'
 import type { MusicPlatform } from '@/api'
-import type { QrLoginProfile } from '@/api/auth'
+import type { QrLoginProfile, QrLoginScopes, QrScanPreview } from '@/api/auth'
 import type { LoginViewStatus } from '@/services/platform-login'
 import BaseDialog from '@/components/ui/BaseDialog.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseCheckbox from '@/components/ui/BaseCheckbox.vue'
 import SlidingTabs from '@/components/ui/SlidingTabs.vue'
 import PlatformIcon from '@/components/player/PlatformIcon.vue'
 import PlatformQrLogin from '@/components/player/PlatformQrLogin.vue'
@@ -37,6 +38,9 @@ const props = withDefaults(
     loginQrCodeUrl?: string
     loginError?: string
     loginProfile?: QrLoginProfile | null
+    loginScanPreview?: QrScanPreview | null
+    grantedScopes?: QrLoginScopes
+    commentsOutcome?: 'granted' | 'missing'
     historySupported?: boolean
     historyOptIn?: boolean
     librarySupported?: boolean
@@ -61,12 +65,15 @@ const props = withDefaults(
 const open = defineModel<boolean>({ default: false })
 const emit = defineEmits<{
   profile: [input: string]
+  accountShown: [account: QrLoginProfile]
   modeChange: [mode: Mode]
   'update:historyOptIn': [enabled: boolean]
   'update:libraryOptIn': [enabled: boolean]
   'update:collectionsOptIn': [enabled: boolean]
   'update:commentsOptIn': [enabled: boolean]
   clearError: []
+  refreshLogin: []
+  finishAuthorization: []
 }>()
 const id = useId()
 const titleId = `${id}-title`
@@ -93,12 +100,13 @@ const availableModes = computed(() => ([
   { value: 'profile', label: '主页链接', available: profileSupported.value },
   { value: 'favorites', label: '播放与收藏', available: !!favoritePlatform.value },
 ] as const).filter(item => item.available))
-const disclosureClass = 'connection-disclosure-toggle flex min-h-9 flex-[1_1_9rem] flex-row-reverse items-center justify-between gap-2 rounded-[12px] border border-white/10 px-3 py-1.5 text-left text-[12px] font-bold text-white/75 hover:bg-white/5 focus-visible:ring-2 focus-visible:ring-white/60'
+const disclosureClass = 'connection-disclosure-toggle flex min-h-11 flex-[1_1_9rem] flex-row-reverse items-center justify-between gap-2 rounded-[12px] border px-3 py-2 text-left text-xs font-semibold text-white/85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/80'
 const preferredMode = computed<Mode>(() => {
   if (catalogPlatform.value) return 'catalog'
   return availableModes.value.find(item => item.value === props.initialMode)?.value ?? availableModes.value[0]?.value ?? 'login'
 })
 const methodDescription = computed(() => {
+  if (props.expandedScope === 'comments' && state.mode === 'login') return '扫码开通评论权限，用网易云账号发表评论、回复和点赞。'
   if (catalogPlatform.value) return '连接后的账号仅用于本次桌面会话。'
   if (favoritePlatform.value) return '选择收藏同步，或关联平台公开资料。'
   if (!props.loginSupported) return '通过个人主页关联公开资料与歌单。'
@@ -107,17 +115,34 @@ const methodDescription = computed(() => {
     : '扫码关联你的音乐账号。'
 })
 
-// 只展示网关当前支持的授权，勾选与否仍由用户逐项确认。
-const scopes = computed(() => [
-  { key: 'history', label: '允许在音乐库读取网易云最近播放', available: props.historySupported,
+const scopeStatus = {
+  granted: { label: '已授权', tone: 'bg-emerald-300/12 text-emerald-200' },
+  pending: { label: '待确认', tone: 'bg-amber-200/12 text-amber-100' },
+  ungranted: { label: '未授权', tone: 'bg-white/7 text-white/65' },
+} as const
+
+// 只展示服务支持的授权，并根据现有授权、申请草稿和扫码结果显示状态。
+const scopes = computed(() => ([
+  { key: 'history', label: '最近播放', description: '允许在音乐库读取网易云最近播放', available: props.historySupported,
     checked: props.historyOptIn, change: (enabled: boolean) => emit('update:historyOptIn', enabled) },
-  { key: 'library', label: '允许查看账号歌单和修改自己创建的歌单', available: props.librarySupported,
+  { key: 'library', label: '账号歌单', description: '允许查看账号歌单和修改自己创建的歌单', available: props.librarySupported,
     checked: props.libraryOptIn, change: (enabled: boolean) => emit('update:libraryOptIn', enabled) },
-  { key: 'collections', label: '允许管理网易云专辑收藏和艺人关注', available: props.collectionsSupported,
+  { key: 'collections', label: '收藏与关注', description: '允许管理网易云专辑收藏和艺人关注', available: props.collectionsSupported,
     checked: props.collectionsOptIn, change: (enabled: boolean) => emit('update:collectionsOptIn', enabled) },
-  { key: 'comments', label: '允许使用网易云账号发表评论、回复和点赞', available: props.commentsSupported,
+  { key: 'comments', label: '评论互动', description: '允许使用网易云账号发表评论、回复和点赞', available: props.commentsSupported,
     checked: props.commentsOptIn, change: (enabled: boolean) => emit('update:commentsOptIn', enabled) },
-].filter(item => item.available))
+] as const).filter(item => item.available).map(option => {
+  const granted = props.grantedScopes?.[option.key] === true
+  const pending = option.checked === true && props.loginStatus !== 'authorized'
+  return { ...option, granted, pending, badge: granted ? scopeStatus.granted : pending ? scopeStatus.pending : scopeStatus.ungranted }
+}))
+const scopesSummary = computed(() => {
+  const granted = scopes.value.filter(option => option.granted).length
+  const pending = scopes.value.filter(option => option.pending).length
+  return [granted ? `已授权 ${granted} 项` : '尚未授权', pending ? `${pending} 项待确认` : ''].filter(Boolean).join(' · ')
+})
+const retryLogin = computed(() => props.platform === 'netease' &&
+  (props.commentsOutcome === 'missing' || props.loginStatus === 'error' || props.loginStatus === 'expired'))
 
 // 响应式状态
 const state = reactive({
@@ -230,7 +255,9 @@ function focusProfile(element: Element): void {
       <div class="flex min-w-0 items-center gap-3">
         <PlatformIcon v-if="platform" :platform="platform" />
         <div class="min-w-0">
-          <h2 :id="titleId" class="m-0 break-words text-[17px] font-extrabold">连接{{ platformLabel }}</h2>
+          <h2 :id="titleId" class="m-0 break-words text-[17px] font-extrabold">
+            {{ expandedScope === 'comments' && mode === 'login' ? '网易云评论授权' : `连接${platformLabel}` }}
+          </h2>
           <p :id="descriptionId" class="m-0 mt-1 text-[12px] leading-relaxed text-white/60">{{ methodDescription }}</p>
         </div>
       </div>
@@ -280,7 +307,12 @@ function focusProfile(element: Element): void {
             :aria-controls="scopeId"
             :aria-expanded="state.scopeOpen"
             @click="toggleDisclosure('scopes')"
-          >授权选项</BaseButton>
+          >
+            <span class="flex min-w-0 flex-col gap-0.5">
+              <span>授权选项</span>
+              <span class="text-[11px] leading-snug font-normal text-white/65">{{ scopesSummary }}</span>
+            </span>
+          </BaseButton>
         </div>
 
         <div class="grid">
@@ -295,18 +327,35 @@ function focusProfile(element: Element): void {
           <!-- 展开权限说明不会勾选复选框，也不会改变已有的授权范围。 -->
           <Transition name="connection-section">
             <div v-if="scopes.length" v-show="mode === 'login' && state.scopeOpen" :id="scopeId" role="group" :aria-labelledby="scopeId + '-toggle'"
-              :inert="mode !== 'login' || !state.scopeOpen" class="col-start-1 row-start-1 mt-2 grid gap-0.5 self-start rounded-[12px] border border-white/10 p-2.5">
+              :inert="mode !== 'login' || !state.scopeOpen" class="connection-scope-list col-start-1 row-start-1 mt-2 self-start rounded-[14px] border px-3">
+              <p v-if="commentsOutcome !== 'granted'" class="m-0 border-b border-white/10 py-2.5 text-xs leading-relaxed text-white/70">
+                勾选本次需要的权限，再扫码确认。<template v-if="scopes.some(option => option.granted)">重新扫码会按本次勾选更新权限。</template>
+              </p>
               <label v-for="option in scopes" :key="option.key"
-                class="flex min-h-8 cursor-pointer items-center gap-2 rounded-lg px-1.5 py-1 text-[12px] text-white/80 hover:bg-white/5">
-                <input
-                  type="checkbox"
-                  class="size-4 shrink-0 accent-white focus-visible:outline-2 focus-visible:outline-white"
+                class="connection-scope-row -mx-1 flex min-h-12 items-center gap-2.5 border-b border-white/10 px-1.5 py-2 last:border-b-0"
+                :class="{ 'connection-requested-scope': expandedScope === option.key }">
+                <BaseCheckbox
                   :data-platform-scope="option.key"
-                  :checked="option.checked"
-                  :disabled="busy || loginStatus === 'authorized'"
-                  @change="option.change(($event.target as HTMLInputElement).checked)"
+                  :model-value="commentsOutcome === 'granted' ? option.granted : option.checked"
+                  :disabled="busy || (loginStatus === 'authorized' && commentsOutcome !== 'missing')"
+                  :aria-labelledby="`${scopeId}-${option.key}-label`"
+                  :aria-describedby="`${scopeId}-${option.key}-detail ${scopeId}-${option.key}-status`"
+                  @update:model-value="option.change"
                 />
-                {{ option.label }}
+                <span class="min-w-0 flex-1">
+                  <span class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                    <span :id="`${scopeId}-${option.key}-label`" class="text-xs font-semibold text-white/95">{{ option.label }}</span>
+                    <span :id="`${scopeId}-${option.key}-status`" :data-platform-scope-status="option.key" class="flex flex-wrap gap-1">
+                      <span class="rounded-full px-2 py-0.5 text-[11px] leading-tight font-medium" :class="option.badge.tone">
+                        {{ option.badge.label }}
+                      </span>
+                      <span v-if="option.granted && option.pending" class="rounded-full px-2 py-0.5 text-[11px] leading-tight font-medium" :class="scopeStatus.pending.tone">
+                        {{ scopeStatus.pending.label }}
+                      </span>
+                    </span>
+                  </span>
+                  <span :id="`${scopeId}-${option.key}-detail`" class="mt-0.5 block text-xs leading-relaxed text-white/65">{{ option.description }}</span>
+                </span>
               </label>
             </div>
           </Transition>
@@ -347,20 +396,34 @@ function focusProfile(element: Element): void {
 
         <CatalogAccountLogin v-else-if="open && mode === 'catalog' && catalogPlatform" :key="catalogPlatform" :platform="catalogPlatform" />
 
-        <div v-else-if="mode === 'login' && loginSupported" key="login">
+        <div v-else-if="open && mode === 'login' && loginSupported" key="login">
           <PlatformQrLogin
             :platform="platform"
             :status="loginStatus"
             :qr-code-url="loginQrCodeUrl"
             :error="loginError || error"
             :profile="loginProfile"
+            :scan-preview="loginScanPreview"
             :busy="busy"
+            :comments-outcome="commentsOutcome"
+            :retry-available="retryLogin"
             @profile="emit('profile', $event)"
+            @account-shown="emit('accountShown', $event)"
           />
         </div>
       </Transition>
 
     </div>
+    <Transition name="connection-section">
+      <div v-if="mode === 'login' && (commentsOutcome === 'granted' || retryLogin)" class="panel-actions flex flex-wrap items-center justify-end gap-2">
+        <BaseButton v-if="commentsOutcome === 'granted'" data-platform-authorization-done
+          class="min-h-9 rounded-full bg-white px-5 text-xs font-bold text-[#121218] hover:bg-white/85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/80"
+          @click="emit('finishAuthorization')">完成</BaseButton>
+        <BaseButton v-else
+          class="min-h-9 rounded-full bg-white px-5 text-xs font-bold text-[#121218] hover:bg-white/85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/80"
+          @click="emit('refreshLogin')">重新扫码</BaseButton>
+      </div>
+    </Transition>
   </BaseDialog>
 </template>
 
@@ -382,6 +445,33 @@ function focusProfile(element: Element): void {
   background: linear-gradient(145deg, rgb(58 57 73 / 90%), rgb(21 22 31 / 89%));
   backdrop-filter: blur(16px) saturate(1.4);
   box-shadow: inset 0 1px 1px #ffffff55, 0 20px 72px #0007;
+}
+
+.connection-disclosure-toggle,
+.connection-scope-list {
+  border-color: rgb(255 255 255 / 12%);
+  background: rgb(255 255 255 / 4%);
+}
+
+.liquid-win .connection-disclosure-toggle,
+.liquid-win .connection-scope-list {
+  border-color: rgb(255 255 255 / 22%);
+  background: linear-gradient(165deg, rgb(255 255 255 / 12%), rgb(255 255 255 / 3%));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 14%);
+}
+
+.connection-disclosure-toggle:hover,
+.connection-disclosure-toggle[aria-expanded='true'] {
+  border-color: rgb(255 255 255 / 30%);
+}
+
+.connection-scope-row:has(input:enabled) {
+  cursor: pointer;
+}
+
+.connection-scope-row:has(input:enabled):hover,
+.connection-requested-scope {
+  background: rgb(255 255 255 / 5%);
 }
 
 .connection-disclosure-toggle[aria-expanded='true'] :deep(svg) {

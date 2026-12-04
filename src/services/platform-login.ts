@@ -1,5 +1,5 @@
 import type { MusicPlatform } from '@/api'
-import type { QrLoginProfile, QrLoginResult, QrLoginSession } from '@/api/auth'
+import type { QrLoginProfile, QrLoginResult, QrLoginSession, QrScanPreview } from '@/api/auth'
 import { publicAvatar } from '@/services/public-avatar'
 
 export type LoginViewStatus =
@@ -16,6 +16,7 @@ export interface PlatformLoginState {
   qrCodeUrl: string
   expiresAt: string
   profile: QrLoginProfile | null
+  scanPreview: QrScanPreview | null
   error: string
 }
 
@@ -48,9 +49,18 @@ export function createPlatformLoginState(): PlatformLoginState {
     expiresAt: '',
     // 上游已确认的公开用户资料，不含 Cookie。
     profile: null,
+    // 当前二维码返回的昵称和头像预览，手机尚未确认登录。
+    scanPreview: null,
     // 本次扫码流程的可读错误提示。
     error: '',
   }
+}
+
+// 扫码预览只接受网关明确提供的公开字段，缺少昵称时继续等待确认。
+function readScanPreview(value: QrScanPreview | null | undefined): QrScanPreview | null {
+  const name = typeof value?.displayName === 'string' ? value.displayName.trim() : ''
+  if (!name || name.length > 200) return null
+  return { displayName: name, avatarUrl: publicAvatar(value?.avatarUrl) }
 }
 
 // 上游确认授权后仍须具有有效账号 UID，不以扫码/HTTP 成功伪造已登录。
@@ -108,19 +118,23 @@ export function createPlatformLoginFlow(
     Object.assign(state, createPlatformLoginState())
   }
 
+  // 二维码过期时立即移除图片和本次账号预览。
   function expire(): void {
     stop()
     state.status = 'expired'
     state.qrCodeUrl = ''
     state.profile = null
+    state.scanPreview = null
     state.error = ''
   }
 
+  // 登录检查失败后清理本次账号预览，保留可重试的错误提示。
   function fail(error: unknown): void {
     stop()
     state.status = 'error'
     state.qrCodeUrl = ''
     state.profile = null
+    state.scanPreview = null
     state.error =
       error instanceof Error ? error.message : '扫码登录失败，请重试。'
   }
@@ -141,6 +155,7 @@ export function createPlatformLoginFlow(
     )
   }
 
+  // 从同一流程轮询扫码预览和确认结果，只有确认结果能提交账号授权。
   async function poll(current: number): Promise<void> {
     const active = session
     const request = controller
@@ -171,6 +186,7 @@ export function createPlatformLoginFlow(
         if (expiryTimer !== undefined) clearTimeout(expiryTimer)
         expiryTimer = undefined
         state.profile = profile
+        state.scanPreview = null
         state.qrCodeUrl = ''
         state.status = 'authorized'
         return
@@ -181,6 +197,8 @@ export function createPlatformLoginFlow(
       }
       if (result.status !== 'waiting' && result.status !== 'scanned')
         throw new Error('音乐平台返回了未知登录状态，请重新扫码。')
+      if (result.status === 'scanned')
+        state.scanPreview = readScanPreview(result.scanPreview)
       if (state.status !== 'scanned' || result.status !== 'waiting')
         state.status = result.status
       schedule(current)

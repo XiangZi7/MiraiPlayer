@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onDeactivated, reactive, toRefs, watch } from 'vue'
 import type { LinkedMusicPlatform, MusicPlatform } from '@/api'
+import type { QrLoginProfile, QrLoginScopes } from '@/api/auth'
 import { useRoute, useRouter } from 'vue-router'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseDialog from '@/components/ui/BaseDialog.vue'
@@ -18,12 +19,14 @@ import { playbackAccount, playbackRevision } from '@/services/player/playback-se
 import type { CatalogAccountPlatform } from '@/services/player/catalog-account-session'
 import { tuneWeaveAccounts } from '@/services/player/tuneweave-session'
 import { notify } from '@/services/notification'
+import { usePlayerStore } from '@/stores/player'
 
 const KugouAccountPlaylists = defineAsyncComponent(() => import('@/pages/connect-account-playlists.vue'))
 const NeteaseAccountPlaylists = defineAsyncComponent(() => import('@/pages/connect-netease-playlists.vue'))
 const NeteaseAccountCollections = defineAsyncComponent(() => import('@/components/player/NeteaseAccountCollections.vue'))
 const route = useRoute()
 const router = useRouter()
+const player = usePlayerStore()
 const importer = usePlatformImport()
 const { accounts, accountPlatforms } = useContentImportAccounts(importer.linkedProfiles)
 type ConnectionMode = 'profile' | 'login' | 'favorites' | 'catalog'
@@ -90,6 +93,22 @@ const historySupported = computed(() => state.dialogPlatform === 'netease' && re
 const librarySupported = computed(() => state.dialogPlatform === 'netease' && !!accountLibraryCapability.value)
 const collectionsSupported = computed(() => state.dialogPlatform === 'netease' && !!accountCollectionsCapability.value)
 const commentsSupported = computed(() => state.dialogPlatform === 'netease' && !!neteaseCommentActions.value)
+// 可用的权限状态只来自本机已验证的账号授权。
+const grantedScopes = computed<QrLoginScopes>(() => {
+  const account = state.dialogPlatform === 'netease' ? playbackAccount.value : null
+  return {
+    history: historySupported.value && account?.history === true,
+    library: librarySupported.value && account?.library === true,
+    collections: collectionsSupported.value && account?.collections === true,
+    comments: commentsSupported.value && account?.comments === true,
+  }
+})
+const requestedScopes = computed<QrLoginScopes>(() => ({
+  history: historySupported.value && state.historyOptIn,
+  library: librarySupported.value && state.libraryOptIn,
+  collections: collectionsSupported.value && state.collectionsOptIn,
+  comments: commentsSupported.value && state.commentsOptIn,
+}))
 // 新授权或退出时收起旧目录，重新打开时读取当前身份的数据。
 watch(playbackRevision, () => {
   state.neteaseLibraryOpen = false
@@ -98,22 +117,21 @@ watch(playbackRevision, () => {
 const loginEnabled = computed(
   () => state.dialogOpen && state.dialogMode === 'login'
 )
-const login = usePlatformQrLogin(
-  dialogPlatform, loginEnabled,
-  computed(() => ({
-    history: historySupported.value && state.historyOptIn,
-    library: librarySupported.value && state.libraryOptIn,
-    collections: collectionsSupported.value && state.collectionsOptIn,
-    comments: commentsSupported.value && state.commentsOptIn,
-  })),
-)
+const login = usePlatformQrLogin(dialogPlatform, loginEnabled, requestedScopes)
 const {
   status: loginStatus,
   qrCodeUrl: loginQrCodeUrl,
   error: loginError,
   profile: loginProfile,
+  scanPreview: loginScanPreview,
   supported: loginSupported,
 } = login
+// 评论入口只根据扫码确认的账号及其实际权限显示结果。
+const commentsOutcome = computed(() => {
+  if (state.scopeIntent !== 'comments' || loginStatus.value !== 'authorized') return undefined
+  return grantedScopes.value.comments && playbackAccount.value?.userId === loginProfile.value?.userId
+    ? 'granted' as const : 'missing' as const
+})
 const accountHints = { netease: '扫码或主页关联', kugou: '扫码登录', kuwo: '主页关联' } as const
 const publicCatalog = {
   qq: { caption: '歌曲搜索 · 官方试听', action: '搜索歌曲' },
@@ -238,6 +256,7 @@ async function submitProfile(input: string): Promise<void> {
     login.status.value === 'authorized' && login.profile.value?.userId === input
       ? login.profile.value
       : null
+  if (platform === 'netease' && verifiedProfile && state.scopeIntent === 'comments') return
   const directory = platform === 'netease' && verifiedProfile ? state.directoryIntent : null
   if (directory) {
     const account = playbackAccount.value
@@ -256,24 +275,57 @@ async function submitProfile(input: string): Promise<void> {
     : await connectProfile(platform, input)
   if (!connected || !state.dialogOpen || state.dialogPlatform !== platform)
     return
+  if (platform === 'netease' && verifiedProfile) reportScopeResult()
   state.dialogOpen = false
   await nextTick()
   if (!state.dialogOpen && state.dialogPlatform === platform) state.selectionOpen = platform !== 'kugou'
 }
 
-// 服务端验证账号后按发起入口打开有权限的目录。
-watch(
-  () => login.profile.value,
-  profile => {
-    if (
-      profile &&
-      login.status.value === 'authorized' &&
-      state.dialogOpen &&
-      (state.dialogPlatform === 'netease' || state.dialogPlatform === 'kugou')
-    )
-      void submitProfile(profile.userId)
+// 评论扫码换号时同步已关联的公开身份，避免重启后旧 UID 清除新账号授权。
+function syncCommentsAccount(profile: NonNullable<typeof loginProfile.value>): void {
+  const linked = importer.linkedProfiles.value.netease
+  if (!linked || linked.userId === profile.userId || commentsOutcome.value !== 'granted') return
+  try {
+    player.setLinkedProfile('netease', { ...profile, syncedAt: Date.now() })
+  } catch {
+    notify('当前评论权限已生效，本机未能保存新的账号关联。', 'error')
   }
-)
+}
+
+// 普通扫码直接进入歌单选择时，用通知呈现本次申请的权限结果。
+function reportScopeResult(): void {
+  const labels = { history: '最近播放', library: '账号歌单', collections: '收藏与关注', comments: '评论互动' } as const
+  const requested = (Object.keys(labels) as (keyof QrLoginScopes)[]).filter(scope => requestedScopes.value[scope])
+  if (!requested.length) return
+  const missing = requested.filter(scope => !grantedScopes.value[scope])
+  if (missing.length) notify(`${missing.map(scope => labels[scope]).join('、')}未授权，可重新扫码申请。`, 'error')
+  else notify(`${requested.map(scope => labels[scope]).join('、')}权限已生效。`)
+}
+
+// 完成评论授权后回到发起入口，直接打开连接页时只关闭弹窗。
+function finishCommentsAuthorization(): void {
+  if (commentsOutcome.value !== 'granted') return
+  state.dialogOpen = false
+  const previous = router.options.history.state.back
+  if (typeof previous === 'string' && previous.startsWith('/') && router.resolve(previous).path !== route.path)
+    router.back()
+}
+
+// 展示已确认的账号后继续原入口；关闭、切换方式或重扫时不再提交旧账号。
+function continueQrLogin(profile: QrLoginProfile): void {
+  if (
+    state.dialogOpen && state.dialogMode === 'login' &&
+    state.scopeIntent !== 'comments' &&
+    login.status.value === 'authorized' && login.profile.value === profile &&
+    importer.loading.value !== 'profile'
+  )
+    void submitProfile(profile.userId)
+}
+// 评论授权保留结果供用户确认，关联身份在授权回执到达时立即同步。
+watch(loginProfile, profile => {
+  if (profile && state.dialogOpen && state.dialogMode === 'login' && state.scopeIntent === 'comments')
+    syncCommentsAccount(profile)
+})
 watch(() => state.dialogPlatform, cancelProfileConnection)
 
 // 处理头像菜单及账号功能的连接入口，按用途展示对应授权选项。
@@ -571,21 +623,21 @@ onDeactivated(() => {
 
     <!-- 分享导入区：接受整段分享内容或多行链接，不需要先关联账号。 -->
     <form
-      class="mt-[22px]"
+      class="share-form mt-[22px] grid min-w-0 gap-2"
       @submit.prevent="importPlaylists('link')"
     >
       <label
         for="public-playlist-link"
-        class="pg-secttl text-[12px] font-extrabold"
+        class="text-[13px] leading-5 font-extrabold"
         >粘贴分享内容 · 无需登录</label
       >
-      <div class="link-row mt-[10px] flex flex-wrap items-start gap-[8px]">
+      <div class="share-form-fields grid min-w-0 items-start gap-2.5">
         <textarea
           id="public-playlist-link"
           v-model="link"
           rows="3"
           maxlength="32768"
-          class="focus-visible:ring-accent min-h-[80px] min-w-0 flex-1 resize-y rounded-[11px] px-[12px] py-[10px] text-[13px] outline-none focus-visible:ring-2"
+          class="share-import-input block min-h-20 w-full min-w-0 resize-y rounded-[11px] px-3 py-2.5 text-white"
           placeholder="直接粘贴 App 复制的分享文字，或多行歌单链接（每批最多 50 个）"
           aria-describedby="playlist-share-help"
           :disabled="!!loading"
@@ -593,7 +645,7 @@ onDeactivated(() => {
         <!-- 分享导入区：公共按钮启动批量导入，过程中防止重复提交。 -->
         <BaseButton
           type="submit"
-          class="share-import inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-[11px] px-4 text-[12.5px] font-extrabold whitespace-nowrap"
+          class="share-action share-import inline-flex min-h-[38px] max-w-full items-center justify-center gap-1.5 justify-self-end rounded-[11px] px-4 text-center font-bold"
           :disabled="!!loading || !link.trim()"
           :loading="loading === 'link'"
           >{{
@@ -603,18 +655,19 @@ onDeactivated(() => {
       </div>
       <p
         id="playlist-share-help"
-        class="src-note mt-[8px] text-[12px]"
+        class="m-0 text-xs leading-5 text-white/65"
       >
         支持网易云、酷狗和酷我的公开歌单链接，自动去重并更新已导入歌单。
       </p>
     </form>
     <!-- 批次操作区：公共按钮停止任务或仅重试未完成项，不重复展示错误通知。 -->
     <div
-      class="pl-actions mt-[12px] flex flex-wrap items-center gap-[10px]"
+      class="mt-3 flex min-w-0 flex-wrap items-center gap-2.5"
       :aria-busy="loading === 'link' || loading === 'selection'"
     >
       <span
         v-if="loading === 'link' || loading === 'selection'"
+        class="min-w-0 text-xs leading-5 text-white/65"
         role="status"
       >
         已处理 {{ importDone }} / {{ importTotal }} 项 · 当前歌单
@@ -622,13 +675,13 @@ onDeactivated(() => {
       </span>
       <BaseButton
         v-if="loading === 'link' || loading === 'selection'"
-        class="imp-pick rounded-full px-[12px] py-[6px]"
+        class="share-action imp-pick inline-flex min-h-[38px] max-w-full items-center justify-center rounded-full px-3 text-center font-semibold"
         @click="cancelImport"
         >停止导入</BaseButton
       >
       <BaseButton
         v-if="retryTasks.length && !loading"
-        class="imp-pick rounded-full px-[12px] py-[6px]"
+        class="share-action imp-pick inline-flex min-h-[38px] max-w-full items-center justify-center rounded-full px-3 text-center font-semibold"
         @click="importPlaylists('retry')"
         >重试未完成项（{{ retryTasks.length }}）</BaseButton
       >
@@ -656,6 +709,9 @@ onDeactivated(() => {
       :login-qr-code-url="loginQrCodeUrl"
       :login-error="loginError"
       :login-profile="loginProfile"
+      :login-scan-preview="loginScanPreview"
+      :granted-scopes="grantedScopes"
+      :comments-outcome="commentsOutcome"
       :history-supported="historySupported"
       :history-opt-in="state.historyOptIn"
       @update:history-opt-in="state.historyOptIn = $event"
@@ -670,7 +726,10 @@ onDeactivated(() => {
       @update:comments-opt-in="state.commentsOptIn = $event"
       @mode-change="dialogMode = $event"
       @profile="submitProfile"
+      @account-shown="continueQrLogin"
       @clear-error="clearProfileError"
+      @refresh-login="refreshLogin"
+      @finish-authorization="finishCommentsAuthorization"
     >
       <!-- 账号的次要入口收在共用弹窗内，已关联时可直接查看歌单。 -->
       <template v-if="hasAccountOptions" #actions>
@@ -754,7 +813,29 @@ onDeactivated(() => {
 .platform-card .platform-card-button:active:not(:disabled) { background: rgb(0 0 0 / 12%); }
 .platform-card .platform-card-button:disabled { opacity: .6; }
 .platform-card-button:focus-visible,
-.share-import:focus-visible { outline: 2px solid rgb(255 255 255 / 86%); outline-offset: 2px; }
+.share-action:focus-visible,
+.share-import-input:focus-visible { outline: 2px solid rgb(255 255 255 / 86%); outline-offset: 2px; }
+/* 分享导入跟随主区的实际宽度，窄窗优先留足输入空间。 */
+.share-form { container: share-import / inline-size; }
+@container share-import (min-width: 27rem) {
+  .share-form-fields { grid-template-columns: minmax(0, 1fr) auto; }
+}
+.share-import-input,
+.share-action { font-size: 13px; line-height: 20px; }
+.share-import-input {
+  background: rgb(255 255 255 / 7%);
+  border: 1px solid rgb(255 255 255 / 18%);
+  color-scheme: dark;
+  overflow-wrap: anywhere;
+}
+:global(.liquid-win) .share-import-input {
+  background: linear-gradient(160deg, rgb(255 255 255 / 13%), rgb(255 255 255 / 5%));
+  border-color: rgb(255 255 255 / 30%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 13%);
+}
+.share-import-input::placeholder { color: rgb(255 255 255 / 55%); }
+.share-import-input:disabled { opacity: .65; }
+.share-action.imp-pick:hover { border-color: rgb(255 255 255 / 56%); }
 .share-import {
   border: 1px solid rgb(255 255 255 / 68%);
   background: #f6f6f8;

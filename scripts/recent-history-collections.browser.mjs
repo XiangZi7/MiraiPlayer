@@ -169,6 +169,12 @@ async function inspectModern(glassStyle, width) {
   assert.ok(rows.every(row => row.href === '#/album?platform=netease&id=701' && row.text.includes(album.title)))
   assert.equal(rows[0].date, new Date(album.playedAt).toISOString())
   assert.ok(rows[1].text.includes('播放时间未知'))
+  const historyReads = requests.length
+  await page.evaluate("location.hash = '/library'")
+  await page.wait("!!document.querySelector('[data-panel=library]')")
+  await page.evaluate("location.hash = '/recent'")
+  await page.wait(`${rowList}.length === 2`)
+  assert.equal(requests.length, historyReads)
 
   await page.click(group + ' [data-slide-value="track"]')
   await page.wait("document.querySelector('[data-netease-recent]')?.innerText.includes('账号歌曲样本')")

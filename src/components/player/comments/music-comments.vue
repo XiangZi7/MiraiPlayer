@@ -36,7 +36,7 @@ const props = defineProps<{
   repliesSupported?: boolean
   compact?: boolean
 }>()
-const pageSize = 10
+const pageSize = 30
 const threadedBatchSize = 100
 const fastThreadedBatchSize = 1000
 const maxUpstreamPage = 1000
@@ -93,7 +93,7 @@ const state = reactive({
     : sorts.value[0]!,
   // 评论页码交给同一窗口的分页组件。
   pageNum: 1,
-  // 最新主评论批量读取，再按每页十条切分，楼中楼另行读取。
+  // 批量读取的最新主评论按列表容量分页，楼中楼另行读取。
   threadedComments: [] as MusicComment[],
   // 保存当前资源和排序的最新接口响应，包含总数和下批游标。
   result: null as CommentPage | null,
@@ -145,7 +145,7 @@ const paginated = computed(() => {
     ? hasNextPage.value || state.pageNum > 1
     : (page.total ?? 0) > pageSize
 })
-// 一页主评论只渲染十条，滚动区的回复依然独立展开。
+// 只渲染当前页的主评论，展开后再独立请求对应楼层的回复。
 const visibleComments = computed(() => {
   if (!cursorPaging.value) return state.result?.comments ?? []
   const start = (state.pageNum - 1) * pageSize
@@ -409,71 +409,93 @@ watch(
 </script>
 
 <template>
-  <!-- 评论区工具栏按平台展示排序及已知的评论总数。 -->
+  <!-- 排序、评论权限和分页留在正文滚动区外。 -->
   <div
     :class="
       compact
-        ? 'music-comments-dense flex min-h-0 flex-1 flex-col gap-0.5'
-        : 'grid min-h-52 content-start gap-2.5'
+        ? 'music-comments-dense flex min-h-0 flex-1 flex-col'
+        : 'grid min-h-52 content-start gap-3'
     "
-    :aria-busy="status === 'loading'"
   >
     <div
-      class="flex shrink-0 flex-wrap items-center justify-between gap-2"
-      :class="compact ? 'min-h-7 px-3.5' : 'min-h-8'"
+      v-if="sorts.length > 1 || actions || result?.total != null || threadedPageSummary"
+      class="min-w-0 shrink-0"
+      :class="[
+        actions ? 'grid gap-1.5' : 'flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5',
+        { 'border-b border-white/10 px-4 py-2': compact },
+      ]"
     >
-      <p
-        v-if="result?.total != null"
-        class="text-xs text-white/65"
-      >
-        {{ result.total.toLocaleString('zh-CN') }} 条评论
-        <span
-          v-if="threadedPageSummary"
-          class="ml-1.5 text-white/55"
-        >
-          · {{ threadedPageSummary }}
-        </span>
-        <span
-          v-if="indexingPages"
-          class="sr-only"
-          role="status"
-          >正在统计总页数</span
-        >
-      </p>
-      <p
-        v-else-if="threadedPageSummary"
-        class="text-xs text-white/65"
-      >
-        {{ threadedPageSummary }}
-      </p>
       <div
-        v-if="sorts.length > 1"
-        class="ml-auto flex gap-0.5 rounded-lg border border-white/10 bg-black/15 p-0.5"
-        role="group"
-        aria-label="评论排序"
+        v-if="sorts.length > 1 || (actions && (!canWrite || actions.post))"
+        class="flex flex-wrap items-center justify-between gap-2"
       >
-        <BaseButton
-          v-for="order in sorts"
-          :key="order"
-          class="mv-comment-sort"
-          :aria-pressed="sort === order"
-          @click="changeSort(order)"
-          >{{ sortLabels[order] }}</BaseButton
+        <div
+          v-if="sorts.length > 1"
+          class="sort-seg inline-flex w-fit items-center gap-0.5 rounded-full p-0.5"
+          role="group"
+          aria-label="评论排序"
         >
+          <BaseButton
+            v-for="order in sorts"
+            :key="order"
+            class="comment-button comment-sort-button"
+            :aria-pressed="sort === order"
+            @click="changeSort(order)"
+          >
+            {{ sortLabels[order] }}
+          </BaseButton>
+        </div>
+        <BaseButton
+          v-if="canWrite && actions?.post === true"
+          class="comment-button comment-primary ml-auto"
+          icon="pencil"
+          @click="openCommentAction({ mode: 'post' })"
+        >
+          发表评论
+        </BaseButton>
+        <RouterLink
+          v-else-if="actions && !canWrite"
+          :to="{ path: '/connect', query: { platform: 'netease', account: 'comments' } }"
+          class="comment-button comment-access-link ml-auto border border-white/18 bg-white/5"
+          data-music-comments-authorize
+        >
+          开启评论权限
+        </RouterLink>
       </div>
-      <BaseButton v-if="canWrite && actions?.post === true" class="mv-comment-sort border border-white/20"
-        @click="openCommentAction({ mode: 'post' })">发表评论</BaseButton>
-      <RouterLink v-else-if="actions && !canWrite" :to="{ path: '/connect', query: { platform: 'netease', account: 'comments' } }"
-        class="mv-comment-sort rounded-md border border-white/20 focus-visible:outline-2">授权网易云评论</RouterLink>
+      <div
+        v-if="result?.total != null || threadedPageSummary || actions"
+        class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs leading-4"
+      >
+        <p
+          v-if="result?.total != null || threadedPageSummary"
+          class="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-white/62"
+        >
+          <span v-if="result?.total != null" class="font-semibold text-white/86">
+            {{ result.total.toLocaleString('zh-CN') }} 条评论
+          </span>
+          <span v-if="threadedPageSummary">{{ threadedPageSummary }}</span>
+          <span v-if="indexingPages" class="sr-only" role="status">正在统计总页数</span>
+        </p>
+        <p
+          v-if="actions"
+          class="ml-auto inline-flex items-center gap-1.5"
+          :class="canWrite ? 'text-emerald-200' : 'text-white/62'"
+          :data-music-comments-access="canWrite ? 'granted' : 'browse'"
+        >
+          <span class="size-1.5 rounded-full bg-current" aria-hidden="true" />
+          {{ canWrite ? '评论权限已开启' : '仅可浏览' }}
+        </p>
+      </div>
     </div>
 
     <!-- 载入、失败、空态和真实评论在同一内容区显示。 -->
     <div
       ref="commentsBody"
-      :class="{ 'panel-scroll min-h-0 flex-1 overflow-y-auto px-3.5': compact }"
+      :class="{ 'panel-scroll min-h-0 flex-1 overflow-y-auto pl-4 pr-3': compact }"
       :tabindex="compact ? 0 : undefined"
       :role="compact ? 'region' : undefined"
       :aria-label="compact ? '评论正文' : undefined"
+      :aria-busy="status === 'loading'"
       data-music-comments-list
     >
       <Transition
@@ -484,7 +506,7 @@ watch(
         <div
           v-if="status === 'loading'"
           key="loading"
-          class="grid min-h-44 place-content-center justify-items-center gap-3 text-xs text-white/75"
+          class="comment-list-state grid min-h-44 place-content-center justify-items-center gap-3 text-xs text-white/75"
           role="status"
         >
           <span
@@ -497,10 +519,10 @@ watch(
         <div
           v-else-if="status === 'error'"
           key="error"
-          class="grid min-h-44 place-content-center justify-items-center gap-3"
+          class="comment-list-state grid min-h-44 place-content-center justify-items-center gap-3"
         >
           <BaseButton
-            class="mv-comment-sort border border-white/20"
+            class="comment-button border border-white/20"
             @click="retry++"
             >重新加载评论</BaseButton
           >
@@ -508,21 +530,21 @@ watch(
         <p
           v-else-if="!visibleComments.length"
           key="empty"
-          class="grid min-h-44 place-content-center text-xs text-white/70"
+          class="comment-list-state grid min-h-44 place-content-center text-xs text-white/70"
         >
           暂无评论
         </p>
         <ul
           v-else
           :key="pageNum"
-          class="grid list-none"
+          class="grid min-w-0 list-none"
           :aria-label="listLabels[resource]"
         >
           <li
             v-for="comment in visibleComments"
             :key="comment.id"
-            class="min-w-0 border-b border-white/10 last:border-b-0"
-            :class="compact ? 'py-2' : 'py-3'"
+            class="min-w-0 border-b border-white/9 last:border-b-0"
+            :class="compact ? 'py-2.25' : 'py-3'"
           >
             <CommentItem
               :comment="editor.likeCounts[comment.id] === undefined ? comment : { ...comment, likeCount: editor.likeCounts[comment.id] ?? null }"
@@ -530,9 +552,9 @@ watch(
               :dense="compact"
             >
               <div v-if="canWrite && (actions?.reply === true || actions?.like === true)" class="mt-1 flex flex-wrap items-center gap-1.5">
-                <BaseButton v-if="actions?.reply === true" class="mv-comment-sort"
+                <BaseButton v-if="actions?.reply === true" class="comment-button comment-row-action"
                   :aria-label="`回复 ${comment.author}`" @click="openCommentAction({ mode: 'reply', comment })">回复</BaseButton>
-                <BaseButton v-if="actions?.like === true" class="mv-comment-sort"
+                <BaseButton v-if="actions?.like === true" class="comment-button comment-row-action"
                   :aria-label="`查看 ${comment.author} 的评论点赞状态`" @click="openCommentAction({ mode: 'like', comment })">点赞状态</BaseButton>
               </div>
               <CommentReplies
@@ -561,9 +583,15 @@ watch(
     <!-- 统计中继续显示可访问的页码，完成后直接显示真实末页数字。 -->
     <div
       v-if="result && paginated"
-      class="mv-comment-pagination shrink-0 border-t border-white/10 pt-2"
-      :class="{ 'panel-actions px-3.5 py-1': compact }"
+      class="comment-pagination flex shrink-0 flex-wrap items-center justify-center gap-x-3 gap-y-1"
+      :class="compact ? 'panel-actions' : 'border-t border-white/10 pt-2'"
     >
+      <p
+        class="text-xs leading-4 text-white/68"
+        data-music-comments-page-summary
+      >
+        第 {{ pageNum }} 页 · 每页 {{ pageSize }} 条
+      </p>
       <PaginationBar
         v-model:current="pageNum"
         page-key="mv-comments"
@@ -582,41 +610,82 @@ watch(
 </template>
 
 <style scoped>
-.mv-comment-sort {
-  min-height: 28px;
-  border-radius: 6px;
-  padding-inline: 10px;
-  color: rgb(255 255 255 / 80%);
+.comment-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  border-radius: 999px;
+  padding-inline: 12px;
+  color: rgb(255 255 255 / 84%);
   font-size: 12px;
-  transition: background-color 160ms ease;
+  font-weight: 600;
+  line-height: 1.25;
+  text-decoration: none;
+  transition:
+    color 160ms ease,
+    background-color 160ms ease,
+    border-color 160ms ease;
 }
-.mv-comment-sort:not(:disabled):is(:hover, [aria-pressed='true']) {
-  background-color: rgb(255 255 255 / 12%);
+.comment-button:where(:not(:disabled):hover) {
+  background-color: rgb(255 255 255 / 11%);
   color: white;
 }
-.liquid-win .mv-comment-sort[aria-pressed='true'] {
+.sort-seg .comment-sort-button {
+  opacity: 1;
+}
+.comment-sort-button[aria-pressed='true'],
+.comment-primary {
+  color: #14141c;
+  background-color: rgb(255 255 255 / 94%);
+}
+.comment-sort-button[aria-pressed='true']:hover,
+.comment-primary:hover {
+  color: #14141c;
+  background-color: white;
+}
+.liquid-win :is(.comment-sort-button[aria-pressed='true'], .comment-primary) {
   background: linear-gradient(
     155deg,
-    rgb(255 255 255 / 19%),
-    rgb(255 255 255 / 7%)
+    rgb(255 255 255 / 96%),
+    rgb(232 247 250 / 78%)
   );
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 25%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 90%);
 }
-.mv-comment-sort:focus-visible {
+.liquid-win .comment-access-link {
+  border-color: rgb(255 255 255 / 28%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 13%);
+}
+.comment-button:focus-visible {
   outline: 2px solid rgb(255 255 255 / 76%);
   outline-offset: 1px;
 }
-.mv-comment-sort:disabled {
+.comment-button:disabled {
   opacity: 0.5;
 }
-.mv-comment-pagination :deep(.pager) {
-  margin-block: 0;
+.comment-row-action {
+  min-height: 28px;
+  margin-inline-start: -2px;
+  padding-inline: 8px;
+  color: rgb(255 255 255 / 70%);
 }
-.music-comments-dense .mv-comment-sort {
-  min-height: 24px;
+.comment-pagination :deep(.pager) {
+  margin: 0;
+}
+.comment-pagination :deep(.pg-total) {
+  display: none;
 }
 .music-comments-dense .panel-actions {
-  min-height: 41px;
+  min-height: 50px;
+  padding-block: 6px;
+}
+.music-comments-dense .comment-pagination :deep(.pg-btn) {
+  min-width: 32px;
+  min-height: 32px;
+}
+.music-comments-dense .comment-list-state {
+  min-height: 100%;
 }
 .mv-comments-content-enter-active,
 .mv-comments-content-leave-active {
@@ -626,11 +695,11 @@ watch(
 .mv-comments-content-leave-to {
   opacity: 0;
 }
-.calm .mv-comment-sort {
+.calm .comment-button {
   transition: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  .mv-comment-sort,
+  .comment-button,
   .mv-comments-content-enter-active,
   .mv-comments-content-leave-active {
     transition: none;

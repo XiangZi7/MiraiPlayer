@@ -2605,12 +2605,9 @@ input[type='range']::-moz-range-thumb {
 
 /* ---------- sub pages : search / library / playlist ---------- */
 
-.main.show-page .page-panel.active {
+/* RouterView 中的当前页面填满主内容区。 */
+.main > .page-panel {
   @apply block;
-}
-
-.main.show-page > *:not(.page-panel) {
-  display: none !important;
 }
 
 .pg-head h3 {
@@ -2626,8 +2623,8 @@ input[type='range']::-moz-range-thumb {
 }
 
 .search-box input {
-  @apply min-w-[0] flex-1 border-none bg-none text-[14px] text-white outline-none;
-  font: inherit;
+  @apply min-w-[0] flex-1 border-none bg-none text-[14px] leading-5 text-white outline-none;
+  font-family: inherit;
 }
 
 .search-box input::placeholder {
@@ -2955,8 +2952,8 @@ input[type='range']::-moz-range-thumb {
 }
 
 .chrome-search input {
-  @apply min-w-[0] flex-1 border-none bg-none text-[12px] font-semibold text-inherit outline-none;
-  font: inherit;
+  @apply min-w-[0] flex-1 border-none bg-none text-[12px] leading-4 font-semibold text-inherit outline-none;
+  font-family: inherit;
 }
 
 .chrome-search input::placeholder {
@@ -3617,10 +3614,10 @@ body.calm .fs-giant {
 
 .link-row input,
 .link-row textarea {
-  @apply min-h-[40px] min-w-[0] flex-1 rounded-[12px] p-[0_13px] text-[12.5px] text-white outline-none;
+  @apply min-h-[40px] min-w-[0] flex-1 rounded-[12px] p-[0_13px] text-[12.5px] leading-5 text-white outline-none;
   background: rgba(255, 255, 255, 0.07);
   border: 1px solid rgba(255, 255, 255, 0.18);
-  font: inherit;
+  font-family: inherit;
 }
 
 .link-row textarea {
@@ -4649,10 +4646,10 @@ kbd {
 }
 
 .plist-edit input {
-  @apply min-w-[0] flex-1 rounded-[9px] p-[6px_9px] text-[12.5px] font-semibold text-white outline-none;
+  @apply min-w-[0] flex-1 rounded-[9px] p-[6px_9px] text-[12.5px] leading-5 font-semibold text-white outline-none;
   background: rgba(255, 255, 255, 0.09);
   border: 1px solid rgba(255, 255, 255, 0.35);
-  font: inherit;
+  font-family: inherit;
 }
 
 .plist-confirm {

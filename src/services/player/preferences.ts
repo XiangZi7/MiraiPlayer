@@ -157,6 +157,7 @@ function publicTrack(value: unknown): SourceTrack | undefined {
       platform: catalog.platform as CatalogSource['platform'],
       id: catalog.id,
       sourceUrl: catalog.sourceUrl,
+      metadataUnavailable: catalog.metadataUnavailable === true || undefined,
       artistRefs: Array.isArray(catalog.artistRefs) ? catalog.artistRefs.slice(0, 100)
         .map(publicCatalogRef).filter((ref): ref is CatalogRef => !!ref) : undefined,
       albumRef: publicCatalogRef(catalog.albumRef),

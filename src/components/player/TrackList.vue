@@ -7,6 +7,7 @@ import EmptyState from '@/components/ui/EmptyState.vue'
 import PaginationBar from '@/components/ui/PaginationBar.vue'
 import { usePlayer } from '@/composables/usePlayer'
 import { sortTrackIndices } from '@/services/player/library'
+import { isPlayableTrack } from '@/services/player/local-audio'
 import { catalogPlaybackKey } from '@/services/player/preferences'
 import type { SourceTrack } from '@/types/prototype'
 
@@ -75,9 +76,14 @@ const visible = computed(() =>
 const selectedPosition = computed(() => {
   if (!props.preserveOccurrences) return -1
   const queue = state.queue
-  if (queue?.[state.queuePosition] === state.idx &&
-    queue.length === sorted.value.length && queue.every((index, i) => index === sorted.value[i]))
-    return state.queuePosition
+  if (queue?.[state.queuePosition] === state.idx) {
+    const playablePositions = sorted.value.flatMap((index, position) =>
+      isPlayableTrack(rows.value[index]) ? [position] : []
+    )
+    if (queue.length === playablePositions.length &&
+      queue.every((index, i) => index === sorted.value[playablePositions[i]!]))
+      return playablePositions[state.queuePosition] ?? -1
+  }
   return sorted.value.indexOf(state.idx)
 })
 
@@ -98,13 +104,14 @@ function isCurrent(index: number, position: number): boolean {
   const current = tracks[idx.value]?.catalog
   return !!song && !!current && catalogPlaybackKey(song) === catalogPlaybackKey(current)
 }
-// 信息区的播放全部使用此时列表显示的排序。
+// 从列表当前排序中的第一个可播放位置开始，保留曲目的表内位置。
 function playFirst(): void {
-  if (sorted.value[0] !== undefined) play(sorted.value[0])
+  const position = sorted.value.findIndex(index => isPlayableTrack(rows.value[index]))
+  if (position >= 0) play(sorted.value[position]!, position)
 }
-// 随机播放：打乱当前排序后按打乱顺序整表播放，第一首即打乱后的第一首。
+// 随机播放只打乱能播放的曲目，资料暂缺的行继续留在原歌单中。
 function playShuffled(): void {
-  const order = [...sorted.value]
+  const order = sorted.value.filter(index => isPlayableTrack(rows.value[index]))
   for (let i = order.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1))
     ;[order[i], order[j]] = [order[j]!, order[i]!]

@@ -48,6 +48,8 @@ export interface CatalogTrack {
   subtitle?: string | null
   /** 服务端从该曲目的公开目录读取的音源档位。 */
   playbackQualities?: CatalogPlaybackQualities | null
+  /** 已核实歌单中的曲目编号和原位置，该曲目的公开资料暂不可用。 */
+  metadataUnavailable?: boolean
   durationMs: number | null
   coverUrl: string | null
   sourceUrl: string
@@ -63,6 +65,8 @@ export interface CatalogPage {
 }
 
 export interface CatalogPlaylist extends CatalogPage {
+  /** 上游歌单曲目编号的顺序版本，用于核对分页期间有没有改序。 */
+  orderRevision?: string
   /** 平台确认的系统喜欢歌单所有者，普通歌单省略此字段。 */
   favoriteOwnerId?: string | null
   id: string
@@ -273,9 +277,9 @@ export function resolveCatalogPlaylist(
   )
 }
 
-// 读取网易云推荐歌单摘要，供首页推荐歌单区展示，账号凭据不参与请求。
+// 首页两处网易云推荐共用前十份公开摘要，按各自的展示数量取用。
 export function getRecommendedPlaylists(signal: AbortSignal): Promise<PublicPlaylistSummary[]> {
-  return httpGet<PublicPlaylistSummary[]>('/netease/playlists/recommended', { signal })
+  return httpGet<PublicPlaylistSummary[]>('/netease/playlists/recommended', { params: { pageSize: 10 }, signal })
 }
 
 // 读取网易云单曲的相似歌曲，供心动模式与私人雷达现算队列。

@@ -17,6 +17,7 @@ interface Page<T> {
   pageNum: number
   pageSize: number
   hasMore: boolean
+  total?: number | null
   items: T[]
 }
 
@@ -38,8 +39,8 @@ export function getPodcastPlatforms(signal: AbortSignal) {
 }
 
 // 读取平台提供的热门播客分页。
-export function getNeteasePodcasts(pageNum: number, signal: AbortSignal) {
-  return httpGet<PodcastPage>('/netease/podcasts', { signal, params: { pageNum, pageSize: 20 } })
+export function getNeteasePodcasts(pageNum: number, pageSize: number, signal: AbortSignal) {
+  return httpGet<PodcastPage>('/netease/podcasts', { signal, params: { pageNum, pageSize } })
 }
 
 // 按同一播客身份读取节目分页，播放授权由正常点播继续确认。

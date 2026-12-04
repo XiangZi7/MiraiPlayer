@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { MusicPlatform } from '@/api'
-import type { QrLoginProfile } from '@/api/auth'
+import type { QrLoginProfile, QrScanPreview } from '@/api/auth'
 import type { LoginViewStatus } from '@/services/platform-login'
 import { platformNames } from '@/services/player/catalog'
 import { rememberPlayback } from '@/services/player/playback-session'
@@ -14,16 +14,23 @@ const props = defineProps<{
   qrCodeUrl: string
   error: string
   profile: QrLoginProfile | null
+  scanPreview?: QrScanPreview | null
   busy: boolean
+  commentsOutcome?: 'granted' | 'missing'
+  retryAvailable?: boolean
 }>()
 const emit = defineEmits<{
   profile: [input: string]
+  accountShown: [account: QrLoginProfile]
 }>()
 const platformLabel = computed(() =>
   props.platform ? platformNames[props.platform] : '音乐平台'
 )
-// 扫码由连接弹窗启动，成功后显示平台确认以及公开资料读取进度。
+const compact = computed(() => props.platform === 'netease')
+// 扫码状态只显示已确认的当次进度，评论权限以服务端实际授权为准。
 const message = computed(() => {
+  if (props.commentsOutcome === 'granted') return '评论权限已生效，可以发表评论、回复和点赞。'
+  if (props.commentsOutcome === 'missing') return '本次扫码未开通评论权限。勾选「评论互动」后可重新扫码。'
   switch (props.status) {
     case 'idle':
     case 'creating':
@@ -53,7 +60,7 @@ const showQr = computed(
 
 <template>
   <section
-    class="mt-5 text-center"
+    :class="compact ? 'connection-qr @container rounded-[14px] border p-3' : 'mt-5 text-center'"
     aria-label="扫码登录"
   >
     <PlatformLoginQr
@@ -61,14 +68,28 @@ const showQr = computed(
       :alt="'使用' + platformLabel + ' App 扫描此登录二维码'"
       :message="message"
       :loading="status === 'idle' || status === 'creating'"
+      :scanned="status === 'scanned'"
+      :scan-preview="status === 'scanned' ? scanPreview : null"
+      :account="status === 'authorized' ? profile : null"
       :failed="status === 'error' || status === 'expired'"
-    />
-    <p
-      v-if="status === 'authorized' && profile"
-      class="mt-1 text-[12px] font-bold text-white/90"
+      :compact="compact"
+      :retry-available="retryAvailable"
+      @account-shown="emit('accountShown', $event)"
     >
-      {{ profile.displayName || 'UID ' + profile.userId }}
-    </p>
+      <template v-if="compact" #title>
+        <h3 class="m-0 mb-1 text-sm font-semibold text-white/95">
+          {{ commentsOutcome === 'granted' ? '授权完成' : status === 'authorized' ? '账号资料' : '扫码确认' }}
+        </h3>
+      </template>
+      <template #details>
+        <p v-if="compact && !commentsOutcome && status !== 'error' && status !== 'expired'"
+          class="mt-2 mb-0 text-[11px] leading-relaxed text-white/65">
+          {{ rememberPlayback
+            ? '扫码后可同步红心、读取每日推荐与会员权益，并在此 Windows 设备上记住登录。'
+            : '扫码后，本次会话可同步红心，读取每日推荐与会员权益。' }}
+        </p>
+      </template>
+    </PlatformLoginQr>
     <p
       v-if="error && status !== 'error'"
       class="mt-2 text-[12px] leading-relaxed text-red-300"
@@ -77,7 +98,7 @@ const showQr = computed(
       {{ error }}
     </p>
     <BaseButton
-      v-if="status === 'authorized' && profile"
+      v-if="status === 'authorized' && profile && !commentsOutcome"
       class="mt-2 min-h-11 rounded-full bg-white px-5 text-[12px] font-extrabold text-[#121218]"
       :loading="busy"
       @click="emit('profile', profile.userId)"
@@ -89,12 +110,21 @@ const showQr = computed(
             : '重试读取公开歌单'
       }}</BaseButton
     >
-    <p class="mt-4 mb-0 text-[11px] leading-relaxed text-white/55">
-      {{ platform === 'netease'
-        ? (rememberPlayback
-          ? '扫码后可同步网易云歌曲的红心、读取每日推荐和会员权益，并在此 Windows 设备上记住登录。'
-          : '扫码后，本次会话可同步网易云歌曲的红心，读取每日推荐和会员权益。')
-        : '酷狗扫码可关联公开资料，公开歌单可通过分享链接导入。' }}
+    <p v-if="!compact" class="mt-4 mb-0 text-[11px] leading-relaxed text-white/55">
+      酷狗扫码可关联公开资料，公开歌单可通过分享链接导入。
     </p>
   </section>
 </template>
+
+<style scoped>
+.connection-qr {
+  border-color: rgb(255 255 255 / 12%);
+  background: rgb(0 0 0 / 12%);
+}
+
+.liquid-win .connection-qr {
+  border-color: rgb(255 255 255 / 22%);
+  background: linear-gradient(160deg, rgb(255 255 255 / 9%), rgb(0 0 0 / 13%));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 12%);
+}
+</style>

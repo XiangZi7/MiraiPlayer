@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
-// 使用真实浏览器和模拟平台。传入 --saved-playlist-only 单独验证旧版已保存的歌单。
+// 真实浏览器与模拟平台；--saved-playlist-only 验证已存歌单，--local-playlist-routes 验证自建歌单历史。
 const titles = ['测试歌曲壹', '测试歌曲贰', '测试歌曲叁', '测试歌曲肆']
 const mvFields = [{ mvid: 9001 }, { mvid: 0 }, {}, { mvId: '9001' }]
 const artistRefs = [{ id: '901', name: '测试歌手' }, { id: '902', name: '合作歌手' }]
@@ -40,6 +40,7 @@ let capabilityCount = 0
 let playbackCount = 0
 const playbackPaths = []
 let playlistTracks = tracks
+let playlistReads = 0
 const pending = new Map()
 const exceptions = []
 
@@ -67,6 +68,7 @@ async function respond({ requestId, request }) {
   let code = request.method === 'OPTIONS' ? 204 : 404
   if (code !== 204) {
     if (path.endsWith('/netease/playlists/10002')) {
+      playlistReads++
       const pageNum = Number(url.searchParams.get('pageNum') || 1)
       const start = (pageNum - 1) * playlist.pageSize
       body = { ...playlist, pageNum, total: playlistTracks.length, tracks: playlistTracks.slice(start, start + playlist.pageSize) }
@@ -605,6 +607,23 @@ async function assertLongQueue() {
   await send('Page.reload')
   await wait('733 首歌单完成分页同步', `${select('[data-pl-meta]')}?.textContent.includes('733')`)
   await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: motionSeed.identifier })
+  const syncedReads = playlistReads
+  const library = select('[data-nav="library"]')
+  const pageTwo = select('[data-vue-pager="lib"] [data-slide-value="2"]')
+  await pointer(library)
+  await wait('大曲库可分页', `!!${pageTwo}`)
+  await pointer(pageTwo)
+  await pointer(select('[data-nav="radio"]'))
+  await wait('离开曲库第二页', `!!${select('[data-panel="radio"].active')}`)
+  await pointer(library)
+  await wait('返回大曲库保留第 2 页', `${pageTwo}?.getAttribute('aria-current') === 'page'`)
+  const imported = select('[data-custom="netease:10002"]')
+  await pointer(imported)
+  await wait('返回最近完整同步的 733 首歌单', `${select('[data-pl-meta]')}?.textContent.includes('733')`)
+  assert.equal(playlistReads, syncedReads, '往返期间不重新发起整份歌单的分页请求')
+  await pointer(imported)
+  await wait('主动重选完成重新同步', `!${select('[data-panel="playlist"]')}?.textContent.includes('正在同步')`)
+  assert.ok(playlistReads > syncedReads, '重选歌单仍会回源')
   await pointer(song(0))
   const bottom = select('[data-bottom-queue-toggle]')
   await pointer(bottom)
@@ -635,6 +654,52 @@ async function assertLongQueue() {
   await checkFilteredDrop(side)
   await checkQueueReload(side, mainQueue, bottom)
   console.log(`733 首队列翻页后，底栏挂载 ${mainRows} 行，全屏挂载 ${stageRows} 行。`)
+}
+
+// 操作同一窗口的两份自建歌单，检查新建、改名、前进后退与删除后的历史地址。
+async function checkLocalPlaylistRoutes() {
+  await send('Page.navigate', { url: origin + '/#/playlist?index=0' })
+  const name = select('[data-pl-name]')
+  const create = select('[data-newpl]')
+  const back = select('[data-nav-back]')
+  const forward = select('[data-nav-fwd]')
+  await wait('本机索引歌单挂载', `!!${name} && !!${create}`, 40000)
+  const albumName = await evaluate(`${name}.textContent`)
+  await pointer(create)
+  await wait('新建第一份歌单', `${name}?.textContent === '新建歌单 1'`)
+  const first = await evaluate('location.hash')
+  assert.match(decodeURIComponent(first), /playlist=session:[\da-f-]+/)
+  await pointer(create)
+  await wait('新建第二份歌单', `${name}?.textContent === '新建歌单 2'`)
+  const second = await evaluate('location.hash')
+  assert.notEqual(first, second)
+  await pointer(back)
+  await wait('后退恢复第一份歌单', `location.hash === ${JSON.stringify(first)} && ${name}?.textContent === '新建歌单 1'`)
+  const firstButton = select('.plist-row [data-custom].on')
+  await pointer(firstButton)
+  await pointer(select('[aria-label="重命名歌单 新建歌单 1"]'))
+  await wait('名称获得焦点', 'document.activeElement?.getAttribute("aria-label") === "歌单名称"')
+  await send('Input.insertText', { text: '改名后的歌单' })
+  await key('Enter')
+  await wait('原地址展示改名后的歌单', `location.hash === ${JSON.stringify(first)} && ${name}?.textContent === '改名后的歌单'`)
+  await pointer(back)
+  await wait('本机索引恢复原专辑标题', `location.hash === '#/playlist?index=0' && ${name}?.textContent === ${JSON.stringify(albumName)}`)
+  await pointer(forward)
+  await wait('前进恢复改名记录', `location.hash === ${JSON.stringify(first)} && ${name}?.textContent === '改名后的歌单'`)
+  await pointer(forward)
+  await wait('前进恢复第二份歌单', `location.hash === ${JSON.stringify(second)} && ${name}?.textContent === '新建歌单 2'`)
+  await pointer(select('.plist-row [data-custom].on'))
+  await pointer(select('[aria-label="删除歌单 新建歌单 2"]'))
+  await pointer(select('.plist-confirm .danger'))
+  await wait('删除当前歌单返回首页', "location.hash === '#/'")
+  await pointer(back)
+  await wait('被删除的历史地址显示确切空态', `location.hash === ${JSON.stringify(second)} &&
+    !${name} && !${select('.sidebar .plist.on')} && ${select('[data-panel="playlist"]')}?.textContent.includes('当前窗口找不到这份歌单。')`)
+  await pointer(back)
+  await wait('仍能返回保留的歌单', `location.hash === ${JSON.stringify(first)} && ${name}?.textContent === '改名后的歌单'`)
+  await send('Page.reload')
+  await wait('重启后会话地址不会选中其他歌单', `!${name} && ${select('[data-panel="playlist"]')}?.textContent.includes('当前窗口找不到这份歌单。')`)
+  console.log('Chromium 自建歌单路由通过，新建、重选、重命名、删除和会话结束后均按原地址恢复。')
 }
 
 // 从旧版存储恢复歌单，验证界面去除旧入口并保留按位置播放、编辑与重载。
@@ -762,7 +827,10 @@ try {
     await send('Page.bringToFront')
     await send('Fetch.enable', { patterns: [{ urlPattern: '*/api/v1/*' }] })
     await send('Emulation.setDeviceMetricsOverride', { width: 1080, height: 740, deviceScaleFactor: 1, mobile: false })
-    if (process.argv.includes('--saved-playlist-only')) {
+    if (process.argv.includes('--local-playlist-routes')) {
+      await checkLocalPlaylistRoutes()
+      assert.deepEqual(exceptions, [])
+    } else if (process.argv.includes('--saved-playlist-only')) {
       await checkSavedPlaylist()
       assert.deepEqual(exceptions, [])
     } else {
@@ -790,13 +858,14 @@ try {
     await wait('合作署名单独进入歌手详情', `location.hash.startsWith('#/artist?') &&
       location.hash.includes('id=902') && ${select('[data-panel="artist"] .trow')}?.textContent.includes(${JSON.stringify(titles[0])})`)
     await pointer(backing)
-    await wait('播放器后退回到原歌单', `location.hash.startsWith('#/playlist?playlist=') && !!${album}`)
+    const visiblePlaylist = select('[data-panel="playlist"].active:not([inert])')
+    await wait('播放器后退回到原歌单', `location.hash.startsWith('#/playlist?playlist=') && !!${visiblePlaylist} && !!${album}`)
     await evaluate(`${album}.focus()`)
     await key('Enter')
     await wait('专辑链接支持键盘进入详情', `location.hash.startsWith('#/album?') &&
       location.hash.includes('id=903') && ${select('[data-panel="album"] .trow')}?.textContent.includes(${JSON.stringify(titles[0])})`)
     await pointer(backing)
-    await wait('返回歌单继续使用原来的曲目操作', `location.hash.startsWith('#/playlist?playlist=') && !!${artist}`)
+    await wait('返回歌单继续使用原来的曲目操作', `location.hash.startsWith('#/playlist?playlist=') && !!${visiblePlaylist} && !!${artist}`)
     assert.equal(playbackCount, beforeMetadata, '点击歌手和专辑链接不会触发所在行的点播')
 
     await pointer(song(0), 'right')

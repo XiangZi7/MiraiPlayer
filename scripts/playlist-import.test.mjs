@@ -1,0 +1,139 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { createPinia } from 'pinia'
+import ts from 'typescript'
+import { build } from 'vite'
+
+// 直接执行生产导入模块，仅替换歌单 API 和默认封面。
+async function loadPlaylistImport() {
+  const requests = []
+  const pages = new Map()
+  const fixture = {
+    load: (platform, id, pageNum, size) => {
+      requests.push({ platform, id, pageNum, size })
+      return Promise.resolve(pages.get(pageNum))
+    },
+  }
+  const asModule = source => `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`
+  const { outputText } = ts.transpileModule(
+    await readFile(new URL('../src/services/player/catalog.ts', import.meta.url), 'utf8'),
+    { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ESNext } },
+  )
+  globalThis.miraiPlaylistImportFixture = fixture
+  const app = await import(asModule(outputText
+    .replace("'@/api'", JSON.stringify(asModule(`
+      export const getCatalogPlaylist = (...args) => globalThis.miraiPlaylistImportFixture.load(...args)
+      export const resolveCatalogPlaylist = (_, size, signal) => getCatalogPlaylist('netease', '66301', 1, size, signal)
+    `)))
+    .replace("'@/constants/music'", JSON.stringify(asModule("export const defaultCover = 'fixture-cover'")))))
+  return { ...app, requests, pages }
+}
+
+// 构造真实页长、重复曲目和已知编号的占位记录，不依赖用户曲库或网络。
+function addPlaylistPages(pages, total = 663) {
+  const tracks = Array.from({ length: total }, (_, index) => ({
+    id: String(index === 2 ? 1 : index + 1),
+    platform: 'netease',
+    title: index === 1 ? '曲目信息暂不可用' : `第 ${index + 1} 首`,
+    sourceUrl: `https://music.163.com/song?id=${index === 2 ? 1 : index + 1}`,
+    artists: [],
+    ...(index === 1 ? { metadataUnavailable: true } : {}),
+  }))
+  for (let index = 0; index < total; index += 100) {
+    const pageNum = index / 100 + 1
+    pages.set(pageNum, { id: '66301', platform: 'netease', total, pageNum, pageSize: 100,
+      orderRevision: 'snapshot-a', tracks: tracks.slice(index, index + 100) })
+  }
+  return tracks
+}
+
+test('导入 663 首保留已证实的原始位置、重复项和未取得资料的曲目', async () => {
+  const { fetchPublicPlaylist, toSourceTrack, requests, pages } = await loadPlaylistImport()
+  const expected = addPlaylistPages(pages)
+  const progress = []
+  const result = await fetchPublicPlaylist('https://music.163.com/playlist?id=66301', new AbortController().signal, count => progress.push(count))
+  assert.deepEqual(result.tracks, expected)
+  assert.deepEqual(progress, [100, 200, 300, 400, 500, 600, 663])
+  assert.deepEqual(requests.map(({ pageNum }) => pageNum), [1, 2, 3, 4, 5, 6, 7])
+  assert.equal(toSourceTrack(result.tracks[1]).catalog.metadataUnavailable, true)
+  assert.equal(toSourceTrack(result.tracks[1]).catalog.id, '2')
+})
+
+test('相同总数但来源调整顺序时拒绝拼接', async () => {
+  const { fetchLinkedPlaylist, pages } = await loadPlaylistImport()
+  addPlaylistPages(pages, 103)
+  pages.get(2).orderRevision = 'snapshot-b'
+  await assert.rejects(fetchLinkedPlaylist('netease', '66301', new AbortController().signal), /歌单在读取期间发生变化/)
+})
+
+test('无法证明曲目原位置的短页仍拒绝导入', async () => {
+  const { fetchLinkedPlaylist, pages } = await loadPlaylistImport()
+  addPlaylistPages(pages, 103)
+  pages.get(2).tracks.pop()
+  await assert.rejects(fetchLinkedPlaylist('netease', '66301', new AbortController().signal), /分页不完整/)
+})
+
+// 加载真实播放器 store，使用 Node 中的内存存储模拟浏览器重启。
+async function loadPlayerStore() {
+  const externals = ['pinia', 'vue', '@vueuse/core']
+  const [bundle] = await build({
+    configFile: false,
+    logLevel: 'silent',
+    resolve: { alias: { '@': fileURLToPath(new URL('../src/', import.meta.url)) } },
+    build: {
+      lib: { entry: fileURLToPath(new URL('../src/stores/player.ts', import.meta.url)), formats: ['es'] },
+      rollupOptions: { external: externals },
+      write: false,
+    },
+  })
+  const entry = bundle.output.find(item => item.type === 'chunk' && item.isEntry)
+  const code = entry.code.replace(/from\s*(["'])([^"']+)\1/g, (match, _quote, id) =>
+    externals.includes(id) ? `from ${JSON.stringify(import.meta.resolve(id))}` : match,
+  )
+  return import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'))
+}
+
+test('重启保留占位标记，当前曲和重复队列定位跳过这些位置', async (t) => {
+  const memory = new Map()
+  const globals = {
+    location: new URL('http://127.0.0.1:1420'),
+    localStorage: { getItem: key => memory.get(key) ?? null, setItem: (key, value) => memory.set(key, value) },
+  }
+  for (const [key, value] of Object.entries(globals)) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key)
+    t.after(() => { if (previous) Object.defineProperty(globalThis, key, previous); else delete globalThis[key] })
+    Object.defineProperty(globalThis, key, { value, configurable: true })
+  }
+  const { usePlayerStore } = await loadPlayerStore()
+  const pages = new Map()
+  addPlaylistPages(pages, 4)
+  memory.set('miraiMusic.publicPlaylists.v1', JSON.stringify([pages.get(1)]))
+  const localId = 'a'.repeat(32)
+  const localKey = `local:${localId}`
+  const preferences = {
+    version: 1,
+    settings: { rememberPlayback: true },
+    queue: ['netease:2', 'netease:4', 'netease:3', localKey, 'netease:4'],
+    recent: ['netease:3'],
+    catalogTracks: [{ title: '曲目信息暂不可用', artist: '未知歌手', cover: 'https://p1.music.126.net/cover.jpg',
+      catalog: { platform: 'netease', id: '3', sourceUrl: 'https://music.163.com/song?id=3', metadataUnavailable: true } }],
+    localTracks: [{ title: '旧本机文件', localAudio: { localId, available: false } }],
+  }
+  const preferencesKey = 'miraiMusic.preferences.v1'
+  memory.set(preferencesKey, JSON.stringify({ ...preferences, current: { key: 'netease:3', time: 42 } }))
+  const first = usePlayerStore(createPinia())
+  assert.equal(first.state.idx, -1, '旧缓存的占位曲目不恢复为当前曲')
+  assert.deepEqual(first.state.queue.map(index => first.tracks[index].catalog?.id ?? first.tracks[index].localAudio.localId), ['4', localId, '4'])
+  assert.equal(first.state.imported[0].count, 4, '歌单原位仍保留')
+  assert.equal(first.savePreferences(), true)
+  const saved = JSON.parse(memory.get(preferencesKey))
+  assert.equal(saved.catalogTracks.find(track => track.catalog.id === '3').catalog.metadataUnavailable, true)
+
+  memory.set(preferencesKey, JSON.stringify({ ...preferences, current: { key: 'netease:4', time: 19, queuePosition: 4 } }))
+  const second = usePlayerStore(createPinia())
+  assert.equal(second.tracks[second.state.idx].catalog.id, '4')
+  assert.equal(second.state.queuePosition, 2, '重复曲目定位到过滤后的原有队列位置')
+  assert.equal(second.state.resumeTime, 19)
+})

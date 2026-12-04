@@ -458,11 +458,11 @@ function confirmDelete(): void {
         </p>
         <div class="mt-[16px] flex justify-end gap-[8px]">
           <BaseButton
-            class="imp-pick rounded-full px-[13px] py-[7px]"
+            class="imp-pick rounded-full px-[13px] py-[7px] text-xs leading-5"
             @click="deleteOpen = false"
             >取消</BaseButton
           ><BaseButton
-            class="banner-play rounded-full px-[13px] py-[7px]"
+            class="banner-play rounded-full px-[13px] py-[7px] text-xs leading-5"
             @click="confirmDelete"
             >删除预设</BaseButton
           >

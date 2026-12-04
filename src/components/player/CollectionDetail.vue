@@ -11,6 +11,7 @@ import TrackList from '@/components/player/TrackList.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import { usePlayer } from '@/composables/usePlayer'
+import { catalogPageFreshnessMs } from '@/constants/music'
 import { defaultCover, platformNames, toSourceTrack } from '@/services/player/catalog'
 import { creditedCollectionId, trackArtistNames } from '@/services/player/library'
 import { usePlayerStore } from '@/stores/player'
@@ -41,8 +42,10 @@ function supported(platform: string): platform is MusicPlatform {
   return Object.prototype.hasOwnProperty.call(platformNames, platform)
 }
 
-const target = computed(() => {
-  if (route.meta.playerPage !== props.kind) return null
+type CollectionTarget = { platform: string; id: string; name: string; trackId: string; albumAudioId: string; localArtist: string }
+const visible = computed(() => route.meta.playerPage === props.kind)
+const target = computed<CollectionTarget | null>(previous => {
+  if (!visible.value) return previous ?? null
   const name = queryText('name') || queryText(props.kind)
   if ('platform' in route.query || 'id' in route.query || 'track' in route.query) {
     return {
@@ -78,21 +81,30 @@ const remote = reactive({
   error: '',
 })
 let retryPage: (() => Promise<void>) | undefined
+let displayedKey = ''
+let freshUntil = 0
 const view = reactive({
   // 简介默认只展示摘要，留出曲目列表空间。
   expanded: false,
 })
 
-// 每次换详情都取消上一轮请求；重试从失败的分页继续。
-watch(target, (selection, _, onCleanup) => {
+// 返回同一作品时复用最近完整读取的曲目；切换作品或重试时只提交当前请求。
+watch([visible, target], ([show, selection], _, onCleanup) => {
+  if (!show || !selection) return
+  const { platform, trackId, name, albumAudioId } = selection
+  const key = JSON.stringify([platform, selection.id || [name, trackId, albumAudioId, selection.localArtist]])
+  const changed = key !== displayedKey
+  if (!changed && (!platform || Date.now() < freshUntil)) return
+  if (changed) {
+    view.expanded = false
+    state.pg[listKey.value] = 1
+    scrollArea.value?.scrollTo({ top: 0 })
+  }
+  displayedKey = key
+  freshUntil = 0
   const request = new AbortController()
   onCleanup(() => { request.abort(); retryPage = undefined })
   Object.assign(remote, { metadata: null, songs: [], count: 0, loading: false, error: '' })
-  view.expanded = false
-  if (!selection) return
-  state.pg[listKey.value] = 1
-  scrollArea.value?.scrollTo({ top: 0 })
-  const { platform, trackId, name, albumAudioId } = selection
   if (!platform) return
   if (!supported(platform)) {
     remote.error = '无法识别这条链接的音乐平台。'
@@ -136,6 +148,7 @@ watch(target, (selection, _, onCleanup) => {
         remote.count = songs.length
         if (!page.hasMore) {
           remote.songs = markRaw(songs)
+          freshUntil = Date.now() + catalogPageFreshnessMs
           return
         }
         lastPageKey = pageKey

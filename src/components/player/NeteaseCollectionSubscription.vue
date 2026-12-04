@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, toRefs, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import {
   getAccountCollectionSubscription,
   setAccountCollectionSubscription,
@@ -14,6 +14,7 @@ import { HttpError } from '@/utils/http'
 
 const props = defineProps<{ kind: AccountCollectionKind; resourceId: string }>()
 const router = useRouter()
+const route = useRoute()
 useCatalogCapabilities('accountCollections')
 
 const state = reactive({
@@ -28,10 +29,13 @@ const reading = computed(() => (artist.value ? accountCollectionsCapability.valu
 const writing = computed(() => (artist.value ? accountCollectionsCapability.value?.artistWrite : accountCollectionsCapability.value?.albumWrite) === true)
 const enabled = computed(() => reading.value && /^[1-9][0-9]{0,19}$/.test(props.resourceId))
 const uid = computed(() => playbackAccount.value?.collections ? playbackAccount.value.userId : undefined)
+const visible = computed(() => route.meta.playerPage === (artist.value ? 'artist' : 'album'))
 const action = computed(() => artist.value ? '关注艺人' : '收藏专辑')
 const actionText = computed(() => state.subscribed ? (artist.value ? '已关注' : '已收藏') : action.value)
 type AccountRequest = { uid: string; id: string; kind: AccountCollectionKind; controller: AbortController }
 let active: AccountRequest | undefined
+let scope = ''
+let freshUntil = 0
 
 // 只有当前账号、资源及授予版本仍有效时，异步结果才可更新按钮。
 function isCurrent(request: AccountRequest): boolean {
@@ -52,6 +56,7 @@ async function read(request: AccountRequest): Promise<void> {
     if (!isCurrent(request)) return
     if (result?.id !== request.id || typeof result.subscribed !== 'boolean') throw new Error('收藏状态响应无效')
     state.subscribed = result.subscribed
+    freshUntil = Date.now() + 60_000
     state.phase = 'ready'
   } catch (error) {
     if (!isCurrent(request)) return
@@ -61,20 +66,27 @@ async function read(request: AccountRequest): Promise<void> {
 }
 
 // 同一详情只读取当前授权，快速导航合并未发出的请求，换号或离开时中止旧请求。
-watch([enabled, uid, playbackRevision, () => props.kind, () => props.resourceId],
-  ([show, userId, , kind, id], _, onCleanup) => {
-    state.subscribed = null
-    state.phase = 'permission'
-    if (!show || !userId) return
+watch([enabled, uid, playbackRevision, () => props.kind, () => props.resourceId, visible],
+  ([supported, userId, revision, kind, id, opened], _, onCleanup) => {
+    const key = JSON.stringify([userId, revision, kind, id])
+    if (!supported || !userId || scope !== key) {
+      scope = key
+      freshUntil = 0
+      state.subscribed = null
+      state.phase = 'permission'
+    }
+    if (!supported || !userId || !opened) return
     const request: AccountRequest = { uid: userId, kind, id, controller: new AbortController() }
     active = request
-    state.phase = 'loading'
-    const timer = setTimeout(() => { void read(request) }, 120)
+    let timer: ReturnType<typeof setTimeout> | undefined
     onCleanup(() => {
       clearTimeout(timer)
       request.controller.abort()
       if (active === request) active = undefined
     })
+    if (state.phase === 'ready' && Date.now() < freshUntil) return
+    state.phase = 'loading'
+    timer = setTimeout(() => { void read(request) }, 120)
   }, { immediate: true, flush: 'sync' }
 )
 
@@ -83,6 +95,7 @@ async function toggleSubscription(): Promise<void> {
   const request = active
   if (!request || !isCurrent(request) || !writing.value || state.phase !== 'ready' || state.subscribed === null) return
   const desired = !state.subscribed
+  freshUntil = 0
   state.phase = 'saving'
   try {
     const result = await setAccountCollectionSubscription(request.uid, request.kind, request.id, desired, request.controller.signal)
@@ -90,6 +103,7 @@ async function toggleSubscription(): Promise<void> {
     if (result?.id !== request.id || result.subscribed !== desired || typeof result.changed !== 'boolean')
       throw new Error('收藏状态响应无效')
     state.subscribed = result.subscribed
+    freshUntil = Date.now() + 60_000
     state.phase = 'ready'
   } catch (error) {
     if (!isCurrent(request)) return

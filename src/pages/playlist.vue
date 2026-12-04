@@ -1,15 +1,20 @@
 <script setup lang="ts">
 import { computed, reactive, useTemplateRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import type { MusicPlatform } from '@/api'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import PlaylistLayout from '@/components/player/PlaylistLayout.vue'
 import TrackList from '@/components/player/TrackList.vue'
 import { usePlayer } from '@/composables/usePlayer'
+import { catalogPageFreshnessMs } from '@/constants/music'
 import { formatTime } from '@/utils/format'
+import { currentKugouIdentity } from '@/services/player/kugou-account-playlists'
+import { isPlayableTrack } from '@/services/player/local-audio'
 import { usePlayerStore } from '@/stores/player'
 
 const { state, tracks, controller } = usePlayer()
+const { t } = useI18n()
 const route = useRoute()
 const store = usePlayerStore()
 const sync = reactive({
@@ -19,30 +24,47 @@ const sync = reactive({
   error: '',
 })
 const openId = computed(() => route.path === '/playlist' && typeof route.query.playlist === 'string' ? route.query.playlist : '')
+const missingPlaylist = computed(() => route.path === '/playlist' && route.query.playlist !== undefined &&
+  (!openId.value || state.customPl?.id !== openId.value))
+const syncedId = computed(() => openId.value && state.imported.find(item => item.id === openId.value && !item.localCopy)?.id)
 // 已导入歌单由平台和原始编号组成，本地合辑没有线上评论入口。
 const commentSource = computed(() => {
   if (state.customPl?.id !== openId.value) return
   const match = /^(netease|kugou|kuwo):([1-9]\d{0,19})$/.exec(openId.value)
   if (match) return { platform: match[1] as MusicPlatform, id: match[2]! }
 })
-// 切换、返回、重选及重试都回源，离开时取消旧请求的所有后续分页。
-watch([openId, () => state.playlistReload], async ([id], _, onCleanup) => {
+const sourceAccount = computed(() => {
+  const account = openId.value.startsWith('kugou:') && currentKugouIdentity()
+  return account ? account.edition + ':' + account.uid : ''
+})
+let syncedKey = ''
+let freshUntil = 0
+// 短暂离开后复用最近同步的歌单；切换歌单、身份或主动重选时仍完整回源。
+watch([syncedId, sourceAccount, () => state.playlistReload], async ([id, account, revision], _, onCleanup) => {
   sync.pending = false
   sync.error = ''
-  if (!id || state.imported.some(item => item.id === id && item.localCopy)) return
+  if (!id) return
+  const key = JSON.stringify([id, account, revision])
+  if (key === syncedKey && Date.now() < freshUntil) return
+  freshUntil = 0
   const request = new AbortController()
   onCleanup(() => request.abort())
   sync.pending = true
   try {
     await store.refreshImportedPlaylist(id, request.signal)
+    if (!request.signal.aborted) {
+      syncedKey = key
+      freshUntil = Date.now() + catalogPageFreshnessMs
+    }
   } catch (error) {
     if (!request.signal.aborted) sync.error = error instanceof Error ? error.message : '歌单同步失败。'
   } finally {
     if (!request.signal.aborted) sync.pending = false
   }
-}, { immediate: true, flush: 'sync' })
+}, { immediate: true })
 const list = useTemplateRef<InstanceType<typeof TrackList>>('list')
 const imported = computed(() => state.customPl?.trackIndices)
+const hasPlayableTracks = computed(() => imported.value?.some(index => isPlayableTrack(tracks[index])) ?? false)
 const first = computed(() => tracks[state.playlistIdx])
 const playlistIndices = computed(() =>
   imported.value ?? tracks.map((_, index) => (state.playlistIdx + index) % tracks.length)
@@ -58,17 +80,22 @@ const meta = computed(() => {
   return '共 ' + playlistIndices.value.length + ' 首' + (duration ? ' · ' + formatTime(duration) : '')
 })
 
-// 搜索结果按当前排序播放，整份导入歌单仍按保存的顺序入队。
+// 搜索结果由当前列表选取；播放整份导入歌单时从原顺序中的第一首可播放曲目开始。
 function playAll(indices: number[], searching: boolean): void {
-  if (searching) list.value?.playFirst()
-  else if (state.customPl?.localCopy && indices.length) controller()?.playOrderedTracks(indices, 0)
-  else if (indices.length) controller()?.playTracks(indices, indices[0]!)
+  if (searching) {
+    list.value?.playFirst()
+    return
+  }
+  const position = indices.findIndex(index => isPlayableTrack(tracks[index]))
+  if (position < 0) return
+  if (state.customPl?.localCopy) controller()?.playOrderedTracks(indices, position)
+  else controller()?.playTracks(indices, indices[position]!)
 }
 
-// 随机播放导入歌单：打乱保存顺序后整表入队，从打乱后的第一首开始。
+// 随机播放导入歌单时只将实际可播放的曲目打乱入队。
 function playShuffled(): void {
-  if (!imported.value?.length) return
-  const order = [...imported.value]
+  const order = imported.value?.filter(index => isPlayableTrack(tracks[index])) ?? []
+  if (!order.length) return
   for (let i = order.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1))
     ;[order[i], order[j]] = [order[j]!, order[i]!]
@@ -80,11 +107,13 @@ function playShuffled(): void {
 
 <template>
   <div class="page-panel hidden" data-panel="playlist">
+    <!-- 删除歌单或重新打开会话地址后保留空态，避免回退到另一张本机专辑。 -->
+    <p v-if="missingPlaylist" role="status" class="grid min-h-40 place-content-center text-sm text-white/65">{{ t('playlist.unavailable') }}</p>
     <!-- 歌单详情与歌曲列表，公开来源可在页头打开歌单评论。 -->
-    <PlaylistLayout :key="state.customPl?.id ?? state.playlistIdx" list-key="pl"
+    <PlaylistLayout v-else :key="state.customPl?.id ?? state.playlistIdx" list-key="pl"
       :tracks="tracks" :indices="playlistIndices" :title="state.customPl?.name || first?.album || '暂无歌单'"
       :cover="state.customPl?.cover || first?.cover" :description="description" :meta="meta"
-      :playable="!!imported?.length" :comment-source="commentSource" show-list-tools @play="playAll" @shuffle="playShuffled">
+      :playable="hasPlayableTracks" :comment-source="commentSource" show-list-tools @play="playAll" @shuffle="playShuffled">
       <template #sync-status>
         <span v-if="sync.pending || sync.error" role="status">{{ sync.pending ? '正在同步…' : '显示上次保存的歌单。' + sync.error }}</span>
         <BaseButton v-if="sync.error" class="rounded-full border border-white/20 px-3 py-1" @click="state.playlistReload++">重新同步</BaseButton>

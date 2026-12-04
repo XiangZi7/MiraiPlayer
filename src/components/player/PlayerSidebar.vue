@@ -27,25 +27,31 @@ if (catalogAccountDesktop) useEventListener(window, 'focus', () => { void refres
 const router = useRouter()
 const sidebarRoot = useTemplateRef<HTMLElement>('sidebarRoot')
 const albums = computed(() => firstTrackIndices(tracks, 'album', true))
+const indexedPlaylist = computed(() => router.currentRoute.value.path === '/playlist' && router.currentRoute.value.query.playlist === undefined)
 // 侧栏本地专辑入口按曲库索引打开。
 function openPlaylist(index: number): void {
-  state.customPl = null
   controller()?.navigate('playlist', index)
 }
 
-// 已导入歌单按稳定 ID 进入路由，自建歌单沿用现有本地入口。
+// 已导入和本机自建歌单都按稳定编号导航；仅重选平台同步歌单时强制回源。
 function openCustom(item: Playlist): void {
-  if (item.id) {
-    if (router.currentRoute.value.path === '/playlist' && router.currentRoute.value.query.playlist === item.id) {
-      state.playlistReload++
-      return
-    }
-    const path = router.resolve({ path: '/playlist', query: { playlist: item.id } }).fullPath
-    controller()?.navigate('playlist', state.playlistIdx, false, path)
+  const id = item.id ??= 'session:' + crypto.randomUUID()
+  if (router.currentRoute.value.path === '/playlist' && router.currentRoute.value.query.playlist === id) {
+    if (!item.localCopy && state.imported.some(list => list.id === id)) state.playlistReload++
     return
   }
-  state.customPl = { ...item }
-  controller()?.navigate('playlist', state.playlistIdx)
+  const path = router.resolve({ path: '/playlist', query: { playlist: id } }).fullPath
+  controller()?.navigate('playlist', state.playlistIdx, false, path)
+}
+
+// 新建歌单只加入本窗口的列表，首次打开就分配独立于名称与顺序的地址。
+function createPlaylist(): void {
+  let name: string
+  do { name = '新建歌单 ' + ++state._plSeq }
+  while (state.myLists.some(list => list.name === name))
+  const playlist: Playlist = { name, source: '本地自建', count: 0, trackIndices: [] }
+  state.myLists.push(playlist)
+  openCustom(playlist)
 }
 // 编辑歌单后聚焦名称输入框，不重新生成侧栏 DOM。
 async function rename(index: number): Promise<void> {
@@ -57,23 +63,18 @@ async function rename(index: number): Promise<void> {
   input?.focus()
   input?.select()
 }
-// 保存名称时同步当前打开的歌单。
+// 就地修改歌单名称，已打开的详情和历史记录继续引用同一份歌单。
 function save(index: number, event: Event): void {
   const row = (event.currentTarget as HTMLElement).closest('.plist-edit')
   const name = row?.querySelector('input')?.value.trim()
   const item = state.myLists[index]
-  if (name && item) {
-    const old = item.name
-    item.name = name
-    if (!state.customPl?.id && state.customPl?.name === old)
-      state.customPl.name = name
-  }
+  if (name && item) item.name = name
   state._renaming = -1
   controller()?.render()
 }
 // 删除前切换到原稿的行内确认状态，退出重命名。
-function confirmDelete(name: string): void {
-  state._delPl = name
+function confirmDelete(item: Playlist): void {
+  state._delPl = item.id ?? item.name
   state._renaming = -1
 }
 
@@ -81,7 +82,7 @@ function confirmDelete(name: string): void {
 function remove(index: number): void {
   const item = state.myLists[index]
   if (!item) return
-  const opened = !state.customPl?.id && state.customPl?.name === item.name
+  const opened = router.currentRoute.value.path === '/playlist' && router.currentRoute.value.query.playlist === item.id
   state.myLists.splice(index, 1)
   state._delPl = null
   state._renaming = -1
@@ -184,18 +185,18 @@ const {
         data-newpl
         type="button"
         icon="plus"
+        @click="createPlaylist"
         >{{ t('nav.newPlaylist') }}</BaseButton
       >
     </div>
-    <div data-sidebar-lists>
+    <div data-sidebar-lists :data-index-selection="indexedPlaylist || undefined">
       <BaseButton
         v-for="index in albums"
         :key="index"
         class="plist flex min-h-[40px] w-full items-center gap-[10px] rounded-[11px] border-none bg-transparent p-[7px_10px] text-left text-[13px] font-semibold text-inherit"
         :class="{
           on:
-            page === 'playlist' &&
-            !customPl &&
+            indexedPlaylist &&
             tracks[playlistIdx]?.album === tracks[index]!.album,
         }"
         @click="openPlaylist(index)"
@@ -208,7 +209,7 @@ const {
     <div>
       <template
         v-for="(item, index) in myLists"
-        :key="index"
+        :key="item.id ?? index"
       >
         <div
           v-if="_renaming === index"
@@ -232,7 +233,7 @@ const {
           >
         </div>
         <div
-          v-else-if="_delPl === item.name"
+          v-else-if="_delPl === (item.id ?? item.name)"
           class="plist-confirm flex items-center gap-[6px] rounded-[11px] p-[6px_8px]"
         >
           <span
@@ -254,8 +255,8 @@ const {
         >
           <BaseButton
             class="plist flex min-h-[40px] w-full items-center gap-[10px] rounded-[11px] border-none bg-transparent p-[7px_10px] text-left text-[13px] font-semibold text-inherit"
-            :data-custom="item.name"
-            :class="{ on: page === 'playlist' && customPl?.name === item.name }"
+            :data-custom="item.id ?? item.name"
+            :class="{ on: page === 'playlist' && item.id && customPl?.id === item.id }"
             @click="openCustom(item)"
             ><img decoding="async" loading="lazy"
               :src="item.cover || defaultCover"
@@ -274,7 +275,7 @@ const {
               :aria-label="'删除歌单 ' + item.name"
               title="删除"
               icon="trash-2"
-              @click.stop="confirmDelete(item.name)"
+              @click.stop="confirmDelete(item)"
               />
           ></span>
         </div>

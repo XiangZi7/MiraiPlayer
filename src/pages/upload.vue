@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, toRefs } from 'vue'
+import { computed, onActivated, reactive, toRefs } from 'vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import PlayerTabs from '@/components/player/PlayerTabs.vue'
 import TrackList from '@/components/player/TrackList.vue'
@@ -41,19 +41,19 @@ async function chooseAudio(kind: 'files' | 'folder'): Promise<void> {
   }
 }
 
-// 进入页面时核对已登记文件的当前可用状态。
-async function refreshLocalFiles(): Promise<void> {
+// 自动核对复用启动时的结果，手动检查则立即验证文件可用状态。
+async function refreshLocalFiles(force = false): Promise<void> {
   if (!native || view.reading) return
   view.reading = true
   try {
-    await loadLocalAudioLibrary()
+    await loadLocalAudioLibrary(force)
   } catch (error) {
     notify(error instanceof Error ? error.message : '无法读取本机曲库。', 'error')
   } finally {
     view.reading = false
   }
 }
-onMounted(refreshLocalFiles)
+onActivated(() => refreshLocalFiles())
 </script>
 
 <template>
@@ -93,7 +93,7 @@ onMounted(refreshLocalFiles)
       <div class="mt-5 flex flex-wrap items-center justify-between gap-2">
         <h4 class="import-section-title">本机曲库 · {{ available }} 首可播放</h4>
         <BaseButton class="up-ghostbtn min-h-8 rounded-full px-3 text-xs font-semibold" :disabled="view.reading"
-          @click="refreshLocalFiles">检查文件</BaseButton>
+          @click="refreshLocalFiles(true)">检查文件</BaseButton>
       </div>
       <div v-if="view.reading && !uploadedIndices.length" class="grid min-h-36 place-items-center text-[13px]" role="status">正在读取本机曲库…</div>
       <TrackList v-else :indices="uploadedIndices" list-key="up" play-as-queue empty-art="/images/pop-boombox.webp" empty="选择音频以加入本机曲库。" />

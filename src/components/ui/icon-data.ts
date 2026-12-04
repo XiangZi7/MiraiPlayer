@@ -1,4 +1,5 @@
 import audioLines from '@iconify-icons/lucide/audio-lines'
+import check from '@iconify-icons/lucide/check'
 import chevronLeft from '@iconify-icons/lucide/chevron-left'
 import chevronRight from '@iconify-icons/lucide/chevron-right'
 import house from '@iconify-icons/lucide/house'
@@ -19,6 +20,7 @@ import x from '@iconify-icons/lucide/x'
 // 按名收口实际使用的图标数据，客户端打包后可直接离线渲染。
 export const uiIcons = {
   'audio-lines': audioLines,
+  check,
   'chevron-left': chevronLeft,
   'chevron-right': chevronRight,
   house,

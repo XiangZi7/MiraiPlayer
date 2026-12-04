@@ -60,9 +60,9 @@ export function localAudioKey(source: LocalAudioSource): string {
   return 'local:' + source.localId
 }
 
-// 识别实际可播放的目录曲目或本机媒体，网页的手工资料继续只供浏览。
+// 识别实际可播放的目录曲目或本机媒体，只有编号的曲目保留在歌单中供浏览。
 export function isPlayableTrack(track: SourceTrack | undefined): boolean {
-  return !!track?.catalog || track?.localAudio?.available === true
+  return (!!track?.catalog && !track.catalog.metadataUnavailable) || track?.localAudio?.available === true
 }
 
 // 使用原生已核对的文件资料组装普通曲库曲目，时长等媒体就绪后确定。

@@ -6,8 +6,10 @@ import PlaylistLayout from '@/components/player/PlaylistLayout.vue'
 import TrackList from '@/components/player/TrackList.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import { usePlayer } from '@/composables/usePlayer'
+import { catalogPageFreshnessMs } from '@/constants/music'
 import { discoveryPreview, loadDiscoveryPlaylist } from '@/pages/index/public-playlists'
 import { platformNames, toSourceTrack } from '@/services/player/catalog'
+import { isPlayableTrack } from '@/services/player/local-audio'
 import { usePlayerStore } from '@/stores/player'
 
 const props = defineProps<{ platform: MusicPlatform; id: string }>()
@@ -31,25 +33,38 @@ const detail = reactive({
 const metadata = computed(() => detail.playlist ?? discoveryPreview(props.platform, props.id))
 const rows = computed(() => detail.playlist?.tracks.map(toSourceTrack) ?? [])
 const indices = computed(() => rows.value.map((_, index) => index))
+const hasPlayableTracks = computed(() => rows.value.some(isPlayableTrack))
 const total = computed(() => detail.playlist?.tracks.length ?? metadata.value?.total)
 
-// 路由离开时终止所有后续分页，快速换单时只接收最后一次结果。
+let displayedKey = ''
+let freshUntil = 0
+// 返回同一份完整歌单时保留排序和分页；换单或过期后才重新读取上游。
 watch([() => route.name, () => props.platform, () => props.id, () => detail.retry], async ([name, platform, id], _, onCleanup) => {
   if (name !== 'discovery') return
+  const key = platform + ':' + id
+  const changed = displayedKey !== key
+  if (!changed && Date.now() < freshUntil) return
+  displayedKey = key
+  freshUntil = 0
   const request = new AbortController()
   onCleanup(() => request.abort())
   detail.playlist = null
   detail.count = 0
   detail.error = ''
   detail.loading = true
-  state.sorts.discovery = 'def'
-  state.pg.discovery = 1
+  if (changed) {
+    state.sorts.discovery = 'def'
+    state.pg.discovery = 1
+  }
   await nextTick()
   if (request.signal.aborted) return
-  root.value?.querySelector<HTMLElement>('[data-pl-name]')?.focus({ preventScroll: true })
+  if (changed) root.value?.querySelector<HTMLElement>('[data-pl-name]')?.focus({ preventScroll: true })
   try {
     const result = await loadDiscoveryPlaylist(platform, id, request.signal, count => { detail.count = count })
-    if (!request.signal.aborted) detail.playlist = result
+    if (!request.signal.aborted) {
+      detail.playlist = result
+      freshUntil = Date.now() + catalogPageFreshnessMs
+    }
   } catch (error) {
     if (!request.signal.aborted) detail.error = error instanceof Error ? error.message : '歌单加载失败，请重试。'
   } finally {
@@ -72,7 +87,7 @@ function play(index: number, order: number[]): void {
     <PlaylistLayout :key="platform + ':' + id" v-slot="{ indices: matching }" list-key="discovery"
       :tracks="rows" :indices="indices" :title="metadata?.title || '公开歌单'"
       :description="platformNames[platform]" :cover="metadata?.coverUrl || metadata?.tracks[0]?.coverUrl || undefined"
-      :meta="total != null ? '共 ' + total + ' 首' : ''" :playable="!!rows.length && !!list"
+      :meta="total != null ? '共 ' + total + ' 首' : ''" :playable="hasPlayableTracks && !!list"
       :comment-source="detail.playlist || undefined" :show-list-tools="!!rows.length" @play="list?.playFirst()" @shuffle="list?.playShuffled()">
       <Transition name="playlist-content" mode="out-in" :css="state.settings.motion">
         <div v-if="detail.loading || detail.error" :key="detail.loading ? 'pending' : 'error'" class="grid min-h-40 place-content-center justify-items-center gap-3 text-sm text-white/75">

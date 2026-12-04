@@ -1,71 +1,31 @@
 <script setup lang="ts">
-import { reactive, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import { usePlayer } from '@/composables/usePlayer'
 import type { CatalogTrack, MusicPlatform } from '@/api'
-import { chartRouteUnavailable, getCharts, getChartTracks, type ChartTrackPage } from '@/api/charts'
+import type { ChartTrackPage } from '@/api/charts'
 import { platformNames } from '@/services/player/catalog'
 import { formatTime } from '@/utils/format'
 
 const props = defineProps<{
   platform?: MusicPlatform
-  enabled: boolean
+  chart?: ChartTrackPage
+  phase: 'loading' | 'ready' | 'unsupported' | 'empty' | 'failed'
 }>()
-const emit = defineEmits<{ play: [songs: CatalogTrack[], position: number] }>()
+const emit = defineEmits<{ play: [songs: CatalogTrack[], position: number]; retry: [] }>()
 const { state, controller } = usePlayer()
 const router = useRouter()
-const view = reactive({
-  // 只保留当前平台已经确认的榜单预览及名次。
-  chart: null as ChartTrackPage | null,
-  // 区分旧服务、空榜单、临时失败和正常请求。
-  phase: 'loading' as 'loading' | 'ready' | 'unsupported' | 'empty' | 'failed',
-  // 允许用户原位重试临时失败的请求。
-  retry: 0,
-})
-
-// 首页独立读取当前平台的首个真实榜单，切换或离开时取消旧预览。
-watch([() => props.enabled, () => props.platform, () => view.retry], async ([enabled, platform], _, onCleanup) => {
-  view.chart = null
-  view.phase = 'loading'
-  if (!enabled) return
-  if (!platform) {
-    view.phase = 'empty'
-    return
-  }
-  const request = new AbortController()
-  onCleanup(() => request.abort())
-  try {
-    const charts = await getCharts(platform, request.signal)
-    if (request.signal.aborted) return
-    if (!charts) {
-      view.phase = 'unsupported'
-      return
-    }
-    const first = charts[0]
-    if (!first) {
-      view.phase = 'empty'
-      return
-    }
-    const preview = await getChartTracks(platform, first.id, 1, 4, request.signal)
-    if (request.signal.aborted) return
-    view.chart = preview
-    view.phase = preview.tracks.length ? 'ready' : 'empty'
-  } catch (error) {
-    if (!request.signal.aborted) view.phase = chartRouteUnavailable(error) ? 'unsupported' : 'failed'
-  }
-}, { immediate: true })
 
 // 点播按平台返回的当前预览顺序建立队列。
 function playRow(position: number): void {
-  if (view.chart) emit('play', view.chart.tracks.map(row => row.track), position)
+  if (props.chart) emit('play', props.chart.tracks.map(row => row.track), position)
 }
 
 // 完整榜单保留当前平台和所见榜单，返回时仍沿用播放器导航历史。
 function openCharts(): void {
   const path = router.resolve({ name: 'charts', params: {
     platform: props.platform,
-    id: view.chart?.chart.id,
+    id: props.chart?.chart.id,
   } }).fullPath
   controller()?.navigate('charts', undefined, false, path)
 }
@@ -83,15 +43,15 @@ function openCharts(): void {
     <!-- 榜单名称和完整浏览入口保留在卡片顶部。 -->
     <div class="chart-head">
       <h3 id="chart-tile-title">榜单</h3>
-      <span v-if="view.chart" class="chart-name">{{ view.chart.chart.title }} · {{ platformNames[view.chart.platform] }}</span>
+      <span v-if="props.chart" class="chart-name">{{ props.chart.chart.title }} · {{ platformNames[props.chart.platform] }}</span>
       <BaseButton class="chart-more ml-auto shrink-0 rounded-md px-2 py-1 text-xs hover:bg-white/10 focus-visible:outline-2"
         data-open-charts @click="openCharts">全部榜单</BaseButton>
     </div>
     <!-- 预览只使用来源平台给出的名次，加载和不可用时保留同一内容区。 -->
     <Transition name="chart-preview" mode="out-in" :css="state.settings.motion">
-      <div v-if="view.phase === 'ready' && view.chart" :key="view.chart.platform" class="chart-rows">
+      <div v-if="phase === 'ready' && props.chart" :key="props.chart.platform" class="chart-rows">
         <BaseButton
-          v-for="({ rank, track }, position) in view.chart.tracks"
+          v-for="({ rank, track }, position) in props.chart.tracks"
           :key="rank + ':' + track.id + ':' + position"
           class="chart-row"
           :class="{ 'chart-row-motion': state.settings.motion }"
@@ -106,14 +66,14 @@ function openCharts(): void {
           <span class="chart-dur">{{ track.durationMs ? formatTime(track.durationMs / 1000) : '—' }}</span>
         </BaseButton>
       </div>
-      <div v-else :key="view.phase" class="chart-empty" role="status">
-        <span v-if="view.phase === 'loading'">正在读取榜单…</span>
-        <span v-else-if="view.phase === 'unsupported'">当前音乐服务暂未提供榜单。</span>
-        <span v-else-if="view.phase === 'empty'">暂无榜单曲目。</span>
+      <div v-else :key="phase" class="chart-empty" role="status">
+        <span v-if="phase === 'loading'">正在读取榜单…</span>
+        <span v-else-if="phase === 'unsupported'">当前音乐服务暂未提供榜单。</span>
+        <span v-else-if="phase === 'empty'">暂无榜单曲目。</span>
         <template v-else>
           <span>榜单读取失败。</span>
           <BaseButton class="chart-more rounded-md px-2 py-1 hover:bg-white/10 focus-visible:outline-2"
-            @click="view.retry++">重试</BaseButton>
+            @click="emit('retry')">重试</BaseButton>
         </template>
       </div>
     </Transition>

@@ -683,11 +683,7 @@ export function mountSourcePlayer(root, options = {}) {
     ensureQueue()
   }
 
-  // 历史记录包含完整路由，使前进和后退能区分不同平台与歌单。
-  function currentLocation() {
-    return { page: state.page, playlistIdx: state.playlistIdx, path: options.currentPath?.() }
-  }
-  // 普通页面沿用曲库索引，公开歌单携带平台与 ID 组成的详情地址。
+  // 先提交真实路由，等视图切换后再同步播放器，避免提前隐藏旧页和重复渲染。
   function setPage(pg, plIdx, viaNav, path) {
     if (stageRequest && pg !== state.page) closeStage()
     if (pg === 'settings' && !viaNav && options.onSettings) {
@@ -696,39 +692,14 @@ export function mountSourcePlayer(root, options = {}) {
     }
     state._util = null
     var np = typeof plIdx === 'number' ? plIdx : state.playlistIdx
-    if (
-      !viaNav &&
-      (pg !== state.page || (pg === 'playlist' && np !== state.playlistIdx) || (path && path !== options.currentPath?.()))
-    ) {
-      state._hist.push(currentLocation())
-      if (state._hist.length > 24) state._hist.shift()
-      state._fwd = []
+    if (!viaNav && options.onNavigate) {
+      options.onNavigate(pg, np, path)
+      return
     }
     if (typeof plIdx === 'number') state.playlistIdx = plIdx
     state.page = pg
     state._pageKey = ''
-    if (!viaNav && options.onNavigate) options.onNavigate(pg, state.playlistIdx, path)
     render()
-    players().forEach(function (p) {
-      var m = p.querySelector('.main')
-      if (m) m.scrollTop = 0
-    })
-  }
-  // 原稿交互：保留 navBack 对应的界面行为与调用规则。
-  function navBack() {
-    if (!state._hist.length) return
-    state._fwd.push(currentLocation())
-    var h = state._hist.pop()
-    setPage(h.page, h.playlistIdx, true)
-    options.onNavigate(h.page, h.playlistIdx, h.path)
-  }
-  // 原稿交互：保留 navFwd 对应的界面行为与调用规则。
-  function navFwd() {
-    if (!state._fwd.length) return
-    state._hist.push(currentLocation())
-    var f = state._fwd.pop()
-    setPage(f.page, f.playlistIdx, true)
-    options.onNavigate(f.page, f.playlistIdx, f.path)
   }
   /* grouped navigation : album/artist detail + 专辑/歌手/喜欢/最近 all belong to the 音乐库 hub item;
    upload/downloads belong to the 内容导入 hub item — the sliding pill targets the hub item */
@@ -801,7 +772,7 @@ export function mountSourcePlayer(root, options = {}) {
       kind = 'pl'
     }
     if (!target && state.page === 'playlist') {
-      target = p.querySelectorAll('[data-sidebar-lists] .plist')[albumPos()]
+      target = p.querySelectorAll('[data-sidebar-lists][data-index-selection] .plist')[albumPos()]
       kind = 'pl'
     }
     if (!target)
@@ -830,12 +801,6 @@ export function mountSourcePlayer(root, options = {}) {
     players().forEach(function (p) {
       var main = p.querySelector('.main')
       if (main) main.classList.toggle('show-page', state.page !== 'home')
-      p.querySelectorAll('[data-nav-back]').forEach(function (el) {
-        el.disabled = !state._hist.length
-      })
-      p.querySelectorAll('[data-nav-fwd]').forEach(function (el) {
-        el.disabled = !state._fwd.length
-      })
       p.querySelectorAll('[data-panel]').forEach(function (pn) {
         pn.classList.toggle(
           'active',
@@ -852,7 +817,7 @@ export function mountSourcePlayer(root, options = {}) {
         function (pl, i) {
           pl.classList.toggle(
             'on',
-            state.page === 'playlist' && !state.customPl && i === albumPos()
+            state.page === 'playlist' && !!pl.closest('[data-index-selection]') && i === albumPos()
           )
         }
       )
@@ -882,21 +847,6 @@ export function mountSourcePlayer(root, options = {}) {
           el.textContent = '歌单 · ' + state.customPl.name
         })
       }
-      var likedIdx = TRACKS.map(function (tr, i) {
-        return i
-      }).filter(function (i) {
-        return !!state.liked[i]
-      })
-      p.querySelectorAll('[data-liked-count]').forEach(function (el) {
-        el.textContent = likedIdx.length
-      })
-      p.querySelectorAll('[data-liked-total]').forEach(function (el) {
-        el.textContent = likedIdx.length
-      })
-      var lem = p.querySelector('[data-liked-empty]')
-      if (lem) lem.style.display = likedIdx.length ? 'none' : 'block'
-      var rem = p.querySelector('[data-recent-empty]')
-      if (rem) rem.style.display = state.recent.length ? 'none' : 'block'
       p.querySelectorAll('[data-sort]').forEach(function (b) {
         var pr = b.getAttribute('data-sort').split(':')
         b.classList.toggle('on', (state.sorts[pr[0]] || 'def') === pr[1])
@@ -1255,7 +1205,7 @@ export function mountSourcePlayer(root, options = {}) {
         el.textContent = state.radioOn ? 'ON' : ''
       })
       p.querySelectorAll('[data-cover]').forEach(function (el) {
-        el.src = tr.cover
+        if (el.getAttribute('src') !== tr.cover) el.src = tr.cover
       })
       p.querySelectorAll('[data-title]').forEach(function (el) {
         el.textContent = tr.title
@@ -1340,20 +1290,6 @@ export function mountSourcePlayer(root, options = {}) {
       })
     })
     renderVolume()
-    var pgSig =
-      state.query +
-      '|' +
-      state.page +
-      '|' +
-      state.playlistIdx +
-      '|' +
-      (state.customPl ? state.customPl.id || state.customPl.name : '') +
-      '|' +
-      TRACKS.length
-    if (state._pgSig !== pgSig) {
-      state._pgSig = pgSig
-      state.pg = {}
-    }
     var pageKey =
       state.page +
       '|' +
@@ -1455,9 +1391,20 @@ export function mountSourcePlayer(root, options = {}) {
     render()
   }
 
-  // 同步最新版原稿：每次打开分层入场，关闭先取消入场/切歌，再镜像退场。
+  // 歌词区域改变尺寸时只重新定位当前句，不重绘首页、音频控件或整座舞台。
+  function alignStageLyrics() {
+    if (!state.stage) return
+    const lines = fsLinesFor(state.idx)
+    const index = lyricsReadOnly() ? -1 : lyricIndexAt(lines, state.t)
+    updateStageLyrics(root.querySelector('[data-fs-lyrics]'), lines, index, true)
+  }
+
+  // 同步舞台与原页面的键盘可用性，打开沿用分层入场，关闭先取消在途动画。
   function setStage(open) {
-    var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (!open && !state.stage) return
+    const stage = root.querySelector('[data-fs]')
+    if (stage) stage.inert = !open
+    root.querySelectorAll('.win-chrome, .win-body, .win-bottom').forEach(element => { element.inert = open })
     if (open) {
       if (fsCloseTimer) {
         clearTimeout(fsCloseTimer)
@@ -1472,7 +1419,6 @@ export function mountSourcePlayer(root, options = {}) {
       animateFsEntrance()
       return
     }
-    if (!state.stage) return
     players().forEach(function (p) {
       var fs = p.querySelector('[data-fs]')
       if (fs) cancelFsStageAnims(fs)
@@ -1480,7 +1426,7 @@ export function mountSourcePlayer(root, options = {}) {
     state.stage = false
     state.fsQ = false
     render()
-    if (reduce) return
+    if (!state.settings.motion || stageMotionPreference.matches) return
     players().forEach(function (p) {
       p.classList.add('fs-closing')
     })
@@ -1938,12 +1884,6 @@ export function mountSourcePlayer(root, options = {}) {
         }
       })
     })
-    p.querySelectorAll('[data-nav-back]').forEach(function (nb) {
-      listenElement(nb, 'click', navBack)
-    })
-    p.querySelectorAll('[data-nav-fwd]').forEach(function (nf) {
-      listenElement(nf, 'click', navFwd)
-    })
     // 底栏队列气泡由 Vue 独立管理；这里不再通过底栏入口打开全屏。
     p.querySelectorAll('[data-radio-quick]').forEach(function (rb) {
       listenElement(rb, 'click', function () {
@@ -2208,32 +2148,6 @@ export function mountSourcePlayer(root, options = {}) {
         render()
       })
     })
-    p.querySelectorAll('[data-newpl]').forEach(function (b) {
-      listenElement(b, 'click', function () {
-        state._plSeq = (state._plSeq || 0) + 1
-        var name = '新建歌单 ' + state._plSeq
-        while (
-          state.myLists.some(function (m) {
-            return m.name === name
-          })
-        ) {
-          state._plSeq++
-          name = '新建歌单 ' + state._plSeq
-        }
-        const playlist = {
-          name: name,
-          source: '本地自建',
-          count: 0,
-          trackIndices: [],
-        }
-        state.myLists.push(playlist)
-        state.customPl = playlist
-        state._srcKey = ''
-        setPage('playlist', state.playlistIdx)
-        state._pageKey = ''
-        render()
-      })
-    })
     /* volume: one shared state for every slider + speaker button, both windows + fullscreen docks */
     p.querySelectorAll('.vol').forEach(function (v) {
       listenElement(v, 'input', function () {
@@ -2468,10 +2382,10 @@ export function mountSourcePlayer(root, options = {}) {
   }
   // 提交关键词并更新历史；从曲名进入时按来源打开歌曲结果第一页。
   function setQuery(query, songPlatform) {
+    state.pg.search = 1
     if (songPlatform) {
       state.searchPlatform = songPlatform
       state.searchKind = 'tracks'
-      state.pg.search = 1
     }
     state.queryDraft = query
     state.query = query.trim()
@@ -2537,6 +2451,7 @@ export function mountSourcePlayer(root, options = {}) {
     selectQueuePosition,
     reloadPlayback,
     setOutputDevice: audio.setOutputDevice,
+    alignStageLyrics,
     openStage,
     closeStage,
     playTracks,

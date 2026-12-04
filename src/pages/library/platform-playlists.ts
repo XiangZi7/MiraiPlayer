@@ -17,6 +17,7 @@ import {
   useCatalogCapabilities,
 } from '@/composables/useCatalogCapabilities'
 import { notify } from '@/services/notification'
+import { catalogPageFreshnessMs } from '@/constants/music'
 
 type PlaylistRow = Pick<
   PublicPlaylistSummary,
@@ -125,6 +126,8 @@ export function usePlatformPlaylists() {
   )
   const loading = computed(() => state.phase === 'loading')
   const failed = computed(() => state.phase === 'failed')
+  // 只保留屏幕上的一页；切换筛选、翻页或重试都会替换它。
+  let lastResult: { key: string; expires: number } | undefined
 
   // 登录平台变化时采用新的默认平台，歌单请求依然只读取公开内容。
   watch(
@@ -181,7 +184,7 @@ export function usePlatformPlaylists() {
     { immediate: true }
   )
 
-  // 离开页面或条件变化时中止旧请求，防止上一平台和搜索条件覆盖当前结果。
+  // 离开时取消未完成的请求；返回相同且仍新鲜的结果时保留卡片、滚动与键盘焦点。
   watch(
     [
       active,
@@ -195,13 +198,16 @@ export function usePlatformPlaylists() {
       catalogPlatformsReady,
     ],
     async (
-      [visible, selected, term, pickedCategory, pickedOrder, ready, pageNum, , platformsReady],
+      [visible, selected, term, pickedCategory, pickedOrder, ready, pageNum, retry, platformsReady],
       previous,
       onCleanup
     ) => {
+      if (!visible) return
+      const resultKey = JSON.stringify([selected, term, pickedCategory, pickedOrder, pageNum, retry])
+      if (platformsReady && ready && lastResult?.key === resultKey && Date.now() < lastResult.expires) return
+      lastResult = undefined
       state.rows = []
       if (
-        !visible ||
         selected !== previous[1] ||
         term !== previous[2] ||
         pickedCategory !== previous[3] ||
@@ -210,8 +216,8 @@ export function usePlatformPlaylists() {
         state.total = null
         state.hasMore = false
       }
-      state.phase = visible && (!platformsReady || !!selected) ? 'loading' : 'idle'
-      if (!visible || !platformsReady || !selected || !ready) return
+      state.phase = !platformsReady || !!selected ? 'loading' : 'idle'
+      if (!platformsReady || !selected || !ready) return
 
       const request = new AbortController()
       const { signal } = request
@@ -261,6 +267,7 @@ export function usePlatformPlaylists() {
           ('hasMore' in result
             ? result.hasMore === true
             : result.playlists.length === pageSize)
+        lastResult = { key: resultKey, expires: Date.now() + catalogPageFreshnessMs }
       } catch (error) {
         if (signal.aborted) return
         state.phase = 'failed'

@@ -10,6 +10,5 @@ export function mountSourcePlayer(
     registerCatalogTracks: (tracks: CatalogTrack[]) => number[]
     toggleFavorite: (index: number) => Promise<void>
     onNavigate: (page: PlayerPage, index: number, path?: string) => void
-    currentPath: () => string
   }
 ): PlayerController

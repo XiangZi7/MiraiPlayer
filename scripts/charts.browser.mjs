@@ -46,7 +46,8 @@ function apiData(url) {
   if (path === 'platforms/podcasts' || path === 'platforms/recent-history') return [200, ['netease']]
   const [platform, section, id, action] = path.split('/')
   if (platform === 'netease' && section === 'podcasts') {
-    const pagination = { platform, pageNum: Number(url.searchParams.get('pageNum')), pageSize: 20, hasMore: false }
+    const pagination = { platform, pageNum: Number(url.searchParams.get('pageNum')),
+      pageSize: Number(url.searchParams.get('pageSize') ?? 20), hasMore: false }
     if (!id) return [200, { ...pagination, items: [podcast] }]
     if (id === podcast.id && action === 'programs') return [200, { ...pagination, podcast, total: 1, items: [{
       id: '4111', title: '播客第一期', durationMs: 181000, publishedAt,
@@ -86,7 +87,7 @@ function apiData(url) {
 function send(method, params = {}, target = session) {
   const id = ++sequence
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`${method} 超时`)) }, 12_000)
+    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`${method} 超时`)) }, method === 'Page.navigate' ? 60_000 : 15_000)
     pending.set(id, packet => {
       clearTimeout(timer)
       pending.delete(id)
@@ -182,6 +183,55 @@ async function checkCharts(origin) {
   await send('Page.navigate', { url: `${origin}/?style=frosted#/` })
   await wait('首页显示平台实际排名', `${rankText('[data-home-chart]')}.join(',') === '1,7,13'`)
   assert.equal(await evaluate(`${select('[data-home-chart]')}.innerText.includes('普通歌单曲目')`), false)
+  const main = select('main.main')
+  const homeContent = select('.home-content')
+  const searchPanel = select('[data-panel="search"].active')
+  const routeEffects = select('main.route-motion, main > .player-route-enter-active, main > .player-route-leave-active')
+  const homeTop = await evaluate(`(() => { const m = ${main}; m.scrollTop = 460; return m.scrollTop })()`)
+  assert.ok(homeTop > 200, '首页有可恢复的实际滚动距离')
+  const homeReads = () => paths.filter(item => /\/playlists\/|\/charts(?:\/|$)/.test(item.path)).length
+  const firstReads = homeReads()
+  await evaluate(`window.cachedRouteHome = ${homeContent}`)
+  await click(select('[data-nav="library"]'))
+  await wait('音乐库从自己的起点进入', `!!${select('[data-panel="library"].active')} && ${main}.scrollTop === 0`)
+  assert.equal(await evaluate(`!!${routeEffects}`), false, '页面切换没有路由层过渡')
+  await click(select('[data-nav="home"]'))
+  await wait('首页恢复内容与纵向位置', `${rankText('[data-home-chart]')}.length === 3 && ${main}.scrollTop === ${homeTop}`)
+  assert.equal(await evaluate(`${homeContent} === window.cachedRouteHome`), true, '返回时复用已挂载的首页')
+  assert.equal(homeReads(), firstReads, '回到首页没有重新读取推荐、精选或榜单')
+  await evaluate(`${select('[data-nav="search"]')}.click(); ${select('[data-nav="home"]')}.click()`)
+  await delay(250)
+  assert.ok(await evaluate(`location.hash === '#/' && ${main}.scrollTop === ${homeTop}`), '连续点击以最后一次导航为准')
+  await evaluate(`${select('[data-nav="search"]')}.click()`)
+  await wait('搜索页成为可交互的活动页', `!!${searchPanel} && !${searchPanel}.closest('[inert]')`)
+  assert.equal(await evaluate(`!!${routeEffects}`), false, '搜索页无需等待路由层过渡')
+  await evaluate(`${select('[data-nav="home"]')}.click()`)
+  await wait('折返首页恢复缓存页的交互与位置', `location.hash === '#/' && ${homeContent} === window.cachedRouteHome &&
+    !${homeContent}.closest('[inert]') && ${main}.scrollTop === ${homeTop}`)
+  await evaluate(`${select('[data-open-daily]')}.click()`)
+  await wait('每日推荐详情完成切换', `!!${select('[data-panel="daily"] [data-pl-name]')}`)
+  await click(select('[data-nav-back]'))
+  await wait('从每日推荐返回后恢复首页内容与位置', `${rankText('[data-home-chart]')}.length === 3 && ${main}.scrollTop === ${homeTop}`)
+  assert.equal(homeReads(), firstReads, '日推与首页共用已有数据')
+  await evaluate(`${select('[data-home-chart] .chart-row')}.click()`)
+  const opener = select('.win-bottom [data-stage-toggle]')
+  const closer = select('.fs-top [data-stage-toggle]')
+  await wait('已选曲目可以打开全屏', `${opener}?.matches(':enabled')`)
+  await evaluate(`window.cachedHome = ${select('.home-content')}; ${main}.scrollTop = ${homeTop}`)
+  await click(opener)
+  await wait('全屏独占交互，首页保持挂载', `!!${select('.fs-open .win-body[inert]')} &&
+    document.activeElement === ${closer} && window.cachedHome.isConnected`)
+  await evaluate(`window.cachedStage = ${select('[data-fs]')}; ${select('[data-nav="home"]')}.focus()`)
+  assert.ok(await evaluate(`document.activeElement === ${closer}`), '后台入口不能抢走全屏焦点')
+  await press('Escape', 27)
+  await wait('退出全屏回到原来的首页位置和入口', `document.activeElement === ${opener} &&
+    !${select('.win-body')}.inert && ${main}.scrollTop === ${homeTop} && ${select('.home-content')} === window.cachedHome`)
+  await evaluate(`${opener}.click(); ${closer}.click(); ${opener}.click()`)
+  await wait('快速开关复用舞台且最后一次打开生效', `!!${select('.fs-open:not(.fs-closing)')} &&
+    ${select('[data-fs]')} === window.cachedStage && document.activeElement === ${closer}`)
+  await press('Escape', 27)
+  await wait('再次退出全屏仍保留首页滚动', `document.activeElement === ${opener} && ${main}.scrollTop === ${homeTop}`)
+  assert.equal(homeReads(), firstReads, '全屏往返不重复加载首页数据')
   await evaluate(`${select('[data-open-charts]')}.click()`)
   await wait('点开完整榜单', `location.hash.endsWith('/charts/netease/3101') && ${rankText(chartPane)}.join(',') === '1,7,13'`)
   await capture('chart-frosted')
@@ -204,6 +254,16 @@ async function checkCharts(origin) {
   await click(select(`${chartPane} [aria-label="下一页"]`))
   await wait('同一期翻页内容完成', `${rankText(chartPane)}.join(',') === '29,42'`)
   assert.ok(paths.some(item => item.path.endsWith('/kugou/charts/8201/tracks') && item.page === '2' && item.periodId === '882'))
+  const chartReads = paths.filter(item => item.path.includes('/kugou/charts')).length
+  await click(select('[data-nav="radio"]'))
+  await wait('离开完整榜单', `!!${select('[data-panel="radio"].active')}`)
+  await click(select('[data-nav-back]'))
+  await wait('返回榜单保留第二页', `${rankText(chartPane)}.join(',') === '29,42'`)
+  assert.equal(paths.filter(item => item.path.includes('/kugou/charts')).length, chartReads)
+  await click(select('[data-nav-fwd]'))
+  await wait('标题栏前进到歌曲电台', `!!${select('[data-panel="radio"].active')}`)
+  await evaluate('history.back()')
+  await wait('浏览器后退与标题栏使用相同历史', `${rankText(chartPane)}.join(',') === '29,42'`)
   await click(periodTrigger)
   await wait('历史期次菜单显示', `!!${select('[role="listbox"]')} && ${body('2026 年 47 期')}`)
   await press('Escape', 27)
@@ -227,6 +287,24 @@ async function checkCharts(origin) {
   assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'))
   await capture('chart-liquid')
 
+  await evaluate(`location.hash = '/discovery/netease/2151'`)
+  const detailRows = select('[data-panel="discovery"].active .trow')
+  const detailReads = () => paths.filter(item => item.path.endsWith('/netease/playlists/2151')).length
+  await wait('打开公开歌单详情', `!!${detailRows}`)
+  const initialDetailReads = detailReads()
+  await click(select('[data-nav="library"]'))
+  await wait('减动模式切换音乐库', `!!${select('[data-panel="library"].active')}`)
+  assert.equal(await evaluate(`${main}.getAnimations().length`), 0)
+  await click(select('[data-nav-back]'))
+  await wait('返回已读公开歌单', `!!${detailRows}`)
+  assert.equal(detailReads(), initialDetailReads, '近期打开的完整歌单直接复用')
+  await click(select('[data-nav="library"]'))
+  await wait('离开详情后模拟缓存过期', `!!${select('[data-panel="library"].active')}`)
+  await evaluate('const originalNow = Date.now; Date.now = () => originalNow() + 6 * 60_000')
+  await click(select('[data-nav-back]'))
+  await wait('过期后重新读完公开歌单', `!!${detailRows}`)
+  assert.equal(detailReads(), initialDetailReads + 1)
+
   legacy = true
   await send('Page.navigate', { url: `${origin}/?style=liquid#/` })
   await wait('旧网关明确显示没有榜单', body('当前音乐服务暂未提供榜单。'))
@@ -240,7 +318,7 @@ async function checkCharts(origin) {
 // 加载真实英语偏好并走过四个页面，核对无障碍文本、日期与平台原文字段。
 async function checkFeatureLanguage(origin) {
   await send('Page.navigate', { url: `${origin}/?style=liquid&lang=en#/charts/kugou/8201?period=881` })
-  await wait('英文榜单保留平台原标题和期次', `document.documentElement.lang === 'en'
+  await wait('英文榜单保留平台原标题和期次', `document.documentElement?.lang === 'en'
     && ${select('#charts-title')}?.textContent.trim() === 'Charts'
     && ${select('[data-chart-platform]')}?.getAttribute('aria-label') === 'Chart platform'
     && ${select('[data-chart-title]')}?.textContent === '酷狗真实榜 8201'
@@ -252,8 +330,7 @@ async function checkFeatureLanguage(origin) {
 
   await evaluate('location.hash = "/radio"')
   const radio = '[data-panel="radio"].active'
-  await wait('英文歌曲电台保留后续节目区域及空态', `${select(radio + ' h3')}?.textContent === 'Song radio'
-    && ${select(radio + ' [data-radio-list]')}?.getAttribute('aria-label') === 'Upcoming tracks'
+  await wait('英文歌曲电台提供空态选歌入口', `${select(radio + ' h3')}?.textContent === 'Song radio'
     && ${select(radio)}?.innerText.includes('Search for a song')
     && ${select(radio)}?.innerText.includes('Choose a song to start')`)
 
@@ -269,11 +346,26 @@ async function checkFeatureLanguage(origin) {
     && ${select(podcasts)}?.innerText.includes('Back to podcasts')
     && ${select(podcasts)}?.innerText.includes(new Intl.DateTimeFormat('en', { dateStyle: 'medium' }).format(${publishedAt}))`)
 
+  const podcastRequests = paths.filter(item => item.path.includes('/netease/podcasts')).length
+  await evaluate("location.hash = '/radio'")
+  await wait('离开已加载的节目', `!!${select(radio)}`)
+  await evaluate('history.back()')
+  await wait('返回详情恢复已浏览的节目', `!!${select(podcasts + ' [aria-label="Play episode “播客第一期”"]')}`)
+  await click(`[...document.querySelectorAll('${podcasts} button')].find(button => button.textContent.trim() === 'Back to podcasts')`)
+  await wait('目录与节目各自保留最近浏览的一页', `!!${card}`)
+  assert.equal(paths.filter(item => item.path.includes('/netease/podcasts')).length, podcastRequests)
+
   await evaluate('location.hash = "/recent"')
   const recent = '[data-panel="recent"].active'
   await wait('英文最近播放显示本机历史空态和操作', `${select(recent)}?.innerText.includes('No listening history yet.')
     && ${select(recent + ' [data-clear-recent]')}?.textContent.trim() === 'Clear history'
     && !!${select(recent + ' [aria-label="Sort history"]')}`)
+  await evaluate('location.hash = "/charts/kugou/8201"')
+  await wait('英文榜单恢复可点播的原页', `!!${select(chartPane + ' [data-chart-tracks] .track-row-play')}`)
+  await click(select(chartPane + ' [data-chart-tracks] .track-row-play'))
+  await click(select('[data-nav="radio"]'))
+  await wait('选曲后显示有名称的后续节目区域',
+    `${select(radio + ' [data-radio-list]')}?.getAttribute('aria-label') === 'Upcoming tracks'`)
   assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'))
   console.log('英文功能页校验通过，覆盖榜单、歌曲电台、播客与最近播放。')
 }

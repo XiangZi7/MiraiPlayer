@@ -219,12 +219,13 @@ async function recordVideo() {
   return btoa(String.fromCharCode(...new Uint8Array(buffer)))
 }
 
+const commentPageSize = 30
 const knownCommentTotal = 106
 const knownRootComments = 77
-const lastCommentPage = Math.ceil(knownRootComments / 10)
-const relatedRootComments = 207
-const relatedCommentTotal = 234
-const relatedLastCommentPage = Math.ceil(relatedRootComments / 10)
+const lastCommentPage = Math.ceil(knownRootComments / commentPageSize)
+const relatedRootComments = 217
+const relatedCommentTotal = 244
+const relatedLastCommentPage = Math.ceil(relatedRootComments / commentPageSize)
 const oldPageSizeError = {
   detail: [
     {
@@ -319,7 +320,7 @@ function responseFor(url) {
     if (threaded && !hot && pageSize > 100) return oldPageSizeError
     const start = (pageNum - 1) * pageSize
     const rootCount =
-      hot ? 20
+      hot ? commentPageSize * 2
       : resource === album.id ? knownRootComments
       : resource === related.id ? relatedRootComments
       : 20
@@ -344,14 +345,14 @@ function responseFor(url) {
         (_, index) => {
           const position = start + index
           const hasReplies = threaded && !hot && position === 0
-          const customAddress = position === 11
+          const customAddress = position === commentPageSize + 1
           return {
             id: String(position + 1),
             author: '评论作者',
             avatarUrl: null,
             content: customAddress
               ? '地址字段校验评论'
-              : `${hot ? '热门' : ''}第 ${Math.floor(position / 10) + 1} 页评论${hasReplies ? '[流泪][大笑][流泪]🙂[保留字面][男孩]' : ''}`,
+              : `${hot ? '热门' : ''}第 ${Math.floor(position / commentPageSize) + 1} 页评论 · 第 ${position + 1} 条${hasReplies ? '[流泪][大笑][流泪]🙂[保留字面][男孩]' : ''}`,
             ipLocation: position === 0 ? '江苏' : customAddress ? '192.0.2.7' : null,
             replyCount: hasReplies ? 3 : null,
             replyTo: hasReplies
@@ -558,6 +559,7 @@ const player = `${section}.querySelector('[data-mv-video-player]')`
 const video = `${player}.querySelector('video')`
 const details = `${section}.querySelector('[data-mv-details]')`
 const comments = `${section}.querySelector('[data-mv-comments]')`
+const commentList = `${comments}.querySelector('[aria-label="MV 评论"]')`
 const recommendations = `${section}.querySelector('[data-mv-related]')`
 const text =
   label => `[...${section}.querySelectorAll('button,a,[role=tab]')].find(element =>
@@ -639,6 +641,16 @@ try {
     windowsVirtualKeyCode: 13,
   })
   await wait('MV 搜索结果', "!!document.querySelector('.mv-hit')")
+  const mvSearchCount = () => requests.filter(path => path.includes('/search/mvs?')).length
+  const initialSearches = mvSearchCount()
+  await evaluate("location.hash = '/radio'")
+  await wait('切到电台', "!!document.querySelector('[data-panel=radio].active')")
+  await evaluate("history.back()")
+  await wait('返回时恢复同一关键词和 MV 分类', "!!document.querySelector('[data-panel=search].active .mv-hit')")
+  assert.equal(mvSearchCount(), initialSearches, '返回搜索不重复请求这页结果')
+  await evaluate("document.querySelector('[data-panel=search] form').requestSubmit()")
+  await wait('重新提交后仍有 MV 结果', "!!document.querySelector('[data-panel=search] .mv-hit')")
+  assert.equal(mvSearchCount(), initialSearches + 1, '主动提交同一关键词会重新搜索')
   await click("document.querySelector('.mv-hit')")
   await wait(
     '进入独立 MV 页面',
@@ -794,7 +806,8 @@ try {
       ${description}.getBoundingClientRect().height <= ${collapsedHeight} + 1`
   )
 
-  await wait('首屏 MV 评论', body('第 1 页评论'))
+  await wait('首屏 MV 评论显示 30 条主评论',
+    `${body('第 1 页评论')} && ${commentList}?.children.length === ${commentPageSize}`)
   const topCommentText = `[...${comments}.querySelectorAll('[data-comment-text]')].find(text => text.textContent.includes('第 1 页评论'))`
   await evaluate(`(${topCommentText})?.scrollIntoView({ block: 'center' })`)
   await wait(
@@ -891,7 +904,7 @@ try {
   )
   const lastPageButton = text(`第 ${lastCommentPage} 页`)
   await wait(
-    'MV 评论首页显示总评论数和实际 8 页根评论',
+    `MV 评论首页显示总评论数和实际 ${lastCommentPage} 页主评论`,
     `${comments}.innerText.includes('${knownCommentTotal} 条评论') &&
       ${comments}.innerText.includes('共 ${lastCommentPage} 页') &&
       !!(${lastPageButton})`
@@ -910,7 +923,12 @@ try {
     `${body('第 1 页评论')} && !!(${text('查看 3 条回复')})`
   )
   await click(text('下一页'))
-  await wait('翻到下一页 MV 评论', body('第 2 页评论'))
+  await wait(
+    'MV 评论第二页从第 31 条开始且包含待校验地址的评论',
+    `${commentList}?.children.length === ${commentPageSize} &&
+      ${commentList}.firstElementChild?.innerText.includes('第 2 页评论 · 第 31 条') &&
+      ${body('地址字段校验评论')}`
+  )
   assert.equal(
     requests.slice(beforeJump).some(path => path.includes(`/mvs/${album.id}/comments?`)),
     false,
@@ -922,7 +940,7 @@ try {
   await click(text('热门'))
   await wait('切换热门评论回到第一页', body('热门第 1 页评论'))
   await click(text('下一页'))
-  await wait('热门评论按页码继续翻页', body('热门第 2 页评论'))
+  await wait('热门评论按页码继续翻页', body('热门第 2 页评论 · 第 31 条'))
   await wait('同歌手 MV 推荐', body(related.title))
   const endIntercepted = Promise.withResolvers()
   const endRelease = Promise.withResolvers()
@@ -983,7 +1001,7 @@ try {
   await wait(
     '点击已知的最后页码直接打开最后七条主评论',
     `${body(`第 ${relatedLastCommentPage} 页评论`)} &&
-      ${comments}.querySelector('[aria-label="MV 评论"]')?.children.length === 7 &&
+      ${commentList}?.children.length === 7 &&
       (${indexedLastPage})?.getAttribute('aria-current') === 'page' &&
       !(${text('下一页')})`
   )
@@ -1168,6 +1186,7 @@ try {
   assert.ok(commentRequests.some(({ searchParams }) =>
     searchParams.get('sort') === 'hot' &&
     searchParams.get('pageNum') === '2' &&
+    searchParams.get('pageSize') === String(commentPageSize) &&
     !searchParams.has('cursor')
   ))
   assert.ok(requests.some(path => path.includes('/mvs/102')))

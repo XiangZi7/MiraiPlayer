@@ -11,6 +11,7 @@ export const i18n = createI18n({
   fallbackLocale: 'zh-CN',
   messages: {
     'zh-CN': {
+      playlist: { unavailable: '当前窗口找不到这份歌单。' },
       table: { title: '标题', album: '专辑', duration: '时长' },
       pagination: {
         previous: '上一页', next: '下一页', page: '第 {page} 页', moreReplies: '加载更多回复', moreComments: '后面还有评论',
@@ -95,7 +96,7 @@ export const i18n = createI18n({
         seedTitle: '种子 · 《{title}》',
         playPrivateFm: '播放网易云私人 FM',
         privateFmOrder: '按账号节目顺序播放',
-        noSeed: '还没有种子歌曲 — 先选一首歌，电台会围绕它自动续播。',
+        noSeed: '从搜索或音乐库选一首歌，就能开启电台，接着听相关歌曲。',
         goToSearch: '去搜索选歌',
         openLibrary: '打开音乐库',
         seedTag: '种子 · SEED',
@@ -137,6 +138,7 @@ export const i18n = createI18n({
       },
     },
     en: {
+      playlist: { unavailable: 'This playlist is unavailable in this window.' },
       table: { title: 'Title', album: 'Album', duration: 'Time' },
       pagination: {
         previous: 'Previous page', next: 'Next page', page: 'Page {page}', moreReplies: 'Load more replies', moreComments: 'More comments are available',
@@ -222,7 +224,7 @@ export const i18n = createI18n({
         seedTitle: 'Seed · “{title}”',
         playPrivateFm: 'Play NetEase Private FM',
         privateFmOrder: 'Plays in your recommended order',
-        noSeed: 'Choose a song to start a station and keep listening to related tracks.',
+        noSeed: 'Pick a song from search or your library to start a station and hear related tracks.',
         goToSearch: 'Search for a song',
         openLibrary: 'Open library',
         seedTag: 'SEED',

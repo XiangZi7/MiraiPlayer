@@ -14,6 +14,11 @@ export interface QrLoginProfile {
   avatarUrl: string | null
 }
 
+export interface QrScanPreview {
+  displayName: string
+  avatarUrl?: string | null
+}
+
 export interface QrLoginSession {
   platform: MusicPlatform
   sessionId: string
@@ -27,6 +32,7 @@ export interface QrLoginResult {
   platform: MusicPlatform
   status: QrLoginStatus
   profile?: QrLoginProfile | null
+  scanPreview?: QrScanPreview | null
 }
 
 export interface PlaybackGrant {

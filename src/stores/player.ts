@@ -239,6 +239,8 @@ export const usePlayerStore = defineStore('player', () => {
   const catalogIndices = new Map<string, number>()
   const localIndices = new Map<string, number>()
   let localLibraryRevision = 0
+  let localLibraryRead: Promise<void> | undefined
+  let localLibraryFreshUntil = 0
   const kugouVersions = new Map<string, { known?: string | null; unresolved: Set<number> }>()
   const profilePages = new Map<string, Map<string, number>>()
   const savedPlaylists = shallowRef(readImportedPlaylists())
@@ -329,10 +331,7 @@ export const usePlayerStore = defineStore('player', () => {
     _lyrKey: '',
     _util: null as string | null,
     _pageKey: '',
-    _pgSig: '',
     _srcKey: '',
-    _hist: [] as { page: PlayerPage; playlistIdx: number; path?: string }[],
-    _fwd: [] as { page: PlayerPage; playlistIdx: number; path?: string }[],
     _renaming: -1,
     _delPl: null as string | null,
     _renameP: null as HTMLElement | null,
@@ -362,13 +361,19 @@ export const usePlayerStore = defineStore('player', () => {
     if (!source.kugouAlbumAudioId && versions.known === null) source.kugouAlbumAudioId = null
   }
 
-  // 同一发行版本复用稳定索引，酷狗同文件的不同专辑曲目各自进入播放队列。
+  // 同一发行版本复用稳定索引，取得资料后恢复占位曲目的正常展示和播放。
   function registerCatalogTracks(items: CatalogTrack[], refreshDetails = false): number[] {
     return items.map(item => {
       const key = catalogPlaybackKey(item)
       const existing = catalogIndices.get(key)
       if (existing !== undefined) {
         const track = tracks[existing]!
+        if (item.metadataUnavailable) return existing
+        if (track.catalog?.metadataUnavailable) {
+          Object.assign(track, toSourceTrack(item))
+          recordKugouVersion(existing, item.kugouAlbumAudioId)
+          return existing
+        }
         if (refreshDetails) {
           track.title = item.title
           if (item.album) track.album = item.album
@@ -415,6 +420,8 @@ export const usePlayerStore = defineStore('player', () => {
   // 原生清单用稳定曲目 ID 合并，索引保持不动，已有队列和红心仍指向同一文件。
   function registerLocalTracks(items: LocalAudioTrack[]): number[] {
     localLibraryRevision++
+    localLibraryFreshUntil = 0
+    localLibraryRead = undefined
     return items.map(item => {
       const next = toLocalSourceTrack(item)
       const index = localIndices.get(item.id)
@@ -430,20 +437,30 @@ export const usePlayerStore = defineStore('player', () => {
     })
   }
 
-  // 曲库启动时以系统清单为准更新可用状态，本机标识只在原生选择后取得新授权。
-  async function loadLocalAudioLibrary(): Promise<void> {
+  // 启动与本地曲目页共用最近一次文件核验；用户点按检查时始终重新读取系统清单。
+  async function loadLocalAudioLibrary(force = false): Promise<void> {
+    if (localLibraryRead) return localLibraryRead
+    if (!force && Date.now() < localLibraryFreshUntil) return
     const version = localLibraryRevision
-    const records = await listLocalAudio()
-    if (version !== localLibraryRevision) return
-    const ids = new Set(records.map(item => item.id))
-    for (const [id, index] of localIndices) {
-      const track = tracks[index]!
-      if (!ids.has(id) && track.localAudio) {
-        track.localAudio.available = false
-        track.subtitle = '文件不可用，可重新选择原始音频'
+    const request = listLocalAudio().then(records => {
+      if (version !== localLibraryRevision) return
+      const ids = new Set(records.map(item => item.id))
+      for (const [id, index] of localIndices) {
+        const track = tracks[index]!
+        if (!ids.has(id) && track.localAudio) {
+          track.localAudio.available = false
+          track.subtitle = '文件不可用，可重新选择原始音频'
+        }
       }
+      registerLocalTracks(records)
+      localLibraryFreshUntil = Date.now() + 60_000
+    })
+    localLibraryRead = request
+    try {
+      await request
+    } finally {
+      if (localLibraryRead === request) localLibraryRead = undefined
     }
-    registerLocalTracks(records)
   }
 
   // 只重排本次来源涉及的槽位，保留其他账号、平台及单独导入的歌单位置。
@@ -537,6 +554,16 @@ export const usePlayerStore = defineStore('player', () => {
         current.some((item, index) => catalogKey(item) !== order[index])) commitPlaylists(next, order)
   }
 
+  // 平台只返回占位时，沿用同一首歌此前真实读到的资料，保留本次位置。
+  function keepSavedTrackDetails(item: SavedPlaylist, current?: SavedPlaylist): SavedPlaylist {
+    if (!current || !item.tracks.some(track => track.metadataUnavailable === true)) return item
+    const known = new Map(current.tracks.filter(track => !track.metadataUnavailable).map(track => [catalogPlaybackKey(track), track]))
+    return {
+      ...item,
+      tracks: item.tracks.map(track => track.metadataUnavailable === true ? known.get(catalogPlaybackKey(track)) ?? track : track),
+    }
+  }
+
   // 完整导入成功后一次写入内容和顺序，失败重试沿用原账号位置或链接次序。
   function saveImportedPlaylist(item: SavedPlaylist, userId?: string, linkOrder: string[] = []): Playlist {
     const id = catalogKey(item)
@@ -546,11 +573,11 @@ export const usePlayerStore = defineStore('player', () => {
     const next = [...savedPlaylists.value]
     const rank = userId ? profilePages.get(item.platform + ':' + userId)?.get(item.id) : undefined
     const profilePosition = userId && rank !== undefined ? { userId, index: rank } : next[index]?.profilePosition
-    const saved = { ...item, profilePosition }
+    const saved = { ...keepSavedTrackDetails(item, next[index]), profilePosition }
     if (index === -1) next.push(saved)
     else next[index] = saved
     const order = userId ? profileOrder(next, item.platform, userId) : linkOrder
-    commitPlaylists(next, order, item)
+    commitPlaylists(next, order, saved)
     return state.imported.find(list => list.id === id)!
   }
 
@@ -572,7 +599,7 @@ export const usePlayerStore = defineStore('player', () => {
         saved = current
         continue
       }
-      const updated = { ...fresh, favoriteOwnerId: fresh.favoriteOwnerId ?? current.favoriteOwnerId, profilePosition: current.profilePosition }
+      const updated = { ...keepSavedTrackDetails(fresh, current), favoriteOwnerId: fresh.favoriteOwnerId ?? current.favoriteOwnerId, profilePosition: current.profilePosition }
       commitPlaylists(savedPlaylists.value.map(list => list === current ? updated : list), [], updated)
       if (updated.favoriteOwnerId) void favorites.refreshPlaylistFavorites(updated)
       return
@@ -662,9 +689,15 @@ export const usePlayerStore = defineStore('player', () => {
     localIndices.set(id, tracks.push(track) - 1)
   }
   tracks.forEach((track, index) => restoredIndices.set(playbackPreferenceKey(track), index))
-  // 缓存不自动播放；失效曲目键忽略，不把旧数组索引强行指向新曲库。
+  // 恢复队列时排除只有编号的歌单项，原有本机文件可用性由清单继续核对。
+  function restoredQueueIndex(key: string): number | undefined {
+    const index = restoredIndices.get(key)
+    return index == null || tracks[index]?.catalog?.metadataUnavailable ? undefined : index
+  }
+
+  // 缓存不自动播放，失效或只有编号的曲目不恢复为当前曲目。
   const currentIndex = preferences.current
-    ? restoredIndices.get(preferences.current.key)
+    ? restoredQueueIndex(preferences.current.key)
     : undefined
   if (currentIndex != null && state.settings.rememberPlayback) {
     state.idx = currentIndex
@@ -675,13 +708,13 @@ export const usePlayerStore = defineStore('player', () => {
     state.resumeTime = isPlayableTrack(tracks[currentIndex]) ? state.t : 0
   }
   const queued = preferences.queue
-    .map(key => restoredIndices.get(key))
+    .map(restoredQueueIndex)
     .filter((index): index is number => index != null)
   if (queued.length) {
     state.queue = queued
     const position = preferences.current?.queuePosition
     if (position !== undefined && preferences.queue[position] === preferences.current?.key && state.idx === currentIndex) {
-      state.queuePosition = preferences.queue.slice(0, position).filter(key => restoredIndices.has(key)).length
+      state.queuePosition = preferences.queue.slice(0, position).filter(key => restoredQueueIndex(key) !== undefined).length
     } else state.queuePosition = queued.indexOf(state.idx)
   }
   state.recent = preferences.recent
@@ -702,21 +735,24 @@ export const usePlayerStore = defineStore('player', () => {
     ]
     const keyFor = (index: number) =>
       tracks[index] ? playbackPreferenceKey(tracks[index]!) : ''
+    const queue = (state.queue || []).map(index =>
+      tracks[index]?.catalog?.metadataUnavailable ? '' : keyFor(index)
+    )
     return writePlayerPreferences({
       settings: { ...state.settings },
       volume: state.vol,
       muted: state.muted,
       panelOpen: state.npOpen,
       current:
-        current && state.settings.rememberPlayback
+        current && !current.catalog?.metadataUnavailable && state.settings.rememberPlayback
           ? {
               key: playbackPreferenceKey(current),
               time: state.t,
               queuePosition: state.queue?.[state.queuePosition] === state.idx
-                ? state.queuePosition : undefined,
+                ? queue.slice(0, state.queuePosition).filter(Boolean).length : undefined,
             }
           : null,
-      queue: (state.queue || []).map(keyFor).filter(Boolean),
+      queue: queue.filter(Boolean),
       liked: [...favorites.localKeys],
       recent: state.recent.map(keyFor).filter(Boolean),
       searchHistory: state.searchHistory,

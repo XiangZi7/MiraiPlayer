@@ -61,10 +61,11 @@ function isActive(song: SourceTrack): boolean {
   return !!props.currentKey && !!song.catalog && catalogKey(song.catalog) === props.currentKey
 }
 
-// 只取第一首封面的颜色，换单后忽略上一次取色结果。
+// 主打卡片仅在首页露出时为第一首封面取色，全屏覆盖和路由切走时暂停取样。
 watch(
-  cover,
+  () => playerState.page === 'home' && !playerState.stage ? cover.value : undefined,
   async (source, _, onCleanup) => {
+    if (!source) return
     let current = true
     onCleanup(() => {
       current = false

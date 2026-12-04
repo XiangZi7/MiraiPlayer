@@ -39,10 +39,10 @@ function hideAvatar(event: Event): void {
 
 <template>
   <!-- 主评论与楼中楼共用正文、引用关系及平台元数据。 -->
-  <article class="flex min-w-0 items-start gap-2.5" :class="{ 'dense-comment': dense }">
+  <article class="flex min-w-0 items-start gap-3" :class="{ 'dense-comment': dense }">
     <div
       class="relative grid shrink-0 place-items-center overflow-hidden rounded-full border border-white/12 bg-white/10 text-xs text-white/75"
-      :class="compact || dense ? 'size-7' : 'size-8'"
+      :class="compact ? 'size-7' : 'size-8'"
       aria-hidden="true"
     >
       {{ Array.from(comment.author)[0] || '♪' }}
@@ -61,7 +61,7 @@ function hideAvatar(event: Event): void {
     <div class="comment-copy min-w-0 flex-1">
       <div class="comment-author flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
         <p
-          class="truncate text-xs font-semibold text-white/92"
+          class="truncate text-xs leading-4 font-semibold text-white/92"
           :title="comment.author"
         >
           {{ comment.author }}
@@ -83,8 +83,8 @@ function hideAvatar(event: Event): void {
         />
       </blockquote>
       <p
-        class="text-[13px] wrap-anywhere whitespace-pre-wrap text-white/85"
-        :class="dense ? 'mt-0.5 leading-[1.45]' : 'mt-1 leading-[1.55]'"
+        class="wrap-anywhere whitespace-pre-wrap text-white/88"
+        :class="dense ? 'mt-0.5 text-sm leading-5' : 'mt-1 text-[13px] leading-[1.55]'"
       >
         <CommentText
           :platform="platform"
@@ -93,8 +93,8 @@ function hideAvatar(event: Event): void {
       </p>
       <p
         v-if="date || location || comment.likeCount != null"
-        class="comment-meta flex flex-wrap items-center gap-x-3 text-[11px] text-white/60"
-        :class="dense ? 'mt-0.5 gap-y-0.5 leading-4' : 'mt-1.5 gap-y-1'"
+        class="comment-meta flex flex-wrap items-center gap-x-2 text-white/60"
+        :class="dense ? 'mt-1 gap-y-0.5 text-xs leading-4' : 'mt-1.5 gap-y-1 text-[11px]'"
       >
         <span v-if="date">{{ date }}</span>
         <span
@@ -116,7 +116,7 @@ function hideAvatar(event: Event): void {
 .dense-comment {
   container: dense-comment / inline-size;
 }
-@container dense-comment (min-width: 300px) {
+@container dense-comment (min-width: 24rem) {
   .comment-copy {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
@@ -132,8 +132,7 @@ function hideAvatar(event: Event): void {
     grid-area: 1 / 2;
     align-self: start;
     justify-content: flex-end;
-    max-inline-size: 60cqi;
-    gap: 0.125rem 0.4rem;
+    max-inline-size: 56cqi;
     margin: 0;
   }
 }

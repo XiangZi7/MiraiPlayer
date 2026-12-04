@@ -73,6 +73,7 @@ async function respond(sessionId, { requestId, request }) {
       pageNum: Number(query.pageNum), pageSize: Number(query.pageSize), hasMore: false, playlists: [] }
   }
   else if (/^netease\/(albums|artists)\/\d+$/.test(path)) {
+    fixture.catalogReads++
     const [, kind, id] = path.split('/')
     status = 200
     data = { platform: 'netease', kind: kind === 'albums' ? 'album' : 'artist', id, name: '真实目录样本 ' + id,
@@ -141,7 +142,7 @@ async function open(modern, glassStyle, width) {
   const { browserContextId } = await send('Target.createBrowserContext')
   const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId })
   const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true })
-  const fixture = { modern, states: new Map(), unconfirmed: false }
+  const fixture = { modern, states: new Map(), unconfirmed: false, catalogReads: 0 }
   fixtures.set(sessionId, fixture)
   const call = (method, params) => send(method, params, sessionId)
   const navigate = path => call('Page.navigate', { url: origin + '/#' + path })
@@ -240,6 +241,15 @@ async function inspect(theme, width) {
     write.release()
   }
   await page.wait(ready(true))
+
+  const readsAfterWrite = requests.length
+  const catalogReads = page.fixture.catalogReads
+  await page.navigate('/library')
+  await page.wait("!!document.querySelector('[data-panel=library]')")
+  await page.navigate('/album?platform=netease&id=701')
+  await page.wait(ready(true))
+  assert.equal(requests.length, readsAfterWrite)
+  assert.equal(page.fixture.catalogReads, catalogReads)
 
   page.fixture.unconfirmed = true
   const uncertain = requests.length

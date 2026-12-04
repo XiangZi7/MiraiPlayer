@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onDeactivated, useTemplateRef, watch } from 'vue'
 import { useEventListener } from '@vueuse/core'
+import { trackNotificationDialog } from '@/services/notification'
 
 defineProps<{ labelledBy: string; describedBy?: string }>()
 const open = defineModel<boolean>({ default: false })
@@ -8,6 +9,12 @@ const dialog = useTemplateRef<HTMLDialogElement>('dialog')
 
 let transition: Animation | undefined
 let transitionRun = 0
+
+// 关闭原生弹窗后马上让通知回到下一层，卸载和路由切换共用同一条路径。
+function closeDialog(element: HTMLDialogElement): void {
+  element.close()
+  trackNotificationDialog(element, false)
+}
 
 // 原生模态层保留焦点与背景隔离；开关先淡入淡出，快速重开会取消旧关闭回调。
 watch(
@@ -22,7 +29,10 @@ watch(
       window.matchMedia('(prefers-reduced-motion: reduce)').matches
     if (visible) {
       element.removeAttribute('data-closing')
-      if (!element.open) element.showModal()
+      if (!element.open) {
+        element.showModal()
+        trackNotificationDialog(element, true)
+      }
       if (!reduced && element.animate)
         transition = element.animate(
           [
@@ -47,7 +57,7 @@ watch(
           /* 重开或卸载会取消当前关闭。 */
         }
       }
-      if (run === transitionRun && !open.value && element.open) element.close()
+      if (run === transitionRun && !open.value && element.open) closeDialog(element)
     }
   },
   { flush: 'post' }
@@ -59,7 +69,11 @@ useEventListener(dialog, 'cancel', event => {
   open.value = false
 })
 useEventListener(dialog, 'close', () => {
-  if (!dialog.value?.open) open.value = false
+  const element = dialog.value
+  if (!element?.open) {
+    if (element) trackNotificationDialog(element, false)
+    open.value = false
+  }
 })
 
 // Tab 在首尾控件间循环，不落到浏览器工具栏，也不触发背景播放器快捷键。
@@ -127,12 +141,12 @@ function closeBackdrop(event: PointerEvent): void {
 
 onDeactivated(() => {
   open.value = false
-  dialog.value?.close()
+  if (dialog.value) closeDialog(dialog.value)
 })
 onBeforeUnmount(() => {
   transitionRun++
   transition?.cancel()
-  dialog.value?.close()
+  if (dialog.value) closeDialog(dialog.value)
 })
 </script>
 

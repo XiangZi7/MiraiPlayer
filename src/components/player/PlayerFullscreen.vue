@@ -273,8 +273,7 @@ function alignLyrics(): void {
     '--lyric-space',
     `${Math.max(12, viewport.clientHeight / 2 - 32)}px`
   )
-  player.state._lyrKey = ''
-  player.controller()?.render()
+  player.controller()?.alignStageLyrics()
 }
 
 // 歌词显示方式变化后等待 Vue 完成布局，再交还原有歌词跟随逻辑。
@@ -285,7 +284,7 @@ watch(() => [state.showTranslation, state.showRomanization, state.reading, state
 watch(theme, (value: LyricsTheme) => {
   savedTheme.value = value
 }, { immediate: true })
-useResizeObserver(lyrics, alignLyrics)
+useResizeObserver(() => stage.value ? lyrics.value : null, alignLyrics)
 // 本地手书字体加载后行宽可能改变，重新居中当前唱句。
 useEventListener(document.fonts, 'loadingdone', () => {
   if (state.theme === 'ink') alignLyrics()

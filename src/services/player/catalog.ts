@@ -50,6 +50,7 @@ export function toSourceTrack(track: CatalogTrack): SourceTrack {
       artistRefs: track.artistRefs,
       albumRef: track.albumRef,
       playbackQualities: track.playbackQualities ?? undefined,
+      metadataUnavailable: track.metadataUnavailable === true || undefined,
       kugouAlbumAudioId: track.platform === 'kugou' ? track.kugouAlbumAudioId ?? undefined : undefined,
     },
   }
@@ -115,7 +116,8 @@ async function fetchFollowingPages(
     ) {
       throw new Error('音乐平台返回了其他歌单的曲目，请重试。')
     }
-    if (page.total !== first.total || !hasCompletePlaylistPage(page, first.total))
+    if (page.total !== first.total || page.orderRevision !== first.orderRevision ||
+      !hasCompletePlaylistPage(page, first.total))
       throw new Error('歌单在读取期间发生变化或分页不完整，请重试。')
     tracks.push(...page.tracks)
     onProgress?.(tracks.length)
@@ -126,7 +128,8 @@ async function fetchFollowingPages(
 
 // 上游给出总数时核对每一页的实际长度，短页或越界曲目都不能覆盖已保存歌单。
 function hasCompletePlaylistPage(page: CatalogPlaylist, total: number | null): boolean {
-  if (page.tracks.length > page.pageSize || page.tracks.some(track => track.platform !== page.platform)) return false
+  if (!Array.isArray(page.tracks) || page.tracks.length > page.pageSize ||
+    page.tracks.some(track => !track?.id || track.platform !== page.platform)) return false
   if (total === null) return true
   const expected = Math.min(page.pageSize, total - (page.pageNum - 1) * page.pageSize)
   return Number.isSafeInteger(total) && total >= 0 && page.tracks.length === expected

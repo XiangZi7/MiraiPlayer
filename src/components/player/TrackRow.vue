@@ -24,6 +24,11 @@ const menu = useTemplateRef<InstanceType<typeof BaseContextMenu>>('menu')
 const row = useTemplateRef<HTMLElement>('row')
 const { sections } = useTrackContext()
 const playable = computed(() => isPlayableTrack(props.track))
+const unavailableHint = computed(() => {
+  if (playable.value) return undefined
+  if (props.track.catalog?.metadataUnavailable) return '音乐平台暂未返回曲目信息'
+  return props.track.localAudio ? '本机音频不可用' : '已登记曲目信息，暂无音源'
+})
 const localIndex = computed(() => props.track.catalog ? undefined : tracks.indexOf(props.track))
 const supportsCollections = computed(() => !props.track.catalog || isLinkedMusicPlatform(props.track.catalog.platform))
 const artistLinks = computed(() => localIndex.value === -1 || !supportsCollections.value ? [] : trackArtistNames(props.track).map(name => ({
@@ -81,7 +86,7 @@ function openMenu(event: MouseEvent | KeyboardEvent): void {
     <div
       class="trow track-table-columns min-h-[52px] w-full items-center rounded-[12px] border-none bg-transparent py-[7px] text-left text-[13px] text-inherit"
       :class="{ on: active, 'cursor-pointer': playable }"
-      :title="playable ? undefined : track.localAudio ? '本机音频不可用' : '已登记曲目信息，暂无音源'"
+      :title="unavailableHint"
       @click="play"
     >
       <span class="num">{{ String(number).padStart(2, '0') }}</span>

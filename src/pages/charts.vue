@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter, type RouteLocationNormalizedLoaded } from 'vue-router'
 import type { MusicPlatform } from '@/api'
 import {
   chartRouteUnavailable, getChartPeriods, getCharts, getChartTracks,
@@ -17,6 +17,7 @@ import SlidingTabs from '@/components/ui/SlidingTabs.vue'
 import { useActiveMusicPlatform } from '@/composables/useActiveMusicPlatform'
 import { catalogPlatformsReady, onlineCatalogPlatforms, useCatalogCapabilities } from '@/composables/useCatalogCapabilities'
 import { usePlayer } from '@/composables/usePlayer'
+import { catalogPageFreshnessMs } from '@/constants/music'
 import { defaultCover, platformNames, toSourceTrack } from '@/services/player/catalog'
 import { catalogPlaybackKey } from '@/services/player/preferences'
 import { usePlayerStore } from '@/stores/player'
@@ -30,8 +31,13 @@ const activePlatform = useActiveMusicPlatform()
 useCatalogCapabilities('platforms')
 const pageSize = 20
 const visiblePeriodLimit = 48
-const platform = computed(() => {
-  const requested = route.params.platform || activePlatform.value
+const active = computed(() => route.name === 'charts')
+// 缓存页只消费自己的地址，离开后其它页的 ID 和期号不改变当前页码。
+const chartRoute = computed<RouteLocationNormalizedLoaded | undefined>(previous =>
+  active.value ? router.currentRoute.value : previous)
+const platform = computed<MusicPlatform | undefined>(previous => {
+  if (!active.value) return previous
+  const requested = chartRoute.value?.params.platform || activePlatform.value
   return onlineCatalogPlatforms.value.find(source => source === requested) ?? onlineCatalogPlatforms.value[0]
 })
 const platformOptions = computed(() => onlineCatalogPlatforms.value.map(source => ({
@@ -66,11 +72,12 @@ const view = reactive({
 })
 const chart = computed(() => {
   if (directory.platform !== platform.value) return undefined
-  const requested = route.params.platform && route.params.platform !== platform.value ? undefined : route.params.id
+  const params = chartRoute.value?.params
+  const requested = params?.platform && params.platform !== platform.value ? undefined : params?.id
   return requested ? directory.charts.find(item => item.id === requested) : directory.charts[0]
 })
 const explicitPeriod = computed(() => {
-  const value = route.query.period
+  const value = chartRoute.value?.query.period
   return typeof value === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(value) ? value : undefined
 })
 const chartOptions = computed(() => directory.charts.map(item => ({
@@ -111,9 +118,15 @@ const updateLabel = computed(() => explicitPeriod.value
   ? view.periods.find(period => period.id === explicitPeriod.value)?.label || detail.value?.updateLabel
   : detail.value?.updateLabel)
 
-// 只在榜单页读取目录；切换平台、路由或重试时淘汰迟到结果。
-watch([platform, catalogPlatformsReady, () => route.name, () => directory.retry], async ([source, ready, name], _, onCleanup) => {
-  if (!ready || name !== 'charts') return
+let directoryUntil = 0
+let periodsUntil = 0
+let tracksUntil = 0
+let periodsKey = ''
+// 返回近期浏览的平台时直接使用已确认的目录，失败仍可以原位重试。
+watch([platform, catalogPlatformsReady, active, () => directory.retry], async ([source, ready, show], _, onCleanup) => {
+  if (!ready || !show) return
+  if (directory.platform === source && Date.now() < directoryUntil) return
+  directoryUntil = 0
   if (directory.platform !== source) directory.charts = []
   directory.platform = source
   directory.phase = source ? 'loading' : 'ready'
@@ -125,6 +138,7 @@ watch([platform, catalogPlatformsReady, () => route.name, () => directory.retry]
     if (request.signal.aborted) return
     directory.charts = charts ?? []
     directory.phase = charts ? 'ready' : 'unsupported'
+    directoryUntil = Date.now() + catalogPageFreshnessMs
   } catch {
     if (!request.signal.aborted) directory.phase = 'failed'
   }
@@ -132,30 +146,40 @@ watch([platform, catalogPlatformsReady, () => route.name, () => directory.retry]
 
 // 切换榜单时清理旧曲目、期次与页码，目录同榜更新不会打断当前曲目。
 watch([platform, () => chart.value?.id, explicitPeriod], () => {
+  tracksUntil = 0
   view.page = 1
   view.result = null
   view.pinnedPeriod = undefined
 }, { flush: 'sync' })
 
 // 平台没有历史期次接口时，仍可正常浏览当前榜单。
-watch([platform, () => chart.value?.id, () => route.name], async ([source, id, name], _, onCleanup) => {
+watch([platform, () => chart.value?.id, active], async ([source, id, show], _, onCleanup) => {
+  if (!show || !source || !id) return
+  const key = source + ':' + id
+  if (periodsKey === key && Date.now() < periodsUntil) return
   view.periods = []
   view.periodQuery = ''
-  if (!source || !id || name !== 'charts') return
+  periodsKey = key
+  periodsUntil = 0
   const request = new AbortController()
   onCleanup(() => request.abort())
   try {
     const periods = await getChartPeriods(source, id, request.signal)
-    if (!request.signal.aborted) view.periods = periods
+    if (!request.signal.aborted) {
+      view.periods = periods
+      periodsUntil = Date.now() + catalogPageFreshnessMs
+    }
   } catch {
     // 历史目录暂不可用时，曲目请求和当前榜单保持独立。
   }
 }, { immediate: true })
 
 // 翻页只消费当前上下文的单页结果；发现平台已换期时请用户重新打开最新一期。
-watch([platform, () => chart.value?.id, explicitPeriod, () => view.page, () => view.retry, () => route.name],
-  async ([source, id, period, number, , name], _, onCleanup) => {
-    if (!source || !id || name !== 'charts') return
+watch([platform, () => chart.value?.id, explicitPeriod, () => view.page, () => view.retry, active],
+  async ([source, id, period, number, , show], _, onCleanup) => {
+    if (!source || !id || !show) return
+    if (view.phase === 'ready' && view.result?.pageNum === number && Date.now() < tracksUntil) return
+    tracksUntil = 0
     const request = new AbortController()
     onCleanup(() => request.abort())
     view.phase = 'loading'
@@ -171,6 +195,7 @@ watch([platform, () => chart.value?.id, explicitPeriod, () => view.page, () => v
       view.pinnedPeriod = page.periodId ?? undefined
       view.result = page
       view.phase = 'ready'
+      tracksUntil = Date.now() + catalogPageFreshnessMs
     } catch (error) {
       if (!request.signal.aborted) view.phase = chartRouteUnavailable(error) ? 'unsupported' : 'failed'
     }

@@ -34,7 +34,7 @@ const label = computed(() => playlist.value ? '歌单评论' : '歌曲评论')
     @keydown.stop
   >
     <header
-      class="flex shrink-0 items-center gap-2 border-b border-white/10 px-3.5 py-2"
+      class="flex shrink-0 items-center gap-3 border-b border-white/10 px-4 py-2.5"
     >
       <img
         v-if="cover"
@@ -43,17 +43,17 @@ const label = computed(() => playlist.value ? '歌单评论' : '歌曲评论')
         alt=""
         loading="lazy"
         decoding="async"
-        class="size-[34px] shrink-0 rounded-lg border border-white/12 bg-white/6 object-cover"
+        class="size-9 shrink-0 rounded-lg border border-white/12 bg-white/6 object-cover"
       />
       <div class="grid min-w-0 flex-1 gap-0.5">
         <h2
           :id="heading"
-          class="text-sm/[18px] font-bold text-white"
+          class="text-base/5 font-bold text-white"
         >
           {{ label }}
         </h2>
         <p
-          class="truncate text-xs/[15px] text-white/70"
+          class="truncate text-xs/4 text-white/70"
           :title="title"
           :data-track-comments-title="playlist ? undefined : ''"
           :data-playlist-comments-title="playlist ? '' : undefined"
@@ -62,26 +62,15 @@ const label = computed(() => playlist.value ? '歌单评论' : '歌曲评论')
         </p>
       </div>
       <BaseButton
-        class="track-comments-close grid size-8 flex-none place-items-center rounded-full text-white/76"
+        class="track-comments-close grid size-8 flex-none place-items-center rounded-full border border-white/15 bg-white/8 text-white/76"
+        icon="x"
         :aria-label="'关闭' + label"
         :title="'关闭' + label"
         data-music-comments-close
         :data-track-comments-close="playlist ? undefined : ''"
         :data-playlist-comments-close="playlist ? '' : undefined"
         @click="emit('close')"
-      >
-        <svg
-          class="size-4"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.7"
-          stroke-linecap="round"
-          aria-hidden="true"
-        >
-          <path d="m6 6 12 12M18 6 6 18" />
-        </svg>
-      </BaseButton>
+      />
     </header>
     <div class="flex min-h-0 flex-1 flex-col">
       <MusicComments
@@ -103,10 +92,11 @@ const label = computed(() => playlist.value ? '歌单评论' : '歌曲评论')
 .track-comments {
   --track-comments-bottom: 82px;
   --track-comments-side: 14px;
+  --track-comments-top: 58px;
   right: var(--track-comments-side);
   bottom: var(--track-comments-bottom);
-  width: min(424px, calc(100% - var(--track-comments-side) * 2));
-  height: min(680px, calc(100% - var(--track-comments-bottom) - 58px));
+  width: min(472px, calc(100% - var(--track-comments-side) * 2));
+  height: min(688px, calc(100% - var(--track-comments-bottom) - var(--track-comments-top)));
   border-color: rgb(255 255 255 / 16%);
   background: rgb(23 24 33 / 91%);
   box-shadow: 0 15px 42px rgb(0 0 0 / 36%);
@@ -131,9 +121,14 @@ const label = computed(() => playlist.value ? '歌单评论' : '歌曲评论')
     color 150ms ease,
     background-color 150ms ease;
 }
+.liquid-win .track-comments-close {
+  border-color: rgb(255 255 255 / 30%);
+  background-image: linear-gradient(155deg, rgb(255 255 255 / 18%), rgb(255 255 255 / 4%));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 24%);
+}
 .track-comments-close:hover {
   color: white;
-  background: rgb(255 255 255 / 12%);
+  background-color: rgb(255 255 255 / 15%);
 }
 .track-comments-close:focus-visible {
   outline: 2px solid rgb(255 255 255 / 78%);
@@ -151,6 +146,11 @@ const label = computed(() => playlist.value ? '歌单评论' : '歌曲评论')
 @media (max-width: 420px) {
   .track-comments-stage {
     --track-comments-bottom: 235px;
+  }
+}
+@media (max-height: 520px) {
+  .track-comments {
+    --track-comments-top: 12px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

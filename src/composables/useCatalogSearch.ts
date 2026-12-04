@@ -19,7 +19,7 @@ import {
   useSearchCatalogPlatform,
 } from '@/composables/useCatalogCapabilities'
 import type { PlayerState } from '@/stores/player'
-import { isLinkedMusicPlatform } from '@/constants/music'
+import { catalogPageFreshnessMs, isLinkedMusicPlatform } from '@/constants/music'
 import { notify } from '@/services/notification'
 import { HttpError } from '@/utils/http'
 
@@ -39,7 +39,7 @@ function matchesKind(result: SearchResult, kind: CatalogSearchKind, platform: Mu
       (item.coverUrl === null || typeof item.coverUrl === 'string'))
 }
 
-// 在搜索页按平台和页码取结果，离开页面及更改查询时取消过期请求。
+// 按提交的搜索条件取数，切走时取消未完成请求并保留最近成功的结果页。
 export function useCatalogSearch(player: PlayerState) {
   const platform = useSearchCatalogPlatform(player)
   useCatalogCapabilities('playlistSearch', 'mvs', 'searchDiscovery')
@@ -56,6 +56,8 @@ export function useCatalogSearch(player: PlayerState) {
     /** 重新请求同一页的次数。 */
     retry: 0,
   })
+  let completedKey = ''
+  let freshUntil = 0
   const query = computed(() => player.query.trim())
   const supportsPlaylists = computed(
     () =>
@@ -99,11 +101,17 @@ export function useCatalogSearch(player: PlayerState) {
       () => player.queryRevision,
       () => state.retry,
     ],
-    ([page, platform, ready, keyword, pageNum, kind], _previous, onCleanup) => {
+    ([page, platform, ready, keyword, pageNum, kind, revision, retry], _previous, onCleanup) => {
+      if (page !== 'search') {
+        state.loading = false
+        return
+      }
+      const key = JSON.stringify([platform, keyword, pageNum, kind, revision, retry])
+      if (state.result && key === completedKey && Date.now() < freshUntil) return
       state.result = null
       state.failed = false
-      state.loading = page === 'search' && platform !== 'local' && !!keyword
-      if (page !== 'search' || platform === 'local' || !keyword || !ready) return
+      state.loading = platform !== 'local' && !!keyword
+      if (platform === 'local' || !keyword || !ready) return
 
       const abort = new AbortController()
       // 仅在已提交搜索词、切换平台或操作分页时请求服务端，校验返回的身份及列表类型。
@@ -121,6 +129,8 @@ export function useCatalogSearch(player: PlayerState) {
           )
             throw new Error('音乐服务返回的搜索结果不一致，请重试。')
           state.result = result
+          completedKey = key
+          freshUntil = Date.now() + catalogPageFreshnessMs
         } catch (error) {
           if (abort.signal.aborted) return
           if (

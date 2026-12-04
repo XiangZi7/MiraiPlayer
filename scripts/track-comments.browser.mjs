@@ -4,9 +4,11 @@ import { once } from 'node:events'
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { renderSVG } from 'uqr'
 import { createServer } from 'vite'
 
 // node scripts/track-comments.browser.mjs 可用 MIRAI_TRACK_COMMENTS_ORIGIN 指定打包预览。
+// --authorization-only 只运行扫码预览、权限和评论写入夹具。
 const tracks = ['评论验证第一首', '评论验证第二首 · 一段明显更长、需要在全屏底栏截断的曲名'].map((title, index) => ({
   platform: 'netease',
   id: String(301 + index),
@@ -32,7 +34,9 @@ const playlist = {
 }
 const knownTotal = 106
 const knownTopLevel = 77
-const lastPage = Math.ceil(knownTopLevel / 10)
+const commentsPageSize = 30
+const lastPage = Math.ceil(knownTopLevel / commentsPageSize)
+const secondPageContent = '第一首歌曲第 31 条主评论'
 const lastPageContent = '第一首歌曲末页评论'
 const staleText = '切歌不应出现的旧评论'
 // 用一页有长有短的评论验证实际可视行数，长评也能滚到末尾。
@@ -60,12 +64,23 @@ const additionalComments = [
 const emojiBase = 'https://s1.music.126.net/style/web2/emt/emoji_'
 const emojiImage =
   'iVBORw0KGgoAAAANSUhEUgAAABUAAAAVCAIAAAAmdTLBAAAAGklEQVR42mP4f9qXEsQwqn9U/6j+Uf0jVD8ABx2ZzbTE/ekAAAAASUVORK5CYII='
+const fixtureQrImage = 'data:image/svg+xml;base64,' + Buffer.from(renderSVG('MiraiPlayer browser test', { border: 3 })).toString('base64')
+const fixtureAvatarUrl = 'https://p1.music.126.net/mirai-test-comment-account.svg'
+const fixtureScanPreview = { displayName: '扫码时的公开昵称', avatarUrl: 'https://p1.music.126.net/mirai-test-scanned-account.svg' }
+const fixtureAvatarImage = Buffer.from(`
+  <svg xmlns="http://www.w3.org/2000/svg" width="72" height="72" viewBox="0 0 72 72">
+    <rect width="72" height="72" fill="#4a627d"/>
+    <circle cx="36" cy="28" r="11" fill="#c6deec"/>
+    <path d="M15 59a21 21 0 0 1 42 0" fill="#c6deec"/>
+  </svg>`).toString('base64')
 const glassStyle =
   process.env.MIRAI_TRACK_COMMENTS_GLASS_STYLE === 'liquid'
     ? 'liquid'
     : 'frosted'
 const requests = []
 let actionFixturesEnabled = false
+let commentQrStatus = 'waiting'
+const commentQrSessions = new Map()
 let likedInFixture = false
 let rejectNextWrite = false
 const pending = new Map()
@@ -149,15 +164,15 @@ function fixture(url) {
       replies: [{ ...comment, id: '82', content: '歌单评论的公开回复', replyCount: null }],
     }
     return {
-      platform, pageNum, pageSize, total: hot ? 1 : 11, hasMore,
+      platform, pageNum, pageSize, total: hot ? 1 : commentsPageSize + 1, hasMore,
       nextCursor: hasMore ? '1720000000000' : null,
       comments: hot
         ? [comment]
         : hasMore
-          ? [comment, ...Array.from({ length: 9 }, (_, index) => ({
+          ? [comment, ...Array.from({ length: commentsPageSize - 1 }, (_, index) => ({
             ...comment, id: String(91 + index), content: `第 ${index + 2} 条歌单评论`, replyCount: 0,
           }))]
-          : [{ ...comment, id: '101', content: '歌单下一页评论', replyCount: 0 }],
+          : [{ ...comment, id: '130', content: '歌单下一页评论', replyCount: 0 }],
     }
   }
   if (platform !== 'netease' || section !== 'tracks') return null
@@ -215,7 +230,7 @@ function fixture(url) {
   const pageSize = Number(url.searchParams.get('pageSize') ?? 10)
   const hot = url.searchParams.get('sort') === 'hot'
   const total = id === '301' && !hot ? knownTotal : null
-  const rootCount = id === '301' ? knownTopLevel : 20
+  const rootCount = id === '301' ? knownTopLevel : 48
   const comments = hot
     ? [{ ...comment, content: staleText }]
     : [
@@ -231,9 +246,11 @@ function fixture(url) {
         ...Array.from({ length: rootCount - 1 - additionalComments.length }, (_, index) => ({
           ...comment,
           id: String(500 + index),
-          content: index + 1 + additionalComments.length === (lastPage - 1) * 10
+          content: index + 1 + additionalComments.length === (lastPage - 1) * commentsPageSize
             ? lastPageContent
-            : '较早的公开评论 ' + (index + 1),
+            : index + 1 + additionalComments.length === commentsPageSize
+              ? secondPageContent
+              : '较早的公开评论 ' + (index + 1),
           createdAt: 1710000000000 - index,
           replyCount: null,
         })),
@@ -280,6 +297,18 @@ function audioResponse(headers) {
 
 // 所有 API 由本地调试管道返回，任何意外写请求也不离开本次浏览器。
 async function respond({ requestId, request }) {
+  if (request.url === fixtureAvatarUrl || request.url === fixtureScanPreview.avatarUrl) {
+    await send('Fetch.fulfillRequest', {
+      requestId,
+      responseCode: 200,
+      responseHeaders: [
+        { name: 'Content-Type', value: 'image/svg+xml' },
+        { name: 'Access-Control-Allow-Origin', value: '*' },
+      ],
+      body: fixtureAvatarImage,
+    })
+    return
+  }
   if (request.url.startsWith(emojiBase)) {
     await send('Fetch.fulfillRequest', {
       requestId,
@@ -321,8 +350,29 @@ async function respond({ requestId, request }) {
   if (actionFixturesEnabled && url.pathname.endsWith('/platforms/comment-actions'))
     data = [{ platform: 'netease', resourceKinds: ['track', 'playlist', 'mv'], post: true, reply: true, like: true }]
   else if (actionFixturesEnabled && request.method === 'POST' && url.pathname.endsWith('/netease/auth/qr')) {
-    data = { platform: 'netease', status: 'waiting', sessionId: 'Q'.repeat(43), expiresAt: new Date(Date.now() + 60000).toISOString(),
-      qrCodeUrl: 'data:image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>').toString('base64') }
+    const sessionId = String(commentQrSessions.size + 1).padStart(43, 'Q')
+    commentQrSessions.set(sessionId, url.searchParams.get('comments') === 'true')
+    data = { platform: 'netease', status: 'waiting', sessionId, expiresAt: new Date(Date.now() + 60000).toISOString(),
+      qrCodeUrl: fixtureQrImage }
+  } else if (actionFixturesEnabled && request.method === 'POST' && url.pathname.endsWith('/netease/auth/qr/status')) {
+    const { sessionId } = JSON.parse(request.postData)
+    if (commentQrStatus.startsWith('authorized')) {
+      data = {
+        platform: 'netease', status: 'authorized',
+        profile: commentQrStatus === 'authorized'
+          ? { userId: '801', displayName: '评论测试账号', avatarUrl: fixtureAvatarUrl }
+          : { userId: '801', displayName: '首次扫码账号', avatarUrl: null },
+        playback: {
+          token: 'C'.repeat(43), expiresAt: new Date(Date.now() + 90000).toISOString(),
+          comments: commentQrStatus === 'authorized' && commentQrSessions.get(sessionId) === true,
+          isVip: false, vipLevel: null,
+        },
+      }
+    } else if (commentQrStatus === 'scanned-with-preview') {
+      data = { platform: 'netease', status: 'scanned', scanPreview: fixtureScanPreview }
+    } else data = { platform: 'netease', status: commentQrStatus }
+  } else if (actionFixturesEnabled && request.method === 'POST' && url.pathname.endsWith('/netease/auth/qr/cancel')) {
+    data = {}
   } else if (actionFixturesEnabled && action && request.method !== 'OPTIONS') {
     const [, resourceId, parent, operation] = action
     const fields = { platform: 'netease', resourceKind: 'track', resourceId }
@@ -443,15 +493,20 @@ async function click(expression) {
     })
 }
 
-// Escape 必须先由评论面板消费，全屏舞台保持打开。
-async function escape() {
+// 用 Chromium 的键盘事件触发表单与弹窗的原生交互。
+async function pressKey(key, code, windowsVirtualKeyCode) {
   for (const type of ['keyDown', 'keyUp'])
     await send('Input.dispatchKeyEvent', {
       type,
-      key: 'Escape',
-      code: 'Escape',
-      windowsVirtualKeyCode: 27,
+      key,
+      code,
+      windowsVirtualKeyCode,
     })
+}
+
+// Escape 必须先由评论面板消费，全屏舞台保持打开。
+async function escape() {
+  await pressKey('Escape', 'Escape', 27)
 }
 
 // 只有明确提供输出目录时保存本次回归截图。
@@ -535,9 +590,12 @@ async function checkPlaylistComments() {
   assert.ok(requests.some(request => request.path.endsWith('/playlists/' + playlist.id + '/comments/81/replies')))
   const listRequests = () => requests.filter(request => request.path.endsWith('/playlists/' + playlist.id + '/comments'))
   assert.equal(listRequests().length, 1, '打开大歌单时只读取第一页')
+  assert.equal(listRequests()[0].params.get('pageSize'), String(commentsPageSize))
+  assert.equal(await evaluate(`${dialog}.querySelector('[aria-label="歌单评论列表"]').children.length`), commentsPageSize)
   await click(action('下一页'))
   await wait('按游标加载用户选择的歌单评论下一页', `${dialog}.innerText.includes('歌单下一页评论')`)
   assert.equal(listRequests().at(-1).params.get('cursor'), '1720000000000')
+  assert.equal(listRequests().at(-1).params.get('pageSize'), String(commentsPageSize))
   await click(action('热门'))
   await wait('歌单热门评论走同一歌单接口', `${dialog}.innerText.includes('歌单热门评论')`)
   await click(select('.playlist-layout .table-head'))
@@ -715,42 +773,189 @@ async function checkFullscreenTrackMotion(origin, firstSongPlay) {
   await wait('关闭全屏并返回底栏', `!${visible(stage)} && ${visible(bottom)}`)
 }
 
-// 验证评论授权、写入意图和服务读回，只使用同一浏览器的模拟接口。
+// 验证普通登录也在手机确认前显示扫码资料，关闭时释放本次流程。
+async function checkOrdinaryQrPreview(origin) {
+  const dialog = select('#platform-connection-dialog[open]')
+  const qr = select('#platform-connection-dialog[open] [data-platform-qr-image]')
+  const preview = select('#platform-connection-dialog[open] [data-platform-qr-scan-preview]')
+  const avatar = select('#platform-connection-dialog[open] img[data-platform-qr-scan-avatar]')
+  const close = select('#platform-connection-dialog[open] button[aria-label="关闭连接弹窗"]')
+  const toastHost = select('.notification-host')
+  const beforeOpen = requests.length
+  await send('Page.navigate', { url: `${origin}/?ordinaryQr=1#/connect?platform=netease` })
+  await wait('普通连接入口进入扫码页', `${dialog}?.innerText.includes('连接网易云音乐') && ${qr}?.naturalWidth > 0`)
+  const start = requests.slice(beforeOpen).find(entry => entry.method === 'POST' && entry.path.endsWith('/netease/auth/qr'))
+  assert.ok(start && !start.params.has('comments'), '普通登录未申请评论权限')
+
+  commentQrStatus = 'scanned-with-preview'
+  await wait('普通登录在待确认阶段显示扫码者的头像和昵称', `(() => {
+    const preview = ${preview}
+    const dialog = ${dialog}
+    const avatar = ${avatar}
+    return preview?.closest('[data-platform-qr-phase="scanned"]') &&
+      preview.textContent.includes(${JSON.stringify(fixtureScanPreview.displayName)}) &&
+      avatar?.naturalWidth === 72 && avatar.currentSrc === ${JSON.stringify(fixtureScanPreview.avatarUrl)} &&
+      dialog.innerText.includes('已扫码') && !dialog.querySelector('[data-platform-qr-account], [data-platform-authorization-done]')
+  })()`)
+  await screenshot('account-login-scanned')
+
+  const notice = '单个分享链接过长。'
+  // 真实表单验证发出错误通知，程序化提交让原生模态继续保持焦点。
+  await evaluate(`(() => {
+    const input = document.querySelector('#public-playlist-link')
+    ${close}.focus()
+    input.value = 'https://music.163.com/playlist?id=' + '1'.repeat(2049)
+    input.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    input.form.requestSubmit()
+  })()`)
+  await wait('模态中的通知位于顶层，独立播报且保持按钮焦点', `(() => {
+    const host = ${toastHost}
+    const live = host?.previousElementSibling
+    return ${dialog}?.contains(host) && host.matches(':popover-open') &&
+      host.textContent.includes(${JSON.stringify(notice)}) && host.getAttribute('aria-hidden') === 'true' &&
+      live?.matches('[role="status"]') && live.textContent === ${JSON.stringify(notice)} &&
+      getComputedStyle(host).pointerEvents === 'none' && getComputedStyle(host, '::backdrop').pointerEvents === 'none' &&
+      document.activeElement === ${close}
+  })()`)
+  await screenshot('notification-over-dialog')
+  const beforeClose = requests.length
+  await click(close)
+  await wait('关闭普通登录后移除本次预览', `!${dialog} && !document.querySelector('[data-platform-qr-scan-preview]')`)
+  await wait('关闭模态后仍显示剩余时长的页面通知', `(() => {
+    const host = ${toastHost}
+    return host?.matches(':popover-open') && !host.closest('dialog') &&
+      host.textContent.includes(${JSON.stringify(notice)}) &&
+      host.previousElementSibling?.textContent === ${JSON.stringify(notice)}
+  })()`)
+  const stopped = () => requests.slice(beforeClose).some(entry => entry.method === 'POST' && entry.path.endsWith('/netease/auth/qr/cancel'))
+  for (const end = Date.now() + 8000; !stopped() && Date.now() < end;) await delay(50)
+  assert.ok(stopped(), '关闭普通登录后取消本次二维码')
+  commentQrStatus = 'waiting'
+}
+
+// 验证扫码预览、评论授权、写入意图和服务读回，只使用同一浏览器的模拟接口。
 async function checkCommentActions(origin) {
   actionFixturesEnabled = true
+  await checkOrdinaryQrPreview(origin)
   const playlistPath = `#/playlist?playlist=netease%3A${playlist.id}`
   const play = select('[data-panel="playlist"] [data-vue-tracklist] .track-row-play')
   const dialog = select('dialog[open]')
   const dialogButton = name => `[...(${dialog}?.querySelectorAll('button') ?? [])].find(button => button.textContent.trim() === ${JSON.stringify(name)})`
-  const authLink = select('[data-music-comments-list] a[href*="account=comments"], [href*="account=comments"]')
+  const authLink = select('[data-music-comments-authorize]')
+  const publicAccess = select('[data-music-comments-access="browse"]')
+  const grantedAccess = select('[data-music-comments-access="granted"]')
+  const scopeToggle = select('dialog[open] [data-platform-scope-toggle]')
+  const consent = select('dialog[open] [data-platform-scope="comments"]')
+  const consentStatus = select('dialog[open] [data-platform-scope-status="comments"]')
+  const qr = select('dialog[open] [data-platform-qr-image]')
+  const scannedSquare = select('dialog[open] [data-platform-qr-phase="scanned"]')
+  const scanPreview = select('dialog[open] [data-platform-qr-scan-preview]')
+  const scanAvatar = select('dialog[open] img[data-platform-qr-scan-avatar]')
+  const authorizedSquare = select('dialog[open] [data-platform-qr-phase="authorized"]')
+  const account = select('dialog[open] [data-platform-qr-account]')
+  const avatar = select('dialog[open] img[data-platform-qr-avatar]')
+  const avatarFallback = select('dialog[open] [data-platform-qr-avatar-fallback]')
+  const done = select('[data-platform-authorization-done]')
   const formInput = select('dialog[open] textarea')
   const writeCalls = () => requests.filter(entry => entry.method === 'POST' && entry.path.includes('/auth/comments/'))
-  await send('Page.navigate', { url: `${origin}/?commentActions=1${playlistPath}` })
+  await send('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }],
+  })
+  await send('Page.navigate', { url: `${origin}/?commentActions=1&fullscreenMotion=1${playlistPath}` })
   await wait('歌单在新场景挂载', `!!${play}`)
   await click(play)
   await wait('评论入口已核对平台能力', `!!${bottom} && !${bottom}.disabled`)
   await click(bottom)
-  await wait('服务声明评论操作后显示授权入口', `!!${authLink}`)
+  await wait('公开评论清楚显示仅可浏览与授权入口', `${publicAccess}?.textContent.includes('仅可浏览') && ${authLink}?.textContent.includes('开启评论权限')`)
   assert.equal(writeCalls().length, 0)
   await click(authLink)
-  const consent = `([...(${dialog}?.querySelectorAll('label') ?? [])].find(label => label.textContent.includes('提交评论') || label.textContent.includes('发表评论'))?.querySelector('input'))`
-  await wait('评论授权入口展示独立勾选项', `${consent}?.checked === false && !!${consent}.getClientRects().length`)
-  await click(consent)
-  for (const end = Date.now() + 8000; !requests.some(entry => entry.params.get('comments') === 'true') && Date.now() < end;)
+  await wait('评论授权入口说明用途并展示独立勾选项', `${dialog}?.innerText.includes('网易云评论授权') && ${consent}?.checked === false && ${visible(consent)} && ${consentStatus}?.textContent.includes('未授权')`)
+  await evaluate(`${scopeToggle}.focus()`)
+  await pressKey('Tab', 'Tab', 9)
+  await wait('Tab 聚焦到带键盘焦点态的授权复选框', `document.activeElement === ${consent} && ${consent}.matches('input[type="checkbox"]:focus-visible')`)
+  await pressKey(' ', 'Space', 32)
+  await wait('空格勾选后只显示待确认', `${consent}?.checked === true && ${consentStatus}?.textContent.includes('待确认') && !${done}`)
+  await pressKey(' ', 'Space', 32)
+  await wait('再次按空格可以取消勾选', `${consent}?.checked === false && ${consentStatus}?.textContent.includes('未授权')`)
+  const beforeSelection = requests.length
+  await click(`${consent}.labels[0]`)
+  await wait('点击整行授权标签也能勾选', `${consent}?.checked === true && ${consentStatus}?.textContent.includes('待确认')`)
+  for (const end = Date.now() + 8000; !requests.slice(beforeSelection).some(entry => entry.params.get('comments') === 'true') && Date.now() < end;)
     await delay(50)
-  assert.ok(requests.some(entry => entry.params.get('comments') === 'true' && !entry.params.has('library') && !entry.params.has('collections') && !entry.params.has('history')))
-  await evaluate(`(async () => {
-    const { acceptPlaybackGrant } = await import('/src/services/player/playback-session.ts')
-    await acceptPlaybackGrant({ userId: '801', displayName: '评论测试账号', avatarUrl: null }, {
-      token: 'C'.repeat(43), expiresAt: new Date(Date.now() + 90000).toISOString(), comments: true, isVip: false, vipLevel: null,
-    });
-    location.hash = ${JSON.stringify(playlistPath)};
+  assert.ok(requests.slice(beforeSelection).some(entry => entry.params.get('comments') === 'true' && !entry.params.has('library') && !entry.params.has('collections') && !entry.params.has('history')))
+  await wait('授权二维码加载完成后仍保持待确认状态', `${qr}?.naturalWidth > 0 && ${consentStatus}?.textContent.includes('待确认')`)
+  assert.equal(await evaluate(`getComputedStyle(${qr}).filter`), 'none', '扫码前二维码保持清晰')
+  await screenshot('authorization-pending')
+  commentQrStatus = 'scanned'
+  await wait('旧网关只返回扫码状态时模糊二维码并继续等待手机确认', String.raw`(() => {
+    const square = ${scannedSquare}
+    const image = ${qr}
+    if (!square || !image?.naturalWidth || !square.contains(image) || ${visible(account)} || ${visible(scanPreview)}) return false
+    const blurred = [image, image.parentElement, square].some(element => {
+      const radius = getComputedStyle(element).filter.match(/blur\(([\d.]+)px\)/)
+      return Number(radius?.[1]) >= 1
+    })
+    return blurred && ${dialog}?.innerText.includes('已扫码') && ${consentStatus}?.textContent.includes('待确认') && !${done}
   })()`)
+  await evaluate(`Promise.allSettled(${qr}.getAnimations().map(animation => animation.finished)).then(() => true)`)
+  commentQrStatus = 'scanned-with-preview'
+  await wait('手机确认前在模糊二维码中央显示扫码昵称和头像，权限仍待确认', `(() => {
+    const square = ${scannedSquare}
+    const preview = ${scanPreview}
+    const image = ${qr}
+    const avatar = ${scanAvatar}
+    return square?.contains(preview) && square.contains(image) && image.naturalWidth > 0 &&
+      [image, image.parentElement, square].some(layer => getComputedStyle(layer).filter.includes('blur(')) &&
+      preview.textContent.includes(${JSON.stringify(fixtureScanPreview.displayName)}) && !preview.textContent.includes('UID') &&
+      avatar?.naturalWidth === 72 && avatar.currentSrc === ${JSON.stringify(fixtureScanPreview.avatarUrl)} &&
+      ${consentStatus}?.textContent.includes('待确认') && !${done} && !${visible(account)}
+  })()`)
+  await evaluate(`Promise.allSettled(${scanPreview}.getAnimations().map(animation => animation.finished)).then(() => true)`)
+  await screenshot('authorization-scanned')
+  await send('Emulation.setDeviceMetricsOverride', { width: 560, height: 480, deviceScaleFactor: 1, mobile: false })
+  await wait('窄窗连接弹窗及可滚动内容位于窗口内', `(() => {
+    const { top, bottom, left, right } = ${dialog}.getBoundingClientRect()
+    const content = ${dialog}.querySelector('.panel-scroll')
+    return top >= 0 && bottom <= innerHeight && left >= 0 && right <= innerWidth && content.clientHeight > 0
+  })()`)
+  commentQrStatus = 'authorized-without-comments'
+  const retryAuth = dialogButton('重新扫码')
+  await wait('平台确认登录但没有评论授权时仍显示未授权并可重试', `${consentStatus}?.textContent.includes('未授权') && ${clickable(retryAuth)} && !${done}`)
+  await wait('手机确认后使用已验证的真实昵称和 UID，缺头像时显示占位', `${authorizedSquare}?.contains(${account}) && ${account}.innerText.includes('首次扫码账号') && ${account}.innerText.includes('801') && ${visible(avatarFallback)} && !${avatar} && !${visible(scanPreview)}`)
+  commentQrStatus = 'waiting'
+  await click(retryAuth)
+  await wait('重试保留本次申请，清除旧账号并换回清晰二维码', `${consent}?.checked === true && ${consentStatus}?.textContent.includes('待确认') && ${qr}?.naturalWidth > 0 && getComputedStyle(${qr}).filter === 'none' && !${visible(account)} && !${visible(scanPreview)}`)
+  commentQrStatus = 'scanned-with-preview'
+  await wait('新一次扫码可以显示本次预览', `${scannedSquare}?.contains(${scanPreview}) && ${visible(scanPreview)}`)
+  commentQrStatus = 'expired'
+  await wait('二维码过期后立即移除未获确认的账号预览', `${dialog}?.innerText.includes('二维码已过期') && ${clickable(retryAuth)} && !${visible(scanPreview)} && !${visible(account)} && !${done}`)
+  commentQrStatus = 'waiting'
+  await click(retryAuth)
+  await wait('重扫不复用过期预览', `${qr}?.naturalWidth > 0 && getComputedStyle(${qr}).filter === 'none' && !${visible(scanPreview)}`)
+  await send('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
+  })
+  commentQrStatus = 'authorized'
+  await wait('实际收到权限回执后才显示授权生效', `${dialog}?.innerText.includes('评论权限已生效') && ${consentStatus}?.textContent.includes('已授权') && ${clickable(done)}`)
+  await wait('账号卡片在原二维码区域显示已确认的头像、昵称和 UID', `(() => {
+    const square = ${authorizedSquare}
+    const profile = ${account}
+    const image = ${avatar}
+    const bounds = square?.getBoundingClientRect()
+    const scroll = square?.closest('.panel-scroll')?.getBoundingClientRect()
+    return square?.contains(profile) && profile.innerText.includes('评论测试账号') && profile.innerText.includes('801') &&
+      image?.naturalWidth === 72 && image.currentSrc === ${JSON.stringify(fixtureAvatarUrl)} && square.getAnimations({ subtree: true }).length === 0 &&
+      bounds.top >= scroll.top - 1 && bounds.bottom <= scroll.bottom + 1
+  })()`)
+  assert.equal(await evaluate(`${consent}.checked && ${consent}.disabled`), true, '授权完成后复选框保持勾选且禁用')
+  await screenshot('authorization-granted')
+  await click(done)
+  await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false })
   await wait('从扫码返回后歌单可操作', `location.hash === ${JSON.stringify(playlistPath)} && !!${play} && !${dialog}`)
   await click(play)
   await wait('已授权账号的歌曲评论入口可用', `!!${bottom} && !${bottom}.disabled`)
   await click(bottom)
-  await wait('评论发布入口就绪', `!!(${button('发表评论')})`)
+  await wait('已授权状态和评论发布入口都可见', `${grantedAccess}?.textContent.includes('评论权限已开启') && !!(${button('发表评论')}) && !${authLink}`)
   const likeAction = select('[aria-label="查看 歌曲评论作者 的评论点赞状态"]')
   await wait('评论行显示操作', `!!${likeAction}`)
   await click(likeAction)
@@ -782,8 +987,14 @@ async function checkCommentActions(origin) {
   await wait('确认平台尚未点赞后可再次手动提交', `${dialog}?.innerText.includes('尚未点赞')`)
   await click(dialogButton('点赞'))
   await wait('仅平台读回后显示点赞', `!!(${dialogButton('取消点赞')}) && ${panel}.innerText.includes('9 赞')`)
-  await evaluate(`(async () => { const { clearPlaybackGrant } = await import('/src/services/player/playback-session.ts'); clearPlaybackGrant(); })()`)
-  await wait('撤销授权后关弹窗并回到公开评论', `!${dialog} && !!${authLink}`)
+  // 使用播放器已加载的模块地址，开发服务器的查询参数不能被省略。
+  await evaluate(`(async () => {
+    const session = performance.getEntriesByType('resource').find(({ name }) =>
+      new URL(name).pathname.endsWith('/src/services/player/playback-session.ts'))
+    const { clearPlaybackGrant } = await import(session?.name ?? '/src/services/player/playback-session.ts')
+    clearPlaybackGrant()
+  })()`)
+  await wait('撤销授权后关弹窗并回到公开评论', `!${dialog} && !!${authLink} && ${publicAccess}?.textContent.includes('仅可浏览')`)
   assert.equal(writeCalls().length, 4)
   assert.ok(writeCalls().every(entry => entry.authorized))
   console.log('通过独立评论授权、提交与回复回执、点赞读回及撤销保护')
@@ -842,7 +1053,7 @@ try {
         )
     }
   })
-  try {
+  browserChecks: try {
     const { targetId } = await send('Target.createTarget', {
       url: 'about:blank',
     })
@@ -855,6 +1066,8 @@ try {
       patterns: [
         { urlPattern: '*/api/v1/*' },
         { urlPattern: `${emojiBase}*.png` },
+        { urlPattern: fixtureAvatarUrl },
+        { urlPattern: fixtureScanPreview.avatarUrl },
       ],
     })
     await send('Emulation.setDeviceMetricsOverride', {
@@ -874,6 +1087,11 @@ try {
         localStorage.setItem('miraiMusic.publicPlaylists.v1', JSON.stringify(${JSON.stringify([playlist])}))
       }`,
     })
+    if (process.argv.includes('--authorization-only')) {
+      await checkCommentActions(origin)
+      assert.deepEqual(errors, [])
+      break browserChecks
+    }
     await send('Page.navigate', {
       url: `${origin}/#/playlist?playlist=netease%3A${playlist.id}`,
     })
@@ -937,7 +1155,8 @@ try {
       `${panel}.querySelector('[data-mv-comment-location]')?.textContent.includes('江苏')`
     )
     const density = await commentDensity()
-    assert.equal(density.rows, 10, '密度夹具完整渲染一页的十条评论')
+    assert.equal(density.rows, commentsPageSize, '首页完整渲染三十条主评论')
+    assert.equal(await evaluate(`${panel}.querySelector('[data-music-comments-page-summary]')?.textContent.trim().includes('每页 30 条')`), true)
     assert.ok(
       density.visible >= 8,
       `900px 高度可完整看到至少八条短评，实测 ${JSON.stringify(density)}`
@@ -968,16 +1187,23 @@ try {
     )
     const lastPageButton = button(`第 ${lastPage} 页`)
     await wait(
-      '首页显示 106 条评论与可直接打开的 8 页根评论',
+      '首页显示 106 条评论与可直接打开的 3 页主评论',
       `${panel}.innerText.includes('${knownTotal} 条评论') &&
         ${panel}.innerText.includes('共 ${lastPage} 页') &&
         ${clickable(lastPageButton)}`
     )
     const beforeJump = requests.length
+    await click(button('下一页'))
+    await wait(
+      '第二页从第 31 条主评论开始并滚回正文顶部',
+      `${commentsList}.firstElementChild?.innerText.includes(${JSON.stringify(secondPageContent)}) &&
+        ${commentsList}.children.length === ${commentsPageSize} && ${commentsScroll}.scrollTop === 0`
+    )
     await click(lastPageButton)
     await wait(
       '直接打开末页的评论，页码标记及下一页状态同步',
-      `${panel}.innerText.includes(${JSON.stringify(lastPageContent)}) &&
+      `${commentsList}.firstElementChild?.innerText.includes(${JSON.stringify(lastPageContent)}) &&
+        ${commentsList}.children.length === ${knownTopLevel % commentsPageSize} &&
         (${lastPageButton})?.getAttribute('aria-current') === 'page' &&
         !(${button('下一页')})`
     )
@@ -1074,7 +1300,7 @@ try {
         request =>
           request.path.endsWith('/tracks/301/comments') &&
           request.params.get('sort') === 'hot' &&
-          request.params.get('pageSize') === '10' &&
+          request.params.get('pageSize') === String(commentsPageSize) &&
           !request.params.has('cursor')
       )
     )

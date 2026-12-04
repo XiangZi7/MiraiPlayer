@@ -137,7 +137,7 @@ function playTrack(position: number): void {
   if (track !== undefined) controller()?.playTracks(queue, track)
 }
 
-// 完整读取公开歌单后更新本机副本，关闭弹窗或授权变化时取消读取。
+// 保留公开歌单的完整顺序后更新本机副本，提示平台未返回详情的位置数。
 async function importPublicPlaylist(): Promise<void> {
   const playlist = view.detail?.playlist
   if (!open.value || !account.value || playlist?.visibility !== 'public' || pendingImport) return
@@ -148,7 +148,8 @@ async function importPublicPlaylist(): Promise<void> {
     const publicPlaylist = await fetchLinkedPlaylist('netease', playlist.id, request.signal)
     request.signal.throwIfAborted()
     player.saveImportedPlaylist(publicPlaylist)
-    notify(`已保存《${publicPlaylist.title || playlist.title}》 · ${publicPlaylist.tracks.length} 首`)
+    const missing = publicPlaylist.tracks.filter(track => track.metadataUnavailable === true).length
+    notify(`已保存《${publicPlaylist.title || playlist.title}》 · ${publicPlaylist.tracks.length} 首${missing ? `，${missing} 首平台暂未提供详情` : ''}`)
   } catch (error) {
     if (!request.signal.aborted)
       notify(error instanceof Error ? error.message : '无法导入公开歌单。', 'error')
