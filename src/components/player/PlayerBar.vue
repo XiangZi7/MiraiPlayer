@@ -7,6 +7,7 @@ import PlayerTrackMetadata from '@/components/player/PlayerTrackMetadata.vue'
 import BaseChoiceMenu from '@/components/ui/BaseChoiceMenu.vue'
 import { computed, toRefs } from 'vue'
 import { usePlayer } from '@/composables/usePlayer'
+import { platformAccountPlatforms } from '@/composables/useCatalogCapabilities'
 import { isLinkedMusicPlatform, playbackQualityKeys, playbackQualityLabel, playbackQualityOptions } from '@/constants/music'
 import { platformNames } from '@/services/player/catalog'
 import { tuneWeaveAccounts, tuneWeaveDesktop } from '@/services/player/tuneweave-session'
@@ -91,9 +92,12 @@ const qualityOptions = computed(() => playbackQualityOptions(sourcePlatform.valu
     title: [option.label, option.membership, detail].filter(Boolean).join(' · '),
   }
 }))
-const accountInstruction = computed(() => needsPlaybackAccount.value
-  ? `${tuneWeaveDesktop ? '' : '在桌面版'}连接${qualityPlatformName.value}账号后可切换档位`
-  : '')
+const accountInstruction = computed(() => {
+  const platform = sourcePlatform.value
+  return needsPlaybackAccount.value && platform && platformAccountPlatforms.value.includes(platform)
+    ? `连接${qualityPlatformName.value}账号后可切换档位`
+    : ''
+})
 const qualityHint = computed(() => {
   const bitrate = state.actualBitrateKbps ? `${state.actualBitrateKbps} kbps` : ''
   const data = actualSize.value ? `${preview.value ? '试听流量' : '音源流量'}约 ${actualSize.value}` : ''

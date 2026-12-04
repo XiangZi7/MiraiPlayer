@@ -2,7 +2,6 @@
 import {
   computed,
   nextTick,
-  onMounted,
   onBeforeUnmount,
   reactive,
   toRefs,
@@ -12,6 +11,7 @@ import {
 } from 'vue'
 import { useEventListener, useResizeObserver } from '@vueuse/core'
 import { linkedMusicPlatforms, type LinkedMusicPlatform } from '@/api'
+import { platformAccountPlatforms } from '@/composables/useCatalogCapabilities'
 import type { LinkedProfile, LinkedProfiles } from '@/stores/player'
 import { platformNames } from '@/services/player/catalog'
 import { publicAvatar } from '@/services/public-avatar'
@@ -36,7 +36,11 @@ const latest = computed(
 const avatar = computed(() =>
   publicAvatar((playbackAccount.value ?? latest.value)?.avatarUrl)
 )
-const favoriteIdentity = computed(() => tuneWeaveAccounts.kugou ?? tuneWeaveAccounts.kuwo)
+const favoriteAccounts = computed(() => ({
+  kugou: platformAccountPlatforms.value.includes('kugou') ? tuneWeaveAccounts.kugou : null,
+  kuwo: platformAccountPlatforms.value.includes('kuwo') ? tuneWeaveAccounts.kuwo : null,
+}))
+const favoriteIdentity = computed(() => favoriteAccounts.value.kugou ?? favoriteAccounts.value.kuwo)
 const identity = computed(() => playbackAccount.value ?? latest.value ?? favoriteIdentity.value)
 const name = computed(() => identity.value?.displayName || (identity.value ? '音乐账号' : '访客'))
 const statusIcons = {
@@ -47,18 +51,20 @@ const statusIcons = {
 }
 // 优先显示有权同步收藏的账号状态，公开资料保留单独的关联标识。
 const rows = computed(() => platforms.map(platform => {
-  const status = platform !== 'netease' && tuneWeaveAccounts[platform] ? '收藏已连接'
+  const status = platform !== 'netease' && favoriteAccounts.value[platform] ? '收藏已连接'
     : props.profiles[platform] || (platform === 'netease' && playbackAccount.value)
     ? '已关联' : platform === 'kuwo' ? '公开资料' : '扫码连接'
   return { platform, status, icon: statusIcons[status] }
 }))
 
-// 窗口重载或重新获得焦点时，以原生内存中的登录身份同步本窗口。
+// 网关确认或窗口重新聚焦后，只同步已开启的原生账号摘要。
 function refreshFavoriteAccounts(): void {
-  for (const platform of ['kugou', 'kuwo'] as const)
-    void refreshTuneWeaveAccount(platform).catch(() => {})
+  for (const platform of platformAccountPlatforms.value) {
+    if (platform === 'kugou' || platform === 'kuwo')
+      void refreshTuneWeaveAccount(platform).catch(() => {})
+  }
 }
-onMounted(refreshFavoriteAccounts)
+watch(platformAccountPlatforms, refreshFavoriteAccounts, { immediate: true })
 useEventListener(window, 'focus', refreshFavoriteAccounts)
 
 // 响应式状态

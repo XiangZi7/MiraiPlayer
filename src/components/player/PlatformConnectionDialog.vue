@@ -31,6 +31,7 @@ const props = withDefaults(
     initialMode?: Mode
     expandedScope?: 'library' | 'collections' | 'comments'
     optionsOpen?: boolean
+    accountSupported?: boolean
     loginSupported?: boolean
     loginStatus?: LoginViewStatus
     loginQrCodeUrl?: string
@@ -81,8 +82,10 @@ const platformLabel = computed(() =>
 const profileSupported = computed(
   () => props.platform === 'netease' || props.platform === 'kuwo'
 )
-const favoritePlatform = computed(() => props.platform === 'kuwo' || props.platform === 'kugou' ? props.platform : null)
-const catalogPlatform = computed<CatalogAccountPlatform | null>(() => catalogAccountPlatforms.find(platform => props.platform === platform) ?? null)
+const favoritePlatform = computed(() => props.accountSupported && (props.platform === 'kuwo' || props.platform === 'kugou') ? props.platform : null)
+const catalogPlatform = computed<CatalogAccountPlatform | null>(() =>
+  props.accountSupported ? catalogAccountPlatforms.find(platform => props.platform === platform) ?? null : null
+)
 
 // 连接方式按实际平台能力显示，只有一种时省略选择器。
 const availableModes = computed(() => ([

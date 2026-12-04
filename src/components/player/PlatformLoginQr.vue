@@ -17,7 +17,8 @@ defineProps<{ src?: string; alt: string; message: string; loading?: boolean; fai
       <Icon :icon="uiIcons['loader-circle']" class="platform-qr-spinner size-6 motion-safe:animate-spin" />
     </div>
     <p class="mt-3 text-xs leading-relaxed text-white/75" role="status" aria-live="polite" data-platform-qr-status tabindex="-1">
-      {{ message }}<template v-if="failed">关闭后重新打开可重试。</template>
+      {{ message }}
+      <span v-if="failed" class="mt-1 block text-white/60">关闭后重新打开可重试。</span>
     </p>
   </div>
 </template>

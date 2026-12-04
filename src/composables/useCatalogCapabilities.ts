@@ -11,11 +11,12 @@ import {
 import { getSearchDiscoveryCapabilities, type SearchDiscoveryCapabilities } from '@/api/search-discovery'
 import { getAccountRecommendationModes, type AccountRecommendationMode } from '@/api/netease-home'
 import { getRecentHistoryPlatforms } from '@/api/recent-history'
-import { getTrackCatalogCapabilities, type TrackCatalogCapability } from '@/api/catalog-capabilities'
+import { getPlatformAccountCapabilities, getTrackCatalogCapabilities, type TrackCatalogCapability } from '@/api/catalog-capabilities'
 import { getPodcastPlatforms } from '@/api/podcasts'
 import { getAccountLibraryCapabilities, type AccountLibraryCapability } from '@/api/account-library'
 import { getAccountCollectionsCapabilities, type AccountCollectionsCapability } from '@/api/account-collections'
 import { getCommentActions, type CommentActionCapability } from '@/api/comment-actions'
+import { catalogAccountDesktop } from '@/services/player/catalog-account-session'
 import type { PlayerState } from '@/stores/player'
 
 const discovery = reactive({
@@ -35,6 +36,8 @@ const discovery = reactive({
   recentHistory: null as MusicPlatform[] | null,
   // 单曲能力与歌单、榜单和账号无关，QQ 试听只在服务明确公布时开放。
   trackCatalog: null as Partial<Record<MusicPlatform, TrackCatalogCapability>> | null,
+  // 只有后端确认账号网关及平台可用时才显示相应登录入口。
+  accountAuth: null as MusicPlatform[] | null,
   // 播客目录有独立的公开能力，不影响歌曲电台。
   podcasts: null as MusicPlatform[] | null,
   // 仅服务明确公布时开放账号歌单管理和扫码授权选项。
@@ -46,6 +49,8 @@ const discovery = reactive({
 })
 type Feature = Exclude<keyof typeof discovery, 'platformCheckFinished'>
 const requests = new Map<Feature, Promise<void>>()
+const ACCOUNT_AUTH_REFRESH_INTERVAL = 15_000
+let accountAuthCheckedAt = 0
 
 export const onlineCatalogPlatforms = computed(() =>
   linkedMusicPlatforms.filter(platform => !discovery.platforms || discovery.platforms.includes(platform))
@@ -74,6 +79,7 @@ export const contentImportPlatforms = computed(() =>
 )
 export const catalogPlatformsReady = computed(() => discovery.platformCheckFinished)
 export const playlistSearchPlatforms = computed(() => discovery.playlistSearch)
+export const platformAccountPlatforms = computed(() => catalogAccountDesktop ? discovery.accountAuth ?? [] : [])
 export const catalogMvCapabilities = computed(() => discovery.mvs)
 export const catalogSearchDiscovery = computed(() => discovery.searchDiscovery)
 export const accountRecommendationModes = computed(() => discovery.accountRecommendations ?? [])
@@ -107,9 +113,14 @@ export function rememberCatalogMvCapabilities(value: unknown): void {
   discovery.mvs = supported
 }
 
-// 复用已确认的平台和功能声明，并发页面只发起一次同类能力读取。
-function discoverFeature(feature: Feature): void {
-  if (discovery[feature] !== null || requests.has(feature)) return
+// 复用已确认的平台和功能声明；账号网关状态随进入页面或重新聚焦更新。
+function discoverFeature(feature: Feature, force = false): Promise<void> | undefined {
+  if (feature === 'accountAuth' && !catalogAccountDesktop) return
+  const existing = requests.get(feature)
+  if (existing) return existing
+  const ready = discovery[feature] !== null
+  if (ready && (feature !== 'accountAuth' || (!force && Date.now() - accountAuthCheckedAt < ACCOUNT_AUTH_REFRESH_INTERVAL)))
+    return
   const signal = AbortSignal.timeout(2_200)
   // 每条能力独立更新，服务未部署或临时失败时保持当前默认行为。
   async function load(): Promise<void> {
@@ -122,6 +133,11 @@ function discoverFeature(feature: Feature): void {
       discovery.recentHistory = supportedPlatforms(await getRecentHistoryPlatforms(signal))
     else if (feature === 'podcasts')
       discovery.podcasts = supportedPlatforms(await getPodcastPlatforms(signal))
+    else if (feature === 'accountAuth') {
+      const capabilities = await getPlatformAccountCapabilities(signal)
+      discovery.accountAuth = supportedPlatforms(capabilities?.platforms)
+      accountAuthCheckedAt = Date.now()
+    }
     else if (feature === 'accountLibrary') {
       const capabilities = await getAccountLibraryCapabilities(signal)
       if (Array.isArray(capabilities)) discovery.accountLibrary = capabilities
@@ -149,17 +165,26 @@ function discoverFeature(feature: Feature): void {
         discovery.searchDiscovery = capabilities
     }
   }
-  requests.set(feature, load().catch(() => {}).finally(() => {
+  const request = load().catch(() => {
+    if (feature === 'accountAuth') discovery.accountAuth = null
+  }).finally(() => {
     if (feature === 'platforms') discovery.platformCheckFinished = true
     requests.delete(feature)
-  }))
+  })
+  requests.set(feature, request)
+  return request
+}
+
+// 主动核对账号网关可跳过短缓存，窗口焦点更新仍复用刚取得的结果。
+export async function refreshPlatformAccountPlatforms(force = true): Promise<void> {
+  await discoverFeature('accountAuth', force)
 }
 
 // 页面只读取自己依赖的能力，返回页面时可重新探测临时失败的接口。
 export function useCatalogCapabilities(...features: Feature[]): void {
   // 同次挂载和激活共用正在运行的请求。
   function refresh(): void {
-    features.forEach(discoverFeature)
+    features.forEach(feature => discoverFeature(feature))
   }
   onMounted(refresh)
   onActivated(refresh)

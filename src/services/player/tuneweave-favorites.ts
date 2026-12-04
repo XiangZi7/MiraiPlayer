@@ -122,7 +122,7 @@ export async function readTuneWeaveFavorites(
   return { ids: [...ids], tracks: [...tracks.values()] }
 }
 
-// 旧曲库只提供 hash，按曲名歌手查本机 TuneWeave，完整结果中只有一个匹配编号才可写入。
+// 旧曲库只提供 hash，按曲名歌手查平台账号服务，完整结果中只有一个匹配编号才可写入。
 async function resolveKugouId(track: SourceTrack, signal: AbortSignal): Promise<string> {
   const hash = track.catalog!.id.toLowerCase()
   const query = [track.title, track.artist === '未知歌手' ? '' : track.artist].join(' ').trim().slice(0, 100)

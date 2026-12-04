@@ -11,12 +11,12 @@ import EmptyState from '@/components/ui/EmptyState.vue'
 import { usePlatformImport } from '@/composables/usePlatformImport'
 import { usePlatformQrLogin } from '@/composables/usePlatformQrLogin'
 import { useContentImportAccounts } from '@/composables/useContentImportAccounts'
-import { accountCollectionsCapability, accountLibraryCapability, contentImportPlatforms, neteaseCommentActions, recentHistoryPlatforms, useCatalogCapabilities } from '@/composables/useCatalogCapabilities'
+import { accountCollectionsCapability, accountLibraryCapability, contentImportPlatforms, neteaseCommentActions, platformAccountPlatforms, recentHistoryPlatforms, useCatalogCapabilities } from '@/composables/useCatalogCapabilities'
 import { isLinkedMusicPlatform } from '@/constants/music'
 import { defaultCover, platformNames } from '@/services/player/catalog'
 import { playbackAccount, playbackRevision } from '@/services/player/playback-session'
-import { catalogAccountDesktop, type CatalogAccountPlatform } from '@/services/player/catalog-account-session'
-import { tuneWeaveAccounts, tuneWeaveDesktop } from '@/services/player/tuneweave-session'
+import type { CatalogAccountPlatform } from '@/services/player/catalog-account-session'
+import { tuneWeaveAccounts } from '@/services/player/tuneweave-session'
 import { notify } from '@/services/notification'
 
 const KugouAccountPlaylists = defineAsyncComponent(() => import('@/pages/connect-account-playlists.vue'))
@@ -121,14 +121,20 @@ const publicCatalog = {
   migu: { caption: '搜索公开歌曲', action: '搜索歌曲' },
   soda: { caption: '歌曲编号或详情链接', action: '打开歌曲' },
 }
+const dialogAccountSupported = computed(() =>
+  state.dialogPlatform !== null && platformAccountPlatforms.value.includes(state.dialogPlatform)
+)
+const kugouAccountPlaylistsAvailable = computed(() =>
+  platformAccountPlatforms.value.includes('kugou') && !!tuneWeaveAccounts.kugou?.edition
+)
 const platformCards = computed(() => contentImportPlatforms.value.map(id => {
   const linked = isLinkedMusicPlatform(id)
   const account = accounts.value.get(id)
-  const opensDialog = linked || catalogAccountDesktop
-  const caption = account ?? (linked ? accountHints[id] : catalogAccountDesktop
+  const opensDialog = linked || platformAccountPlatforms.value.includes(id)
+  const caption = account ?? (linked ? accountHints[id] : opensDialog
     ? id === 'migu' ? '短信登录' : '扫码登录'
     : publicCatalog[id].caption)
-  const action = !linked && !catalogAccountDesktop ? `${platformNames[id]} · ${publicCatalog[id].action}` : `连接${platformNames[id]}`
+  const action = !linked && !opensDialog ? `${platformNames[id]} · ${publicCatalog[id].action}` : `连接${platformNames[id]}`
   return { id, linked, account, opensDialog, caption, action }
 }))
 const activeProfile = computed(() =>
@@ -142,7 +148,7 @@ const publicPlaylistPlatform = computed(() => {
 })
 const hasAccountOptions = computed(() => !!publicPlaylistPlatform.value ||
   (state.dialogPlatform === 'netease' && (!!accountLibraryCapability.value || !!accountCollectionsCapability.value)) ||
-  (state.dialogPlatform === 'kugou' && tuneWeaveDesktop && !!tuneWeaveAccounts.kugou?.edition))
+  (state.dialogPlatform === 'kugou' && kugouAccountPlaylistsAvailable.value))
 const optionsButtonClass = 'up-ghostbtn flex min-h-9 w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-[13px] font-semibold'
 const dialogInitialValue = computed(() => {
   const platform = state.dialogPlatform
@@ -180,20 +186,20 @@ function openDirectoryConnection(directory: NonNullable<typeof state.directoryIn
   state.scopeIntent = directory
 }
 
-// 网页端平台卡可直接进入对应的公开曲库搜索。
+// 仅开放公开曲库时，平台卡直接进入对应的搜索。
 function openPublicCatalog(platform: CatalogAccountPlatform): void {
   void router.push({ path: '/search', query: { platform, kind: 'tracks' } })
 }
 
-// 各平台卡只保留一个入口，有账号能力时统一打开连接弹窗。
+// 各平台卡只保留一个入口，按当前账号能力打开连接弹窗或公开曲库。
 function openPlatformCard(platform: MusicPlatform): void {
   if (!isLinkedMusicPlatform(platform)) {
-    if (catalogAccountDesktop) openConnectionDialog(platform, 'catalog')
+    if (platformAccountPlatforms.value.includes(platform)) openConnectionDialog(platform, 'catalog')
     else openPublicCatalog(platform)
     return
   }
   const canViewPublic = platform !== 'kugou' && !!importer.linkedProfiles.value[platform]
-  const nativeAccount = platform !== 'netease' && tuneWeaveDesktop && !!tuneWeaveAccounts[platform]
+  const nativeAccount = platform !== 'netease' && platformAccountPlatforms.value.includes(platform) && !!tuneWeaveAccounts[platform]
   openConnectionDialog(platform, nativeAccount ? 'favorites' : canViewPublic ? 'profile' : undefined)
   state.optionsOpen = canViewPublic || (platform === 'kugou' && nativeAccount)
 }
@@ -287,10 +293,19 @@ watch(
       path === '/connect' &&
       (platform === 'netease' || platform === 'kugou' || platform === 'kuwo')
     )
-      openConnectionDialog(platform, platform !== 'netease' && tuneWeaveDesktop ? 'favorites' : platform === 'kuwo' ? 'profile' : 'login')
+      openConnectionDialog(platform, platformAccountPlatforms.value.includes(platform) ? 'favorites' : platform === 'kuwo' ? 'profile' : 'login')
   },
   { immediate: true }
 )
+
+// 账号能力撤回时关闭纯登录弹窗，其余弹窗继续提供公开方式。
+watch(dialogAccountSupported, supported => {
+  if (!supported && state.dialogMode === 'catalog') state.dialogOpen = false
+})
+// 收起不可用的酷狗账号目录，避免再次启用时自动打开旧弹窗。
+watch(kugouAccountPlaylistsAvailable, available => {
+  if (!available) state.accountPlaylistsOpen = false
+})
 
 // 重试扫码前清除旧的主页错误，不改变已保存账号。
 function refreshLogin(): void {
@@ -618,7 +633,7 @@ onDeactivated(() => {
         >重试未完成项（{{ retryTasks.length }}）</BaseButton
       >
     </div>
-    <KugouAccountPlaylists v-if="tuneWeaveDesktop && tuneWeaveAccounts.kugou?.edition" v-model="state.accountPlaylistsOpen" />
+    <KugouAccountPlaylists v-if="kugouAccountPlaylistsAvailable" v-model="state.accountPlaylistsOpen" />
     <NeteaseAccountPlaylists v-if="accountLibraryCapability && playbackAccount?.library"
       v-model="state.neteaseLibraryOpen" :capability="accountLibraryCapability" />
     <!-- 收藏目录只供已授权账号查看，退出时随原目录一并卸载。 -->
@@ -635,6 +650,7 @@ onDeactivated(() => {
       :initial-mode="dialogMode"
       :expanded-scope="state.scopeIntent ?? undefined"
       :options-open="state.optionsOpen"
+      :account-supported="dialogAccountSupported"
       :login-supported="loginSupported"
       :login-status="loginStatus"
       :login-qr-code-url="loginQrCodeUrl"
@@ -668,7 +684,7 @@ onDeactivated(() => {
             {{ playbackAccount?.collections ? '查看网易云收藏与关注' : '授权网易云收藏与关注' }}
           </BaseButton>
         </template>
-        <BaseButton v-if="dialogPlatform === 'kugou' && tuneWeaveDesktop && tuneWeaveAccounts.kugou?.edition"
+        <BaseButton v-if="dialogPlatform === 'kugou' && kugouAccountPlaylistsAvailable"
           :class="optionsButtonClass" @click="openKugouAccountPlaylists">打开酷狗账号歌单</BaseButton>
       </template>
     </PlatformConnectionDialog>

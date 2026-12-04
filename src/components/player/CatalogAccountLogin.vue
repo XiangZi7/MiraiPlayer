@@ -116,7 +116,7 @@ function retire(cancel = true): void {
 function readableError(error: unknown): string {
   const message = error instanceof Error ? error.message : error
   return typeof message === 'string' && message.length <= 160 && /^[\p{Script=Han}a-z\d .:，、。？！（）…·-]+$/iu.test(message)
-    ? message : '账号操作未完成，请确认本机 TuneWeave 服务已启动后重试。'
+    ? message : '账号操作未完成，请稍后重试。'
 }
 
 // 终止本次流程后，在共用扫码区域保留失败状态；手工验证继续使用全局通知。
@@ -315,7 +315,7 @@ async function logout(): Promise<void> {
   <section class="catalog-account-login min-w-0">
     <div class="min-h-24" :aria-busy="state.operation === 'read' || qrLoading" :data-catalog-phase="phase">
       <Transition name="account-content" mode="out-in" @after-enter="focusStep">
-        <p v-if="!catalogAccountDesktop" key="desktop" class="text-sm text-white/75">请在 MiraiPlayer 桌面版连接本机 TuneWeave 服务。</p>
+        <p v-if="!catalogAccountDesktop" key="desktop" class="text-sm text-white/75">请在 MiraiPlayer 桌面版连接平台账号。</p>
         <div v-else-if="account" key="account" class="grid gap-1.5" data-catalog-account>
           <strong class="truncate text-sm" :title="account.name">{{ account.name || name + '用户' }}</strong>
           <span class="break-all text-xs text-white/70">UID {{ account.uid }}</span>

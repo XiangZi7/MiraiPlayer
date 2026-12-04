@@ -7,10 +7,11 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { createServer } from 'vite'
 import { renderSVG } from 'uqr'
 
-// 可单独运行 --platform-connect-only、--catalog-accounts-only、--browser-local-only 或 --replay-gain-only。
+// 可单独运行 --platform-connect-only、--account-availability-only、--catalog-accounts-only 或 --browser-local-only。
 // MIRAI_TEST_BROWSER 可指定 Chromium 浏览器，MIRAI_TEST_OUTPUT_DIR 可指定截图目录。
 const platforms = { netease: '网易云音乐', kugou: '酷狗音乐', kuwo: '酷我音乐' }
 const publicMusicPlatforms = ['qq', 'bilibili', 'migu', 'soda']
+const configuredAccountAuth = [200, { platforms: ['kugou', 'kuwo', ...publicMusicPlatforms] }]
 const publicPlatformQueries = {
   qq: { query: '试听测试', id: '003OUlho2HcRHC' },
   bilibili: { query: 'https://www.bilibili.com/audio/au13598', id: '13598' },
@@ -68,7 +69,7 @@ function playlist(platform, id, title, pageNum = 1, pageSize = 100) {
 }
 
 // 模拟一次平台失败和一个可控的迟到响应，保留真实路由、Axios 和 Pinia。
-async function mockPlatform(method, url, headers, postData) {
+async function mockPlatform(method, url, headers, postData, accountAuth) {
   const [, platform, api, first, last, mode] = url.pathname.replace('/api/v1', '').split('/')
   if (method === 'OPTIONS') return [204]
   const pageNum = Number(url.searchParams.get('pageNum') || 1)
@@ -97,6 +98,7 @@ async function mockPlatform(method, url, headers, postData) {
     return allowRecentHistory ? [200, ['netease']] : [404, { detail: 'Not Found' }]
   if (platform === 'platforms' && api === 'podcasts')
     return allowPodcasts ? [200, ['netease']] : [404, { detail: 'Not Found' }]
+  if (platform === 'platforms' && api === 'account-auth') return accountAuth
   if (platform === 'platforms' && api === 'account-library')
     return accountLibraryFixture ? [200, [{ platform: 'netease', playlistRead: true, playlistCreate: true,
       playlistRename: true, playlistTrackAdd: true, playlistTrackRemove: true, playlistTrackReorder: true }]] : [404, { detail: 'Not Found' }]
@@ -671,7 +673,7 @@ function send(method, params = {}, sessionId) {
 
 
 // 使用独立浏览器上下文，测试数据通过应用已有的存储入口载入。
-async function open(width, height, theme, profiles, imports = [playlist('kuwo', '660', '本地导入样本')], native = '') {
+async function open(width, height, theme, profiles, imports = [playlist('kuwo', '660', '本地导入样本')], native = '', accountAuth = configuredAccountAuth) {
   const { browserContextId } = await send('Target.createBrowserContext')
   const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId })
   const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true })
@@ -697,7 +699,7 @@ async function open(width, height, theme, profiles, imports = [playlist('kuwo', 
           body: bytes.toString('base64') })
         return
       }
-      const [responseCode, body] = await mockPlatform(request.method, new URL(request.url), request.headers, request.postData)
+      const [responseCode, body] = await mockPlatform(request.method, new URL(request.url), request.headers, request.postData, accountAuth)
       await call('Fetch.fulfillRequest', {
         requestId, responseCode,
         responseHeaders: Object.entries({ 'access-control-allow-origin': '*',
@@ -1059,6 +1061,7 @@ try {
   })
 
   if (process.argv.includes('--platform-connect-only')) await checkPlatformConnections()
+  else if (process.argv.includes('--account-availability-only')) await checkAccountAvailability()
   else if (process.argv.includes('--catalog-accounts-only')) await checkCatalogAccountLogin()
   else if (process.argv.includes('--podcast-only')) await checkPodcasts()
   else if (process.argv.includes('--radio-alignment-only')) await checkRadioAlignment()
@@ -1086,6 +1089,7 @@ try {
       await checkRadioAlignment()
       await checkRomanization()
       await checkPlatformConnections()
+      await checkAccountAvailability()
       await checkAccountLibrary()
       await checkCatalogAccountLogin()
     }
@@ -1221,6 +1225,97 @@ async function checkPlatformConnections() {
     }
     assert.ok(!requests.some(request => publicMusicPlatforms.includes(request.platform) && request.api === 'auth'))
     console.log('通过七平台能力发现、侧栏账号计数与总量提示、旧网关回退、双材质宽窄布局、共享弹窗焦点和公开曲库搜索跳转')
+  } finally {
+    enablePublicMusicPlatforms = false
+  }
+}
+
+// 账号能力和公开曲库分别由网关声明。故障、待探测和未配置平台仍可从平台卡搜索。
+async function checkAccountAvailability() {
+  enablePublicMusicPlatforms = true
+  const catalogLoginCards = `[...document.querySelectorAll('[data-panel="connect"] [data-platform-account]')].map(button => button.dataset.platformAccount)`
+  const visibleAccountRatio = `${sidebarAccountCount}?.textContent.replace(/\\s/g, '')`
+  const publicQr = select('#platform-connection-dialog img[alt*="登录二维码"]')
+  const favoriteMode = connectionMode('favorites')
+  const unsupportedHttp = [
+    [404, { detail: 'Not Found' }],
+    [503, { detail: { code: 'upstream_error' } }],
+  ]
+  // 平台卡的替代动作可用键盘操作，并真正进入对应平台的公开曲库。
+  async function openPublicSearch(page, platform) {
+    const entry = select(`[data-plat-card="${platform}"] [data-platform-search="${platform}"]`)
+    await page.wait('没有账号能力时仍有可用的公开曲库入口 ' + platform,
+      `!!${entry} && !${entry}.disabled && !${entry}.getAttribute('aria-haspopup')`)
+    await page.evaluate(`${entry}.focus()`)
+    await page.key('Enter')
+    await page.wait('公开曲库入口从键盘直达当前平台 ' + platform,
+      `location.hash === '#/search?platform=${platform}&kind=tracks' && !${platformConnectionDialog} &&
+      !!${select(`[data-panel="search"] [data-search-source="${platform}"][aria-pressed="true"]`)}`)
+    await page.navigate('/connect')
+  }
+  // 打开公开资料关联，不应自动退到未配置的桌面播放与收藏登录。
+  async function checkLegacyKugou(page, nativeAvailable) {
+    await page.click(platformOptions('kugou'))
+    await page.wait('酷狗公开资料扫码不依赖桌面连接配置', `${publicQr}?.naturalWidth > 0`)
+    assert.equal(await page.evaluate(`!!${favoriteMode}`), nativeAvailable)
+    await page.key('Escape')
+    await page.wait('已关闭旧平台连接', `!${platformConnectionDialog}`)
+  }
+  // 公开链接和关闭面板不发起原生验证，尤其不会尝试发送验证码。
+  async function expectNoNativeVerification(page) {
+    assert.equal(await page.evaluate(`window.catalogAccountIpc.legacyBegins.length === 0 &&
+      !window.catalogAccountIpc.calls.some(call => call.command === 'tuneweave_catalog_begin_login' || call.action === 'send_sms')`), true)
+  }
+  try {
+    for (const response of unsupportedHttp) {
+      const start = requests.length
+      const page = await open(1020, 680, 'frosted', {}, [], 'catalog-accounts', response)
+      await page.navigate('/connect')
+      for (const end = Date.now() + 8000; !requests.slice(start).some(request => request.platform === 'platforms' && request.api === 'account-auth') && Date.now() < end;)
+        await delay(30)
+      assert.ok(requests.slice(start).some(request => request.platform === 'platforms' && request.api === 'account-auth'))
+      await page.wait('账号配置接口不可用时七张卡片可见，但仅三家可关联', `${platformCards}.length === 7 &&
+        ${visibleAccountRatio} === '0/3' && ${platformAccountCount} === '0/3'`)
+      assert.deepEqual(await page.evaluate(catalogLoginCards), [])
+      for (const platform of publicMusicPlatforms) await openPublicSearch(page, platform)
+      await checkLegacyKugou(page, false)
+      await page.click(platformOptions('netease'))
+      await page.wait('网易云公开扫码不受桌面配置接口影响', `${publicQr}?.naturalWidth > 0`)
+      await page.key('Escape')
+      await page.wait('关闭网易云公开扫码', `!${platformConnectionDialog}`)
+      await expectNoNativeVerification(page)
+    }
+
+    const capabilities = Promise.withResolvers()
+    try {
+      const page = await open(1020, 680, 'liquid', {
+        kuwo: { userId: '907', syncedAt: 2, displayName: '酷我账号' },
+      }, [], 'catalog-accounts', capabilities.promise)
+      await page.navigate('/connect')
+      await page.wait('网关还在探测时先提供公开入口并保留已关联数据', `${platformCards}.length === 7 &&
+        ${visibleAccountRatio} === '1/3' && ${platformAccountCount} === '1/3'`)
+      assert.deepEqual(await page.evaluate(catalogLoginCards), [])
+      await openPublicSearch(page, 'qq')
+      capabilities.resolve([200, { platforms: ['kugou', 'bilibili', 'migu'] }])
+      await page.wait('已配置的 B 站和咪咕才提供账号入口，页内和侧栏分母同步', `${catalogLoginCards}.join() === 'bilibili,migu' &&
+        ${visibleAccountRatio} === '1/5' && ${platformAccountCount} === '1/5'`)
+      await openPublicSearch(page, 'soda')
+      await checkLegacyKugou(page, true)
+      await page.click(platformOptions('kuwo'))
+      await page.wait('酷我没有桌面配置时保留已关联的公开资料入口', `${platformConnectionDialog}?.querySelector('input[type="text"]')?.value === '907'`)
+      assert.equal(await page.evaluate(`!!${favoriteMode}`), false)
+      await page.key('Escape')
+      await page.wait('已关闭酷我公开资料', `!${platformConnectionDialog}`)
+      await expectNoNativeVerification(page)
+      await page.click(select('[data-platform-account="bilibili"]'))
+      await page.wait('已配置的 B 站保留可用登录弹窗并能自动取码',
+        `${platformConnectionDialog}?.querySelector('img[data-catalog-qr]')?.naturalWidth > 0`)
+      await page.key('Escape')
+      await page.wait('已关闭 B 站扫码', `!${platformConnectionDialog}`)
+    } finally {
+      capabilities.resolve([503, { detail: { code: 'upstream_error' } }])
+    }
+    console.log('通过账号能力旧服、故障、探测中与部分配置时的入口降级、账号计数及无原生验证请求')
   } finally {
     enablePublicMusicPlatforms = false
   }

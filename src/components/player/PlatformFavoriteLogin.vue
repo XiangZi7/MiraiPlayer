@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, useId, watch } from 'vue'
-import { openUrl } from '@tauri-apps/plugin-opener'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import SlidingTabs from '@/components/ui/SlidingTabs.vue'
 import PlatformLoginQr from '@/components/player/PlatformLoginQr.vue'
@@ -20,7 +19,6 @@ import {
 
 const props = defineProps<{ platform: TuneWeavePlatform }>()
 const id = useId()
-const setupUrl = 'https://github.com/MOPELotus/TuneWeave#快速开始'
 const kugouEditions = [
   { value: 'standard', label: kugouEditionNames.standard },
   { value: 'concept', label: kugouEditionNames.concept },
@@ -92,15 +90,6 @@ function failChallenge(error: unknown): void {
   cancelChallenge()
   if (props.platform === 'kugou') state.qrError = errorMessage(error)
   else notify(errorMessage(error), 'error')
-}
-
-// 桌面端在系统浏览器打开 TuneWeave 项目的本机启动说明。
-function openSetup(event: MouseEvent): void {
-  if (!tuneWeaveDesktop) return
-  event.preventDefault()
-  void openUrl(setupUrl).catch(() =>
-    notify('无法打开 TuneWeave 安装说明。', 'error')
-  )
 }
 
 // 酷狗定时查询手机确认结果；酷我只在用户提交验证码时核验一次。
@@ -314,34 +303,18 @@ onBeforeUnmount(cancelChallenge)
         v-else-if="!tuneWeaveDesktop"
         class="m-0 text-[12px] leading-relaxed text-white/70"
       >
-        请在 MiraiPlayer 桌面版连接本机 TuneWeave 服务，登录后可以切换音质并同步{{
+        请在 MiraiPlayer 桌面版登录，登录后可以切换音质并同步{{
           name
         }}收藏。
-        <a
-          :href="setupUrl"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="underline underline-offset-2"
-          @click="openSetup"
-          >安装说明</a
-        >
       </p>
       <div
         v-else
         key="login"
       >
         <p class="mt-0 mb-3 text-[12px] leading-relaxed text-white/65">
-          先在本机启动 TuneWeave（127.0.0.1:7832）。登录后，可以切换{{
+          登录后可以切换{{
             name
           }}的播放音质并同步收藏。退出播放器后需重新登录。
-          <a
-            :href="setupUrl"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="underline underline-offset-2"
-            @click="openSetup"
-            >安装说明</a
-          >
         </p>
         <template v-if="platform === 'kugou'">
           <p

@@ -1,4 +1,4 @@
-use reqwest::{Client, Method, StatusCode, Url};
+use reqwest::{Client, Method, StatusCode, Url, header::HeaderValue};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -11,9 +11,10 @@ use tauri::{State, WebviewWindow};
 pub(crate) mod account_playlists;
 pub(crate) mod catalog_auth;
 
-const BASE: &str = "http://127.0.0.1:7832";
-const UNAVAILABLE: &str = "无法连接本机 TuneWeave，请确认服务已在 127.0.0.1:7832 启动";
-const INVALID: &str = "TuneWeave 返回了无法核实的数据";
+const DEFAULT_BACKEND_ORIGIN: &str = "https://music-api.yxcr.top";
+const INVALID_ORIGIN: &str = "MiraiMusic-Server 平台账号服务地址无效";
+const UNAVAILABLE: &str = "无法连接 MiraiMusic-Server，请检查服务地址和网络";
+const INVALID: &str = "MiraiMusic-Server 返回了无法核实的平台数据";
 const CHANGED: &str = "当前平台账号或登录操作已更改";
 const UNCERTAIN: &str = "未能确认平台收藏结果，请刷新喜欢歌单核对";
 
@@ -91,7 +92,7 @@ impl Accounts {
     }
 }
 
-// 只允许已经载入播放器的主窗口发起本地音乐服务请求。
+// 只允许已经载入播放器的主窗口发起平台账号请求。
 fn require_main_window(window: &WebviewWindow) -> Result<(), String> {
     if window.label() != "main" {
         return Err("请在主窗口管理平台账号".into());
@@ -178,17 +179,53 @@ impl Reply {
             400 => "平台拒绝了请求，请检查输入或重新开始验证",
             401 => "平台验证未通过，请重新登录",
             403 => "当前平台账号未授权这项操作",
+            404 if !self.body["ok"].is_boolean() && self.body["detail"] == "Not Found" => {
+                "MiraiMusic-Server 尚未部署平台账号网关"
+            }
             404 | 410 => "登录已到期或平台资源不存在",
             409 => "平台账号或歌单已变化，请刷新后核对",
-            422 => "当前 TuneWeave 版本或平台账号不支持这项操作",
+            422 => "当前平台账号服务不支持这项操作",
             429 => "平台请求过于频繁，请稍后再试",
-            _ => "TuneWeave 未能取得平台确认，请稍后核对",
+            502 | 503 | 504 => "MiraiMusic-Server 暂时无法连接平台账号服务，请稍后重试",
+            _ => "MiraiMusic-Server 未能取得平台确认，请稍后核对",
         }
         .into())
     }
 }
 
-// 仅请求回环服务的固定 API，关闭代理、重定向和自动重试，限制响应大小。
+// 使用与公开曲库一致的构建期地址，禁止渲染进程选择凭据的发送目标。
+fn configured_backend() -> &'static str {
+    option_env!("VITE_APP_BASE_API")
+        .filter(|value| !value.is_empty())
+        .unwrap_or(DEFAULT_BACKEND_ORIGIN)
+}
+
+// 在可信的 HTTPS 或回环联调地址下追加固定账号入口，保留自建服务的路径前缀。
+fn platform_account_endpoint(origin: &str) -> Result<Url, String> {
+    let mut endpoint = Url::parse(origin.trim_end_matches('/')).map_err(|_| INVALID_ORIGIN)?;
+    let host = endpoint.host_str().ok_or(INVALID_ORIGIN)?;
+    let local = host == "localhost"
+        || host
+            .trim_matches(['[', ']'])
+            .parse::<IpAddr>()
+            .is_ok_and(|address| address.is_loopback());
+    if !(endpoint.scheme() == "https" || (endpoint.scheme() == "http" && local))
+        || !endpoint.username().is_empty()
+        || endpoint.password().is_some()
+        || endpoint.query().is_some()
+        || endpoint.fragment().is_some()
+    {
+        return Err(INVALID_ORIGIN.into());
+    }
+    endpoint
+        .path_segments_mut()
+        .map_err(|_| INVALID_ORIGIN)?
+        .pop_if_empty()
+        .extend(["api", "v1", "platform-account", "request"]);
+    Ok(endpoint)
+}
+
+// 旧有播放与收藏入口共用同一个 MiraiMusic-Server 平台账号接口。
 async fn request(
     platform: Platform,
     method: Method,
@@ -199,8 +236,33 @@ async fn request(
     request_for(platform.name(), method, path, body, token).await
 }
 
-// 由各自的已知平台枚举调用，凭据只能发给固定的本机服务。
+// 新旧平台均通过固定后端入口转发已经校验的业务方法与相对路径。
 async fn request_for(
+    platform: &str,
+    method: Method,
+    path: &str,
+    body: Option<Value>,
+    token: Option<&str>,
+) -> Result<Reply, String> {
+    let endpoint = platform_account_endpoint(configured_backend())?;
+    request_platform_account(endpoint, platform, method, path, body, token).await
+}
+
+// 退出先清理本机状态，再在后台限时撤销该会话的服务端凭据。
+fn release_platform_account(platform: &'static str, credential: String) {
+    tauri::async_runtime::spawn(async move {
+        let path = format!("auth/session?platform={platform}");
+        let _ = tokio::time::timeout(
+            Duration::from_secs(5),
+            request_for(platform, Method::DELETE, &path, None, Some(&credential)),
+        )
+        .await;
+    });
+}
+
+// 关闭代理、重定向和自动重试，且仅让原生请求持有敏感凭据。
+async fn request_platform_account(
+    endpoint: Url,
     platform: &str,
     method: Method,
     path: &str,
@@ -215,20 +277,27 @@ async fn request_for(
         .timeout(Duration::from_secs(130))
         .build()
         .map_err(|_| UNAVAILABLE)?;
-    let mut req = client.request(method, format!("{BASE}/v1/{path}"));
-    if let Some(token) = token {
-        req = req.header("X-TuneWeave-Credential", token);
-    }
+    let mut payload = json!({"platform": platform, "method": method.as_str(), "path": path});
     if let Some(body) = body {
-        req = req
-            .header("Content-Type", "application/json")
-            .body(body.to_string());
+        payload["body"] = body;
+    }
+    let mut req = client
+        .post(endpoint)
+        .header("Content-Type", "application/json")
+        .body(payload.to_string());
+    if let Some(token) = token {
+        if !valid_secret(token) {
+            return Err(INVALID.into());
+        }
+        let mut value = HeaderValue::from_str(token).map_err(|_| INVALID)?;
+        value.set_sensitive(true);
+        req = req.header("X-TuneWeave-Credential", value);
     }
     let mut response = req.send().await.map_err(|error| {
         if error.is_connect() {
             UNAVAILABLE
         } else {
-            "等待本机 TuneWeave 响应失败"
+            "等待 MiraiMusic-Server 响应失败"
         }
     })?;
     let status = response.status();
@@ -252,7 +321,13 @@ async fn request_for(
         }
         bytes.extend_from_slice(&chunk);
     }
-    let body: Value = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
+    let body: Value = serde_json::from_slice(&bytes).map_err(|_| {
+        if status.is_server_error() {
+            UNAVAILABLE
+        } else {
+            INVALID
+        }
+    })?;
     if rotated.is_none() {
         rotated = credential_for(&body["meta"]["caller_credential"], platform).map(str::to_owned);
     }
@@ -507,18 +582,22 @@ pub fn tuneweave_cancel_login(
     Ok(())
 }
 
-// 立即丢弃当前平台的内存凭据，并使正在进行的登录失效。
+// 立即结束本机登录和待确认流程，并撤销已释放的主会话与补充授权。
 #[tauri::command]
 pub fn tuneweave_logout(
     window: WebviewWindow,
     state: State<'_, Accounts>,
     platform: Platform,
 ) -> Result<(), String> {
-    let mut login = state.slot(&window, platform)?.state()?;
-    login.generation += 1;
-    login.pending = None;
-    login.session = None;
-    login.supplement = None;
+    let sessions = {
+        let mut login = state.slot(&window, platform)?.state()?;
+        login.generation += 1;
+        login.pending = None;
+        [login.session.take(), login.supplement.take()]
+    };
+    for session in sessions.into_iter().flatten() {
+        release_platform_account(platform.name(), session.credential);
+    }
     Ok(())
 }
 
@@ -692,7 +771,7 @@ pub(crate) async fn kugou_public_search(
     {
         return Err("酷狗搜索参数无效".into());
     }
-    let mut url = reqwest::Url::parse(BASE).map_err(|_| INVALID)?;
+    let mut url = platform_account_endpoint(configured_backend())?;
     url.query_pairs_mut()
         .append_pair("platform", "kugou")
         .append_pair("type", "track")
@@ -1117,6 +1196,137 @@ pub async fn tuneweave_playback(
         return Err("此歌曲的酷我音源需要平台内容接口处理，请选择其他音质".into());
     }
     playback_result(result.data()?, platform, &reference, quality)
+}
+
+#[cfg(test)]
+mod platform_account_transport_tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+
+    // 区分旧服务未注册网关的框架响应与平台自己的 404 或事务过期。
+    #[test]
+    fn missing_account_gateway_is_not_a_login_expiry() {
+        let missing_gateway = Reply {
+            status: StatusCode::NOT_FOUND,
+            body: json!({"detail": "Not Found"}),
+            rotated: None,
+        };
+        assert_eq!(
+            missing_gateway.data().unwrap_err(),
+            "MiraiMusic-Server 尚未部署平台账号网关"
+        );
+        for status in [StatusCode::NOT_FOUND, StatusCode::GONE] {
+            let platform_error = Reply {
+                status,
+                body: json!({"ok": false, "error": {"message": "Not Found"}}),
+                rotated: None,
+            };
+            assert_eq!(
+                platform_error.data().unwrap_err(),
+                "登录已到期或平台资源不存在"
+            );
+        }
+    }
+
+    #[test]
+    fn account_endpoint_preserves_deployment_prefix_and_rejects_unsafe_origins() {
+        for (origin, url) in [
+            (
+                "https://music-api.yxcr.top",
+                "https://music-api.yxcr.top/api/v1/platform-account/request",
+            ),
+            (
+                "https://example.test/music/",
+                "https://example.test/music/api/v1/platform-account/request",
+            ),
+            (
+                "http://[::1]:4000",
+                "http://[::1]:4000/api/v1/platform-account/request",
+            ),
+        ] {
+            assert_eq!(platform_account_endpoint(origin).unwrap().as_str(), url);
+        }
+        for origin in [
+            "http://example.test",
+            "http://localhost.example.test",
+            "https://user:secret@example.test/",
+            "https://example.test?token=x",
+            "https://example.test/#other",
+            "file:///tmp/mirai",
+        ] {
+            assert_eq!(
+                platform_account_endpoint(origin).unwrap_err(),
+                INVALID_ORIGIN
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn account_transport_posts_bounded_envelope_and_retains_safe_error_and_rotation() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}/music", listener.local_addr().unwrap());
+        let service = std::thread::spawn(move || {
+            let (mut connection, _) = listener.accept().unwrap();
+            connection
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut reader = BufReader::new(&mut connection);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert_eq!(
+                line,
+                "POST /music/api/v1/platform-account/request HTTP/1.1\r\n"
+            );
+            let mut headers = std::collections::HashMap::new();
+            loop {
+                line.clear();
+                assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+                let (key, value) = line.split_once(':').unwrap();
+                headers.insert(key.to_ascii_lowercase(), value.trim().to_owned());
+            }
+            assert_eq!(headers["x-tuneweave-credential"], "twc1_fixture_initial");
+            assert_eq!(headers["content-type"], "application/json");
+            let mut bytes = vec![0; headers["content-length"].parse().unwrap()];
+            reader.read_exact(&mut bytes).unwrap();
+            let envelope: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(
+                envelope,
+                json!({
+                    "platform":"kugou", "method":"DELETE", "path":"account/favorites/tracks/kugou:27"
+                })
+            );
+
+            let body = r#"{"ok":false,"error":{"message":"private provider detail"}}"#;
+            write!(
+                connection,
+                "HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nContent-Length: {}\r\nX-TuneWeave-Updated-Credential: qq=twc1_other, kugou=twc1_fixture_rotated\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        });
+        let response = tokio::time::timeout(
+            Duration::from_secs(10),
+            request_platform_account(
+                platform_account_endpoint(&base).unwrap(),
+                "kugou",
+                Method::DELETE,
+                "account/favorites/tracks/kugou:27",
+                None,
+                Some("twc1_fixture_initial"),
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        service.join().unwrap();
+        assert_eq!(response.status, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(response.rotated.as_deref(), Some("twc1_fixture_rotated"));
+        assert_eq!(response.data().unwrap_err(), "平台请求过于频繁，请稍后再试");
+    }
 }
 
 #[cfg(test)]

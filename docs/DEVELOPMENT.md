@@ -65,7 +65,7 @@ Windows 10 阴影留白通过原生鼠标命中计算切换穿透，点击交给
 | 酷我   | 桌面收藏使用手机号和短信验证码                  | 支持           | 支持             |
 | 酷狗   | 公开资料扫码，桌面收藏可选标准版或概念版扫码    | 可关联扫码取得的公开身份 | 支持 |
 
-网易云与酷狗的公开资料扫码使用 MiraiMusic-Server 的短期身份接口。平台确认 UID 后才接受公开资料。网易云继续读取同一 UID 的公开歌单，读取失败可在已确认身份面板重试。酷狗和酷我的桌面收藏授权另由本机 TuneWeave 提供，凭据只保留在原生进程内存中。验证账号切换和收藏写回的步骤见[平台连接说明](platforms.md#桌面版连接酷狗或酷我的收藏账号)。
+网易云与酷狗的公开资料扫码使用 MiraiMusic-Server 的短期身份接口。平台确认 UID 后才接受公开资料。网易云继续读取同一 UID 的公开歌单，读取失败可在已确认身份面板重试。酷狗和酷我的桌面收藏授权通过 MiraiMusic-Server 的平台账号网关，原生进程只保留当前授权标识。验证账号切换和收藏写回的步骤见[平台连接说明](platforms.md#桌面版连接酷狗或酷我的收藏账号)。
 
 顶栏头像使用 28px 视觉尺寸、36px 点击区域，用户与设置图标统一为 16px，弱化外圈避免抢过窗口按钮。右上只显示公开头像或中性用户图标，不显示固定演示用户；悬停、点击或方向键可打开三个平台选项，支持 Home/End、Escape、焦点移出与外部点击关闭。设置入口在头像旁；侧栏不再包含用户/设置或桌面小窗入口。刷新公开歌单不会丢失同一账号头像，也不会复用另一 UID 的头像。
 
@@ -140,7 +140,9 @@ pnpm tauri build --debug --no-bundle
 
 `node scripts/library-playlists.browser.mjs --browser-local-only` 使用浏览器实际解码本机 WAV，验证文件加入、正常点播和重载后的会话清理。`--account-library-only` 使用模拟网关覆盖批量分享导入和失败重试、独立扫码、公开歌单完整分页、歌单写入读回和授权撤销。
 
-`node scripts/library-playlists.browser.mjs --catalog-accounts-only` 用 Chromium 和模拟原生 IPC 验证 QQ、B 站和汽水扫码、咪咕短信、补充验证、退出及取消后的迟到回执。真实账号联调需要在本机运行 TuneWeave，汽水还需要相应的签名链。
+`node scripts/library-playlists.browser.mjs --catalog-accounts-only` 用 Chromium 和模拟原生 IPC 验证 QQ、B 站和汽水扫码、咪咕短信、补充验证、退出及取消后的迟到回执。原生平台账号网关沿用构建时的 `VITE_APP_BASE_API`。真实账号联调需要在 MiraiMusic-Server 配置私有 TuneWeave 服务，汽水还需要相应的服务端签名链。
+
+`node scripts/library-playlists.browser.mjs --account-availability-only` 验证旧网关、网关故障和仅部分平台开放时的平台卡、公开搜索与侧栏计数。桌面主窗通过 `GET /api/v1/platforms/account-auth` 读取已就绪的平台登录方式。
 
 ### 本机 PCM 播放衔接引擎
 

@@ -15,3 +15,8 @@ export interface TrackCatalogCapability {
 export function getTrackCatalogCapabilities(signal: AbortSignal) {
   return httpGet<Partial<Record<MusicPlatform, TrackCatalogCapability>>>('/platforms/catalog', { signal })
 }
+
+// 只读后端公布的账号网关能力，独立于公开曲库。
+export function getPlatformAccountCapabilities(signal: AbortSignal) {
+  return httpGet<{ platforms?: unknown } | null>('/platforms/account-auth', { signal })
+}

@@ -3,10 +3,11 @@ import { toRef, toRefs } from 'vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import { computed, nextTick, watch, useTemplateRef } from 'vue'
 import { useRouter } from 'vue-router'
+import { useEventListener } from '@vueuse/core'
 import type { Playlist } from '@/stores/player'
 import { usePlayer } from '@/composables/usePlayer'
 import { useI18n } from 'vue-i18n'
-import { contentImportPlatforms, podcastPlatforms, useCatalogCapabilities } from '@/composables/useCatalogCapabilities'
+import { contentImportPlatforms, podcastPlatforms, refreshPlatformAccountPlatforms, useCatalogCapabilities } from '@/composables/useCatalogCapabilities'
 import { useContentImportAccounts } from '@/composables/useContentImportAccounts'
 import { defaultCover, isLinkedMusicPlatform } from '@/constants/music'
 import { catalogAccountDesktop, refreshCatalogAccount } from '@/services/player/catalog-account-session'
@@ -15,13 +16,14 @@ const { state, tracks, controller } = usePlayer()
 const { t } = useI18n()
 useCatalogCapabilities('podcasts', 'platforms', 'trackCatalog')
 const { accounts, accountPlatforms } = useContentImportAccounts(toRef(state, 'linkedProfiles'))
-// 页面重载时从原生内存恢复账号摘要，打开内容导入之前也能看到实际计数。
-watch(contentImportPlatforms, platforms => {
+// 网关确认可用后从原生内存恢复账号摘要，打开内容导入之前也能看到实际计数。
+watch(accountPlatforms, (platforms, previous) => {
   if (!catalogAccountDesktop) return
   for (const platform of platforms) {
-    if (!isLinkedMusicPlatform(platform)) void refreshCatalogAccount(platform).catch(() => {})
+    if (!isLinkedMusicPlatform(platform) && !previous?.includes(platform)) void refreshCatalogAccount(platform).catch(() => {})
   }
 }, { immediate: true })
+if (catalogAccountDesktop) useEventListener(window, 'focus', () => { void refreshPlatformAccountPlatforms(false) })
 const router = useRouter()
 const sidebarRoot = useTemplateRef<HTMLElement>('sidebarRoot')
 const albums = computed(() => firstTrackIndices(tracks, 'album', true))

@@ -1,5 +1,6 @@
 use super::{
-    CHANGED, INVALID, Reply, credential_for, numeric_id, request_for, require_main_window,
+    CHANGED, INVALID, Reply, credential_for, numeric_id, release_platform_account, request_for,
+    require_main_window,
 };
 use reqwest::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
@@ -58,7 +59,7 @@ pub(crate) struct CatalogAccount {
 struct CatalogSession {
     account: CatalogAccount,
     // 仅原生内存保留账号凭据，查询公开资料时从不序列化它。
-    _credential: String,
+    credential: String,
 }
 
 #[derive(Clone, Copy)]
@@ -159,13 +160,13 @@ impl AccountState {
         Ok(view)
     }
 
-    // 本机退出立即释放凭据，并废弃当前流程以拒绝之后到达的确认结果。
-    fn logout(&mut self) {
+    // 本机退出后取出旧凭据，并废弃当前流程以拒绝迟到的确认结果。
+    fn logout(&mut self) -> Option<String> {
         if let Some(attempt) = self.pending.take() {
             self.cancel(attempt.id);
         }
-        self.session = None;
         self.confirmed_flow = None;
+        self.session.take().map(|session| session.credential)
     }
 }
 
@@ -514,11 +515,11 @@ fn finish_account(
         } else {
             expected
         },
-        _credential: verified.rotated.unwrap_or_else(|| token.to_owned()),
+        credential: verified.rotated.unwrap_or_else(|| token.to_owned()),
     })
 }
 
-// 启动本机账号验证。任何失败均只释放该次流程，保留此前已核验的账号。
+// 启动平台账号验证。任何失败均只释放该次流程，保留此前已核验的账号。
 #[tauri::command]
 pub(crate) async fn tuneweave_catalog_begin_login(
     window: WebviewWindow,
@@ -680,14 +681,17 @@ pub(crate) fn tuneweave_catalog_account(
         .map(|session| session.account.clone()))
 }
 
-// 退出当前平台的本机账号，不主动注销用户在官方应用的会话。
+// 退出本机账号后撤销 MiraiMusic-Server 会话，保留用户在官方应用的登录。
 #[tauri::command]
 pub(crate) fn tuneweave_catalog_logout(
     window: WebviewWindow,
     state: State<'_, CatalogAccounts>,
     platform: CatalogPlatform,
 ) -> Result<(), String> {
-    state.state(&window, platform)?.logout();
+    let credential = state.state(&window, platform)?.logout();
+    if let Some(credential) = credential {
+        release_platform_account(platform.name(), credential);
+    }
     Ok(())
 }
 
@@ -864,7 +868,7 @@ mod tests {
             verified_reply("qq", "103"),
         )
         .unwrap();
-        assert_eq!(verified._credential, "twc1_replaced");
+        assert_eq!(verified.credential, "twc1_replaced");
         let mut activity = AccountState::default();
         let generation = activity.begin(FIRST.into()).unwrap();
         let output = activity.confirm(generation, verified).unwrap();
@@ -882,7 +886,7 @@ mod tests {
         activity.cancel(FIRST.into());
         assert!(activity.begin(FIRST.into()).is_err());
         let old = activity.begin(SECOND.into()).unwrap();
-        activity.logout();
+        assert!(activity.logout().is_none());
         assert!(activity.matching(old).is_err());
 
         let mut activity = AccountState::default();
@@ -895,12 +899,31 @@ mod tests {
                 uid: "81".into(),
                 name: "测试".into(),
             },
-            _credential: "twc1_private".into(),
+            credential: "twc1_private".into(),
         };
         activity.confirm(latest, session).unwrap();
         assert!(activity.session.is_some());
         activity.cancel(SECOND.into());
         assert!(activity.session.is_none());
         assert!(activity.confirmed_flow.is_none());
+    }
+
+    // 退出只交回本次已确认的服务端凭据，后续重复退出不再撤销其他会话。
+    #[test]
+    fn logout_extracts_only_current_server_credential() {
+        let mut activity = AccountState::default();
+        let generation = activity.begin(FIRST.into()).unwrap();
+        let session = CatalogSession {
+            account: CatalogAccount {
+                uid: "81".into(),
+                name: "测试".into(),
+            },
+            credential: "twc1_current".into(),
+        };
+        activity.confirm(generation, session).unwrap();
+        assert_eq!(activity.logout().as_deref(), Some("twc1_current"));
+        assert!(activity.session.is_none());
+        assert!(activity.confirmed_flow.is_none());
+        assert!(activity.logout().is_none());
     }
 }
