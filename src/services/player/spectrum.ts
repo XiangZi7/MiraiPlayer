@@ -75,7 +75,8 @@ export function createSpectrum(
   let banner:
     { canvas: HTMLCanvasElement; paint: CanvasRenderingContext2D } | undefined
   let dots:
-    { canvas: HTMLCanvasElement; paint: CanvasRenderingContext2D | null } | undefined
+    | { canvas: HTMLCanvasElement; paint: CanvasRenderingContext2D | null }
+    | undefined
   // 提取点图仅由同位点 2D 版在可见实频帧使用，WebGL 合成直接消费每列能量。
   let dotsImage: HTMLImageElement | undefined
   let dotsImageReady = false
@@ -193,8 +194,7 @@ export function createSpectrum(
       const goal = dotsFade * DOTS_MAX_ALPHA * smoothed
       const current = dotAlphas[col]!
       dotAlphas[col] =
-        current +
-        Math.max(-maxStep, Math.min(maxStep, goal - current))
+        current + Math.max(-maxStep, Math.min(maxStep, goal - current))
     }
     if (dots && import.meta.env.DEV) {
       dots.canvas.dataset.dotsFade = dotsFade.toFixed(3)
@@ -202,16 +202,26 @@ export function createSpectrum(
         value.toFixed(3)
       ).join(',')
       // 平滑前的每列目标一并发布，供 QA 量化平滑前后的帧间跳变差。
-      dots.canvas.dataset.dotsTarget = Array.from(dotTargets, value => value.toFixed(3)).join(',')
+      dots.canvas.dataset.dotsTarget = Array.from(dotTargets, value =>
+        value.toFixed(3)
+      ).join(',')
     }
   }
 
   // WebGL 与底栏共用同一采样时钟；暂停时最后一帧通知首页释放合成层。
   function publishDots(timestamp: number): void {
     if (!dots || dots.canvas.dataset.dotsRenderer !== 'three') return
-    dots.canvas.dispatchEvent(new CustomEvent<BannerSpectrumFrame>('halftone-frame', {
-      detail: { timestamp, fade: dotsFade, live: mode === 'live', alphas: dotAlphas, targets: dotTargets },
-    }))
+    dots.canvas.dispatchEvent(
+      new CustomEvent<BannerSpectrumFrame>('halftone-frame', {
+        detail: {
+          timestamp,
+          fade: dotsFade,
+          live: mode === 'live',
+          alphas: dotAlphas,
+          targets: dotTargets,
+        },
+      })
+    )
   }
 
   // 隐藏横幅、撤换源或禁用动效时清空包络，下一次可见播放由零重新淡入。
@@ -237,7 +247,12 @@ export function createSpectrum(
   function paintDots(timestamp = 0): void {
     if (!dots || destroyed) return
     const { canvas, paint } = dots
-    if (reduced.matches || !enabled || canvas.dataset.dotsSuspended || !canvas.isConnected) {
+    if (
+      reduced.matches ||
+      !enabled ||
+      canvas.dataset.dotsSuspended ||
+      !canvas.isConnected
+    ) {
       if (dotsStamp !== undefined) resetDots()
       return
     }
@@ -311,7 +326,14 @@ export function createSpectrum(
 
   // 模式或动效开关变化后启动点阵过渡循环；已在目标态时不做无谓排帧。
   function kickDotsFade(): void {
-    if (!dots || destroyed || mode === 'live' || !dotsFade || dotsFadeFrame !== undefined) return
+    if (
+      !dots ||
+      destroyed ||
+      mode === 'live' ||
+      !dotsFade ||
+      dotsFadeFrame !== undefined
+    )
+      return
     dotsFadeFrame = requestAnimationFrame(fadeDots)
   }
 
@@ -612,7 +634,12 @@ export function createSpectrum(
   function update(): void {
     if (destroyed || !paint) return
     if (!hasVisibleOutput) {
-      if (frame !== undefined || dotsFadeFrame !== undefined || mode !== 'static') stop()
+      if (
+        frame !== undefined ||
+        dotsFadeFrame !== undefined ||
+        mode !== 'static'
+      )
+        stop()
       return
     }
     if (!enabled || reduced.matches || !(playback?.playing ?? !audio.paused)) {
@@ -620,7 +647,11 @@ export function createSpectrum(
       return
     }
     // 加载、缓冲或无跨域权限的真实曲目不绘制模拟峰值。
-    if (!playback?.demo && !pcmAnalyser && (audio.paused || audio.ended || audio.readyState < 3)) {
+    if (
+      !playback?.demo &&
+      !pcmAnalyser &&
+      (audio.paused || audio.ended || audio.readyState < 3)
+    ) {
       stop()
       return
     }
@@ -707,8 +738,14 @@ export function createSpectrum(
       cancelDockRelease()
       dockHasPeaks = false
     }
-    const needed = dockVisible ||
-      !!(strip?.isConnected && !strip.dataset.bannerSuspended && strip.clientWidth && strip.clientHeight)
+    const needed =
+      dockVisible ||
+      !!(
+        strip?.isConnected &&
+        !strip.dataset.bannerSuspended &&
+        strip.clientWidth &&
+        strip.clientHeight
+      )
     if (needed !== hasVisibleOutput) {
       hasVisibleOutput = needed
       update()
@@ -718,8 +755,10 @@ export function createSpectrum(
   }
 
   reduced.addEventListener('change', update)
-  const bannerVisibilityObserver = typeof MutationObserver === 'undefined'
-    ? undefined : new MutationObserver(syncVisibleOutputs)
+  const bannerVisibilityObserver =
+    typeof MutationObserver === 'undefined'
+      ? undefined
+      : new MutationObserver(syncVisibleOutputs)
   const observer =
     typeof ResizeObserver === 'undefined'
       ? undefined
@@ -738,7 +777,10 @@ export function createSpectrum(
     if (banner) {
       banner.canvas.dataset.spectrumMode = mode === 'live' ? 'live' : 'static'
       observer?.observe(banner.canvas)
-      bannerVisibilityObserver?.observe(banner.canvas, { attributes: true, attributeFilter: ['data-banner-suspended'] })
+      bannerVisibilityObserver?.observe(banner.canvas, {
+        attributes: true,
+        attributeFilter: ['data-banner-suspended'],
+      })
       paintBanner()
     }
     syncVisibleOutputs()
@@ -754,7 +796,13 @@ export function createSpectrum(
     dotsImage = undefined
     dotsImageReady = false
     dots = canvas
-      ? { canvas, paint: canvas.dataset.dotsRenderer === 'three' ? null : canvas.getContext('2d') }
+      ? {
+          canvas,
+          paint:
+            canvas.dataset.dotsRenderer === 'three'
+              ? null
+              : canvas.getContext('2d'),
+        }
       : undefined
     if (dots) {
       dots.canvas.dataset.spectrumMode = mode === 'live' ? 'live' : 'static'

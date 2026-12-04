@@ -10,7 +10,13 @@ export * from '@/api/mv'
 
 export const linkedMusicPlatforms = ['netease', 'kugou', 'kuwo'] as const
 export type LinkedMusicPlatform = (typeof linkedMusicPlatforms)[number]
-export const musicPlatforms = [...linkedMusicPlatforms, 'qq', 'bilibili', 'migu', 'soda'] as const
+export const musicPlatforms = [
+  ...linkedMusicPlatforms,
+  'qq',
+  'bilibili',
+  'migu',
+  'soda',
+] as const
 export type MusicPlatform = (typeof musicPlatforms)[number]
 export type PublicProfilePlatform = Exclude<LinkedMusicPlatform, 'kugou'>
 export type CatalogCollectionKind = 'artist' | 'album'
@@ -175,7 +181,8 @@ export async function getSearchSuggestions(
       signal.aborted ||
       !(error instanceof Error) ||
       error.name !== 'route_not_found'
-    ) throw error
+    )
+      throw error
   }
   const result = await searchCatalog(platform, keyword, 1, 8, signal)
   if (result.platform !== platform || !Array.isArray(result.tracks))
@@ -201,66 +208,130 @@ export function getPlaylistSearchPlatforms(signal: AbortSignal) {
 
 // 按关键词搜索所选平台的公开歌单，列表仅获取摘要。
 export function searchCatalogPlaylists(
-  platform: MusicPlatform, q: string, pageNum: number, pageSize: number, signal: AbortSignal
+  platform: MusicPlatform,
+  q: string,
+  pageNum: number,
+  pageSize: number,
+  signal: AbortSignal
 ) {
   return httpGet<PlaylistSearchPage>(`/${platform}/search/playlists`, {
-    params: { q, pageNum, pageSize }, signal,
+    params: { q, pageNum, pageSize },
+    signal,
   })
 }
 
 // 读取平台的公开热门歌单，账号与播放凭据不参与请求。
 export function getPopularPlaylists(
-  platform: MusicPlatform, pageNum: number, pageSize: number, signal: AbortSignal,
+  platform: MusicPlatform,
+  pageNum: number,
+  pageSize: number,
+  signal: AbortSignal,
   filters?: { category?: string; order?: string }
 ) {
   return httpGet<PopularPlaylistPage>(`/${platform}/playlists/popular`, {
-    params: { pageNum, pageSize, ...filters }, signal,
+    params: { pageNum, pageSize, ...filters },
+    signal,
   })
 }
 
 // 读取该平台实际支持的歌单分类和排序选项。
-export function getPlaylistBrowseFilters(platform: MusicPlatform, signal: AbortSignal) {
-  return httpGet<PlaylistBrowseFilters>(`/${platform}/playlists/filters`, { signal })
+export function getPlaylistBrowseFilters(
+  platform: MusicPlatform,
+  signal: AbortSignal
+) {
+  return httpGet<PlaylistBrowseFilters>(`/${platform}/playlists/filters`, {
+    signal,
+  })
 }
 
 // 读取同平台曲目详情，为旧歌单和精简列表补齐作品说明。
-export function getCatalogTrack(platform: MusicPlatform, id: string, signal: AbortSignal, kugouAlbumAudioId?: string | null) {
-  const params = platform === 'kugou' && kugouAlbumAudioId ? { kugouAlbumAudioId } : undefined
-  return httpGet<CatalogTrack>(`/${platform}/tracks/${encodeURIComponent(id)}`, { signal, params })
+export function getCatalogTrack(
+  platform: MusicPlatform,
+  id: string,
+  signal: AbortSignal,
+  kugouAlbumAudioId?: string | null
+) {
+  const params =
+    platform === 'kugou' && kugouAlbumAudioId
+      ? { kugouAlbumAudioId }
+      : undefined
+  return httpGet<CatalogTrack>(
+    `/${platform}/tracks/${encodeURIComponent(id)}`,
+    { signal, params }
+  )
 }
 
 // 按平台目录的稳定编号读取一页歌手作品或专辑曲目。
 export async function getCatalogCollection(
-  platform: MusicPlatform, kind: CatalogCollectionKind, id: string,
-  pageNum: number, pageSize: number, signal: AbortSignal
+  platform: MusicPlatform,
+  kind: CatalogCollectionKind,
+  id: string,
+  pageNum: number,
+  pageSize: number,
+  signal: AbortSignal
 ) {
   const collection = kind === 'artist' ? 'artists' : 'albums'
   try {
-    return await httpGet<CatalogCollectionPage>(`/${platform}/${collection}/${encodeURIComponent(id)}`, {
-      params: { pageNum, pageSize }, signal,
-    })
+    return await httpGet<CatalogCollectionPage>(
+      `/${platform}/${collection}/${encodeURIComponent(id)}`,
+      {
+        params: { pageNum, pageSize },
+        signal,
+      }
+    )
   } catch (error) {
     if (error instanceof Error && error.name === 'route_not_found')
-      throw new Error('当前音乐服务尚未提供这个目录接口，请更新 MiraiMusic-Server 后重试。')
+      throw new Error(
+        '当前音乐服务尚未提供这个目录接口，请更新 MiraiMusic-Server 后重试。'
+      )
     throw error
   }
 }
 
 // 旧版曲库只有展示名称时，回查同一平台的原曲；仅接受与所点署名唯一对应的编号。
 export async function resolveCatalogCollectionId(
-  platform: MusicPlatform, kind: CatalogCollectionKind, trackId: string, name: string, signal: AbortSignal,
-  kugouAlbumAudioId?: string | null,
+  platform: MusicPlatform,
+  kind: CatalogCollectionKind,
+  trackId: string,
+  name: string,
+  signal: AbortSignal,
+  kugouAlbumAudioId?: string | null
 ): Promise<string> {
-  const track = await getCatalogTrack(platform, trackId, signal, kugouAlbumAudioId)
-  const sameTrack = platform === 'kugou' ? track.id.toLowerCase() === trackId.toLowerCase() : track.id === trackId
-  if (track.platform !== platform || !sameTrack) throw new Error('返回的歌曲与所选平台曲目不一致。')
-  if (platform === 'kugou' && kugouAlbumAudioId && track.kugouAlbumAudioId !== kugouAlbumAudioId)
+  const track = await getCatalogTrack(
+    platform,
+    trackId,
+    signal,
+    kugouAlbumAudioId
+  )
+  const sameTrack =
+    platform === 'kugou'
+      ? track.id.toLowerCase() === trackId.toLowerCase()
+      : track.id === trackId
+  if (track.platform !== platform || !sameTrack)
+    throw new Error('返回的歌曲与所选平台曲目不一致。')
+  if (
+    platform === 'kugou' &&
+    kugouAlbumAudioId &&
+    track.kugouAlbumAudioId !== kugouAlbumAudioId
+  )
     throw new Error('酷狗未确认所选专辑版本的曲目编号。')
   if (!('artistRefs' in track) && !('albumRef' in track))
-    throw new Error('音乐服务尚未返回歌手和专辑编号，请更新 MiraiMusic-Server 后重试。')
-  const refs = kind === 'artist' ? track.artistRefs : track.albumRef ? [track.albumRef] : []
+    throw new Error(
+      '音乐服务尚未返回歌手和专辑编号，请更新 MiraiMusic-Server 后重试。'
+    )
+  const refs =
+    kind === 'artist'
+      ? track.artistRefs
+      : track.albumRef
+        ? [track.albumRef]
+        : []
   const id = creditedCollectionId(refs, name)
-  if (!id) throw new Error('音乐服务未返回可确认的' + (kind === 'artist' ? '歌手' : '专辑') + '编号。')
+  if (!id)
+    throw new Error(
+      '音乐服务未返回可确认的' +
+        (kind === 'artist' ? '歌手' : '专辑') +
+        '编号。'
+    )
   return id
 }
 
@@ -278,17 +349,30 @@ export function resolveCatalogPlaylist(
 }
 
 // 首页两处网易云推荐共用前十份公开摘要，按各自的展示数量取用。
-export function getRecommendedPlaylists(signal: AbortSignal): Promise<PublicPlaylistSummary[]> {
-  return httpGet<PublicPlaylistSummary[]>('/netease/playlists/recommended', { params: { pageSize: 10 }, signal })
+export function getRecommendedPlaylists(
+  signal: AbortSignal
+): Promise<PublicPlaylistSummary[]> {
+  return httpGet<PublicPlaylistSummary[]>('/netease/playlists/recommended', {
+    params: { pageSize: 10 },
+    signal,
+  })
 }
 
 // 读取网易云单曲的相似歌曲，供心动模式与私人雷达现算队列。
-export function getSimilarTracks(trackId: string, signal: AbortSignal): Promise<CatalogTrack[]> {
-  return httpGet<CatalogTrack[]>(`/netease/tracks/${encodeURIComponent(trackId)}/similar`, { signal })
+export function getSimilarTracks(
+  trackId: string,
+  signal: AbortSignal
+): Promise<CatalogTrack[]> {
+  return httpGet<CatalogTrack[]>(
+    `/netease/tracks/${encodeURIComponent(trackId)}/similar`,
+    { signal }
+  )
 }
 
 // 将本设备的网易云授权只发给对应平台的每日推荐接口。
-export function getAccountDailyTracks(signal: AbortSignal): Promise<CatalogTrack[]> {
+export function getAccountDailyTracks(
+  signal: AbortSignal
+): Promise<CatalogTrack[]> {
   const token = playbackBearer()
   if (!token) return Promise.reject(new Error('需要网易云登录授权'))
   return httpGet<CatalogTrack[]>('/netease/auth/recommendations/daily', {

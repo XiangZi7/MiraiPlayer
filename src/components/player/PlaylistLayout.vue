@@ -8,7 +8,10 @@ import { defaultCover } from '@/constants/music'
 import type { SourceTrack } from '@/types/prototype'
 import { artworkColor } from '@/services/player/artwork-color'
 import { isPlayableTrack } from '@/services/player/local-audio'
-import { playlistCommentsKey, type PlaylistCommentSource } from '@/components/player/comments/playlist-comments'
+import {
+  playlistCommentsKey,
+  type PlaylistCommentSource,
+} from '@/components/player/comments/playlist-comments'
 
 const props = defineProps<{
   title: string
@@ -22,7 +25,10 @@ const props = defineProps<{
   indices: number[]
   commentSource?: PlaylistCommentSource
 }>()
-const emit = defineEmits<{ play: [indices: number[], searching: boolean]; shuffle: [] }>()
+const emit = defineEmits<{
+  play: [indices: number[], searching: boolean]
+  shuffle: []
+}>()
 const { state } = usePlayer()
 const comments = inject(playlistCommentsKey)
 const canOpenComments = computed(() => {
@@ -31,14 +37,23 @@ const canOpenComments = computed(() => {
 })
 const commentsOpen = computed(() => {
   const target = comments?.target.value
-  return !!target && target.platform === props.commentSource?.platform && target.id === props.commentSource.id
+  return (
+    !!target &&
+    target.platform === props.commentSource?.platform &&
+    target.id === props.commentSource.id
+  )
 })
 
 // 按页头正在显示的来源打开真实歌单评论，播放队列保持当前状态。
 function toggleComments(event: MouseEvent): void {
   if (!canOpenComments.value || !props.commentSource) return
   const { platform, id } = props.commentSource
-  comments?.toggle(event, { platform, id, title: props.title, cover: props.cover })
+  comments?.toggle(event, {
+    platform,
+    id,
+    title: props.title,
+    cover: props.cover,
+  })
 }
 
 const search = reactive({
@@ -46,7 +61,9 @@ const search = reactive({
   query: '',
 })
 const input = useTemplateRef<HTMLInputElement>('filterInput')
-const keyword = computed(() => search.query.normalize('NFKC').trim().toLowerCase())
+const keyword = computed(() =>
+  search.query.normalize('NFKC').trim().toLowerCase()
+)
 // 从整份歌单过滤原始索引，交给现有列表排序、分页和点播。
 const matches = computed(() => {
   if (!keyword.value) return props.indices
@@ -54,12 +71,25 @@ const matches = computed(() => {
   return props.indices.filter(index => {
     const song = props.tracks[index]
     if (!song) return false
-    const text = [song.title, song.artist, song.album, song.subtitle].join(' ').normalize('NFKC').toLowerCase()
+    const text = [song.title, song.artist, song.album, song.subtitle]
+      .join(' ')
+      .normalize('NFKC')
+      .toLowerCase()
     return words.every(word => text.includes(word))
   })
 })
-const canPlayMatches = computed(() => props.playable && matches.value.some(index => isPlayableTrack(props.tracks[index])))
-watch(keyword, () => { state.pg[props.listKey] = 1 }, { immediate: true })
+const canPlayMatches = computed(
+  () =>
+    props.playable &&
+    matches.value.some(index => isPlayableTrack(props.tracks[index]))
+)
+watch(
+  keyword,
+  () => {
+    state.pg[props.listKey] = 1
+  },
+  { immediate: true }
+)
 
 // 清空筛选并把键盘焦点交还输入框，便于继续查找下一首。
 function clearSearch(): void {
@@ -131,21 +161,58 @@ watch(
         aria-hidden="true"
       />
       <!-- 页头波普半调点阵：只铺在页头带，低透明从左向右渐显，不进列表区。 -->
-      <span class="pl-head-dots pop-halftone" aria-hidden="true" />
+      <span
+        class="pl-head-dots pop-halftone"
+        aria-hidden="true"
+      />
       <!-- 页头半调第二层：更大间距的蓝点错位叠在第一层右侧，形成点田层次，仍不进文案区。 -->
-      <span class="pl-head-dots pl-head-dots-accent pop-halftone" aria-hidden="true" />
-      <img :src="cover || defaultCover" alt="" width="148" height="148" decoding="async"
-        data-pl-cover @error="useFallbackCover" />
+      <span
+        class="pl-head-dots pl-head-dots-accent pop-halftone"
+        aria-hidden="true"
+      />
+      <img
+        :src="cover || defaultCover"
+        alt=""
+        width="148"
+        height="148"
+        decoding="async"
+        data-pl-cover
+        @error="useFallbackCover"
+      />
       <div class="pl-info min-w-0">
-        <div class="pl-kicker flex items-center gap-2 font-mono text-[11px] font-bold tracking-[.08em] opacity-75">
+        <div
+          class="pl-kicker flex items-center gap-2 font-mono text-[11px] font-bold tracking-[.08em] opacity-75"
+        >
           <slot name="kicker">歌单 · PLAYLIST</slot>
         </div>
-        <h3 data-pl-name tabindex="-1" :title="title">{{ title }}</h3>
-        <p v-if="description" data-pl-desc>{{ description }}</p>
-        <div class="pl-actions mt-[14px] flex flex-wrap items-center gap-x-3 gap-y-2">
-          <BaseButton class="banner-play inline-flex min-h-[38px] items-center gap-2 rounded-full border-none p-[9px_18px] text-[13px] font-extrabold"
-            :disabled="!canPlayMatches" @click="emit('play', matches, !!keyword)">
-            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" /></svg>
+        <h3
+          data-pl-name
+          tabindex="-1"
+          :title="title"
+        >
+          {{ title }}
+        </h3>
+        <p
+          v-if="description"
+          data-pl-desc
+        >
+          {{ description }}
+        </p>
+        <div
+          class="pl-actions mt-[14px] flex flex-wrap items-center gap-x-3 gap-y-2"
+        >
+          <BaseButton
+            class="banner-play inline-flex min-h-[38px] items-center gap-2 rounded-full border-none p-[9px_18px] text-[13px] font-extrabold"
+            :disabled="!canPlayMatches"
+            @click="emit('play', matches, !!keyword)"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="currentColor"
+              aria-hidden="true"
+            >
+              <path d="M8 5.5v13l11-6.5z" />
+            </svg>
             {{ keyword ? '播放搜索结果' : '播放全部' }}
           </BaseButton>
           <span data-pl-meta>{{ meta }}</span>
@@ -157,7 +224,21 @@ watch(
             title="随机播放"
             @click="emit('shuffle')"
           >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3h5v5" /><path d="M4 20 21 3" /><path d="M21 16v5h-5" /><path d="m15 15 6 6" /><path d="m4 4 5 5" /></svg>
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M16 3h5v5" />
+              <path d="M4 20 21 3" />
+              <path d="M21 16v5h-5" />
+              <path d="m15 15 6 6" />
+              <path d="m4 4 5 5" />
+            </svg>
           </BaseButton>
           <!-- 评论入口使用当前歌单的独立编号，歌单加载后按平台能力显示。 -->
           <BaseButton
@@ -166,34 +247,98 @@ watch(
             data-playlist-comments-trigger
             aria-haspopup="dialog"
             :aria-expanded="commentsOpen"
-            :aria-controls="commentsOpen ? 'playlist-comments-panel' : undefined"
+            :aria-controls="
+              commentsOpen ? 'playlist-comments-panel' : undefined
+            "
             @click="toggleComments"
           >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M20 11.5c0 4-3.6 7.3-8 7.3-1.1 0-2.1-.2-3-.5L4 20l1.4-4.1A6.9 6.9 0 0 1 4 11.5c0-4 3.6-7.3 8-7.3s8 3.3 8 7.3ZM8.5 10h7m-7 3.2h4.5" />
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path
+                d="M20 11.5c0 4-3.6 7.3-8 7.3-1.1 0-2.1-.2-3-.5L4 20l1.4-4.1A6.9 6.9 0 0 1 4 11.5c0-4 3.6-7.3 8-7.3s8 3.3 8 7.3ZM8.5 10h7m-7 3.2h4.5"
+              />
             </svg>
             歌单评论
           </BaseButton>
           <slot name="sync-status" />
-          <span aria-live="polite" aria-atomic="true">{{ keyword ? '找到 ' + matches.length + ' 首' : '' }}</span>
+          <span
+            aria-live="polite"
+            aria-atomic="true"
+            >{{ keyword ? '找到 ' + matches.length + ' 首' : '' }}</span
+          >
         </div>
       </div>
     </header>
     <template v-if="showListTools">
-      <div class="sortbar m-[16px_2px_2px] flex flex-wrap items-center gap-[9px]">
-        <span class="sort-lab text-[11px] font-extrabold tracking-[.08em] opacity-[.65]">排序</span>
-        <PlayerTabs kind="segment" class="sort-seg inline-flex gap-[3px] rounded-full p-[3px]"
-          role="group" aria-label="列表排序" hook="data-sort" :options="sortOptions" />
+      <div
+        class="sortbar m-[16px_2px_2px] flex flex-wrap items-center gap-[9px]"
+      >
+        <span
+          class="sort-lab text-[11px] font-extrabold tracking-[.08em] opacity-[.65]"
+          >排序</span
+        >
+        <PlayerTabs
+          kind="segment"
+          class="sort-seg inline-flex gap-[3px] rounded-full p-[3px]"
+          role="group"
+          aria-label="列表排序"
+          hook="data-sort"
+          :options="sortOptions"
+        />
         <!-- 歌单内搜索直接筛选本页已加载的完整曲目，清空后恢复原有排序。 -->
-        <div v-if="indices.length" class="search-box playlist-filter" role="search" aria-label="歌单内搜索">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 5 5" />
+        <div
+          v-if="indices.length"
+          class="search-box playlist-filter"
+          role="search"
+          aria-label="歌单内搜索"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            aria-hidden="true"
+          >
+            <circle
+              cx="10.5"
+              cy="10.5"
+              r="6.5"
+            />
+            <path d="m16 16 5 5" />
           </svg>
-          <input ref="filterInput" v-model="search.query" type="search" placeholder="在歌单内搜索"
-            aria-label="在歌单内搜索歌名、歌手或专辑" autocomplete="off" @keydown.esc="handleEscape" />
-          <Transition name="filter-clear" :css="state.settings.motion">
-            <BaseButton v-if="search.query" class="filter-clear" aria-label="清空歌单搜索" @click="clearSearch">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <input
+            ref="filterInput"
+            v-model="search.query"
+            type="search"
+            placeholder="在歌单内搜索"
+            aria-label="在歌单内搜索歌名、歌手或专辑"
+            autocomplete="off"
+            @keydown.esc="handleEscape"
+          />
+          <Transition
+            name="filter-clear"
+            :css="state.settings.motion"
+          >
+            <BaseButton
+              v-if="search.query"
+              class="filter-clear"
+              aria-label="清空歌单搜索"
+              @click="clearSearch"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                aria-hidden="true"
+              >
                 <path d="m6 6 12 12M18 6 6 18" />
               </svg>
             </BaseButton>
@@ -201,16 +346,28 @@ watch(
         </div>
       </div>
     </template>
-    <div v-if="showListTools && keyword && !matches.length" class="grid min-h-40 place-content-center justify-items-center gap-3">
-      <EmptyState icon="search" aria-hidden="true" />
+    <div
+      v-if="showListTools && keyword && !matches.length"
+      class="grid min-h-40 place-content-center justify-items-center gap-3"
+    >
+      <EmptyState
+        icon="search"
+        aria-hidden="true"
+      />
       <p class="text-sm text-white/70">这份歌单里没有匹配的歌曲</p>
     </div>
-    <slot v-else :indices="matches" />
+    <slot
+      v-else
+      :indices="matches"
+    />
   </div>
 </template>
 
 <style scoped>
-.pl-head { position: relative; padding-block: 4px 8px; }
+.pl-head {
+  position: relative;
+  padding-block: 4px 8px;
+}
 /* 页头氛围光：封面主色径向晕开，只铺页头带左侧封面周围，向右向下渐隐，不进列表区。 */
 .pl-head-glow {
   position: absolute;
@@ -225,16 +382,30 @@ watch(
 }
 /* 换歌单时页头整组淡入：新封面与文案 200ms 淡入上浮，只动 opacity/transform；关动效时不加此类。 */
 @media (prefers-reduced-motion: no-preference) {
-  .pl-head-in { animation: pl-head-in 200ms ease-out both; }
-  .pl-head-glow { animation: pl-glow-in 260ms ease-out both; }
+  .pl-head-in {
+    animation: pl-head-in 200ms ease-out both;
+  }
+  .pl-head-glow {
+    animation: pl-glow-in 260ms ease-out both;
+  }
 }
 @keyframes pl-head-in {
-  from { opacity: 0; transform: translateY(4px); }
-  to { opacity: 1; transform: translateY(0); }
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 @keyframes pl-glow-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 /* 半调点阵层：点色提到 20%，遮罩推迟到 36% 后才渐显——左侧文案区保持干净，右侧空区点田可感知。 */
 .pl-head-dots {
@@ -253,7 +424,9 @@ watch(
   object-fit: cover;
   box-shadow: 0 18px 36px rgb(0 0 0 / 35%);
 }
-.pl-head > :not(.pl-head-dots):not(.pl-head-glow) { position: relative; }
+.pl-head > :not(.pl-head-dots):not(.pl-head-glow) {
+  position: relative;
+}
 /* 类型 kicker 改波普平涂 chip：pop-blue 实底白字，歌单/发现/每日三处详情页头统一。 */
 .pl-kicker {
   width: fit-content;
@@ -263,11 +436,21 @@ watch(
   color: #fff;
   opacity: 1;
 }
-.pl-info { max-width: 100%; }
-.pl-info h3:focus { outline: none; }
+.pl-info {
+  max-width: 100%;
+}
+.pl-info h3:focus {
+  outline: none;
+}
 /* 歌曲数文案：与播放按钮同行，字重与透明度压低一档，主次分明。 */
-.pl-actions [data-pl-meta] { font-size: 12.5px; font-weight: 600; opacity: .68; }
-.banner-play:disabled { opacity: .45; }
+.pl-actions [data-pl-meta] {
+  font-size: 12.5px;
+  font-weight: 600;
+  opacity: 0.68;
+}
+.banner-play:disabled {
+  opacity: 0.45;
+}
 .playlist-filter {
   position: relative;
   display: flex;
@@ -281,18 +464,49 @@ watch(
   font-size: 12px;
   line-height: 1.4;
 }
-.playlist-filter input { width: 100%; min-height: 32px; background: transparent; }
-.playlist-filter input::-webkit-search-cancel-button { display: none; }
-.playlist-filter:has(input:focus-visible) > svg { opacity: 1; }
-.filter-clear { position: absolute; right: 3px; display: grid; place-items: center; width: 27px; height: 27px; border-radius: 50%; }
-.filter-clear:hover, .filter-clear:focus-visible { background: rgb(255 255 255 / .16); }
-.filter-clear svg { width: 14px; height: 14px; }
+.playlist-filter input {
+  width: 100%;
+  min-height: 32px;
+  background: transparent;
+}
+.playlist-filter input::-webkit-search-cancel-button {
+  display: none;
+}
+.playlist-filter:has(input:focus-visible) > svg {
+  opacity: 1;
+}
+.filter-clear {
+  position: absolute;
+  right: 3px;
+  display: grid;
+  place-items: center;
+  width: 27px;
+  height: 27px;
+  border-radius: 50%;
+}
+.filter-clear:hover,
+.filter-clear:focus-visible {
+  background: rgb(255 255 255 / 0.16);
+}
+.filter-clear svg {
+  width: 14px;
+  height: 14px;
+}
 @media (prefers-reduced-motion: no-preference) {
-  .filter-clear-enter-active, .filter-clear-leave-active { transition: opacity 160ms ease; }
-  .filter-clear-enter-from, .filter-clear-leave-to { opacity: 0; }
+  .filter-clear-enter-active,
+  .filter-clear-leave-active {
+    transition: opacity 160ms ease;
+  }
+  .filter-clear-enter-from,
+  .filter-clear-leave-to {
+    opacity: 0;
+  }
 }
 @media (max-width: 700px) {
-  .playlist-filter { width: 100%; margin-inline-start: 0; }
+  .playlist-filter {
+    width: 100%;
+    margin-inline-start: 0;
+  }
 }
 /* 随机播放幽灵圆钮：透明底细边，与实心播放全部拉开主次；悬停提亮、按下轻缩，150ms。 */
 .pl-shuffle {
@@ -300,14 +514,29 @@ watch(
   background: rgb(255 255 255 / 6%);
   color: inherit;
 }
-.pl-shuffle svg { width: 17px; height: 17px; }
-.pl-shuffle:disabled { opacity: .45; }
-.pl-shuffle[aria-expanded='true'] { background: rgb(255 255 255 / 15%); }
-@media (prefers-reduced-motion: no-preference) {
-  .pl-shuffle { transition: filter 150ms ease, transform 150ms ease; }
+.pl-shuffle svg {
+  width: 17px;
+  height: 17px;
 }
-.pl-shuffle:hover:not(:disabled) { filter: brightness(1.25); }
-.pl-shuffle:active:not(:disabled) { transform: scale(0.94); }
+.pl-shuffle:disabled {
+  opacity: 0.45;
+}
+.pl-shuffle[aria-expanded='true'] {
+  background: rgb(255 255 255 / 15%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pl-shuffle {
+    transition:
+      filter 150ms ease,
+      transform 150ms ease;
+  }
+}
+.pl-shuffle:hover:not(:disabled) {
+  filter: brightness(1.25);
+}
+.pl-shuffle:active:not(:disabled) {
+  transform: scale(0.94);
+}
 /* 半调第二层：22px 蓝点与第一层错位，只在最右 40% 出现，给点田加一层色彩深度。 */
 .pl-head-dots-accent {
   position: absolute;
@@ -319,6 +548,9 @@ watch(
   -webkit-mask-image: linear-gradient(90deg, transparent 60%, #000 92%);
 }
 @media (max-width: 880px) {
-  .pl-head > img { width: 118px; height: 118px; }
+  .pl-head > img {
+    width: 118px;
+    height: 118px;
+  }
 }
 </style>

@@ -1,16 +1,30 @@
-import { getCatalogPlaylist, type CatalogPlaylist, type CatalogTrack, type MusicPlatform } from '@/api'
+import {
+  getCatalogPlaylist,
+  type CatalogPlaylist,
+  type CatalogTrack,
+  type MusicPlatform,
+} from '@/api'
 import { catalogKey, fetchLinkedPlaylist } from '@/services/player/catalog'
 import { metaSeed } from '@/utils/stable-seed'
 
 // 三个平台各取两份可匿名读取的公开歌单，名称、封面和曲目均由后端返回。
 const sources: readonly [MusicPlatform, string][] = [
-  ['netease', '3779629'], ['kugou', '9095716'], ['kuwo', '1082685104'],
-  ['netease', '3778678'], ['kugou', '9183003'], ['kuwo', '2952464073'],
+  ['netease', '3779629'],
+  ['kugou', '9095716'],
+  ['kuwo', '1082685104'],
+  ['netease', '3778678'],
+  ['kugou', '9183003'],
+  ['kuwo', '2952464073'],
 ]
 const cache = new Map<string, { day: string; playlist: CatalogPlaylist }>()
 
 // 每次打开或播放都从所属平台重新读取完整歌单，首页卡片的预览独立缓存。
-export async function loadDiscoveryPlaylist(platform: MusicPlatform, id: string, signal: AbortSignal, onProgress?: (count: number) => void) {
+export async function loadDiscoveryPlaylist(
+  platform: MusicPlatform,
+  id: string,
+  signal: AbortSignal,
+  onProgress?: (count: number) => void
+) {
   return fetchLinkedPlaylist(platform, id, signal, onProgress)
 }
 
@@ -21,7 +35,9 @@ export function discoveryPreview(platform: MusicPlatform, id: string) {
 
 // 网易云每天北京时间 06:00 更新歌单，以此计算推荐日期，设备时区不参与换算。
 export function neteaseRecommendationDate(date: Date): string {
-  return new Date(date.getTime() + (8 - 6) * 3_600_000).toISOString().slice(0, 10)
+  return new Date(date.getTime() + (8 - 6) * 3_600_000)
+    .toISOString()
+    .slice(0, 10)
 }
 
 // 各来源就绪后按固定顺序更新预览；日推选曲等全部来源结束后只生成一次。
@@ -31,7 +47,9 @@ export async function loadPublicPlaylists(
   onPreview?: (lists: CatalogPlaylist[]) => void,
   platforms?: readonly MusicPlatform[]
 ) {
-  const available = platforms ? sources.filter(([platform]) => platforms.includes(platform)) : sources
+  const available = platforms
+    ? sources.filter(([platform]) => platforms.includes(platform))
+    : sources
   // 重试先恢复当日已成功的来源，迟到或取消的请求不能覆盖新一轮卡片。
   function publishPreviews(): void {
     if (!onPreview || signal.aborted) return
@@ -42,32 +60,46 @@ export async function loadPublicPlaylists(
     onPreview(ready)
   }
   publishPreviews()
-  const results = await Promise.allSettled(available.map(async ([platform, id]) => {
-    const key = catalogKey({ platform, id })
-    const saved = cache.get(key)
-    if (saved?.day === day) return saved.playlist
-    const playlist = await getCatalogPlaylist(platform, id, 1, 12, signal)
-    if (playlist.platform !== platform || playlist.id !== id || !playlist.tracks.length)
-      throw new Error('公开歌单暂不可用')
-    if (!signal.aborted) {
-      cache.set(key, { day, playlist })
-      publishPreviews()
-    }
-    return playlist
-  }))
+  const results = await Promise.allSettled(
+    available.map(async ([platform, id]) => {
+      const key = catalogKey({ platform, id })
+      const saved = cache.get(key)
+      if (saved?.day === day) return saved.playlist
+      const playlist = await getCatalogPlaylist(platform, id, 1, 12, signal)
+      if (
+        playlist.platform !== platform ||
+        playlist.id !== id ||
+        !playlist.tracks.length
+      )
+        throw new Error('公开歌单暂不可用')
+      if (!signal.aborted) {
+        cache.set(key, { day, playlist })
+        publishPreviews()
+      }
+      return playlist
+    })
+  )
   return {
-    playlists: results.flatMap(result => result.status === 'fulfilled' ? [result.value] : []),
+    playlists: results.flatMap(result =>
+      result.status === 'fulfilled' ? [result.value] : []
+    ),
     incomplete: results.some(result => result.status === 'rejected'),
   }
 }
 
 // 多平台同名同署名的录音使用同一个去重键。
 function recordingKey(track: CatalogTrack): string {
-  return JSON.stringify([track.title.trim().toLowerCase(), track.artists.map(name => name.trim().toLowerCase()).sort()])
+  return JSON.stringify([
+    track.title.trim().toLowerCase(),
+    track.artists.map(name => name.trim().toLowerCase()).sort(),
+  ])
 }
 
 // 各平台交替从两份公开歌单取曲，跳过日推预览和已经出现的录音。
-export function platformSelections(playlists: CatalogPlaylist[], preview: CatalogTrack[]) {
+export function platformSelections(
+  playlists: CatalogPlaylist[],
+  preview: CatalogTrack[]
+) {
   const seen = new Set(preview.map(recordingKey))
   const groups = new Map<MusicPlatform, CatalogTrack[]>()
   const longest = Math.max(0, ...playlists.map(list => list.tracks.length))
@@ -87,10 +119,16 @@ export function platformSelections(playlists: CatalogPlaylist[], preview: Catalo
 }
 
 // 从公开歌单中选出作品较多的三位歌手，跳过日推预览和跨平台重复的录音。
-export function selectArtistPicks(playlists: CatalogPlaylist[], preview: CatalogTrack[]) {
+export function selectArtistPicks(
+  playlists: CatalogPlaylist[],
+  preview: CatalogTrack[]
+) {
   const seenIds = new Set(preview.map(catalogKey))
   const seenRecordings = new Set(preview.map(recordingKey))
-  const groups = new Map<string, { name: string; songs: CatalogTrack[]; cover: string | null }>()
+  const groups = new Map<
+    string,
+    { name: string; songs: CatalogTrack[]; cover: string | null }
+  >()
   for (const list of playlists) {
     for (const track of list.tracks) {
       const name = track.artists[0]?.trim()
@@ -107,22 +145,36 @@ export function selectArtistPicks(playlists: CatalogPlaylist[], preview: Catalog
       groups.set(key, group)
     }
   }
-  return [...groups.values()].sort((left, right) => right.songs.length - left.songs.length).slice(0, 3)
+  return [...groups.values()]
+    .sort((left, right) => right.songs.length - left.songs.length)
+    .slice(0, 3)
 }
 
 // 用当前账号歌单里的歌手优先发现新歌；没有口味数据时按账号与日期稳定选曲。
 export function pickProfileTracks(
-  playlists: CatalogPlaylist[], owned: CatalogTrack[], platform: MusicPlatform, userId: string, day: string,
+  playlists: CatalogPlaylist[],
+  owned: CatalogTrack[],
+  platform: MusicPlatform,
+  userId: string,
+  day: string
 ): CatalogTrack[] {
-  const artists = new Set(owned.flatMap(track => track.artists.map(name => name.trim().toLowerCase())))
+  const artists = new Set(
+    owned.flatMap(track => track.artists.map(name => name.trim().toLowerCase()))
+  )
   const familiar = new Set(owned.map(recordingKey))
-  const candidates = [...playlists.flatMap(list => list.tracks), ...owned].map(track => {
-    const key = recordingKey(track)
-    const matchesArtist = track.artists.some(name => artists.has(name.trim().toLowerCase()))
-    const rank = familiar.has(key) ? 2 : matchesArtist ? 0 : 1
-    const order = metaSeed(`${catalogKey(track)}|${platform}:${userId}|${day}`)
-    return { track, key, rank, order }
-  })
+  const candidates = [...playlists.flatMap(list => list.tracks), ...owned].map(
+    track => {
+      const key = recordingKey(track)
+      const matchesArtist = track.artists.some(name =>
+        artists.has(name.trim().toLowerCase())
+      )
+      const rank = familiar.has(key) ? 2 : matchesArtist ? 0 : 1
+      const order = metaSeed(
+        `${catalogKey(track)}|${platform}:${userId}|${day}`
+      )
+      return { track, key, rank, order }
+    }
+  )
   candidates.sort((a, b) => a.rank - b.rank || a.order - b.order)
   const seen = new Set<string>()
   const result: CatalogTrack[] = []
@@ -136,8 +188,13 @@ export function pickProfileTracks(
 }
 
 // 按日期轮换歌单与起始位置，交叉选取八首，跳过相同的曲目或跨平台重复署名。
-export function pickDailyTracks(playlists: CatalogPlaylist[], date: Date): CatalogTrack[] {
-  const day = Math.floor(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000)
+export function pickDailyTracks(
+  playlists: CatalogPlaylist[],
+  date: Date
+): CatalogTrack[] {
+  const day = Math.floor(
+    Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000
+  )
   const selected: CatalogTrack[] = []
   const keys = new Set<string>()
   const recordings = new Set<string>()

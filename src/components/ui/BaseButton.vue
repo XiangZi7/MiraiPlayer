@@ -14,7 +14,9 @@ const props = withDefaults(
 )
 
 // 等待时在图标原位显示加载状态，按钮文字和可访问名称继续由调用处提供。
-const displayedIcon = computed(() => props.loading ? uiIcons['loader-circle'] : props.icon && uiIcons[props.icon])
+const displayedIcon = computed(() =>
+  props.loading ? uiIcons['loader-circle'] : props.icon && uiIcons[props.icon]
+)
 </script>
 
 <template>
@@ -28,7 +30,10 @@ const displayedIcon = computed(() => props.loading ? uiIcons['loader-circle'] : 
       v-if="displayedIcon"
       :icon="displayedIcon"
       class="inline-block shrink-0 align-middle"
-      :class="[icon ? 'size-4' : 'size-3.5', { 'base-button-spinner motion-safe:animate-spin': loading }]"
+      :class="[
+        icon ? 'size-4' : 'size-3.5',
+        { 'base-button-spinner motion-safe:animate-spin': loading },
+      ]"
       aria-hidden="true"
     />
     <slot />

@@ -1,5 +1,12 @@
 <script setup lang="ts">
-import { computed, onDeactivated, onUnmounted, reactive, toRefs, watch } from 'vue'
+import {
+  computed,
+  onDeactivated,
+  onUnmounted,
+  reactive,
+  toRefs,
+  watch,
+} from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import { getNeteaseAccountMode } from '@/api/netease-home'
@@ -8,17 +15,26 @@ import TrackRow from '@/components/player/TrackRow.vue'
 import TrackTableHeader from '@/components/player/TrackTableHeader.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import { usePlayer } from '@/composables/usePlayer'
-import { accountRecommendationModes, useCatalogCapabilities } from '@/composables/useCatalogCapabilities'
+import {
+  accountRecommendationModes,
+  useCatalogCapabilities,
+} from '@/composables/useCatalogCapabilities'
 import { artworkColor } from '@/services/player/artwork-color'
 import { notify } from '@/services/notification'
-import { playbackAccount, playbackRevision } from '@/services/player/playback-session'
+import {
+  playbackAccount,
+  playbackRevision,
+} from '@/services/player/playback-session'
 const { state, tracks, controller } = usePlayer()
 const { t } = useI18n()
 useCatalogCapabilities('accountRecommendations')
-const canPlayPrivateFm = computed(() =>
-  !!playbackAccount.value && accountRecommendationModes.value.includes('private-fm')
+const canPlayPrivateFm = computed(
+  () =>
+    !!playbackAccount.value &&
+    accountRecommendationModes.value.includes('private-fm')
 )
-const fmButtonClass = 'radio-ghost inline-flex min-h-9 max-w-full items-center justify-center gap-2 rounded-full px-3.5 text-xs leading-5 font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/80'
+const fmButtonClass =
+  'radio-ghost inline-flex min-h-9 max-w-full items-center justify-center gap-2 rounded-full px-3.5 text-xs leading-5 font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/80'
 const privateFmPlaying = computed(() => state.radioMode === 'private-fm')
 const track = computed(() => tracks[state.radioSeed ?? state.idx])
 // 电台片段在真实队列中的起始位置：当前曲之后一位，片段内本地行号加上它就是绝对队列位置。
@@ -31,7 +47,9 @@ const upcoming = computed(() => {
   return queue.slice(segStart.value, segStart.value + 12)
 })
 // 没有种子、队列或在途推荐时，把留白让给统一的选歌入口。
-const needsSeed = computed(() => !track.value && !upcoming.value.length && !state.radioLoading)
+const needsSeed = computed(
+  () => !track.value && !upcoming.value.length && !state.radioLoading
+)
 
 // 电台队列拖拽状态：位置一律记绝对队列位置，与主队列面板共用同一套 moveQueue 重排。
 const drag = reactive({
@@ -71,8 +89,12 @@ function endDrag(): void {
 
 // 从行内子控件移动时保留落点，离开整行才清除插入标记。
 function leaveDrag(event: DragEvent): void {
-  if (event.currentTarget instanceof Element && event.relatedTarget instanceof Node &&
-      event.currentTarget.contains(event.relatedTarget)) return
+  if (
+    event.currentTarget instanceof Element &&
+    event.relatedTarget instanceof Node &&
+    event.currentTarget.contains(event.relatedTarget)
+  )
+    return
   drag.over = null
 }
 
@@ -102,7 +124,9 @@ function tagTier(index: number): string {
       : 'tag-similar'
 }
 // 推荐类型只按种子来源判定，切换界面语言时保持同一分类。
-function tag(index: number): 'privateFm' | 'album' | 'artist' | 'similar' | undefined {
+function tag(
+  index: number
+): 'privateFm' | 'album' | 'artist' | 'similar' | undefined {
   if (privateFmPlaying.value) return 'privateFm'
   const seed = track.value
   if (!seed) return undefined
@@ -132,19 +156,31 @@ const tagStats = computed(() => {
 const seedNote = computed(() => {
   const seed = track.value
   if (!seed) return ''
-  const note = seed.catalog?.platform === 'netease' ? 'radio.neteaseSeedNote' : 'radio.localSeedNote'
+  const note =
+    seed.catalog?.platform === 'netease'
+      ? 'radio.neteaseSeedNote'
+      : 'radio.localSeedNote'
   return t(note, { title: seed.title })
 })
 // 节目单只在无在途请求时提示没有后续曲目。
-const listEmptyLabel = computed(() => t(track.value ? 'radio.emptyUpcoming' : 'radio.chooseSeed'))
+const listEmptyLabel = computed(() =>
+  t(track.value ? 'radio.emptyUpcoming' : 'radio.chooseSeed')
+)
 // 种子卡同步当前电台是否运行、等待或已无后续曲目。
 const statusText = computed(() => {
   const seed = track.value
   if (!seed) return ''
-  if (privateFmPlaying.value) return t(state.radioLoading ? 'radio.loadingPrivateFm' : 'radio.activePrivateFm')
+  if (privateFmPlaying.value)
+    return t(
+      state.radioLoading ? 'radio.loadingPrivateFm' : 'radio.activePrivateFm'
+    )
   if (state.radioLoading) return t('radio.loadingSimilar')
   if (!state.radioOn) return t('radio.off')
-  return t(upcoming.value.length ? 'radio.activeWithTracks' : 'radio.activeWithoutTracks')
+  return t(
+    upcoming.value.length
+      ? 'radio.activeWithTracks'
+      : 'radio.activeWithoutTracks'
+  )
 })
 const { radioOn, radioLoading, playing } = toRefs(state)
 
@@ -179,7 +215,12 @@ async function playPrivateFm(): Promise<void> {
   const current = state.idx
   try {
     const songs = await getNeteaseAccountMode('private-fm', request.signal)
-    if (request.signal.aborted || state.idx !== current || state.queue !== queue) return
+    if (
+      request.signal.aborted ||
+      state.idx !== current ||
+      state.queue !== queue
+    )
+      return
     if (!controller()?.startPrivateFm(songs)) {
       notify(t('radio.emptyPrivateFm'))
       return
@@ -205,7 +246,7 @@ useEventListener(reducedMotion, 'change', syncMotion)
 
 // 电台可见时才取种子封面主色，离开后停止跟随后台切歌更新氛围。
 watch(
-  () => state.page === 'radio' ? track.value?.cover : undefined,
+  () => (state.page === 'radio' ? track.value?.cover : undefined),
   async (cover, _previous, onCleanup) => {
     let current = true
     onCleanup(() => {
@@ -236,25 +277,61 @@ watch(
       <div class="pg-head radio-head">
         <div>
           <h3>{{ t('nav.radio') }}</h3>
-          <p v-if="!needsSeed">{{ t(privateFmPlaying ? 'radio.privateFmDescription' : 'radio.description') }}</p>
+          <p v-if="!needsSeed">
+            {{
+              t(
+                privateFmPlaying
+                  ? 'radio.privateFmDescription'
+                  : 'radio.description'
+              )
+            }}
+          </p>
         </div>
-        <div v-if="!needsSeed" class="flex min-w-0 max-w-full flex-wrap items-center gap-x-3 gap-y-2">
-          <div v-if="radioOn || track" class="radio-head-note" role="status">
+        <div
+          v-if="!needsSeed"
+          class="flex max-w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-2"
+        >
+          <div
+            v-if="radioOn || track"
+            class="radio-head-note"
+            role="status"
+          >
             <template v-if="radioOn">
-              <span class="radio-live-dot" :class="{ 'dot-live': playing && view.animate }" aria-hidden="true" />
+              <span
+                class="radio-live-dot"
+                :class="{ 'dot-live': playing && view.animate }"
+                aria-hidden="true"
+              />
               <span>{{ t(playing ? 'radio.live' : 'radio.active') }}</span>
             </template>
-            <span v-else-if="track" class="radio-head-seed truncate" :title="track.title">
+            <span
+              v-else-if="track"
+              class="radio-head-seed truncate"
+              :title="track.title"
+            >
               {{ t('radio.seedTitle', { title: track.title }) }}
             </span>
           </div>
-          <Transition name="radio-status" :css="view.animate">
-            <BaseButton v-if="canPlayPrivateFm" icon="radio" :class="fmButtonClass" :loading="view.fmLoading"
-              @click="playPrivateFm">{{ t('radio.playPrivateFm') }}</BaseButton>
+          <Transition
+            name="radio-status"
+            :css="view.animate"
+          >
+            <BaseButton
+              v-if="canPlayPrivateFm"
+              icon="radio"
+              :class="fmButtonClass"
+              :loading="view.fmLoading"
+              @click="playPrivateFm"
+              >{{ t('radio.playPrivateFm') }}</BaseButton
+            >
           </Transition>
         </div>
       </div>
-      <Transition name="radio-hero" mode="out-in" :css="view.animate">
+      <Transition
+        name="radio-hero"
+        mode="out-in"
+        :css="view.animate"
+      >
         <div
           :key="needsSeed ? 'empty' : 'station'"
           class="radio-grid"
@@ -295,11 +372,19 @@ watch(
                   decoding="async"
                 />
                 <div class="radio-empty-copy min-w-0">
-                  <h4 class="m-0 text-xl leading-snug font-extrabold break-words">{{ t('radio.chooseSeed') }}</h4>
-                  <p class="mt-2 mb-0 text-[13px] leading-relaxed text-white/75">
+                  <h4
+                    class="m-0 text-xl leading-snug font-extrabold break-words"
+                  >
+                    {{ t('radio.chooseSeed') }}
+                  </h4>
+                  <p
+                    class="mt-2 mb-0 text-[13px] leading-relaxed text-white/75"
+                  >
                     {{ t('radio.noSeed') }}
                   </p>
-                  <div class="radio-empty-actions mt-4 flex flex-wrap items-center justify-center gap-2.5">
+                  <div
+                    class="radio-empty-actions mt-4 flex flex-wrap items-center justify-center gap-2.5"
+                  >
                     <BaseButton
                       icon="search"
                       class="smart-play inline-flex min-h-10 items-center gap-2 rounded-full border-none px-4 text-[13px] font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/80"
@@ -313,11 +398,24 @@ watch(
                       >{{ t('radio.openLibrary') }}</BaseButton
                     >
                   </div>
-                  <Transition name="radio-status" :css="view.animate">
-                    <div v-if="needsSeed && canPlayPrivateFm" class="radio-private-fm mt-4 flex flex-wrap items-center justify-center gap-x-3 gap-y-2 border-t border-white/12 pt-3">
-                      <BaseButton icon="radio" :class="fmButtonClass" :loading="view.fmLoading"
-                        @click="playPrivateFm">{{ t('radio.playPrivateFm') }}</BaseButton>
-                      <span class="text-xs leading-5 text-white/65">{{ t('radio.privateFmOrder') }}</span>
+                  <Transition
+                    name="radio-status"
+                    :css="view.animate"
+                  >
+                    <div
+                      v-if="needsSeed && canPlayPrivateFm"
+                      class="radio-private-fm mt-4 flex flex-wrap items-center justify-center gap-x-3 gap-y-2 border-t border-white/12 pt-3"
+                    >
+                      <BaseButton
+                        icon="radio"
+                        :class="fmButtonClass"
+                        :loading="view.fmLoading"
+                        @click="playPrivateFm"
+                        >{{ t('radio.playPrivateFm') }}</BaseButton
+                      >
+                      <span class="text-xs leading-5 text-white/65">{{
+                        t('radio.privateFmOrder')
+                      }}</span>
                     </div>
                   </Transition>
                 </div>
@@ -329,11 +427,20 @@ watch(
                 class="radio-hero radio-stage"
               >
                 <div class="radio-chips">
-                  <span class="rseed-tag">{{ t(privateFmPlaying ? 'radio.tags.privateFm' : 'radio.seedTag') }}</span>
+                  <span class="rseed-tag">{{
+                    t(
+                      privateFmPlaying
+                        ? 'radio.tags.privateFm'
+                        : 'radio.seedTag'
+                    )
+                  }}</span>
                   <span
                     v-if="radioOn"
                     class="onair pop-sticker onair-pop"
-                    :class="{ 'onair-live': playing, 'onair-static': !view.animate }"
+                    :class="{
+                      'onair-live': playing,
+                      'onair-static': !view.animate,
+                    }"
                     role="status"
                   >
                     <span
@@ -401,8 +508,16 @@ watch(
             </Transition>
           </aside>
           <!-- 右栏：上半是带序号的节目单队列，下半是电台构成统计与种子来源。 -->
-          <div v-if="!needsSeed" class="radio-main">
-            <div class="radio-list" data-radio-list role="region" :aria-label="t('radio.upcoming')">
+          <div
+            v-if="!needsSeed"
+            class="radio-main"
+          >
+            <div
+              class="radio-list"
+              data-radio-list
+              role="region"
+              :aria-label="t('radio.upcoming')"
+            >
               <TrackTableHeader v-if="upcoming.length" />
               <!-- 节目表格：共用曲库行，保留推荐来源和按真实队列位置拖拽。 -->
               <TrackRow
@@ -411,7 +526,8 @@ watch(
                 class="radio-row"
                 :class="{
                   dragging: drag.from === segStart + position,
-                  'drop-before': drag.over === segStart + position && !drag.after,
+                  'drop-before':
+                    drag.over === segStart + position && !drag.after,
                   'drop-after': drag.over === segStart + position && drag.after,
                 }"
                 :track="tracks[index]!"
@@ -426,11 +542,19 @@ watch(
                 @drop="dropDrag($event, position)"
               >
                 <template #after-artist>
-                  <span class="radio-track-tag" :class="tagTier(index)">{{ tagLabel(index) }}</span>
+                  <span
+                    class="radio-track-tag"
+                    :class="tagTier(index)"
+                    >{{ tagLabel(index) }}</span
+                  >
                 </template>
               </TrackRow>
               <!-- 节目单没有即时候选时，使用原有的空态尺寸展示相似歌曲加载。 -->
-              <Transition name="radio-status" mode="out-in" :css="view.animate">
+              <Transition
+                name="radio-status"
+                mode="out-in"
+                :css="view.animate"
+              >
                 <div
                   v-if="!upcoming.length && radioLoading"
                   class="radio-list-empty flex items-center justify-center"
@@ -462,22 +586,25 @@ watch(
                   class="radio-stat"
                   data-radio-stat="album"
                 >
-                  <b>{{ tagStats.album }}</b
-                  ><span>{{ t('radio.tags.album') }}</span>
+                  <b>{{ tagStats.album }}</b><span>{{
+                    t('radio.tags.album')
+                  }}</span>
                 </div>
                 <div
                   class="radio-stat"
                   data-radio-stat="artist"
                 >
-                  <b>{{ tagStats.artist }}</b
-                  ><span>{{ t('radio.tags.artist') }}</span>
+                  <b>{{ tagStats.artist }}</b><span>{{
+                    t('radio.tags.artist')
+                  }}</span>
                 </div>
                 <div
                   class="radio-stat"
                   data-radio-stat="similar"
                 >
-                  <b>{{ tagStats.similar }}</b
-                  ><span>{{ t('radio.tags.similar') }}</span>
+                  <b>{{ tagStats.similar }}</b><span>{{
+                    t('radio.tags.similar')
+                  }}</span>
                 </div>
               </div>
               <!-- 种子来源：种子封面缩略打头，来源一眼可辨，文案随后。 -->
@@ -963,7 +1090,11 @@ watch(
   color: #fff;
 }
 .liquid-win .radio-ghost {
-  background: linear-gradient(160deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.02));
+  background: linear-gradient(
+    160deg,
+    rgba(255, 255, 255, 0.1),
+    rgba(255, 255, 255, 0.02)
+  );
   border: 1px solid rgba(255, 255, 255, 0.36);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4);
   color: #fff;
@@ -1176,10 +1307,10 @@ watch(
     padding-block: 1.25rem;
   }
   .radio-grid-idle .radio-empty {
-    gap: .75rem;
+    gap: 0.75rem;
   }
   .radio-grid-idle .radio-empty-actions {
-    margin-top: .75rem;
+    margin-top: 0.75rem;
   }
   .radio-grid-idle .radio-empty-art {
     max-width: 7.25rem;

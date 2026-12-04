@@ -24,10 +24,12 @@ const props = defineProps<{
   platform: MusicPlatform
   id: string
   parentCommentId: string
-  count: number
+  count?: number
   motion: boolean
   dense?: boolean
+  replyAvailable?: boolean
 }>()
+const emit = defineEmits<{ reply: [comment: MusicComment, cursor?: string] }>()
 const regionId = useId()
 const toggle = useTemplateRef<InstanceType<typeof BaseButton>>('toggle')
 const state = reactive({
@@ -35,6 +37,8 @@ const state = reactive({
   open: false,
   // 按平台给出的顺序保存已加载的楼中楼。
   replies: [] as MusicComment[],
+  // 每条回复来自已经核对的楼层页，保留该页游标以便提交前重新验证。
+  replyCursors: new Map<string, string | undefined>(),
   // 下一页使用平台的游标，空值表示没有下一页。
   nextCursor: null as string | null,
   // 第一页成功后再次展开可复用结果。
@@ -72,6 +76,7 @@ watch(
     cancelRequest()
     state.open = false
     state.replies = []
+    state.replyCursors.clear()
     state.loaded = false
     state.failed = false
     state.nextCursor = null
@@ -114,6 +119,7 @@ async function loadReplies(advance = false): Promise<void> {
       if (seen.has(reply.id)) continue
       seen.add(reply.id)
       state.replies.push(reply)
+      state.replyCursors.set(reply.id, cursor)
     }
     state.nextCursor =
       result.hasMore && result.nextCursor && result.nextCursor !== cursor
@@ -155,38 +161,43 @@ function toggleReplies(): void {
     class="grid min-w-0 justify-items-start gap-2"
     :class="dense ? 'mt-1' : 'mt-2.5'"
   >
-    <BaseButton
-      ref="toggle"
-      class="mv-reply-action mv-reply-toggle"
-      :class="{ 'mv-reply-toggle-dense': dense }"
-      :aria-expanded="state.open"
-      :aria-controls="regionId"
-      @click="toggleReplies"
-    >
-      <svg
-        class="size-3.5"
-        :class="{ 'rotate-180': state.open }"
-        viewBox="0 0 16 16"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.6"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
+    <div class="flex min-w-0 flex-wrap items-center gap-1.5">
+      <BaseButton
+        v-if="count"
+        ref="toggle"
+        class="mv-reply-action mv-reply-toggle"
+        :class="{ 'mv-reply-toggle-dense': dense }"
+        :aria-expanded="state.open"
+        :aria-controls="regionId"
+        @click="toggleReplies"
       >
-        <path d="m4 6 4 4 4-4" />
-      </svg>
-      {{
-        state.open
-          ? '收起回复'
-          : '查看 ' + count.toLocaleString('zh-CN') + ' 条回复'
-      }}
-    </BaseButton>
+        <svg
+          class="size-3.5"
+          :class="{ 'rotate-180': state.open }"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.6"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="m4 6 4 4 4-4" />
+        </svg>
+        {{
+          state.open
+            ? '收起回复'
+            : '查看 ' + count.toLocaleString('zh-CN') + ' 条回复'
+        }}
+      </BaseButton>
+      <slot />
+    </div>
     <Transition
       name="mv-reply-panel"
       :css="motion"
     >
       <div
+        v-if="count"
         v-show="state.open"
         :id="regionId"
         class="mv-reply-panel grid w-full min-w-0 gap-2 pl-2.5 sm:pl-3.5"
@@ -201,6 +212,8 @@ function toggleReplies(): void {
           :nodes="conversation"
           :platform="platform"
           :dense="dense"
+          :reply-available="replyAvailable && state.open"
+          @reply="emit('reply', $event, state.replyCursors.get($event.id))"
         />
         <p
           v-else-if="state.pending"

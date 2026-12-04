@@ -9,7 +9,9 @@ const { t } = useI18n()
 const { playing, audioLoading, settings } = toRefs(state)
 const disabled = computed(() =>
   tracks[state.idx]
-    ? !isPlayableTrack(tracks[state.idx]) && !playing.value && !audioLoading.value
+    ? !isPlayableTrack(tracks[state.idx]) &&
+      !playing.value &&
+      !audioLoading.value
     : !state.queue?.length
 )
 const label = computed(() =>

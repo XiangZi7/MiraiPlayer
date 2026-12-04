@@ -4,7 +4,11 @@ import { useLocalStorage } from '@vueuse/core'
 import type { SourceTrack } from '@/types/prototype'
 import type { CatalogSearchKind } from '@/api/search-discovery'
 import { publicAvatar } from '@/services/public-avatar'
-import { defaultCover, normalizeDownloadQuality, normalizePlaybackQuality } from '@/constants/music'
+import {
+  defaultCover,
+  normalizeDownloadQuality,
+  normalizePlaybackQuality,
+} from '@/constants/music'
 import {
   catalogPlaybackKey,
   playbackPreferenceKey,
@@ -28,8 +32,17 @@ import {
 } from '@/services/player/catalog'
 import { normalizeBannerCharacter } from '@/services/player/banner-art'
 import { useTrackFavorites } from '@/services/player/favorites'
-import { currentKugouIdentity, readKugouAccountPlaylist, type KugouPlaylistSource } from '@/services/player/kugou-account-playlists'
-import { isPlayableTrack, listLocalAudio, toLocalSourceTrack, type LocalAudioTrack } from '@/services/player/local-audio'
+import {
+  currentKugouIdentity,
+  readKugouAccountPlaylist,
+  type KugouPlaylistSource,
+} from '@/services/player/kugou-account-playlists'
+import {
+  isPlayableTrack,
+  listLocalAudio,
+  toLocalSourceTrack,
+  type LocalAudioTrack,
+} from '@/services/player/local-audio'
 import { trackArtistNames } from '@/services/player/library'
 import type { AudioOutputState } from '@/services/player/audio-output'
 import { notify } from '@/services/notification'
@@ -65,7 +78,10 @@ interface ProfilePosition {
   index: number
 }
 
-type SavedPlaylist = CatalogPlaylist & { profilePosition?: ProfilePosition; accountSource?: KugouPlaylistSource }
+type SavedPlaylist = CatalogPlaylist & {
+  profilePosition?: ProfilePosition
+  accountSource?: KugouPlaylistSource
+}
 
 export type LinkedProfile = Pick<
   PublicUserPlaylists,
@@ -224,10 +240,21 @@ export function createDefaultSettings() {
 export const usePlayerStore = defineStore('player', () => {
   const tracks = reactive<SourceTrack[]>([])
   const preferences = readPlayerPreferences(createDefaultSettings())
-  preferences.settings.quality = normalizePlaybackQuality('netease', preferences.settings.quality)
-  preferences.settings.kugouQuality = normalizePlaybackQuality('kugou', preferences.settings.kugouQuality)
-  preferences.settings.kuwoQuality = normalizePlaybackQuality('kuwo', preferences.settings.kuwoQuality)
-  preferences.settings.downloadQuality = normalizeDownloadQuality(preferences.settings.downloadQuality)
+  preferences.settings.quality = normalizePlaybackQuality(
+    'netease',
+    preferences.settings.quality
+  )
+  preferences.settings.kugouQuality = normalizePlaybackQuality(
+    'kugou',
+    preferences.settings.kugouQuality
+  )
+  preferences.settings.kuwoQuality = normalizePlaybackQuality(
+    'kuwo',
+    preferences.settings.kuwoQuality
+  )
+  preferences.settings.downloadQuality = normalizeDownloadQuality(
+    preferences.settings.downloadQuality
+  )
   // 存量人物的选项已下线时（如侧脸版 'mirai'）回退原始人物，各窗口共用这一处校验。
   preferences.settings.bannerCharacter = normalizeBannerCharacter(
     preferences.settings.bannerCharacter
@@ -241,24 +268,41 @@ export const usePlayerStore = defineStore('player', () => {
   let localLibraryRevision = 0
   let localLibraryRead: Promise<void> | undefined
   let localLibraryFreshUntil = 0
-  const kugouVersions = new Map<string, { known?: string | null; unresolved: Set<number> }>()
+  const kugouVersions = new Map<
+    string,
+    { known?: string | null; unresolved: Set<number> }
+  >()
   const profilePages = new Map<string, Map<string, number>>()
   const savedPlaylists = shallowRef(readImportedPlaylists())
   const savedCopies = readSavedPlaylistCopies()
   const linkedProfiles = shallowRef(readLinkedProfiles())
-  const favorites = useTrackFavorites(tracks, preferences.liked, linkedProfiles, savedPlaylists, updateImportedFavorite, registerCatalogTracks)
+  const favorites = useTrackFavorites(
+    tracks,
+    preferences.liked,
+    linkedProfiles,
+    savedPlaylists,
+    updateImportedFavorite,
+    registerCatalogTracks
+  )
   const state = reactive({
     /** 当前曲目索引，-1 表示没有选中歌曲。 */ idx: -1,
     /** 播放和进度状态。 */ playing: false,
     /** 当前播放进度。 */ t: 0,
-    /** 主窗口和桌面灵动岛共用的当前歌词，无对应句时显示曲名。 */ capsuleLyric: '',
+    /** 主窗口和桌面灵动岛共用的当前歌词，无对应句时显示曲名。 */ capsuleLyric:
+      '',
     /** 首次媒体就绪时恢复的位置，明确切歌后清零。 */ resumeTime: 0,
     /** EQ 状态只反映当前真实音频管线，不写入用户偏好。 */ equalizerStatus:
       'bypassed' as 'active' | 'bypassed' | 'pending' | 'unavailable',
     /** 当前在线音频的实际时长与播放状态。 */
     streamDuration: 0,
     /** 实际输出状态独立于设置草稿，设备标识不进持久化偏好。 */
-    audioOutput: { supported: false, canRequest: false, devices: [], active: '', busy: false } as AudioOutputState,
+    audioOutput: {
+      supported: false,
+      canRequest: false,
+      devices: [],
+      active: '',
+      busy: false,
+    } as AudioOutputState,
     /** 系统快捷键是否已被当前原生进程实际注册。 */
     globalShortcutsActive: false,
     /** 当前播放请求正在取源或等待媒体启动，供播放按钮显示加载状态。 */
@@ -271,7 +315,8 @@ export const usePlayerStore = defineStore('player', () => {
     actualBitrateKbps: null as number | null,
     catalogStatus: null as PlaybackStatus | 'loading' | 'error' | null,
     /** 当前平台账号及本机曲目实际显示的红心。 */ liked: favorites.liked,
-    /** 正在向平台账号写回的歌曲，以平台与曲目 ID 标识。 */ pendingFavorites: favorites.pending,
+    /** 正在向平台账号写回的歌曲，以平台与曲目 ID 标识。 */ pendingFavorites:
+      favorites.pending,
     /** 播放顺序模式。 */ shuffle: false,
     repeat: 0,
     /** 音量及静音前音量。 */ vol: preferences.volume,
@@ -300,9 +345,10 @@ export const usePlayerStore = defineStore('player', () => {
     /** 原稿播放、外观及桌面窗口设置。 */ settings: {
       ...preferences.settings,
       // 专用存储中有有效开关时优先采用，缺失时沿用已校验的播放器偏好。
-      lyricIsland: typeof islandPreferences.value?.lyricIsland === 'boolean'
-        ? islandPreferences.value.lyricIsland
-        : preferences.settings.lyricIsland,
+      lyricIsland:
+        typeof islandPreferences.value?.lyricIsland === 'boolean'
+          ? islandPreferences.value.lyricIsland
+          : preferences.settings.lyricIsland,
       lyricIslandSnap: islandPreferences.value?.lyricIslandSnap !== false,
     },
     /** 已关联的公开资料，搜索或链接导入不会创建关联。 */
@@ -323,7 +369,8 @@ export const usePlayerStore = defineStore('player', () => {
     /** 当前队列最近一次可撤销的移除，仅在本次会话保留。 */
     queueRemoval: null as QueueRemoval | null,
     /** 电台是否拥有当前播放队列。 */ radioOn: false,
-    /** 区分歌曲相似电台和当前授权账号的私人 FM。 */ radioMode: null as 'song' | 'private-fm' | null,
+    /** 区分歌曲相似电台和当前授权账号的私人 FM。 */ radioMode: null as
+      'song' | 'private-fm' | null,
     /** 当前电台锁定的起始曲目索引。 */ radioSeed: null as number | null,
     /** 当前网易云电台是否正在读取平台相似歌曲。 */ radioLoading: false,
     smartOpen: null as string | null,
@@ -340,29 +387,44 @@ export const usePlayerStore = defineStore('player', () => {
   })
 
   // 点播其他列表或重建电台会替换整个队列，立即丢弃上一队列的撤销记录。
-  watch(() => state.queue, () => {
-    state.queueRemoval = null
-  }, { flush: 'sync' })
+  watch(
+    () => state.queue,
+    () => {
+      state.queueRemoval = null
+    },
+    { flush: 'sync' }
+  )
 
   // 已知专辑曲目编号只属于其自身；缺编号的旧记录在同一文件有多个版本时保留歧义。
   function recordKugouVersion(index: number, declared?: string | null): void {
     const source = tracks[index]?.catalog
     if (source?.platform !== 'kugou') return
     const hash = source.id.toLowerCase()
-    const versions = kugouVersions.get(hash) ?? { known: undefined, unresolved: new Set<number>() }
+    const versions = kugouVersions.get(hash) ?? {
+      known: undefined,
+      unresolved: new Set<number>(),
+    }
     kugouVersions.set(hash, versions)
     if (!source.kugouAlbumAudioId) versions.unresolved.add(index)
-    if (declared === null || (declared && versions.known && versions.known !== declared)) {
+    if (
+      declared === null ||
+      (declared && versions.known && versions.known !== declared)
+    ) {
       versions.known = null
-      for (const unresolved of versions.unresolved) tracks[unresolved]!.catalog!.kugouAlbumAudioId = null
+      for (const unresolved of versions.unresolved)
+        tracks[unresolved]!.catalog!.kugouAlbumAudioId = null
     } else if (declared && versions.known === undefined) {
       versions.known = declared
     }
-    if (!source.kugouAlbumAudioId && versions.known === null) source.kugouAlbumAudioId = null
+    if (!source.kugouAlbumAudioId && versions.known === null)
+      source.kugouAlbumAudioId = null
   }
 
   // 同一发行版本复用稳定索引，取得资料后恢复占位曲目的正常展示和播放。
-  function registerCatalogTracks(items: CatalogTrack[], refreshDetails = false): number[] {
+  function registerCatalogTracks(
+    items: CatalogTrack[],
+    refreshDetails = false
+  ): number[] {
     return items.map(item => {
       const key = catalogPlaybackKey(item)
       const existing = catalogIndices.get(key)
@@ -378,23 +440,37 @@ export const usePlayerStore = defineStore('player', () => {
           track.title = item.title
           if (item.album) track.album = item.album
           if (item.coverUrl) track.cover = item.coverUrl
-          if (item.durationMs != null) track.dur = Math.max(0, item.durationMs / 1000)
+          if (item.durationMs != null)
+            track.dur = Math.max(0, item.durationMs / 1000)
         }
         if (item.kugouAlbumAudioId === null) recordKugouVersion(existing, null)
-        if (item.artists.length && (track.artists?.length !== item.artists.length ||
-          item.artists.some((name, i) => name !== track.artists?.[i]))) {
+        if (
+          item.artists.length &&
+          (track.artists?.length !== item.artists.length ||
+            item.artists.some((name, i) => name !== track.artists?.[i]))
+        ) {
           track.artists = item.artists
           track.artist = item.artists.join(' / ')
         }
         if (item.subtitle) track.subtitle = item.subtitle
-        if ((!track.album || track.album === '—') && item.album) track.album = item.album
-        if (track.catalog && item.artistRefs?.length) track.catalog.artistRefs = item.artistRefs
-        if (track.catalog && item.albumRef?.name === track.album) track.catalog.albumRef = item.albumRef
+        if ((!track.album || track.album === '—') && item.album)
+          track.album = item.album
+        if (track.catalog && item.artistRefs?.length)
+          track.catalog.artistRefs = item.artistRefs
+        if (track.catalog && item.albumRef?.name === track.album)
+          track.catalog.albumRef = item.albumRef
         if (track.catalog && item.playbackQualities)
-          track.catalog.playbackQualities = { ...item.playbackQualities, ...track.catalog.playbackQualities }
-        if (track.catalog && (item.mvId !== undefined || item.mvid !== undefined))
+          track.catalog.playbackQualities = {
+            ...item.playbackQualities,
+            ...track.catalog.playbackQualities,
+          }
+        if (
+          track.catalog &&
+          (item.mvId !== undefined || item.mvid !== undefined)
+        )
           track.catalog.mvId = catalogMvId(item)
-        if ((!track.cover || track.cover === defaultCover) && item.coverUrl) track.cover = item.coverUrl
+        if ((!track.cover || track.cover === defaultCover) && item.coverUrl)
+          track.cover = item.coverUrl
         return existing
       }
       const index = tracks.length
@@ -410,7 +486,9 @@ export const usePlayerStore = defineStore('player', () => {
     return {
       id: catalogKey(item),
       name: item.title || `歌单 ${item.id}`,
-      source: platformNames[item.platform] + (item.accountSource ? ' · 账号副本' : ''),
+      source:
+        platformNames[item.platform] +
+        (item.accountSource ? ' · 账号副本' : ''),
       count: item.tracks.length,
       cover: item.coverUrl || item.tracks[0]?.coverUrl || undefined,
       trackIndices: registerCatalogTracks(item.tracks, true),
@@ -464,12 +542,20 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   // 只重排本次来源涉及的槽位，保留其他账号、平台及单独导入的歌单位置。
-  function commitPlaylists(items: SavedPlaylist[], order: string[], updated?: SavedPlaylist): void {
+  function commitPlaylists(
+    items: SavedPlaylist[],
+    order: string[],
+    updated?: SavedPlaylist
+  ): void {
     const ranks = new Map(order.map((key, index) => [key, index]))
     const matches = items.filter(item => ranks.has(catalogKey(item)))
-    matches.sort((a, b) => ranks.get(catalogKey(a))! - ranks.get(catalogKey(b))!)
+    matches.sort(
+      (a, b) => ranks.get(catalogKey(a))! - ranks.get(catalogKey(b))!
+    )
     let cursor = 0
-    const sorted = items.map(item => ranks.has(catalogKey(item)) ? matches[cursor++]! : item)
+    const sorted = items.map(item =>
+      ranks.has(catalogKey(item)) ? matches[cursor++]! : item
+    )
     localStorage.setItem(importedKey, JSON.stringify(sorted))
     savedPlaylists.value = sorted
     const views = new Map(state.imported.map(list => [list.id, list]))
@@ -485,13 +571,23 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   // 平台确认红心后更新该账号已导入的系统喜欢歌单，普通歌单和当前队列保留原序。
-  function updateImportedFavorite(owner: string, track: SourceTrack, liked: boolean): void {
+  function updateImportedFavorite(
+    owner: string,
+    track: SourceTrack,
+    liked: boolean
+  ): void {
     const source = track.catalog
     if (!source) return
-    const native = source.platform === 'kugou' ? currentKugouIdentity() : undefined
-    const saved = savedPlaylists.value.find(list => list.platform === source.platform &&
-      list.favoriteOwnerId === owner &&
-      (!list.accountSource || (native?.uid === list.accountSource.uid && native.edition === list.accountSource.edition)))
+    const native =
+      source.platform === 'kugou' ? currentKugouIdentity() : undefined
+    const saved = savedPlaylists.value.find(
+      list =>
+        list.platform === source.platform &&
+        list.favoriteOwnerId === owner &&
+        (!list.accountSource ||
+          (native?.uid === list.accountSource.uid &&
+            native.edition === list.accountSource.edition))
+    )
     if (!saved) return
     const { platform, id, kugouAlbumAudioId } = source
     // 酷狗的同一音频可对应不同收藏条目，只修改平台已经确认的那一版。
@@ -499,7 +595,9 @@ export const usePlayerStore = defineStore('player', () => {
       if (item.platform !== platform) return false
       if (platform !== 'kugou') return item.id === id
       if (kugouAlbumAudioId) return item.kugouAlbumAudioId === kugouAlbumAudioId
-      return !item.kugouAlbumAudioId && item.id.toLowerCase() === id.toLowerCase()
+      return (
+        !item.kugouAlbumAudioId && item.id.toLowerCase() === id.toLowerCase()
+      )
     }
     if (saved.tracks.some(matchesEntry) === liked) return
     const items = saved.tracks.filter(item => !matchesEntry(item))
@@ -517,18 +615,37 @@ export const usePlayerStore = defineStore('player', () => {
     const updated = {
       ...saved,
       tracks: items,
-      total: saved.total == null ? null : Math.max(0, saved.total + items.length - saved.tracks.length),
+      total:
+        saved.total == null
+          ? null
+          : Math.max(0, saved.total + items.length - saved.tracks.length),
     }
     try {
-      commitPlaylists(savedPlaylists.value.map(list => list === saved ? updated : list), [], updated)
+      commitPlaylists(
+        savedPlaylists.value.map(list => (list === saved ? updated : list)),
+        [],
+        updated
+      )
     } catch {
-      notify(platformNames[source.platform] + '已确认红心变更，本机歌单副本保存失败。', 'error')
+      notify(
+        platformNames[source.platform] +
+          '已确认红心变更，本机歌单副本保存失败。',
+        'error'
+      )
     }
   }
 
   // 从已见过的来源页得到跨页顺序，后导入的前页歌单也能排回前面。
-  function profileOrder(items: SavedPlaylist[], platform: MusicPlatform, userId: string): string[] {
-    return items.filter(item => item.platform === platform && item.profilePosition?.userId === userId)
+  function profileOrder(
+    items: SavedPlaylist[],
+    platform: MusicPlatform,
+    userId: string
+  ): string[] {
+    return items
+      .filter(
+        item =>
+          item.platform === platform && item.profilePosition?.userId === userId
+      )
       .sort((a, b) => a.profilePosition!.index - b.profilePosition!.index)
       .map(catalogKey)
   }
@@ -539,41 +656,86 @@ export const usePlayerStore = defineStore('player', () => {
     const positions = profilePages.get(owner) ?? new Map<string, number>()
     profilePages.set(owner, positions)
     const summaries = new Map(page.playlists.map(item => [item.id, item]))
-    page.playlists.forEach((item, index) => positions.set(item.id, (page.pageNum - 1) * page.pageSize + index))
+    page.playlists.forEach((item, index) =>
+      positions.set(item.id, (page.pageNum - 1) * page.pageSize + index)
+    )
     const next = savedPlaylists.value.map(item => {
       const index = positions.get(item.id)
       if (item.platform !== page.platform || index === undefined) return item
-      const favoriteOwnerId = summaries.get(item.id)?.favoriteOwnerId ?? item.favoriteOwnerId
-      if (item.profilePosition?.userId === page.userId && item.profilePosition.index === index &&
-          favoriteOwnerId === item.favoriteOwnerId) return item
-      return { ...item, favoriteOwnerId, profilePosition: { userId: page.userId, index } }
+      const favoriteOwnerId =
+        summaries.get(item.id)?.favoriteOwnerId ?? item.favoriteOwnerId
+      if (
+        item.profilePosition?.userId === page.userId &&
+        item.profilePosition.index === index &&
+        favoriteOwnerId === item.favoriteOwnerId
+      )
+        return item
+      return {
+        ...item,
+        favoriteOwnerId,
+        profilePosition: { userId: page.userId, index },
+      }
     })
     const order = profileOrder(next, page.platform, page.userId)
-    const current = next.filter(item => item.platform === page.platform && item.profilePosition?.userId === page.userId)
-    if (next.some((item, index) => item !== savedPlaylists.value[index]) ||
-        current.some((item, index) => catalogKey(item) !== order[index])) commitPlaylists(next, order)
+    const current = next.filter(
+      item =>
+        item.platform === page.platform &&
+        item.profilePosition?.userId === page.userId
+    )
+    if (
+      next.some((item, index) => item !== savedPlaylists.value[index]) ||
+      current.some((item, index) => catalogKey(item) !== order[index])
+    )
+      commitPlaylists(next, order)
   }
 
   // 平台只返回占位时，沿用同一首歌此前真实读到的资料，保留本次位置。
-  function keepSavedTrackDetails(item: SavedPlaylist, current?: SavedPlaylist): SavedPlaylist {
-    if (!current || !item.tracks.some(track => track.metadataUnavailable === true)) return item
-    const known = new Map(current.tracks.filter(track => !track.metadataUnavailable).map(track => [catalogPlaybackKey(track), track]))
+  function keepSavedTrackDetails(
+    item: SavedPlaylist,
+    current?: SavedPlaylist
+  ): SavedPlaylist {
+    if (
+      !current ||
+      !item.tracks.some(track => track.metadataUnavailable === true)
+    )
+      return item
+    const known = new Map(
+      current.tracks
+        .filter(track => !track.metadataUnavailable)
+        .map(track => [catalogPlaybackKey(track), track])
+    )
     return {
       ...item,
-      tracks: item.tracks.map(track => track.metadataUnavailable === true ? known.get(catalogPlaybackKey(track)) ?? track : track),
+      tracks: item.tracks.map(track =>
+        track.metadataUnavailable === true
+          ? (known.get(catalogPlaybackKey(track)) ?? track)
+          : track
+      ),
     }
   }
 
   // 完整导入成功后一次写入内容和顺序，失败重试沿用原账号位置或链接次序。
-  function saveImportedPlaylist(item: SavedPlaylist, userId?: string, linkOrder: string[] = []): Playlist {
+  function saveImportedPlaylist(
+    item: SavedPlaylist,
+    userId?: string,
+    linkOrder: string[] = []
+  ): Playlist {
     const id = catalogKey(item)
     const index = savedPlaylists.value.findIndex(
       playlist => catalogKey(playlist) === id
     )
     const next = [...savedPlaylists.value]
-    const rank = userId ? profilePages.get(item.platform + ':' + userId)?.get(item.id) : undefined
-    const profilePosition = userId && rank !== undefined ? { userId, index: rank } : next[index]?.profilePosition
-    const saved = { ...keepSavedTrackDetails(item, next[index]), profilePosition }
+    const rank = userId
+      ? profilePages.get(item.platform + ':' + userId)?.get(item.id)
+      : undefined
+    const profilePosition =
+      userId && rank !== undefined
+        ? { userId, index: rank }
+        : next[index]?.profilePosition
+    const saved = {
+      ...keepSavedTrackDetails(item, next[index]),
+      profilePosition,
+    }
     if (index === -1) next.push(saved)
     else next[index] = saved
     const order = userId ? profileOrder(next, item.platform, userId) : linkOrder
@@ -582,15 +744,30 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   // 重新进入来源歌单时读取所有分页，完整成功后原位替换；期间有红心写入则重读最新版本。
-  async function refreshImportedPlaylist(id: string, signal: AbortSignal): Promise<void> {
+  async function refreshImportedPlaylist(
+    id: string,
+    signal: AbortSignal
+  ): Promise<void> {
     let saved = savedPlaylists.value.find(list => catalogKey(list) === id)
     while (saved) {
       let fresh: SavedPlaylist
       if (saved.accountSource) {
         const active = currentKugouIdentity()
-        if (active?.uid !== saved.accountSource.uid || active.edition !== saved.accountSource.edition) return
-        const tracks = await readKugouAccountPlaylist(saved.accountSource, signal)
-        fresh = { ...saved, tracks, total: tracks.length, pageSize: tracks.length || 1 }
+        if (
+          active?.uid !== saved.accountSource.uid ||
+          active.edition !== saved.accountSource.edition
+        )
+          return
+        const tracks = await readKugouAccountPlaylist(
+          saved.accountSource,
+          signal
+        )
+        fresh = {
+          ...saved,
+          tracks,
+          total: tracks.length,
+          pageSize: tracks.length || 1,
+        }
       } else fresh = await fetchLinkedPlaylist(saved.platform, saved.id, signal)
       signal.throwIfAborted()
       const current = savedPlaylists.value.find(list => catalogKey(list) === id)
@@ -599,9 +776,18 @@ export const usePlayerStore = defineStore('player', () => {
         saved = current
         continue
       }
-      const updated = { ...keepSavedTrackDetails(fresh, current), favoriteOwnerId: fresh.favoriteOwnerId ?? current.favoriteOwnerId, profilePosition: current.profilePosition }
-      commitPlaylists(savedPlaylists.value.map(list => list === current ? updated : list), [], updated)
-      if (updated.favoriteOwnerId) void favorites.refreshPlaylistFavorites(updated)
+      const updated = {
+        ...keepSavedTrackDetails(fresh, current),
+        favoriteOwnerId: fresh.favoriteOwnerId ?? current.favoriteOwnerId,
+        profilePosition: current.profilePosition,
+      }
+      commitPlaylists(
+        savedPlaylists.value.map(list => (list === current ? updated : list)),
+        [],
+        updated
+      )
+      if (updated.favoriteOwnerId)
+        void favorites.refreshPlaylistFavorites(updated)
       return
     }
   }
@@ -647,9 +833,15 @@ export const usePlayerStore = defineStore('player', () => {
   state.imported = savedPlaylists.value.map(buildImportedPlaylist)
 
   // 只读取可确认属于当前平台与 UID 的导入歌单，切号时沿用各自的歌手偏好。
-  function profileTracks(platform: MusicPlatform, userId: string): CatalogTrack[] {
+  function profileTracks(
+    platform: MusicPlatform,
+    userId: string
+  ): CatalogTrack[] {
     return savedPlaylists.value
-      .filter(list => list.platform === platform && list.profilePosition?.userId === userId)
+      .filter(
+        list =>
+          list.platform === platform && list.profilePosition?.userId === userId
+      )
       .flatMap(list => list.tracks)
   }
   // 旧版只保存文件 hash；用其随附的曲目快照识别原先选中的专辑版本。
@@ -675,12 +867,19 @@ export const usePlayerStore = defineStore('player', () => {
   }
   for (const copy of savedCopies) {
     // 本机快照填补未登记曲目，已从平台获取的元数据优先。
-    const trackIndices = copy.tracks.map(track =>
-      catalogIndices.get(catalogPlaybackKey(track)) ?? registerCatalogTracks([track])[0]!
+    const trackIndices = copy.tracks.map(
+      track =>
+        catalogIndices.get(catalogPlaybackKey(track)) ??
+        registerCatalogTracks([track])[0]!
     )
     state.imported.push({
-      id: copy.id, name: copy.name, description: copy.description, source: '本机副本',
-      count: trackIndices.length, trackIndices, localCopy: true,
+      id: copy.id,
+      name: copy.name,
+      description: copy.description,
+      source: '本机副本',
+      count: trackIndices.length,
+      trackIndices,
+      localCopy: true,
     })
   }
   for (const track of preferences.localTracks ?? []) {
@@ -688,11 +887,15 @@ export const usePlayerStore = defineStore('player', () => {
     if (!id || localIndices.has(id)) continue
     localIndices.set(id, tracks.push(track) - 1)
   }
-  tracks.forEach((track, index) => restoredIndices.set(playbackPreferenceKey(track), index))
+  tracks.forEach((track, index) =>
+    restoredIndices.set(playbackPreferenceKey(track), index)
+  )
   // 恢复队列时排除只有编号的歌单项，原有本机文件可用性由清单继续核对。
   function restoredQueueIndex(key: string): number | undefined {
     const index = restoredIndices.get(key)
-    return index == null || tracks[index]?.catalog?.metadataUnavailable ? undefined : index
+    return index == null || tracks[index]?.catalog?.metadataUnavailable
+      ? undefined
+      : index
   }
 
   // 缓存不自动播放，失效或只有编号的曲目不恢复为当前曲目。
@@ -713,8 +916,14 @@ export const usePlayerStore = defineStore('player', () => {
   if (queued.length) {
     state.queue = queued
     const position = preferences.current?.queuePosition
-    if (position !== undefined && preferences.queue[position] === preferences.current?.key && state.idx === currentIndex) {
-      state.queuePosition = preferences.queue.slice(0, position).filter(key => restoredQueueIndex(key) !== undefined).length
+    if (
+      position !== undefined &&
+      preferences.queue[position] === preferences.current?.key &&
+      state.idx === currentIndex
+    ) {
+      state.queuePosition = preferences.queue
+        .slice(0, position)
+        .filter(key => restoredQueueIndex(key) !== undefined).length
     } else state.queuePosition = queued.indexOf(state.idx)
   }
   state.recent = preferences.recent
@@ -729,8 +938,11 @@ export const usePlayerStore = defineStore('player', () => {
         state.idx,
         ...(state.queue || []),
         ...state.recent,
-        ...(favorites.localKeys.size ? tracks.flatMap((track, index) =>
-          favorites.localKeys.has(preferenceTrackKey(track)) ? [index] : []) : []),
+        ...(favorites.localKeys.size
+          ? tracks.flatMap((track, index) =>
+              favorites.localKeys.has(preferenceTrackKey(track)) ? [index] : []
+            )
+          : []),
       ]),
     ]
     const keyFor = (index: number) =>
@@ -744,12 +956,16 @@ export const usePlayerStore = defineStore('player', () => {
       muted: state.muted,
       panelOpen: state.npOpen,
       current:
-        current && !current.catalog?.metadataUnavailable && state.settings.rememberPlayback
+        current &&
+        !current.catalog?.metadataUnavailable &&
+        state.settings.rememberPlayback
           ? {
               key: playbackPreferenceKey(current),
               time: state.t,
-              queuePosition: state.queue?.[state.queuePosition] === state.idx
-                ? queue.slice(0, state.queuePosition).filter(Boolean).length : undefined,
+              queuePosition:
+                state.queue?.[state.queuePosition] === state.idx
+                  ? queue.slice(0, state.queuePosition).filter(Boolean).length
+                  : undefined,
             }
           : null,
       queue: queue.filter(Boolean),
@@ -759,7 +975,8 @@ export const usePlayerStore = defineStore('player', () => {
       catalogTracks: used
         .map(index => tracks[index])
         .filter((track): track is (typeof tracks)[number] => !!track?.catalog),
-      localTracks: used.map(index => tracks[index])
+      localTracks: used
+        .map(index => tracks[index])
         .filter((track): track is SourceTrack => !!track?.localAudio),
     })
   }

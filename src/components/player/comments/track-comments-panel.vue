@@ -18,7 +18,7 @@ const props = defineProps<{
 const emit = defineEmits<{ close: [] }>()
 const heading = useId()
 const playlist = computed(() => props.resource === 'playlists')
-const label = computed(() => playlist.value ? '歌单评论' : '歌曲评论')
+const label = computed(() => (playlist.value ? '歌单评论' : '歌曲评论'))
 </script>
 
 <template>
@@ -33,58 +33,58 @@ const label = computed(() => playlist.value ? '歌单评论' : '歌曲评论')
     :data-playlist-comments-panel="playlist ? '' : undefined"
     @keydown.stop
   >
-    <header
-      class="flex shrink-0 items-center gap-3 border-b border-white/10 px-4 py-2.5"
+    <MusicComments
+      :resource="resource"
+      :platform="platform"
+      :id="id"
+      :sorts="capabilities.commentSorts"
+      :replies-supported="capabilities.commentReplies"
+      :motion="motion"
+      active
+      compact
     >
-      <img
-        v-if="cover"
-        :key="cover"
-        :src="cover"
-        alt=""
-        loading="lazy"
-        decoding="async"
-        class="size-9 shrink-0 rounded-lg border border-white/12 bg-white/6 object-cover"
-      />
-      <div class="grid min-w-0 flex-1 gap-0.5">
-        <h2
-          :id="heading"
-          class="text-base/5 font-bold text-white"
-        >
-          {{ label }}
-        </h2>
-        <p
-          class="truncate text-xs/4 text-white/70"
-          :title="title"
-          :data-track-comments-title="playlist ? undefined : ''"
-          :data-playlist-comments-title="playlist ? '' : undefined"
-        >
-          {{ title }}
-        </p>
-      </div>
-      <BaseButton
-        class="track-comments-close grid size-8 flex-none place-items-center rounded-full border border-white/15 bg-white/8 text-white/76"
-        icon="x"
-        :aria-label="'关闭' + label"
-        :title="'关闭' + label"
-        data-music-comments-close
-        :data-track-comments-close="playlist ? undefined : ''"
-        :data-playlist-comments-close="playlist ? '' : undefined"
-        @click="emit('close')"
-      />
-    </header>
-    <div class="flex min-h-0 flex-1 flex-col">
-      <MusicComments
-        :key="resource + ':' + platform + ':' + id"
-        :resource="resource"
-        :platform="platform"
-        :id="id"
-        :sorts="capabilities.commentSorts"
-        :replies-supported="capabilities.commentReplies"
-        :motion="motion"
-        active
-        compact
-      />
-    </div>
+      <template #heading>
+        <div class="flex min-w-0 items-center gap-2">
+          <img
+            v-if="cover"
+            :key="cover"
+            :src="cover"
+            alt=""
+            loading="lazy"
+            decoding="async"
+            class="size-8 shrink-0 rounded-lg border border-white/12 bg-white/6 object-cover"
+          />
+          <div class="min-w-0">
+            <h2
+              :id="heading"
+              class="text-sm/5 font-bold text-white"
+            >
+              {{ label }}
+            </h2>
+            <p
+              class="truncate text-xs/4 text-white/70"
+              :title="title"
+              :data-track-comments-title="playlist ? undefined : ''"
+              :data-playlist-comments-title="playlist ? '' : undefined"
+            >
+              {{ title }}
+            </p>
+          </div>
+        </div>
+      </template>
+      <template #close>
+        <BaseButton
+          class="track-comments-close grid size-8 flex-none place-items-center rounded-full border border-white/15 bg-white/8 text-white/76"
+          icon="x"
+          :aria-label="'关闭' + label"
+          :title="'关闭' + label"
+          data-music-comments-close
+          :data-track-comments-close="playlist ? undefined : ''"
+          :data-playlist-comments-close="playlist ? '' : undefined"
+          @click="emit('close')"
+        />
+      </template>
+    </MusicComments>
   </section>
 </template>
 
@@ -96,7 +96,10 @@ const label = computed(() => playlist.value ? '歌单评论' : '歌曲评论')
   right: var(--track-comments-side);
   bottom: var(--track-comments-bottom);
   width: min(472px, calc(100% - var(--track-comments-side) * 2));
-  height: min(688px, calc(100% - var(--track-comments-bottom) - var(--track-comments-top)));
+  height: min(
+    688px,
+    calc(100% - var(--track-comments-bottom) - var(--track-comments-top))
+  );
   border-color: rgb(255 255 255 / 16%);
   background: rgb(23 24 33 / 91%);
   box-shadow: 0 15px 42px rgb(0 0 0 / 36%);
@@ -123,7 +126,11 @@ const label = computed(() => playlist.value ? '歌单评论' : '歌曲评论')
 }
 .liquid-win .track-comments-close {
   border-color: rgb(255 255 255 / 30%);
-  background-image: linear-gradient(155deg, rgb(255 255 255 / 18%), rgb(255 255 255 / 4%));
+  background-image: linear-gradient(
+    155deg,
+    rgb(255 255 255 / 18%),
+    rgb(255 255 255 / 4%)
+  );
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 24%);
 }
 .track-comments-close:hover {

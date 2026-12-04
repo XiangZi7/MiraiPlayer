@@ -95,14 +95,24 @@ export function usePlatformPlaylists() {
   const active = computed(() => route.name === 'library-playlists')
   const platform = computed(() => {
     const wanted = state.platformOverride ?? preferredPlatform.value
-    return onlineCatalogPlatforms.value.find(source => source === wanted) ?? onlineCatalogPlatforms.value[0]
+    return (
+      onlineCatalogPlatforms.value.find(source => source === wanted) ??
+      onlineCatalogPlatforms.value[0]
+    )
   })
-  const canSearch = computed(() => !!platform.value && (
-    playlistSearchPlatforms.value === null || playlistSearchPlatforms.value.includes(platform.value)
-  ))
-  const keyword = computed(() => canSearch.value ? state.query.trim().slice(0, 100) : '')
+  const canSearch = computed(
+    () =>
+      !!platform.value &&
+      (playlistSearchPlatforms.value === null ||
+        playlistSearchPlatforms.value.includes(platform.value))
+  )
+  const keyword = computed(() =>
+    canSearch.value ? state.query.trim().slice(0, 100) : ''
+  )
   const searchMode = computed(() => !!keyword.value)
-  const filters = computed(() => platform.value ? state.browseFilters[platform.value] : undefined)
+  const filters = computed(() =>
+    platform.value ? state.browseFilters[platform.value] : undefined
+  )
   const categoryOptions = computed(() => [
     allCategories,
     ...(filters.value?.categories ?? []),
@@ -118,7 +128,10 @@ export function usePlatformPlaylists() {
     searchMode.value ? defaultOrder.value : state.order
   )
   const hasActiveFilters = computed(() =>
-    Boolean(platform.value && (keyword.value || state.category || state.order !== defaultOrder.value))
+    Boolean(
+      platform.value &&
+      (keyword.value || state.category || state.order !== defaultOrder.value)
+    )
   )
   const settledKeyword = refDebounced(keyword, 250)
   const keywordReady = computed(
@@ -162,7 +175,8 @@ export function usePlatformPlaylists() {
     [active, platform, catalogPlatformsReady, () => state.filterRetryCount],
     async ([visible, selected, ready], _, onCleanup) => {
       state.filterPhase = 'idle'
-      if (!visible || !ready || !selected || state.browseFilters[selected]) return
+      if (!visible || !ready || !selected || state.browseFilters[selected])
+        return
       const request = new AbortController()
       onCleanup(() => request.abort())
       state.filterPhase = 'loading'
@@ -198,13 +212,36 @@ export function usePlatformPlaylists() {
       catalogPlatformsReady,
     ],
     async (
-      [visible, selected, term, pickedCategory, pickedOrder, ready, pageNum, retry, platformsReady],
+      [
+        visible,
+        selected,
+        term,
+        pickedCategory,
+        pickedOrder,
+        ready,
+        pageNum,
+        retry,
+        platformsReady,
+      ],
       previous,
       onCleanup
     ) => {
       if (!visible) return
-      const resultKey = JSON.stringify([selected, term, pickedCategory, pickedOrder, pageNum, retry])
-      if (platformsReady && ready && lastResult?.key === resultKey && Date.now() < lastResult.expires) return
+      const resultKey = JSON.stringify([
+        selected,
+        term,
+        pickedCategory,
+        pickedOrder,
+        pageNum,
+        retry,
+      ])
+      if (
+        platformsReady &&
+        ready &&
+        lastResult?.key === resultKey &&
+        Date.now() < lastResult.expires
+      )
+        return
       lastResult = undefined
       state.rows = []
       if (
@@ -267,7 +304,10 @@ export function usePlatformPlaylists() {
           ('hasMore' in result
             ? result.hasMore === true
             : result.playlists.length === pageSize)
-        lastResult = { key: resultKey, expires: Date.now() + catalogPageFreshnessMs }
+        lastResult = {
+          key: resultKey,
+          expires: Date.now() + catalogPageFreshnessMs,
+        }
       } catch (error) {
         if (signal.aborted) return
         state.phase = 'failed'
@@ -285,8 +325,11 @@ export function usePlatformPlaylists() {
 
   // 手动切换到所选平台，保留输入的关键词。
   function setPlatform(value: string): void {
-    const selected = onlineCatalogPlatforms.value.find(source => source === value)
-    if (selected && selected !== platform.value) state.platformOverride = selected
+    const selected = onlineCatalogPlatforms.value.find(
+      source => source === value
+    )
+    if (selected && selected !== platform.value)
+      state.platformOverride = selected
   }
 
   // 只提交该平台公开支持的分类，固定排序的分类自动使用默认顺序。

@@ -11,21 +11,35 @@ const emit = defineEmits<{ 'cover-error': [] }>()
 const { state, tracks, controller } = usePlayer()
 const router = useRouter()
 const current = computed(() => tracks[state.idx])
-const supportsCollections = computed(() => !current.value?.catalog || isLinkedMusicPlatform(current.value.catalog.platform))
+const supportsCollections = computed(
+  () =>
+    !current.value?.catalog ||
+    isLinkedMusicPlatform(current.value.catalog.platform)
+)
 
 // 根据正在播放的原曲生成同平台的歌手或专辑入口。
 function detailLink(kind: 'artist' | 'album', name: string) {
   return {
     name,
-    route: router.resolve(collectionRoute(kind, current.value!, state.idx, name)),
+    route: router.resolve(
+      collectionRoute(kind, current.value!, state.idx, name)
+    ),
   }
 }
 const artistLinks = computed(() =>
-  supportsCollections.value ? trackArtistNames(current.value).map(name => detailLink('artist', name)) : []
+  supportsCollections.value
+    ? trackArtistNames(current.value).map(name => detailLink('artist', name))
+    : []
 )
 const albumLink = computed(() => {
   const name = current.value?.album.trim()
-  if (!supportsCollections.value || !name || name === '—' || name === '未知专辑') return
+  if (
+    !supportsCollections.value ||
+    !name ||
+    name === '—' ||
+    name === '未知专辑'
+  )
+    return
   return detailLink('album', name)
 })
 
@@ -39,7 +53,11 @@ function searchMetadata(text: string): void {
 }
 
 // 普通点击保留播放器的导航历史，带修饰键的点击交给链接本身。
-function openDetail(event: MouseEvent, page: 'artist' | 'album', path: string): void {
+function openDetail(
+  event: MouseEvent,
+  page: 'artist' | 'album',
+  path: string
+): void {
   const player = controller()
   if (
     !player ||
@@ -49,7 +67,8 @@ function openDetail(event: MouseEvent, page: 'artist' | 'album', path: string): 
     event.metaKey ||
     event.shiftKey ||
     event.altKey
-  ) return
+  )
+    return
   event.preventDefault()
   if (props.fullscreen) player.closeStage()
   player.navigate(page, state.idx, false, path)
@@ -78,7 +97,7 @@ function openDetail(event: MouseEvent, page: 'artist' | 'album', path: string): 
   </component>
   <div
     :class="
-      fullscreen ? 'dock-meta min-w-0 max-w-[140px] flex-1' : 'mini-txt min-w-0'
+      fullscreen ? 'dock-meta max-w-[140px] min-w-0 flex-1' : 'mini-txt min-w-0'
     "
     :inert="!fullscreen && state.stage"
   >
@@ -94,19 +113,39 @@ function openDetail(event: MouseEvent, page: 'artist' | 'album', path: string): 
           {{ current.title }}
         </BaseButton>
       </b>
-      <div class="metadata-credits flex min-w-0 items-baseline gap-1 text-[12px]">
-        <template v-for="(artist, index) in artistLinks" :key="artist.name">
-          <i v-if="index" class="shrink-0 not-italic" aria-hidden="true">/</i>
+      <div
+        class="metadata-credits flex min-w-0 items-baseline gap-1 text-[12px]"
+      >
+        <template
+          v-for="(artist, index) in artistLinks"
+          :key="artist.name"
+        >
+          <i
+            v-if="index"
+            class="shrink-0 not-italic"
+            aria-hidden="true"
+            >/</i
+          >
           <a
             class="metadata-link"
             :href="artist.route.href"
             :aria-label="'查看歌手：' + artist.name"
             :title="'查看歌手：' + artist.name"
             @click="openDetail($event, 'artist', artist.route.fullPath)"
-          >{{ artist.name }}</a>
+            >{{ artist.name }}</a
+          >
         </template>
-        <i v-if="!artistLinks.length && current.artist" class="truncate not-italic">{{ current.artist }}</i>
-        <i v-if="current.artist && albumLink" class="shrink-0 not-italic" aria-hidden="true">·</i>
+        <i
+          v-if="!artistLinks.length && current.artist"
+          class="truncate not-italic"
+          >{{ current.artist }}</i
+        >
+        <i
+          v-if="current.artist && albumLink"
+          class="shrink-0 not-italic"
+          aria-hidden="true"
+          >·</i
+        >
         <a
           v-if="albumLink"
           class="metadata-link"
@@ -114,9 +153,13 @@ function openDetail(event: MouseEvent, page: 'artist' | 'album', path: string): 
           :aria-label="'查看专辑：' + albumLink.name"
           :title="'查看专辑：' + albumLink.name"
           @click="openDetail($event, 'album', albumLink.route.fullPath)"
-        >{{ albumLink.name }}</a>
+          >{{ albumLink.name }}</a
+        >
       </div>
-      <small v-if="current.subtitle" class="track-subtitle">
+      <small
+        v-if="current.subtitle"
+        class="track-subtitle"
+      >
         <BaseButton
           class="metadata-link block"
           :aria-label="'搜索：' + current.subtitle"

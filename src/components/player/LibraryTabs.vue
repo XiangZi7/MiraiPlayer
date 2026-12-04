@@ -6,8 +6,14 @@ import { useI18n } from 'vue-i18n'
 defineProps<{ flush?: boolean }>()
 
 const { t } = useI18n()
-const options = computed(() => ['library', 'albums', 'artists', 'playlists', 'liked', 'recent', 'smart']
-  .map(value => ({ value, label: t('nav.' + (value === 'library' ? 'allSongs' : value)) })))
+const options = computed(() =>
+  ['library', 'albums', 'artists', 'playlists', 'liked', 'recent', 'smart'].map(
+    value => ({
+      value,
+      label: t('nav.' + (value === 'library' ? 'allSongs' : value)),
+    })
+  )
+)
 </script>
 
 <template>

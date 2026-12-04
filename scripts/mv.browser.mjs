@@ -560,6 +560,9 @@ const video = `${player}.querySelector('video')`
 const details = `${section}.querySelector('[data-mv-details]')`
 const comments = `${section}.querySelector('[data-mv-comments]')`
 const commentList = `${comments}.querySelector('[aria-label="MV 评论"]')`
+const commentHeader = `${comments}.querySelector('[data-music-comments-header]')`
+const commentFooter = `${comments}.querySelector('[data-music-comments-footer]')`
+const commentIndexStatus = `${commentFooter}?.querySelector('[role="status"]')`
 const recommendations = `${section}.querySelector('[data-mv-related]')`
 const text =
   label => `[...${section}.querySelectorAll('button,a,[role=tab]')].find(element =>
@@ -822,9 +825,21 @@ try {
   )
   const commentLocation = `${comments}.querySelector('[data-mv-comment-location]')`
   await wait(
-    '首屏评论只显示平台提供的 IP 属地',
-    `(${commentLocation}?.innerText ?? '').includes('IP 属地') &&
-      ${commentLocation}.innerText.includes('江苏')`
+    '属地图标在左，平台返回的地区在右并保留完整提示',
+    `(() => {
+      const marker = ${commentLocation}
+      const icon = marker?.firstElementChild
+      const value = [...(marker?.childNodes ?? [])].find(node => node !== icon && node.textContent.trim() === '江苏')
+      if (!icon?.matches('svg[aria-hidden="true"]') || !value) return false
+      const data = document.createRange()
+      data.selectNodeContents(value)
+      const iconBox = icon.getBoundingClientRect()
+      const dataBox = data.getBoundingClientRect()
+      return marker.getAttribute('title') === 'IP 属地 江苏' &&
+        marker.getAttribute('aria-label') === 'IP 属地 江苏' &&
+        marker.textContent.trim() === '江苏' &&
+        iconBox.width > 0 && dataBox.width > 0 && dataBox.left >= iconBox.right - 1
+    })()`
   )
   await evaluate(`${commentLocation}.scrollIntoView({ block: 'center' })`)
   await saveScreenshot(
@@ -904,10 +919,12 @@ try {
   )
   const lastPageButton = text(`第 ${lastCommentPage} 页`)
   await wait(
-    `MV 评论首页显示总评论数和实际 ${lastCommentPage} 页主评论`,
-    `${comments}.innerText.includes('${knownCommentTotal} 条评论') &&
-      ${comments}.innerText.includes('共 ${lastCommentPage} 页') &&
-      !!(${lastPageButton})`
+    `MV 评论底栏显示总评论数和实际第 ${lastCommentPage} 页入口`,
+    `${commentFooter}?.innerText.includes('${knownCommentTotal} 条评论') &&
+      ${commentFooter}.contains(${lastPageButton}) &&
+      ${commentFooter}.getBoundingClientRect().top >= ${commentList}.getBoundingClientRect().bottom - 1 &&
+      !${commentHeader}?.innerText.includes('条评论') &&
+      !/共 [0-9]+ 页|每页 [0-9]+ 条/.test(${commentFooter}.innerText)`
   )
   const beforeJump = requests.length
   await click(lastPageButton)
@@ -967,8 +984,10 @@ try {
       '统计期间保留首页和数字分页',
       `${body('第 1 页评论')} &&
         (${text('第 1 页')})?.getAttribute('aria-current') === 'page' &&
-        !!(${text('第 2 页')}) &&
-        ${comments}.innerText.includes('正在统计页数') &&
+        ${commentFooter}?.contains(${text('第 2 页')}) &&
+        (${commentIndexStatus})?.classList.contains('sr-only') &&
+        (${commentIndexStatus}).textContent.includes('正在统计总页数') &&
+        !${comments}.innerText.includes('正在统计页数') &&
         !${comments}.innerText.includes('末页') &&
         !(${text(`第 ${relatedLastCommentPage} 页`)})`
     )
@@ -993,9 +1012,10 @@ try {
     '后台统计完成后显示准确的末页数字并保留当前页',
     `${body('第 2 页评论')} &&
       (${text('第 2 页')})?.getAttribute('aria-current') === 'page' &&
-      ${comments}.innerText.includes('共 ${relatedLastCommentPage} 页') &&
-      !${comments}.innerText.includes('末页') &&
-      !!(${indexedLastPage})`
+      ${commentFooter}?.innerText.includes('${relatedCommentTotal} 条评论') &&
+      ${commentFooter}.contains(${indexedLastPage}) &&
+      !(${commentIndexStatus}) &&
+      !/末页|共 [0-9]+ 页|每页 [0-9]+ 条/.test(${commentFooter}.innerText)`
   )
   await click(indexedLastPage)
   await wait(

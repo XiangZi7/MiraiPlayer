@@ -1,9 +1,15 @@
 import { computed, reactive, shallowRef } from 'vue'
-import { cancelCatalogDownload, downloadCatalogTrack, type DownloadedTrack, type DownloadProgress } from '@/services/storage'
+import {
+  cancelCatalogDownload,
+  downloadCatalogTrack,
+  type DownloadedTrack,
+  type DownloadProgress,
+} from '@/services/storage'
 import { catalogPlaybackKey } from '@/services/player/preferences'
 import type { SourceTrack } from '@/types/prototype'
 
-type DownloadPhase = 'queued' | 'running' | 'cancelling' | 'failed' | 'cancelled'
+type DownloadPhase =
+  'queued' | 'running' | 'cancelling' | 'failed' | 'cancelled'
 interface DownloadTask {
   /** 本会话列表使用的标识，重试仍保留同一行。 */
   id: string
@@ -43,16 +49,28 @@ export function createDownloadQueue(
     paused: false,
   })
   const lastSaved = shallowRef<DownloadedTrack>()
-  const waiting = computed(() => state.tasks.filter(task => task.phase === 'queued').length)
+  const waiting = computed(
+    () => state.tasks.filter(task => task.phase === 'queued').length
+  )
   let current: RunningDownload | undefined
 
   // 只有当前任务的进度回调可以更新 UI，完成后的旧消息不影响其他行。
   function update(item: DownloadTask, progress: DownloadProgress): void {
-    if (!Number.isSafeInteger(progress.receivedBytes) || progress.receivedBytes < item.received) return
+    if (
+      !Number.isSafeInteger(progress.receivedBytes) ||
+      progress.receivedBytes < item.received
+    )
+      return
     item.ready = true
     item.received = progress.receivedBytes
     const total = progress.totalBytes
-    item.total = total !== null && Number.isSafeInteger(total) && total >= item.received && total > 0 ? total : null
+    item.total =
+      total !== null &&
+      Number.isSafeInteger(total) &&
+      total >= item.received &&
+      total > 0
+        ? total
+        : null
   }
 
   // 只在前一个原生任务完整结束后启动下一首，取消已被拒绝时保留实际完成结果。
@@ -71,14 +89,17 @@ export function createDownloadQueue(
       const result = await download(item.track, {
         quality: item.quality,
         taskId: run.taskId,
-        onProgress: progress => { if (current === run) update(item, progress) },
+        onProgress: progress => {
+          if (current === run) update(item, progress)
+        },
       })
       lastSaved.value = result
       state.tasks = state.tasks.filter(task => task.id !== item.id)
     } catch (error) {
       const cancelled = await run.cancelling
       item.phase = cancelled ? 'cancelled' : 'failed'
-      if (!cancelled) item.error = error instanceof Error ? error.message : String(error)
+      if (!cancelled)
+        item.error = error instanceof Error ? error.message : String(error)
     } finally {
       current = undefined
       void runNext()
@@ -90,15 +111,30 @@ export function createDownloadQueue(
     const catalog = track.catalog
     if (!catalog) return
     const resource = catalogPlaybackKey(catalog) + ':' + (quality ?? 'auto')
-    if (state.tasks.some(task => task.resource === resource && task.phase !== 'cancelled' && task.phase !== 'failed')) return
+    if (
+      state.tasks.some(
+        task =>
+          task.resource === resource &&
+          task.phase !== 'cancelled' &&
+          task.phase !== 'failed'
+      )
+    )
+      return
     const existing = state.tasks.find(task => task.resource === resource)
     if (existing) {
       retry(existing)
       return
     }
     state.tasks.push({
-      id: crypto.randomUUID(), resource, track: { ...track, catalog: { ...catalog } }, quality,
-      phase: 'queued', ready: false, received: 0, total: null, error: '',
+      id: crypto.randomUUID(),
+      resource,
+      track: { ...track, catalog: { ...catalog } },
+      quality,
+      phase: 'queued',
+      ready: false,
+      received: 0,
+      total: null,
+      error: '',
     })
     void runNext()
   }
@@ -110,21 +146,34 @@ export function createDownloadQueue(
       return
     }
     const run = current
-    if (!run || run.item !== item || item.phase !== 'running' || !item.ready) return
+    if (!run || run.item !== item || item.phase !== 'running' || !item.ready)
+      return
     item.phase = 'cancelling'
     run.cancelling = cancel(run.taskId).catch(error => {
       item.error = error instanceof Error ? error.message : String(error)
       return false
     })
-    if (!await run.cancelling && current === run && item.phase === 'cancelling')
+    if (
+      !(await run.cancelling) &&
+      current === run &&
+      item.phase === 'cancelling'
+    )
       item.phase = 'running'
   }
 
   // 从头重试已结束的任务，取消或读失败的部分不会作为断点续用。
   function retry(item: DownloadTask): void {
     if (item.phase !== 'cancelled' && item.phase !== 'failed') return
-    if (state.tasks.some(task => task.id !== item.id && task.resource === item.resource &&
-        task.phase !== 'cancelled' && task.phase !== 'failed')) return
+    if (
+      state.tasks.some(
+        task =>
+          task.id !== item.id &&
+          task.resource === item.resource &&
+          task.phase !== 'cancelled' &&
+          task.phase !== 'failed'
+      )
+    )
+      return
     item.phase = 'queued'
     item.error = ''
     item.received = 0
@@ -144,7 +193,16 @@ export function createDownloadQueue(
       state.tasks = state.tasks.filter(task => task.id !== item.id)
   }
 
-  return { state, lastSaved, waiting, enqueue, cancelTask, retry, togglePause, dismiss }
+  return {
+    state,
+    lastSaved,
+    waiting,
+    enqueue,
+    cancelTask,
+    retry,
+    togglePause,
+    dismiss,
+  }
 }
 
 export const downloadQueue = createDownloadQueue()

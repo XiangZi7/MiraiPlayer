@@ -2,7 +2,10 @@ import type { CatalogSource, SourceTrack } from '@/types/prototype'
 import type { CatalogRef } from '@/api'
 import { defaultCover } from '@/constants/music'
 import { isBrowserAudioKey, localAudioKey } from '@/services/player/local-audio'
-import { isUpdateSource, isValidUpdateProxy } from '@/services/update-preferences'
+import {
+  isUpdateSource,
+  isValidUpdateProxy,
+} from '@/services/update-preferences'
 
 type SettingValue = string | number | boolean
 export interface PlayerPreferences<T extends Record<string, SettingValue>> {
@@ -50,22 +53,36 @@ export function preferenceTrackKey(track: SourceTrack): string {
 function localTrack(value: unknown): SourceTrack | undefined {
   const row = object(value)
   const local = object(row.localAudio)
-  if (typeof local.localId !== 'string' || !/^[\da-f]{32}$/.test(local.localId) ||
-    typeof row.title !== 'string' || !row.title.trim()) return
+  if (
+    typeof local.localId !== 'string' ||
+    !/^[\da-f]{32}$/.test(local.localId) ||
+    typeof row.title !== 'string' ||
+    !row.title.trim()
+  )
+    return
   const available = local.available === true
   return {
     title: row.title.slice(0, 500),
-    artist: typeof row.artist === 'string' ? row.artist.slice(0, 500) : '未知歌手',
+    artist:
+      typeof row.artist === 'string' ? row.artist.slice(0, 500) : '未知歌手',
     album: typeof row.album === 'string' ? row.album.slice(0, 500) : '—',
     q: typeof row.q === 'string' ? row.q.slice(0, 100) : '本机音频',
     subtitle: available ? null : '文件不可用，可重新选择原始音频',
-    dur: typeof row.dur === 'number' && Number.isFinite(row.dur) ? Math.max(0, Math.min(86400, row.dur)) : 0,
+    dur:
+      typeof row.dur === 'number' && Number.isFinite(row.dur)
+        ? Math.max(0, Math.min(86400, row.dur))
+        : 0,
     cover: defaultCover,
     glow: 'rgba(110,140,255,.55)',
     mine: true,
     localAudio: {
       localId: local.localId,
-      status: local.status === 'full' || local.status === 'preview' || local.status === 'unknown' ? local.status : null,
+      status:
+        local.status === 'full' ||
+        local.status === 'preview' ||
+        local.status === 'unknown'
+          ? local.status
+          : null,
       available,
     },
   }
@@ -75,14 +92,17 @@ function localTrack(value: unknown): SourceTrack | undefined {
 export function catalogPlaybackKey(source: CatalogSource): string {
   if (source.platform !== 'kugou') return `${source.platform}:${source.id}`
   const hash = 'kugou:' + source.id.toLowerCase()
-  if (source.kugouAlbumAudioId) return hash + ':audio:' + source.kugouAlbumAudioId
+  if (source.kugouAlbumAudioId)
+    return hash + ':audio:' + source.kugouAlbumAudioId
   if (source.albumRef?.id) return hash + ':album:' + source.albumRef.id
   return hash
 }
 
 // 队列、进度和最近播放都定位到用户实际选中的发行版本。
 export function playbackPreferenceKey(track: SourceTrack): string {
-  return track.catalog ? catalogPlaybackKey(track.catalog) : preferenceTrackKey(track)
+  return track.catalog
+    ? catalogPlaybackKey(track.catalog)
+    : preferenceTrackKey(track)
 }
 
 // 只接受普通对象，防止损坏缓存或原型字段污染播放器偏好。
@@ -95,8 +115,13 @@ function object(value: unknown): Record<string, unknown> {
 // 只持久化可用于目录查询的公开编号和显示名称。
 function publicCatalogRef(value: unknown): CatalogRef | undefined {
   const ref = object(value)
-  if (typeof ref.id === 'string' && /^[1-9]\d{0,19}$/.test(ref.id) &&
-    typeof ref.name === 'string' && ref.name.trim() && ref.name.length <= 500)
+  if (
+    typeof ref.id === 'string' &&
+    /^[1-9]\d{0,19}$/.test(ref.id) &&
+    typeof ref.name === 'string' &&
+    ref.name.trim() &&
+    ref.name.length <= 500
+  )
     return { id: ref.id, name: ref.name.trim() }
 }
 
@@ -105,7 +130,9 @@ function publicTrack(value: unknown): SourceTrack | undefined {
   const row = object(value),
     catalog = object(row.catalog)
   if (
-    !['netease', 'kugou', 'kuwo', 'qq', 'bilibili', 'migu'].includes(String(catalog.platform)) ||
+    !['netease', 'kugou', 'kuwo', 'qq', 'bilibili', 'migu'].includes(
+      String(catalog.platform)
+    ) ||
     typeof catalog.id !== 'string' ||
     catalog.id.length > 40 ||
     !catalog.id.length
@@ -118,9 +145,12 @@ function publicTrack(value: unknown): SourceTrack | undefined {
     typeof catalog.sourceUrl !== 'string'
   )
     return
-  const cover = row.cover === '/images/night-drive.webp' ? defaultCover : row.cover
+  const cover =
+    row.cover === '/images/night-drive.webp' ? defaultCover : row.cover
   try {
-    for (const text of cover === defaultCover ? [catalog.sourceUrl] : [cover, catalog.sourceUrl]) {
+    for (const text of cover === defaultCover
+      ? [catalog.sourceUrl]
+      : [cover, catalog.sourceUrl]) {
       const url = new URL(text)
       if (
         !['http:', 'https:'].includes(url.protocol) ||
@@ -135,11 +165,20 @@ function publicTrack(value: unknown): SourceTrack | undefined {
   return {
     title: row.title.slice(0, 500),
     artist: row.artist.slice(0, 500),
-    artists: Array.isArray(row.artists) && row.artists.length <= 100 &&
-      row.artists.every(name => typeof name === 'string' && name.length <= 500) &&
-      row.artists.join(' / ').length <= 500 ? row.artists : undefined,
+    artists:
+      Array.isArray(row.artists) &&
+      row.artists.length <= 100 &&
+      row.artists.every(
+        name => typeof name === 'string' && name.length <= 500
+      ) &&
+      row.artists.join(' / ').length <= 500
+        ? row.artists
+        : undefined,
     album: typeof row.album === 'string' ? row.album.slice(0, 500) : '—',
-    subtitle: typeof row.subtitle === 'string' ? row.subtitle.slice(0, 1000) : undefined,
+    subtitle:
+      typeof row.subtitle === 'string'
+        ? row.subtitle.slice(0, 1000)
+        : undefined,
     cover,
     dur:
       typeof row.dur === 'number' && Number.isFinite(row.dur)
@@ -158,13 +197,22 @@ function publicTrack(value: unknown): SourceTrack | undefined {
       id: catalog.id,
       sourceUrl: catalog.sourceUrl,
       metadataUnavailable: catalog.metadataUnavailable === true || undefined,
-      artistRefs: Array.isArray(catalog.artistRefs) ? catalog.artistRefs.slice(0, 100)
-        .map(publicCatalogRef).filter((ref): ref is CatalogRef => !!ref) : undefined,
+      artistRefs: Array.isArray(catalog.artistRefs)
+        ? catalog.artistRefs
+            .slice(0, 100)
+            .map(publicCatalogRef)
+            .filter((ref): ref is CatalogRef => !!ref)
+        : undefined,
       albumRef: publicCatalogRef(catalog.albumRef),
-      kugouAlbumAudioId: catalog.platform !== 'kugou' ? undefined
-        : catalog.kugouAlbumAudioId === null ? null
-        : typeof catalog.kugouAlbumAudioId === 'string' && /^[1-9][0-9]{0,19}$/.test(catalog.kugouAlbumAudioId)
-          ? catalog.kugouAlbumAudioId : undefined,
+      kugouAlbumAudioId:
+        catalog.platform !== 'kugou'
+          ? undefined
+          : catalog.kugouAlbumAudioId === null
+            ? null
+            : typeof catalog.kugouAlbumAudioId === 'string' &&
+                /^[1-9][0-9]{0,19}$/.test(catalog.kugouAlbumAudioId)
+              ? catalog.kugouAlbumAudioId
+              : undefined,
     },
   }
 }
@@ -206,7 +254,11 @@ export function readPlayerPreferences<T extends Record<string, SettingValue>>(
       // 睡眠定时和音频设备均从会话缺省值开始，忽略旧版写入的展示名称。
       if (key === 'sleep' || key === 'output') continue
       const value = settings[key]
-      if (key === 'localPcmFadeSeconds' && (typeof value !== 'number' || value < 0 || value > 12)) continue
+      if (
+        key === 'localPcmFadeSeconds' &&
+        (typeof value !== 'number' || value < 0 || value > 12)
+      )
+        continue
       if (key === 'language' && value !== 'zh-CN' && value !== 'en') continue
       if (
         typeof value !== typeof defaults[key] ||
@@ -216,11 +268,17 @@ export function readPlayerPreferences<T extends Record<string, SettingValue>>(
         continue
       Object.assign(result.settings, { [key]: value })
     }
-    if ('updateSource' in defaults && (
-      !isUpdateSource(String(result.settings.updateSource)) ||
-      (result.settings.updateSource === 'custom' && !isValidUpdateProxy(String(result.settings.updateDownloadProxy)))
-    )) Object.assign(result.settings, { updateSource: defaults.updateSource })
-    if ('updateDownloadProxy' in defaults && !isValidUpdateProxy(String(result.settings.updateDownloadProxy))) {
+    if (
+      'updateSource' in defaults &&
+      (!isUpdateSource(String(result.settings.updateSource)) ||
+        (result.settings.updateSource === 'custom' &&
+          !isValidUpdateProxy(String(result.settings.updateDownloadProxy))))
+    )
+      Object.assign(result.settings, { updateSource: defaults.updateSource })
+    if (
+      'updateDownloadProxy' in defaults &&
+      !isValidUpdateProxy(String(result.settings.updateDownloadProxy))
+    ) {
       Object.assign(result.settings, { updateDownloadProxy: '' })
     }
     if (typeof saved.volume === 'number' && Number.isFinite(saved.volume))
@@ -238,9 +296,12 @@ export function readPlayerPreferences<T extends Record<string, SettingValue>>(
       result.current = {
         key: current.key,
         time: Math.max(0, Math.min(86400, current.time)),
-        queuePosition: typeof current.queuePosition === 'number' &&
-          Number.isSafeInteger(current.queuePosition) && current.queuePosition >= 0
-          ? current.queuePosition : undefined,
+        queuePosition:
+          typeof current.queuePosition === 'number' &&
+          Number.isSafeInteger(current.queuePosition) &&
+          current.queuePosition >= 0
+            ? current.queuePosition
+            : undefined,
       }
     result.queue = keys(saved.queue, true)
     result.liked = keys(saved.liked)
@@ -252,7 +313,8 @@ export function readPlayerPreferences<T extends Record<string, SettingValue>>(
         .map(publicTrack)
         .filter((track): track is SourceTrack => !!track)
     if (Array.isArray(saved.localTracks))
-      result.localTracks = saved.localTracks.slice(0, maxSavedTracks)
+      result.localTracks = saved.localTracks
+        .slice(0, maxSavedTracks)
         .map(localTrack)
         .filter((track): track is SourceTrack => !!track)
   } catch {
@@ -266,14 +328,19 @@ export function writePlayerPreferences<T extends Record<string, SettingValue>>(
   preferences: PlayerPreferences<T>
 ): boolean {
   try {
-    const catalogTracks = preferences.catalogTracks.slice(0, maxSavedTracks)
+    const catalogTracks = preferences.catalogTracks
+      .slice(0, maxSavedTracks)
       .map(publicTrack)
       .filter((track): track is SourceTrack => !!track)
     const current = preferences.current
     const queue = preferences.queue.filter(key => !isBrowserAudioKey(key))
     // 网页本机曲目随文档结束释放，混合队列保留其余曲目的相对位置。
-    const queuePosition = current?.queuePosition === undefined ? undefined
-      : preferences.queue.slice(0, current.queuePosition).filter(key => !isBrowserAudioKey(key)).length
+    const queuePosition =
+      current?.queuePosition === undefined
+        ? undefined
+        : preferences.queue
+            .slice(0, current.queuePosition)
+            .filter(key => !isBrowserAudioKey(key)).length
     const serialized = JSON.stringify({
       version: 1,
       settings: Object.fromEntries(
@@ -319,19 +386,26 @@ export function writePlayerPreferences<T extends Record<string, SettingValue>>(
       volume: preferences.volume,
       muted: preferences.muted,
       panelOpen: preferences.panelOpen,
-      current: current && !isBrowserAudioKey(current.key)
-        ? {
-            key: current.key,
-            time: current.time,
-            queuePosition,
-          }
-        : null,
+      current:
+        current && !isBrowserAudioKey(current.key)
+          ? {
+              key: current.key,
+              time: current.time,
+              queuePosition,
+            }
+          : null,
       queue: keys(queue, true),
       liked: keys(preferences.liked.filter(key => !isBrowserAudioKey(key))),
       recent: keys(preferences.recent.filter(key => !isBrowserAudioKey(key))),
       searchHistory: recentSearches(preferences.searchHistory),
       catalogTracks,
-      localTracks: (preferences.localTracks ?? []).filter(track => !track.localAudio || !isBrowserAudioKey(localAudioKey(track.localAudio))).slice(0, maxSavedTracks)
+      localTracks: (preferences.localTracks ?? [])
+        .filter(
+          track =>
+            !track.localAudio ||
+            !isBrowserAudioKey(localAudioKey(track.localAudio))
+        )
+        .slice(0, maxSavedTracks)
         .map(localTrack)
         .filter((track): track is SourceTrack => !!track),
     })

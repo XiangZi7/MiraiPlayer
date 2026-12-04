@@ -35,7 +35,10 @@ import PlayerSidebar from '@/components/player/PlayerSidebar.vue'
 import PlayerNowPlaying from '@/components/player/PlayerNowPlaying.vue'
 import PlayerBar from '@/components/player/PlayerBar.vue'
 import TrackCommentsPanel from '@/components/player/comments/track-comments-panel.vue'
-import { playlistCommentsKey, type PlaylistCommentTarget } from '@/components/player/comments/playlist-comments'
+import {
+  playlistCommentsKey,
+  type PlaylistCommentTarget,
+} from '@/components/player/comments/playlist-comments'
 import { playerKey, type PlayerController } from '@/composables/usePlayer'
 import { useActiveMusicPlatform } from '@/composables/useActiveMusicPlatform'
 import {
@@ -54,12 +57,27 @@ import {
   setTrayMini,
 } from '@/services/desktop'
 import { notify } from '@/services/notification'
-import { createSleepTimer, sleepDeadlineFor } from '@/services/player/sleep-timer'
-import { audioOutputSupport, listAudioOutputs, requestAudioOutput } from '@/services/player/audio-output'
-import { canConfigureGlobalShortcuts, readGlobalShortcuts, registerGlobalShortcuts } from '@/services/player/global-shortcuts'
+import {
+  createSleepTimer,
+  sleepDeadlineFor,
+} from '@/services/player/sleep-timer'
+import {
+  audioOutputSupport,
+  listAudioOutputs,
+  requestAudioOutput,
+} from '@/services/player/audio-output'
+import {
+  canConfigureGlobalShortcuts,
+  readGlobalShortcuts,
+  registerGlobalShortcuts,
+} from '@/services/player/global-shortcuts'
 import type { SourceAction, SourceSnapshot } from '@/types/prototype'
 import { getStorageInfo } from '@/services/storage'
-import { emptyTrack, isLinkedMusicPlatform, playbackQualityKeys } from '@/constants/music'
+import {
+  emptyTrack,
+  isLinkedMusicPlatform,
+  playbackQualityKeys,
+} from '@/constants/music'
 import { tuneWeaveAccounts } from '@/services/player/tuneweave-session'
 import {
   clearPlaybackGrant,
@@ -76,8 +94,16 @@ const main = useTemplateRef<HTMLElement>('main')
 const root = computed(() => frame.value?.element ?? null)
 const route = useRoute()
 const router = useRouter()
-const { state, tracks, saveIslandPreferences, savePreferences, refreshFavorites, toggleFavorite, registerCatalogTracks, loadLocalAudioLibrary } =
-  usePlayerStore()
+const {
+  state,
+  tracks,
+  saveIslandPreferences,
+  savePreferences,
+  refreshFavorites,
+  toggleFavorite,
+  registerCatalogTracks,
+  loadLocalAudioLibrary,
+} = usePlayerStore()
 const qualityPlatform = useActiveMusicPlatform()
 const unlisteners: UnlistenFn[] = []
 const player = shallowRef<PlayerController>()
@@ -87,7 +113,9 @@ const comments = reactive({
   // 当前音乐服务按平台返回的歌曲评论能力。
   trackCapabilities: null as Record<MusicPlatform, CommentCapabilities> | null,
   // 当前音乐服务按平台返回的歌单评论能力，旧版服务用空对象标记。
-  playlistCapabilities: null as Partial<Record<MusicPlatform, CommentCapabilities>> | null,
+  playlistCapabilities: null as Partial<
+    Record<MusicPlatform, CommentCapabilities>
+  > | null,
 })
 const commentTrack = computed(() => tracks[state.idx])
 const commentSource = computed(() => commentTrack.value?.catalog)
@@ -96,18 +124,24 @@ const commentCapability = computed(() => {
   return source && comments.trackCapabilities?.[source.platform]
 })
 const trackCommentsOpen = computed(() => comments.active === 'tracks')
-const playlistCommentTarget = computed(() => comments.active === 'tracks' ? null : comments.active)
-const playlistCommentCapabilities = computed(() => comments.playlistCapabilities ?? {})
+const playlistCommentTarget = computed(() =>
+  comments.active === 'tracks' ? null : comments.active
+)
+const playlistCommentCapabilities = computed(
+  () => comments.playlistCapabilities ?? {}
+)
 const commentPanel = computed(() => {
   const playlist = playlistCommentTarget.value
   if (playlist) {
     const capabilities = playlistCommentCapabilities.value[playlist.platform]
-    if (capabilities?.comments) return { ...playlist, resource: 'playlists' as const, capabilities }
+    if (capabilities?.comments)
+      return { ...playlist, resource: 'playlists' as const, capabilities }
   }
   const track = commentTrack.value
   const source = commentSource.value
   const capabilities = commentCapability.value
-  if (!trackCommentsOpen.value || !track || !source || !capabilities?.comments) return null
+  if (!trackCommentsOpen.value || !track || !source || !capabilities?.comments)
+    return null
   return {
     resource: 'tracks' as const,
     platform: source.platform,
@@ -138,7 +172,12 @@ watch(
 
 // 浏览线上歌单时读取服务能力，旧版服务兼容隐藏该入口。
 watch(
-  () => route.name === 'discovery' ? route.params.id : route.path === '/playlist' ? route.query.playlist : null,
+  () =>
+    route.name === 'discovery'
+      ? route.params.id
+      : route.path === '/playlist'
+        ? route.query.playlist
+        : null,
   async (id, _, onCleanup) => {
     if (typeof id !== 'string' || !id || comments.playlistCapabilities) return
     const request = new AbortController()
@@ -147,7 +186,11 @@ watch(
       const capabilities = await getPlaylistCommentCapabilities(request.signal)
       if (!request.signal.aborted) comments.playlistCapabilities = capabilities
     } catch (error) {
-      if (!request.signal.aborted && error instanceof HttpError && error.status === 404)
+      if (
+        !request.signal.aborted &&
+        error instanceof HttpError &&
+        error.status === 404
+      )
         comments.playlistCapabilities = {}
     }
   },
@@ -164,10 +207,16 @@ function closeComments(restoreFocus = true): void {
   if (!restoreFocus) return
   void nextTick(() => {
     if (comments.active) return
-    const selector = active === 'tracks'
-      ? (state.stage ? '[data-fs]' : '.win-bottom')
-      : '.playlist-layout'
-    const hook = active === 'tracks' ? '[data-track-comments-trigger]' : '[data-playlist-comments-trigger]'
+    const selector =
+      active === 'tracks'
+        ? state.stage
+          ? '[data-fs]'
+          : '.win-bottom'
+        : '.playlist-layout'
+    const hook =
+      active === 'tracks'
+        ? '[data-track-comments-trigger]'
+        : '[data-playlist-comments-trigger]'
     const button =
       trigger?.isConnected && trigger.closest(selector)
         ? trigger
@@ -177,13 +226,20 @@ function closeComments(restoreFocus = true): void {
 }
 
 // 共用评论面板与焦点入口，切换资源时直接替换正文。
-function openComments(event: MouseEvent, target: 'tracks' | PlaylistCommentTarget): void {
-  commentTrigger = event.currentTarget instanceof HTMLButtonElement
-    ? event.currentTarget : undefined
+function openComments(
+  event: MouseEvent,
+  target: 'tracks' | PlaylistCommentTarget
+): void {
+  commentTrigger =
+    event.currentTarget instanceof HTMLButtonElement
+      ? event.currentTarget
+      : undefined
   comments.active = target
   void nextTick(() => {
     if (comments.active)
-      root.value?.querySelector<HTMLButtonElement>('[data-music-comments-close]')?.focus({ preventScroll: true })
+      root.value
+        ?.querySelector<HTMLButtonElement>('[data-music-comments-close]')
+        ?.focus({ preventScroll: true })
   })
 }
 
@@ -194,10 +250,15 @@ function toggleTrackComments(event: MouseEvent): void {
 }
 
 // 歌单页头始终使用当前歌单的来源编号，与正在播放的歌曲无关。
-function togglePlaylistComments(event: MouseEvent, target: PlaylistCommentTarget): void {
+function togglePlaylistComments(
+  event: MouseEvent,
+  target: PlaylistCommentTarget
+): void {
   const current = playlistCommentTarget.value
-  if (current?.platform === target.platform && current.id === target.id) closeComments()
-  else if (playlistCommentCapabilities.value[target.platform]?.comments) openComments(event, target)
+  if (current?.platform === target.platform && current.id === target.id)
+    closeComments()
+  else if (playlistCommentCapabilities.value[target.platform]?.comments)
+    openComments(event, target)
 }
 
 provide(playlistCommentsKey, {
@@ -209,46 +270,91 @@ provide(playlistCommentsKey, {
 watch(commentCapability, capability => {
   if (trackCommentsOpen.value && !capability?.comments) closeComments(false)
 })
-watch(() => route.fullPath, () => closeComments(false))
-watch(() => state.stage, stage => {
-  if (stage && playlistCommentTarget.value) closeComments(false)
-})
+watch(
+  () => route.fullPath,
+  () => closeComments(false)
+)
+watch(
+  () => state.stage,
+  stage => {
+    if (stage && playlistCommentTarget.value) closeComments(false)
+  }
+)
 // 点击播放器的空白处关闭评论，同时保留面板内和其他明确控件的操作。
 function dismissCommentsFromBackground(event: MouseEvent): void {
-  if (!comments.active || event.button !== 0 || !(event.target instanceof Element)) return
-  const controls = 'button, a[href], input, select, textarea, label, [role="button"], [role="slider"], [contenteditable="true"]'
-  if (event.target.closest(`[data-track-comments-panel], [data-playlist-comments-panel], ${controls}`)) return
+  if (
+    !comments.active ||
+    event.button !== 0 ||
+    !(event.target instanceof Element)
+  )
+    return
+  const controls =
+    'button, a[href], input, select, textarea, label, [role="button"], [role="slider"], [contenteditable="true"]'
+  if (
+    event.target.closest(
+      `[data-track-comments-panel], [data-playlist-comments-panel], ${controls}`
+    )
+  )
+    return
   event.stopPropagation()
   closeComments()
 }
-useEventListener(root, 'click', dismissCommentsFromBackground, { capture: true })
+useEventListener(root, 'click', dismissCommentsFromBackground, {
+  capture: true,
+})
 // 先关闭评论，再让下一次 Escape 关闭全屏舞台。
-useEventListener(document, 'keydown', event => {
-  if (event.key !== 'Escape' || !comments.active) return
-  event.preventDefault()
-  event.stopImmediatePropagation()
-  closeComments()
-}, { capture: true })
-const systemMedia = isTauri() && /\bWindows\b/.test(navigator.userAgent)
-  ? createSystemMediaSession()
-  : undefined
+useEventListener(
+  document,
+  'keydown',
+  event => {
+    if (event.key !== 'Escape' || !comments.active) return
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    closeComments()
+  },
+  { capture: true }
+)
+const systemMedia =
+  isTauri() && /\bWindows\b/.test(navigator.userAgent)
+    ? createSystemMediaSession()
+    : undefined
 // 等本轮切歌和音频状态一起提交后，再同步 Windows 媒体卡片。
-if (systemMedia) watchPostEffect(() => systemMedia.update(tracks[state.idx], state))
+if (systemMedia)
+  watchPostEffect(() => systemMedia.update(tracks[state.idx], state))
 // 首次授权和返回前台都刷新平台红心，保留已知数据以便暂时离线时继续浏览。
 function syncFavorites(): void {
   void refreshFavorites()
 }
-watch([() => playbackAccount.value?.userId, () => playbackAccount.value?.favorites, playbackRevision, () => state.linkedProfiles.netease?.userId], syncFavorites, { immediate: true })
+watch(
+  [
+    () => playbackAccount.value?.userId,
+    () => playbackAccount.value?.favorites,
+    playbackRevision,
+    () => state.linkedProfiles.netease?.userId,
+  ],
+  syncFavorites,
+  { immediate: true }
+)
 useEventListener(window, 'focus', syncFavorites)
 // 登录态、平台快照与本机曲库变化后，同步已挂载的底栏、全屏和桌面小窗。
-watch([
-  () => state.liked, () => state.pendingFavorites, playbackAccount,
-  () => tuneWeaveAccounts.kugou, () => tuneWeaveAccounts.kuwo,
-], () => player.value?.render(), { flush: 'post' })
+watch(
+  [
+    () => state.liked,
+    () => state.pendingFavorites,
+    playbackAccount,
+    () => tuneWeaveAccounts.kugou,
+    () => tuneWeaveAccounts.kuwo,
+  ],
+  () => player.value?.render(),
+  { flush: 'post' }
+)
 const checkedDetails = new Set<string>()
 // 仅为当前曲目补查署名、作品和音源档位，切歌或切换发行版本时取消旧请求。
 watch(
-  [() => tracks[state.idx], () => tracks[state.idx]?.catalog?.kugouAlbumAudioId],
+  [
+    () => tracks[state.idx],
+    () => tracks[state.idx]?.catalog?.kugouAlbumAudioId,
+  ],
   async ([track, kugouAlbumAudioId], _previous, onCleanup) => {
     const source = track?.catalog
     if (!source) return
@@ -258,16 +364,31 @@ watch(
     const request = new AbortController()
     onCleanup(() => request.abort())
     try {
-      const detail = await getCatalogTrack(platform, id, request.signal, kugouAlbumAudioId)
-      if (kugouAlbumAudioId && detail.kugouAlbumAudioId !== kugouAlbumAudioId) return
-      if (request.signal.aborted || detail.platform !== platform || detail.id !== id) return
+      const detail = await getCatalogTrack(
+        platform,
+        id,
+        request.signal,
+        kugouAlbumAudioId
+      )
+      if (kugouAlbumAudioId && detail.kugouAlbumAudioId !== kugouAlbumAudioId)
+        return
+      if (
+        request.signal.aborted ||
+        detail.platform !== platform ||
+        detail.id !== id
+      )
+        return
       checkedDetails.add(key)
       if (detail.artistRefs?.length) source.artistRefs = detail.artistRefs
       if (detail.albumRef) source.albumRef = detail.albumRef
       if (detail.playbackQualities)
-        source.playbackQualities = { ...source.playbackQualities, ...detail.playbackQualities }
+        source.playbackQualities = {
+          ...source.playbackQualities,
+          ...detail.playbackQualities,
+        }
       if (detail.subtitle) track.subtitle = detail.subtitle
-      if (detail.album && (!track.album || track.album === '—')) track.album = detail.album
+      if (detail.album && (!track.album || track.album === '—'))
+        track.album = detail.album
       player.value?.render()
     } catch {
       // 作品信息不可用时继续播放已有音源。
@@ -276,35 +397,72 @@ watch(
   { immediate: true }
 )
 // 设置窗与底栏选音质共用重新取源流程，暂停时只让旧音源失效。
-watch(() => {
-  const platform = tracks[state.idx]?.catalog?.platform
-  return [state.idx, platform, isLinkedMusicPlatform(platform) ? state.settings[playbackQualityKeys[platform]] : undefined] as const
-}, ([index, platform, quality], [previousIndex, previousPlatform, previousQuality]) => {
-  if (platform && index === previousIndex && platform === previousPlatform && quality !== previousQuality)
-    player.value?.reloadPlayback()
-})
+watch(
+  () => {
+    const platform = tracks[state.idx]?.catalog?.platform
+    return [
+      state.idx,
+      platform,
+      isLinkedMusicPlatform(platform)
+        ? state.settings[playbackQualityKeys[platform]]
+        : undefined,
+    ] as const
+  },
+  (
+    [index, platform, quality],
+    [previousIndex, previousPlatform, previousQuality]
+  ) => {
+    if (
+      platform &&
+      index === previousIndex &&
+      platform === previousPlatform &&
+      quality !== previousQuality
+    )
+      player.value?.reloadPlayback()
+  }
+)
 // 登录切换或撤销后立即释放属于上一身份的音源。
-watch(playbackRevision, () => {
-  if (state.radioMode === 'private-fm') player.value?.toggleRadio()
-  if (tracks[state.idx]?.catalog?.platform === 'netease') player.value?.reloadPlayback(false)
-}, { flush: 'sync' })
+watch(
+  playbackRevision,
+  () => {
+    if (state.radioMode === 'private-fm') player.value?.toggleRadio()
+    if (tracks[state.idx]?.catalog?.platform === 'netease')
+      player.value?.reloadPlayback(false)
+  },
+  { flush: 'sync' }
+)
 for (const platform of ['kugou', 'kuwo'] as const) {
   // 退出或换号后丢弃旧身份的播放；首次连上时可按已保存的档位继续点播。
-  watch(() => tuneWeaveAccounts[platform], (_account, previous) => {
-    if (tracks[state.idx]?.catalog?.platform === platform && state.settings[playbackQualityKeys[platform]] !== 'auto')
-      player.value?.reloadPlayback(!previous)
-  }, { flush: 'sync' })
+  watch(
+    () => tuneWeaveAccounts[platform],
+    (_account, previous) => {
+      if (
+        tracks[state.idx]?.catalog?.platform === platform &&
+        state.settings[playbackQualityKeys[platform]] !== 'auto'
+      )
+        player.value?.reloadPlayback(!previous)
+    },
+    { flush: 'sync' }
+  )
 }
 // 主动解除关联或改绑其他 UID 时丢弃本次扫码的会员凭证。
-watch(() => state.linkedProfiles.netease?.userId, (userId, previous) => {
-  if ((previous || playbackAccount.value) && (!userId || userId !== playbackAccount.value?.userId)) clearPlaybackGrant()
-})
+watch(
+  () => state.linkedProfiles.netease?.userId,
+  (userId, previous) => {
+    if (
+      (previous || playbackAccount.value) &&
+      (!userId || userId !== playbackAccount.value?.userId)
+    )
+      clearPlaybackGrant()
+  }
+)
 let disposed = false
 const fullscreenView = shallowRef<Component>()
 
 // 第一次打开时加载并挂载舞台；离开或取消后忽略迟到的模块。
 async function prepareStage(signal: AbortSignal): Promise<void> {
-  const { default: view } = await import('@/components/player/PlayerFullscreen.vue')
+  const { default: view } =
+    await import('@/components/player/PlayerFullscreen.vue')
   if (disposed || signal.aborted) return
   fullscreenView.value = view
   await nextTick()
@@ -331,7 +489,10 @@ function expireSleepTimer(deadline: number): void {
 
 const sleepTimer = createSleepTimer(expireSleepTimer)
 // 浏览器从设置返回后恢复本次会话的计时，系统休眠或恢复焦点后用绝对时间复核。
-watch(() => state.sleepDeadline, sleepTimer.setDeadline, { immediate: true, flush: 'sync' })
+watch(() => state.sleepDeadline, sleepTimer.setDeadline, {
+  immediate: true,
+  flush: 'sync',
+})
 useEventListener(window, 'focus', sleepTimer.check)
 useEventListener(document, 'visibilitychange', sleepTimer.check)
 
@@ -375,8 +536,13 @@ async function applyOutputDevice(device: string): Promise<boolean> {
   requestedOutput = device
   state.audioOutput.busy = true
   try {
-    const allowed = !device || (state.audioOutput.supported && state.audioOutput.devices.some(item => item.value === device))
-    const applied = allowed && await currentPlayer.setOutputDevice(device).catch(() => false)
+    const allowed =
+      !device ||
+      (state.audioOutput.supported &&
+        state.audioOutput.devices.some(item => item.value === device))
+    const applied =
+      allowed &&
+      (await currentPlayer.setOutputDevice(device).catch(() => false))
     if (disposed || request !== outputRequest) return false
     if (!applied) {
       state.settings.output = state.audioOutput.active
@@ -399,13 +565,23 @@ async function authorizeOutputDevice(): Promise<void> {
   try {
     const device = await requestAudioOutput(window)
     if (!device || disposed || request !== outputRequest) return
-    if (device.value && !state.audioOutput.devices.some(item => item.value === device.value)) {
+    if (
+      device.value &&
+      !state.audioOutput.devices.some(item => item.value === device.value)
+    ) {
       outputScan++
       state.audioOutput.devices.push(device)
     }
     await applyOutputDevice(device.value)
   } catch (error) {
-    if (!disposed && request === outputRequest && !(error instanceof DOMException && ['NotAllowedError', 'AbortError'].includes(error.name)))
+    if (
+      !disposed &&
+      request === outputRequest &&
+      !(
+        error instanceof DOMException &&
+        ['NotAllowedError', 'AbortError'].includes(error.name)
+      )
+    )
       notify('无法打开系统音频设备选择器。', 'error')
   } finally {
     if (!disposed && request === outputRequest) state.audioOutput.busy = false
@@ -420,12 +596,21 @@ async function restoreGlobalShortcuts(): Promise<void> {
   const saved = state.settings.globalShortcuts
   if (!readGlobalShortcuts(saved).enabled) return
   try {
-    if (!(await canConfigureGlobalShortcuts()) || disposed || state.settings.globalShortcuts !== saved) return
+    if (
+      !(await canConfigureGlobalShortcuts()) ||
+      disposed ||
+      state.settings.globalShortcuts !== saved
+    )
+      return
     await registerGlobalShortcuts(saved)
-    if (!disposed && state.settings.globalShortcuts === saved) state.globalShortcutsActive = true
+    if (!disposed && state.settings.globalShortcuts === saved)
+      state.globalShortcutsActive = true
   } catch (error) {
     if (!disposed && state.settings.globalShortcuts === saved)
-      notify(typeof error === 'string' ? error : '无法恢复全局快捷键。', 'error')
+      notify(
+        typeof error === 'string' ? error : '无法恢复全局快捷键。',
+        'error'
+      )
   }
 }
 
@@ -462,10 +647,14 @@ function publishSettings(): void {
   }
   const { devices, ...output } = state.audioOutput
   void emitTo('settings', 'settings-snapshot', {
-    ...snapshot, audioOutput: { ...output, devices: devices.map(device => ({ ...device })) },
+    ...snapshot,
+    audioOutput: { ...output, devices: devices.map(device => ({ ...device })) },
     outputReceipt,
   })
-  void emitTo('tray', 'settings-snapshot', { ...snapshot, settings: { ...snapshot.settings, output: '' } })
+  void emitTo('tray', 'settings-snapshot', {
+    ...snapshot,
+    settings: { ...snapshot.settings, output: '' },
+  })
 }
 
 // 窗口间仅接受已存在且类型相同的设置字段，防止无效值污染播放状态。
@@ -484,10 +673,14 @@ function applySettingsAction(action: SettingsAction): void {
     )
       return
     for (const key of Object.keys(state.settings) as (keyof PlayerSettings)[]) {
-      if (key !== 'sleep' && key !== 'output') Object.assign(state.settings, { [key]: incoming[key] })
+      if (key !== 'sleep' && key !== 'output')
+        Object.assign(state.settings, { [key]: incoming[key] })
     }
     if (action.sleepChanged === true) applySleepSetting(incoming.sleep)
-    if (action.shortcutsApplied === true) state.globalShortcutsActive = readGlobalShortcuts(incoming.globalShortcuts).enabled
+    if (action.shortcutsApplied === true)
+      state.globalShortcutsActive = readGlobalShortcuts(
+        incoming.globalShortcuts
+      ).enabled
     const intent = action.outputRequest
     if (typeof intent === 'string' && intent.length <= 64)
       void applyOutputDevice(incoming.output).finally(() => {
@@ -530,7 +723,16 @@ function openSettings(): void {
 }
 
 watch(
-  () => [state.settings, state.npOpen, state.idx, state.equalizerStatus, state.sleepDeadline, state.audioOutput, state.globalShortcutsActive, qualityPlatform.value],
+  () => [
+    state.settings,
+    state.npOpen,
+    state.idx,
+    state.equalizerStatus,
+    state.sleepDeadline,
+    state.audioOutput,
+    state.globalShortcutsActive,
+    qualityPlatform.value,
+  ],
   publishSettings,
   {
     deep: true,
@@ -559,7 +761,13 @@ watch(
 )
 // 队列拖放和收藏仍需观察原地修改，播放时钟不参与这次深度遍历。
 watch(
-  [() => state.settings, () => state.queue, () => state.liked, () => state.recent, () => state.searchHistory],
+  [
+    () => state.settings,
+    () => state.queue,
+    () => state.liked,
+    () => state.recent,
+    () => state.searchHistory,
+  ],
   cachePreferences,
   { deep: true }
 )
@@ -574,14 +782,18 @@ useMutationObserver(
     const controls =
       '[data-play],[data-nav],[data-stage-toggle],[data-top-search],[data-seek],[data-up-add],[data-banner],[data-nav-back],[data-set-toggle],[data-search-input]'
     if (
-      mutations.some(change =>
-        !(change.target instanceof Element && change.target.closest('[data-fs-lyrics],[data-lyric]')) &&
-        [...change.addedNodes].some(
-          node =>
-            node instanceof HTMLElement &&
-            !node.matches('[data-fs]') &&
-            (node.matches(controls) || node.querySelector(controls))
-        )
+      mutations.some(
+        change =>
+          !(
+            change.target instanceof Element &&
+            change.target.closest('[data-fs-lyrics],[data-lyric]')
+          ) &&
+          [...change.addedNodes].some(
+            node =>
+              node instanceof HTMLElement &&
+              !node.matches('[data-fs]') &&
+              (node.matches(controls) || node.querySelector(controls))
+          )
       )
     )
       player.value?.bind()
@@ -628,17 +840,29 @@ function stopScrollRestore(): void {
   scrollObserver?.disconnect()
   scrollObserver = undefined
 }
-useEventListener(main, ['wheel', 'touchstart', 'pointerdown', 'keydown'], stopScrollRestore, { passive: true })
-watch(() => route.fullPath, (_path, previous) => {
-  if (state.stage || state.stageLoading) player.value?.closeStage()
-  // 页面尚未撑开就再次离开时，保留原目标，避免临时高度覆盖较深的浏览位置。
-  const top = scrollObserver ? scrollPositions.get(previous) : main.value?.scrollTop
-  stopScrollRestore()
-  if (top === undefined || previous !== displayedPath) return
-  scrollPositions.delete(previous)
-  scrollPositions.set(previous, top)
-  if (scrollPositions.size > 24) scrollPositions.delete(scrollPositions.keys().next().value!)
-}, { flush: 'sync' })
+useEventListener(
+  main,
+  ['wheel', 'touchstart', 'pointerdown', 'keydown'],
+  stopScrollRestore,
+  { passive: true }
+)
+watch(
+  () => route.fullPath,
+  (_path, previous) => {
+    if (state.stage || state.stageLoading) player.value?.closeStage()
+    // 页面尚未撑开就再次离开时，保留原目标，避免临时高度覆盖较深的浏览位置。
+    const top = scrollObserver
+      ? scrollPositions.get(previous)
+      : main.value?.scrollTop
+    stopScrollRestore()
+    if (top === undefined || previous !== displayedPath) return
+    scrollPositions.delete(previous)
+    scrollPositions.set(previous, top)
+    if (scrollPositions.size > 24)
+      scrollPositions.delete(scrollPositions.keys().next().value!)
+  },
+  { flush: 'sync' }
+)
 
 // 在视图就绪后恢复共享滚动区；每日推荐的切换动画可能稍后才撑开首页。
 function restoreMainScroll(path: string): void {
@@ -666,9 +890,12 @@ async function syncRoute(): Promise<void> {
   const page = (route.meta.playerPage || 'home') as PlayerPage
   if (page === 'playlist') {
     const id = route.query.playlist
-    state.customPl = typeof id === 'string'
-      ? state.imported.find(item => item.id === id) ?? state.myLists.find(item => item.id === id) ?? null
-      : null
+    state.customPl =
+      typeof id === 'string'
+        ? (state.imported.find(item => item.id === id) ??
+          state.myLists.find(item => item.id === id) ??
+          null)
+        : null
   }
   const index =
     route.query.index === undefined
@@ -684,9 +911,12 @@ async function syncRoute(): Promise<void> {
 watch(router.currentRoute, syncRoute, { flush: 'post' })
 
 // 进入视频页时先暂停主音轨，保留曲目、进度和队列供用户返回。
-watch(() => route.name, name => {
-  if (name === 'mv') player.value?.dispatch({ type: 'pause' })
-})
+watch(
+  () => route.name,
+  name => {
+    if (name === 'mv') player.value?.dispatch({ type: 'pause' })
+  }
+)
 
 const desktopIslandVisible = computed(() => state.settings.lyricIsland)
 watch(desktopIslandVisible, visible => {
@@ -718,12 +948,15 @@ onMounted(async () => {
   const desiredOutput = state.settings.output
   state.audioOutput.active = ''
   void refreshAudioOutputs().then(() => {
-    if (!disposed && state.settings.output === desiredOutput && desiredOutput) void applyOutputDevice(desiredOutput)
+    if (!disposed && state.settings.output === desiredOutput && desiredOutput)
+      void applyOutputDevice(desiredOutput)
   })
   await syncRoute()
   if (!isTauri()) return
   const shortcutRestore = restoreGlobalShortcuts()
-  void loadLocalAudioLibrary().then(() => player.value?.refresh()).catch(() => {})
+  void loadLocalAudioLibrary()
+    .then(() => player.value?.refresh())
+    .catch(() => {})
   void setTrayMini(state.settings.trayMini)
   await setCloseToTray(state.settings.closeToTray).catch(() => {
     notify('无法恢复窗口关闭设置，请重试', 'error')
@@ -781,9 +1014,17 @@ onUnmounted(() => {
 })
 const { page, idx, settings } = toRefs(state)
 const compactLibrary = computed(() =>
-  ['library', 'playlists', 'albums', 'album', 'artists', 'artist', 'liked', 'recent', 'smart'].includes(
-    page.value
-  )
+  [
+    'library',
+    'playlists',
+    'albums',
+    'album',
+    'artists',
+    'artist',
+    'liked',
+    'recent',
+    'smart',
+  ].includes(page.value)
 )
 </script>
 
@@ -843,7 +1084,10 @@ const compactLibrary = computed(() =>
       @track-comments="toggleTrackComments"
     />
     <!-- 歌单页头、底栏与舞台共用根层浮窗，滚动区和底栏不会裁切评论。 -->
-    <Transition name="track-comments-transition" :css="settings.motion">
+    <Transition
+      name="track-comments-transition"
+      :css="settings.motion"
+    >
       <TrackCommentsPanel
         v-if="commentPanel"
         v-bind="commentPanel"
@@ -862,7 +1106,9 @@ const compactLibrary = computed(() =>
 }
 .track-comments-transition-enter-active,
 .track-comments-transition-leave-active {
-  transition: opacity 175ms ease, transform 175ms ease;
+  transition:
+    opacity 175ms ease,
+    transform 175ms ease;
 }
 .track-comments-transition-enter-from,
 .track-comments-transition-leave-to {

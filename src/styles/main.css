@@ -19,7 +19,9 @@
   border-top-color: white;
   background: rgb(0 0 0 / 55%);
 }
-.mini-cover[aria-busy='true'] { position: relative; }
+.mini-cover[aria-busy='true'] {
+  position: relative;
+}
 
 /* 设置页和弹窗共享内容滚动区与底部操作栏。 */
 .panel-scroll {
@@ -107,8 +109,11 @@ html[data-window-frame='windows10'] body,
 html[data-window-frame='windows10'] #app {
   background: transparent;
 }
+.native-player.win10-frame {
+  --native-frame-radius: 8px;
+}
 .native-player.win10-frame .win {
-  border-radius: 8px;
+  border-radius: var(--native-frame-radius);
   /* 软阴影在原生窗口预留的 24px 内渐隐，底边留出透明余量。 */
   box-shadow:
     0 4px 12px rgb(0 0 0 / 24%),

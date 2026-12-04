@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { Icon } from '@iconify/vue/offline'
 import type { MusicPlatform } from '@/api'
 import type { MusicComment } from '@/api/comments'
 import CommentText from '@/components/player/comments/comment-text.vue'
+import { uiIcons } from '@/components/ui/icon-data'
 
 const props = defineProps<{
   comment: MusicComment
@@ -15,7 +17,7 @@ const dateFormat = new Intl.DateTimeFormat('zh-CN', {
   month: 'short',
   day: 'numeric',
 })
-// 将当前评论的时间戳显示为本地日期。
+// 将当前评论的有效时间戳格式化为本地日期。
 const date = computed(() => {
   const value = props.comment.createdAt
   if (value == null || !Number.isFinite(value)) return ''
@@ -29,6 +31,8 @@ const location = computed(() => {
   const label = value.trim()
   return /^\p{L}[\p{L} .·'’-]{0,63}$/u.test(label) ? label : null
 })
+// 平台明确返回零赞时显示数字，缺失时隐藏。
+const likes = computed(() => props.comment.likeCount?.toLocaleString('zh-CN'))
 
 // 头像加载失败时显示文字头像，保留所占空间。
 function hideAvatar(event: Event): void {
@@ -39,7 +43,10 @@ function hideAvatar(event: Event): void {
 
 <template>
   <!-- 主评论与楼中楼共用正文、引用关系及平台元数据。 -->
-  <article class="flex min-w-0 items-start gap-3" :class="{ 'dense-comment': dense }">
+  <article
+    class="comment-item flex min-w-0 items-start gap-3"
+    :class="{ 'dense-comment': dense }"
+  >
     <div
       class="relative grid shrink-0 place-items-center overflow-hidden rounded-full border border-white/12 bg-white/10 text-xs text-white/75"
       :class="compact ? 'size-7' : 'size-8'"
@@ -59,7 +66,9 @@ function hideAvatar(event: Event): void {
       />
     </div>
     <div class="comment-copy min-w-0 flex-1">
-      <div class="comment-author flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+      <div
+        class="comment-author flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5"
+      >
         <p
           class="truncate text-xs leading-4 font-semibold text-white/92"
           :title="comment.author"
@@ -84,7 +93,9 @@ function hideAvatar(event: Event): void {
       </blockquote>
       <p
         class="wrap-anywhere whitespace-pre-wrap text-white/88"
-        :class="dense ? 'mt-0.5 text-sm leading-5' : 'mt-1 text-[13px] leading-[1.55]'"
+        :class="
+          dense ? 'mt-0.5 text-sm leading-5' : 'mt-1 text-[13px] leading-[1.55]'
+        "
       >
         <CommentText
           :platform="platform"
@@ -92,20 +103,55 @@ function hideAvatar(event: Event): void {
         />
       </p>
       <p
-        v-if="date || location || comment.likeCount != null"
-        class="comment-meta flex flex-wrap items-center gap-x-2 text-white/60"
-        :class="dense ? 'mt-1 gap-y-0.5 text-xs leading-4' : 'mt-1.5 gap-y-1 text-[11px]'"
+        v-if="date || location || likes"
+        class="comment-meta flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-white/60"
+        :class="dense ? 'mt-1 text-xs leading-4' : 'mt-1.5 text-[11px]'"
       >
-        <span v-if="date">{{ date }}</span>
+        <span
+          v-if="date"
+          role="img"
+          :aria-label="'评论日期 ' + date"
+          :title="'评论日期 ' + date"
+          data-comment-meta-date
+          class="inline-flex items-center gap-1 whitespace-nowrap"
+        >
+          <Icon
+            :icon="uiIcons['calendar-days']"
+            class="size-3 shrink-0"
+            aria-hidden="true"
+          />
+          <span>{{ date }}</span>
+        </span>
         <span
           v-if="location"
-          class="min-w-0 wrap-anywhere"
+          role="img"
+          :aria-label="'IP 属地 ' + location"
+          :title="'IP 属地 ' + location"
           data-mv-comment-location
-          >IP 属地 {{ location }}</span
+          class="inline-flex max-w-full min-w-0 items-center gap-1"
         >
-        <span v-if="comment.likeCount != null"
-          >{{ comment.likeCount.toLocaleString('zh-CN') }} 赞</span
+          <Icon
+            :icon="uiIcons['map-pin']"
+            class="size-3 shrink-0"
+            aria-hidden="true"
+          />
+          <span class="truncate">{{ location }}</span>
+        </span>
+        <span
+          v-if="likes"
+          role="img"
+          :aria-label="likes + ' 赞'"
+          :title="likes + ' 赞'"
+          data-comment-meta-likes
+          class="inline-flex items-center gap-1 whitespace-nowrap"
         >
+          <Icon
+            :icon="uiIcons['thumbs-up']"
+            class="size-3 shrink-0"
+            aria-hidden="true"
+          />
+          <span>{{ likes }}</span>
+        </span>
       </p>
       <slot />
     </div>
@@ -113,6 +159,39 @@ function hideAvatar(event: Event): void {
 </template>
 
 <style scoped>
+/* 为操作保留位置，鼠标只揭开所在楼层的按钮。触屏沿用常显操作。 */
+@media (hover: hover) and (pointer: fine) {
+  .comment-item {
+    --comment-controls-opacity: 0;
+    --comment-controls-pointer: none;
+    --comment-controls-offset: 3px;
+  }
+  .comment-item:hover:not(
+      :has(.comment-item:hover, [data-mv-comment-replies]:hover)
+    ) {
+    --comment-controls-opacity: 1;
+    --comment-controls-pointer: auto;
+    --comment-controls-offset: 0px;
+  }
+  .comment-item :deep(.comment-row-controls) {
+    opacity: var(--comment-controls-opacity);
+    pointer-events: var(--comment-controls-pointer);
+  }
+  .comment-item :deep(.comment-row-controls:has(:focus-visible)) {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  body:not(.calm)
+    .comment-item
+    :deep(.comment-row-controls:not(:has(:focus-visible))) {
+    transform: translateY(var(--comment-controls-offset));
+    transition:
+      opacity 160ms ease-out,
+      transform 160ms ease-out;
+  }
+}
 .dense-comment {
   container: dense-comment / inline-size;
 }

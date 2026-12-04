@@ -105,13 +105,19 @@ export function listDownloads(): Promise<DownloadedTrack[]> {
 // 使用当前配置后端下载平台实际允许的音频。
 export function downloadCatalogTrack(
   track: SourceTrack,
-  options: { quality?: string; taskId?: string; onProgress?: (progress: DownloadProgress) => void } = {}
+  options: {
+    quality?: string
+    taskId?: string
+    onProgress?: (progress: DownloadProgress) => void
+  } = {}
 ): Promise<DownloadedTrack> {
   if (!track.catalog || !isLinkedMusicPlatform(track.catalog.platform))
     return Promise.reject(new Error('此曲目没有可下载的音源。'))
   return storageCommand('download_catalog_track', {
     taskId: options.taskId,
-    onProgress: options.onProgress ? new Channel(options.onProgress) : undefined,
+    onProgress: options.onProgress
+      ? new Channel(options.onProgress)
+      : undefined,
     input: {
       apiBaseUrl,
       platform: track.catalog.platform,

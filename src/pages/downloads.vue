@@ -5,7 +5,11 @@ import { isTauri } from '@tauri-apps/api/core'
 import PlayerTabs from '@/components/player/PlayerTabs.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import { usePlayer } from '@/composables/usePlayer'
-import { isLinkedMusicPlatform, normalizeDownloadQuality, playbackQualityLabel } from '@/constants/music'
+import {
+  isLinkedMusicPlatform,
+  normalizeDownloadQuality,
+  playbackQualityLabel,
+} from '@/constants/music'
 import { notify } from '@/services/notification'
 import { registerDownloadedLocalAudio } from '@/services/player/local-audio'
 import { downloadQueue } from '@/services/player/download-queue'
@@ -42,8 +46,19 @@ const state = reactive({
 })
 const { records, loading } = toRefs(state)
 const queue = downloadQueue
-const activeDownloads = computed(() => queue.state.tasks.filter(task => task.phase === 'running' || task.phase === 'cancelling').length)
-const phaseName = { queued: '等待下载', running: '下载中', cancelling: '正在取消', failed: '下载失败', cancelled: '已取消' } as const
+const activeDownloads = computed(
+  () =>
+    queue.state.tasks.filter(
+      task => task.phase === 'running' || task.phase === 'cancelling'
+    ).length
+)
+const phaseName = {
+  queued: '等待下载',
+  running: '下载中',
+  cancelling: '正在取消',
+  failed: '下载失败',
+  cancelled: '已取消',
+} as const
 
 // 显示实际字节数，不沿用演示任务的固定容量。
 function formatBytes(value: number): string {
@@ -60,7 +75,10 @@ async function refresh(): Promise<void> {
   try {
     const records = await listDownloads()
     const latest = queue.lastSaved.value
-    state.records = latest && latest !== prior ? [latest, ...records.filter(item => item.key !== latest.key)] : records
+    state.records =
+      latest && latest !== prior
+        ? [latest, ...records.filter(item => item.key !== latest.key)]
+        : records
   } catch (error) {
     notify(
       error instanceof Error ? error.message : '读取下载记录失败。',
@@ -74,13 +92,24 @@ async function refresh(): Promise<void> {
 // 在任务创建时固定当前歌曲和下载音质。
 function downloadCurrent(): void {
   const track = current.value
-  if (supported && track?.catalog && isLinkedMusicPlatform(track.catalog.platform))
-    queue.enqueue(track, track.catalog.platform === 'netease' ? downloadQuality.value : undefined)
+  if (
+    supported &&
+    track?.catalog &&
+    isLinkedMusicPlatform(track.catalog.platform)
+  )
+    queue.enqueue(
+      track,
+      track.catalog.platform === 'netease' ? downloadQuality.value : undefined
+    )
 }
 
 // 原生端提交完成后将真实记录交给完成列表。
 watch(queue.lastSaved, item => {
-  if (item) state.records = [item, ...state.records.filter(record => record.key !== item.key)]
+  if (item)
+    state.records = [
+      item,
+      ...state.records.filter(record => record.key !== item.key),
+    ]
 })
 
 // 已完成文件通过原生目录按下载记录标识取回，沿用当前播放器和真实试听范围。
@@ -92,20 +121,28 @@ async function playDownloaded(item: DownloadedTrack): Promise<void> {
     const record = await registerDownloadedLocalAudio(item.key)
     if (state.opening !== item.key || player.state.idx !== previous) return
     const [index] = registerLocalTracks([record])
-    if (index === undefined || !record.available) throw new Error('下载文件目前无法播放。')
+    if (index === undefined || !record.available)
+      throw new Error('下载文件目前无法播放。')
     player.controller()?.playTracks([index], index)
   } catch (error) {
     if (state.opening === item.key)
-      notify(error instanceof Error ? error.message : '无法播放下载文件。', 'error')
+      notify(
+        error instanceof Error ? error.message : '无法播放下载文件。',
+        'error'
+      )
   } finally {
     if (state.opening === item.key) state.opening = ''
   }
 }
 
 // 离开下载页后，旧文件准备结果不会替换新页面的播放队列。
-watch(() => router.currentRoute.value.path, path => {
-  if (path !== '/downloads') state.opening = ''
-}, { flush: 'sync' })
+watch(
+  () => router.currentRoute.value.path,
+  path => {
+    if (path !== '/downloads') state.opening = ''
+  },
+  { flush: 'sync' }
+)
 
 // 使用系统文件管理器打开已应用的下载目录。
 async function openFolder(): Promise<void> {
@@ -135,10 +172,17 @@ onActivated(refresh)
   >
     <!-- 页头波普点缀：与详情页同一半调配方，只铺页头带。 -->
     <div class="pg-head dl-pop-head">
-      <span class="dl-pop-dots pop-halftone" aria-hidden="true" />
+      <span
+        class="dl-pop-dots pop-halftone"
+        aria-hidden="true"
+      />
       <h3>下载管理</h3>
       <p>
-        {{ supported ? '将平台允许下载的音频保存到本机目录。' : '在桌面客户端中可将音频保存到本机目录。' }}
+        {{
+          supported
+            ? '将平台允许下载的音频保存到本机目录。'
+            : '在桌面客户端中可将音频保存到本机目录。'
+        }}
       </p>
     </div>
     <!-- 内容导航：沿用平台对接、上传与下载的公共标签条。 -->
@@ -156,23 +200,24 @@ onActivated(refresh)
     <!-- 下载统计：只从原生完成记录和实际进行中的请求推导。 -->
     <div class="lib-stats mt-4 grid grid-cols-3 gap-2.5">
       <div>
-        <b>{{ supported ? records.length : '—' }}</b
-        ><span>文件已保存</span>
+        <b>{{ supported ? records.length : '—' }}</b><span>文件已保存</span>
       </div>
       <div>
-        <b>{{ activeDownloads }}</b
-        ><span>正在下载</span>
+        <b>{{ activeDownloads }}</b><span>正在下载</span>
       </div>
       <div>
-        <b class="stat-text">{{ quality }}</b
-        ><span>网易云下载偏好</span>
+        <b class="stat-text">{{ quality }}</b><span>网易云下载偏好</span>
       </div>
     </div>
     <!-- 下载工具栏：当前歌曲的真实下载、目录与存储设置入口。 -->
-    <div class="pl-actions import-actions mt-[18px] flex flex-wrap items-center gap-2">
+    <div
+      class="pl-actions import-actions mt-[18px] flex flex-wrap items-center gap-2"
+    >
       <BaseButton
         class="banner-play rounded-full px-[16px] py-[9px] text-[12px]"
-        :disabled="!supported || !isLinkedMusicPlatform(current?.catalog?.platform)"
+        :disabled="
+          !supported || !isLinkedMusicPlatform(current?.catalog?.platform)
+        "
         @click="downloadCurrent"
         >下载当前歌曲</BaseButton
       >
@@ -202,45 +247,107 @@ onActivated(refresh)
           ? 'QQ 音乐当前仅提供在线播放试听。'
           : current?.catalog && !isLinkedMusicPlatform(current.catalog.platform)
             ? '当前曲目通过公开来源在线播放。'
-          : current?.catalog
-          ? `当前歌曲：${current.title}`
-          : '请选择已导入或搜索到的在线歌曲。'
+            : current?.catalog
+              ? `当前歌曲：${current.title}`
+              : '请选择已导入或搜索到的在线歌曲。'
       }}
     </p>
-    <section v-if="queue.state.tasks.length" aria-labelledby="download-queue-title">
+    <section
+      v-if="queue.state.tasks.length"
+      aria-labelledby="download-queue-title"
+    >
       <div class="mt-5 flex flex-wrap items-center justify-between gap-2">
-        <h4 id="download-queue-title" class="import-section-title">下载队列 · {{ queue.waiting.value }} 首等待</h4>
-        <BaseButton class="imp-pick min-h-8 rounded-full px-3 text-xs font-semibold"
-          :aria-pressed="queue.state.paused" @click="queue.togglePause">
+        <h4
+          id="download-queue-title"
+          class="import-section-title"
+        >
+          下载队列 · {{ queue.waiting.value }} 首等待
+        </h4>
+        <BaseButton
+          class="imp-pick min-h-8 rounded-full px-3 text-xs font-semibold"
+          :aria-pressed="queue.state.paused"
+          @click="queue.togglePause"
+        >
           {{ queue.state.paused ? '继续队列' : '暂停队列' }}
         </BaseButton>
       </div>
-      <p v-if="queue.state.paused" role="status" class="mb-3 text-xs text-white/65">队列已暂停，已开始的下载会继续。</p>
-      <TransitionGroup tag="div" name="download-task" :css="player.state.settings.motion" class="grid gap-2">
-        <article v-for="task in queue.state.tasks" :key="task.id"
-          class="file-row flex flex-wrap items-center gap-3 rounded-[13px] border border-transparent px-3 py-2.5" data-download-task>
+      <p
+        v-if="queue.state.paused"
+        role="status"
+        class="mb-3 text-xs text-white/65"
+      >
+        队列已暂停，已开始的下载会继续。
+      </p>
+      <TransitionGroup
+        tag="div"
+        name="download-task"
+        :css="player.state.settings.motion"
+        class="grid gap-2"
+      >
+        <article
+          v-for="task in queue.state.tasks"
+          :key="task.id"
+          class="file-row flex flex-wrap items-center gap-3 rounded-[13px] border border-transparent px-3 py-2.5"
+          data-download-task
+        >
           <div class="min-w-0 flex-1 basis-36">
-            <strong class="block truncate text-[13px]" :title="task.track.title">{{ task.track.title }}</strong>
+            <strong
+              class="block truncate text-[13px]"
+              :title="task.track.title"
+              >{{ task.track.title }}</strong
+            >
             <p class="mt-1 mb-0 text-xs text-white/65">
               {{ phaseName[task.phase] }}
-              <template v-if="task.phase === 'running' || task.phase === 'cancelling'">
-                · {{ formatBytes(task.received) }}{{ task.total != null ? ' / ' + formatBytes(task.total) : '' }}
+              <template
+                v-if="task.phase === 'running' || task.phase === 'cancelling'"
+              >
+                · {{ formatBytes(task.received)
+                }}{{
+                  task.total != null ? ' / ' + formatBytes(task.total) : ''
+                }}
               </template>
             </p>
-            <p v-if="task.error" role="status" class="mt-1 mb-0 break-words text-xs text-white/65">{{ task.error }}</p>
-            <progress v-if="task.phase === 'running' || task.phase === 'cancelling'"
-              class="mt-1 block h-1 w-full max-w-64 accent-white" :aria-label="'下载《' + task.track.title + '》的进度'"
-              :value="task.total ? task.received : undefined" :max="task.total || 1" />
+            <p
+              v-if="task.error"
+              role="status"
+              class="mt-1 mb-0 text-xs break-words text-white/65"
+            >
+              {{ task.error }}
+            </p>
+            <progress
+              v-if="task.phase === 'running' || task.phase === 'cancelling'"
+              class="mt-1 block h-1 w-full max-w-64 accent-white"
+              :aria-label="'下载《' + task.track.title + '》的进度'"
+              :value="task.total ? task.received : undefined"
+              :max="task.total || 1"
+            />
           </div>
-          <BaseButton v-if="task.phase === 'queued' || task.phase === 'running' || task.phase === 'cancelling'"
+          <BaseButton
+            v-if="
+              task.phase === 'queued' ||
+              task.phase === 'running' ||
+              task.phase === 'cancelling'
+            "
             class="imp-pick min-h-8 shrink-0 rounded-full px-3 text-xs font-semibold"
-            :disabled="task.phase === 'running' && !task.ready" :loading="task.phase === 'cancelling'"
-            :aria-label="'取消下载《' + task.track.title + '》'" @click="queue.cancelTask(task)">取消</BaseButton>
+            :disabled="task.phase === 'running' && !task.ready"
+            :loading="task.phase === 'cancelling'"
+            :aria-label="'取消下载《' + task.track.title + '》'"
+            @click="queue.cancelTask(task)"
+            >取消</BaseButton
+          >
           <template v-else>
-            <BaseButton class="imp-pick min-h-8 shrink-0 rounded-full px-3 text-xs font-semibold"
-              :aria-label="'重新下载《' + task.track.title + '》'" @click="queue.retry(task)">重新下载</BaseButton>
-            <BaseButton class="imp-pick min-h-8 shrink-0 rounded-full px-3 text-xs font-semibold"
-              :aria-label="'移除任务《' + task.track.title + '》'" @click="queue.dismiss(task)">移除任务</BaseButton>
+            <BaseButton
+              class="imp-pick min-h-8 shrink-0 rounded-full px-3 text-xs font-semibold"
+              :aria-label="'重新下载《' + task.track.title + '》'"
+              @click="queue.retry(task)"
+              >重新下载</BaseButton
+            >
+            <BaseButton
+              class="imp-pick min-h-8 shrink-0 rounded-full px-3 text-xs font-semibold"
+              :aria-label="'移除任务《' + task.track.title + '》'"
+              @click="queue.dismiss(task)"
+              >移除任务</BaseButton
+            >
           </template>
         </article>
       </TransitionGroup>
@@ -307,7 +414,9 @@ onActivated(refresh)
               :title="item.fileName"
               >{{ item.title }}</b
             >
-            <p class="mt-1 mb-0 truncate text-[12px] leading-[18px] text-white/65">
+            <p
+              class="mt-1 mb-0 truncate text-[12px] leading-[18px] text-white/65"
+            >
               {{ item.artist }} · {{ formatBytes(item.bytes) }} ·
               {{
                 item.quality
@@ -326,10 +435,18 @@ onActivated(refresh)
                   : '已保存 · 权限状态待确认'
             }}</span
           >
-          <BaseButton class="imp-pick min-h-8 shrink-0 rounded-full px-3 text-xs font-semibold"
-            :loading="state.opening === item.key" :disabled="!!state.opening"
-            :aria-label="(item.status === 'preview' ? '播放试听《' : '播放下载《') + item.title + '》'"
-            @click="playDownloaded(item)">{{ item.status === 'preview' ? '播放试听' : '播放' }}</BaseButton>
+          <BaseButton
+            class="imp-pick min-h-8 shrink-0 rounded-full px-3 text-xs font-semibold"
+            :loading="state.opening === item.key"
+            :disabled="!!state.opening"
+            :aria-label="
+              (item.status === 'preview' ? '播放试听《' : '播放下载《') +
+              item.title +
+              '》'
+            "
+            @click="playDownloaded(item)"
+            >{{ item.status === 'preview' ? '播放试听' : '播放' }}</BaseButton
+          >
         </article>
       </div>
     </section>
@@ -341,17 +458,27 @@ onActivated(refresh)
 
 <style scoped>
 @media (prefers-reduced-motion: no-preference) {
-  .download-task-enter-active, .download-task-leave-active { transition: opacity 160ms ease; }
-  .download-task-enter-from, .download-task-leave-to { opacity: 0; }
+  .download-task-enter-active,
+  .download-task-leave-active {
+    transition: opacity 160ms ease;
+  }
+  .download-task-enter-from,
+  .download-task-leave-to {
+    opacity: 0;
+  }
 }
 /* 页头半调点阵：与歌手详情页同一配方（点阵色 9%、同尺寸），只铺页头带。 */
-.dl-pop-head { position: relative; }
+.dl-pop-head {
+  position: relative;
+}
 .dl-pop-dots {
   position: absolute;
   inset: -6px -10px;
   --pop-halftone-color: rgb(255 255 255 / 9%);
 }
-.dl-pop-head > :not(.dl-pop-dots) { position: relative; }
+.dl-pop-head > :not(.dl-pop-dots) {
+  position: relative;
+}
 /* 空态贴纸块：贴纸图在上、文案在下，高度与原空态占位一致。 */
 .dl-empty {
   display: flex;

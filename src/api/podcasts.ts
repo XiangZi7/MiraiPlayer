@@ -31,7 +31,10 @@ export interface PodcastProgram {
 }
 
 export type PodcastPage = Page<Podcast>
-export type PodcastProgramPage = Page<PodcastProgram> & { podcast: Podcast; total: number | null }
+export type PodcastProgramPage = Page<PodcastProgram> & {
+  podcast: Podcast
+  total: number | null
+}
 
 // 只从服务公开的播客能力决定是否显示目录。
 export function getPodcastPlatforms(signal: AbortSignal) {
@@ -39,14 +42,28 @@ export function getPodcastPlatforms(signal: AbortSignal) {
 }
 
 // 读取平台提供的热门播客分页。
-export function getNeteasePodcasts(pageNum: number, pageSize: number, signal: AbortSignal) {
-  return httpGet<PodcastPage>('/netease/podcasts', { signal, params: { pageNum, pageSize } })
+export function getNeteasePodcasts(
+  pageNum: number,
+  pageSize: number,
+  signal: AbortSignal
+) {
+  return httpGet<PodcastPage>('/netease/podcasts', {
+    signal,
+    params: { pageNum, pageSize },
+  })
 }
 
 // 按同一播客身份读取节目分页，播放授权由正常点播继续确认。
-export function getNeteasePodcastPrograms(podcastId: string, pageNum: number, signal: AbortSignal) {
-  return httpGet<PodcastProgramPage>(`/netease/podcasts/${encodeURIComponent(podcastId)}/programs`, {
-    signal,
-    params: { pageNum, pageSize: 20 },
-  })
+export function getNeteasePodcastPrograms(
+  podcastId: string,
+  pageNum: number,
+  signal: AbortSignal
+) {
+  return httpGet<PodcastProgramPage>(
+    `/netease/podcasts/${encodeURIComponent(podcastId)}/programs`,
+    {
+      signal,
+      params: { pageNum, pageSize: 20 },
+    }
+  )
 }

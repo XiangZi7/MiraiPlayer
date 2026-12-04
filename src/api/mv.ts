@@ -54,8 +54,7 @@ export interface MvRelated {
 }
 
 type TrackMvLookup =
-  | { status: 'found'; id: string }
-  | { status: 'missing' | 'unsupported' }
+  { status: 'found'; id: string } | { status: 'missing' | 'unsupported' }
 
 // 按所选歌曲的原平台与发行版本查询 MV，区分无关联和旧服务缺少此入口。
 export async function getTrackMv(
@@ -70,7 +69,10 @@ export async function getTrackMv(
       `/${platform}/tracks/${encodeURIComponent(trackId)}/mv`,
       {
         signal,
-        params: platform === 'kugou' && kugouAlbumAudioId ? { kugouAlbumAudioId } : undefined,
+        params:
+          platform === 'kugou' && kugouAlbumAudioId
+            ? { kugouAlbumAudioId }
+            : undefined,
       }
     )
     signal.throwIfAborted()

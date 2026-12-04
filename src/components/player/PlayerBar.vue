@@ -8,9 +8,17 @@ import BaseChoiceMenu from '@/components/ui/BaseChoiceMenu.vue'
 import { computed, toRefs } from 'vue'
 import { usePlayer } from '@/composables/usePlayer'
 import { platformAccountPlatforms } from '@/composables/useCatalogCapabilities'
-import { isLinkedMusicPlatform, playbackQualityKeys, playbackQualityLabel, playbackQualityOptions } from '@/constants/music'
+import {
+  isLinkedMusicPlatform,
+  playbackQualityKeys,
+  playbackQualityLabel,
+  playbackQualityOptions,
+} from '@/constants/music'
 import { platformNames } from '@/services/player/catalog'
-import { tuneWeaveAccounts, tuneWeaveDesktop } from '@/services/player/tuneweave-session'
+import {
+  tuneWeaveAccounts,
+  tuneWeaveDesktop,
+} from '@/services/player/tuneweave-session'
 import { formatSize } from '@/utils/format'
 
 defineProps<{ trackCommentsAvailable: boolean; trackCommentsOpen: boolean }>()
@@ -21,7 +29,9 @@ const current = computed(() => tracks[state.idx])
 
 // 已选曲目以其音源为准，未选曲目时使用当前账号对应的平台。
 const sourcePlatform = computed(() => {
-  const platform = current.value ? current.value.catalog?.platform : qualityPlatform.value
+  const platform = current.value
+    ? current.value.catalog?.platform
+    : qualityPlatform.value
   return isLinkedMusicPlatform(platform) ? platform : undefined
 })
 const qualityPlatformName = computed(() =>
@@ -29,80 +39,145 @@ const qualityPlatformName = computed(() =>
 )
 const needsPlaybackAccount = computed(() => {
   const platform = sourcePlatform.value
-  return !!platform && platform !== 'netease' && (!tuneWeaveDesktop || !tuneWeaveAccounts[platform])
+  return (
+    !!platform &&
+    platform !== 'netease' &&
+    (!tuneWeaveDesktop || !tuneWeaveAccounts[platform])
+  )
 })
 const supportsQuality = computed(() => !!sourcePlatform.value)
 const qualityValue = computed(() => {
   const platform = sourcePlatform.value
   if (!platform) return ''
-  return needsPlaybackAccount.value ? 'auto' : state.settings[playbackQualityKeys[platform]]
+  return needsPlaybackAccount.value
+    ? 'auto'
+    : state.settings[playbackQualityKeys[platform]]
 })
 const qualityLabel = computed(() =>
-  current.value?.catalog?.platform === 'qq' ? 'QQ 音乐试听' :
-    current.value?.catalog?.platform === 'bilibili' ? 'B 站公开音频' :
-    current.value?.catalog?.platform === 'migu' ? '咪咕音乐公开音频' :
-    current.value?.catalog?.platform === 'soda' ? '汽水音乐' :
-    qualityPlatformName.value ? `${qualityPlatformName.value}播放音质` : '本地音频音质'
+  current.value?.catalog?.platform === 'qq'
+    ? 'QQ 音乐试听'
+    : current.value?.catalog?.platform === 'bilibili'
+      ? 'B 站公开音频'
+      : current.value?.catalog?.platform === 'migu'
+        ? '咪咕音乐公开音频'
+        : current.value?.catalog?.platform === 'soda'
+          ? '汽水音乐'
+          : qualityPlatformName.value
+            ? `${qualityPlatformName.value}播放音质`
+            : '本地音频音质'
 )
 const qualityContext = computed(() => {
   const source = current.value?.catalog
-  return source ? [source.platform, source.id, source.kugouAlbumAudioId].join(':') : ''
+  return source
+    ? [source.platform, source.id, source.kugouAlbumAudioId].join(':')
+    : ''
 })
 const actualLabel = computed(() =>
   playbackQualityLabel(current.value?.catalog?.platform, state.actualQuality)
 )
-const sourceQualities = computed(() => current.value?.catalog?.playbackQualities)
+const sourceQualities = computed(
+  () => current.value?.catalog?.playbackQualities
+)
 const qualityDisplay = computed(() => {
-  if (current.value?.catalog?.platform === 'soda' && state.catalogStatus === 'preview') return '试听'
+  if (
+    current.value?.catalog?.platform === 'soda' &&
+    state.catalogStatus === 'preview'
+  )
+    return '试听'
   if (actualLabel.value) return actualLabel.value
   if (state.audioLoading) return '切换中'
-  if (state.catalogStatus === 'unavailable' || state.catalogStatus === 'error') return '不可用'
+  if (state.catalogStatus === 'unavailable' || state.catalogStatus === 'error')
+    return '不可用'
   if (current.value?.catalog?.platform === 'qq') return '试听'
   if (current.value?.catalog?.platform === 'bilibili') return '公开音频'
   if (current.value?.catalog?.platform === 'migu') return '公开音频'
-  if (current.value?.catalog?.platform === 'soda') return state.catalogStatus === 'full' ? '公开音频' : '汽水音乐'
+  if (current.value?.catalog?.platform === 'soda')
+    return state.catalogStatus === 'full' ? '公开音频' : '汽水音乐'
   if (!supportsQuality.value) return '本地音频'
   if (current.value && state.catalogStatus) return '未确认'
 })
 const qualitySelection = computed(() => {
   if (state.actualQuality) return state.actualQuality
   if (qualityDisplay.value) return ''
-  return qualityOptions.value.some(option => option.value === qualityValue.value) ? qualityValue.value : 'auto'
+  return qualityOptions.value.some(
+    option => option.value === qualityValue.value
+  )
+    ? qualityValue.value
+    : 'auto'
 })
 const preview = computed(() => state.catalogStatus === 'preview')
-const actualDuration = computed(() => state.streamDuration || (state.catalogStatus === 'full' ? current.value?.dur : undefined))
-const actualSize = computed(() => estimateSize(actualDuration.value, state.actualBitrateKbps))
-const qualityOptions = computed(() => playbackQualityOptions(sourcePlatform.value).filter(option =>
-  !current.value || option.value === 'auto' || option.value === state.actualQuality || sourceQualities.value?.[option.value]?.available === true
-).map(option => {
-  const active = option.value === state.actualQuality
-  const source = sourceQualities.value?.[option.value]
-  const bitrate = active ? state.actualBitrateKbps : source?.bitrateKbps
-  const estimated = active ? actualSize.value : estimateSize(current.value?.dur, bitrate)
-  const size = (!active || !preview.value) && source?.available === true && validSize(source.sizeBytes)
-    ? formatSize(source.sizeBytes)
-    : ''
-  const estimate = estimated ? `${active && preview.value ? '试听约' : '约'} ${estimated}` : ''
-  const detail = option.value === 'auto' ? '' : (active ? estimate || size : size || estimate) || (bitrate ? `${bitrate} kbps` : '')
-  return {
-    ...option,
-    disabled: option.value !== 'auto' && needsPlaybackAccount.value,
-    badge: option.membership,
-    detail,
-    title: [option.label, option.membership, detail].filter(Boolean).join(' · '),
-  }
-}))
+const actualDuration = computed(
+  () =>
+    state.streamDuration ||
+    (state.catalogStatus === 'full' ? current.value?.dur : undefined)
+)
+const actualSize = computed(() =>
+  estimateSize(actualDuration.value, state.actualBitrateKbps)
+)
+const qualityOptions = computed(() =>
+  playbackQualityOptions(sourcePlatform.value)
+    .filter(
+      option =>
+        !current.value ||
+        option.value === 'auto' ||
+        option.value === state.actualQuality ||
+        sourceQualities.value?.[option.value]?.available === true
+    )
+    .map(option => {
+      const active = option.value === state.actualQuality
+      const source = sourceQualities.value?.[option.value]
+      const bitrate = active ? state.actualBitrateKbps : source?.bitrateKbps
+      const estimated = active
+        ? actualSize.value
+        : estimateSize(current.value?.dur, bitrate)
+      const size =
+        (!active || !preview.value) &&
+        source?.available === true &&
+        validSize(source.sizeBytes)
+          ? formatSize(source.sizeBytes)
+          : ''
+      const estimate = estimated
+        ? `${active && preview.value ? '试听约' : '约'} ${estimated}`
+        : ''
+      const detail =
+        option.value === 'auto'
+          ? ''
+          : (active ? estimate || size : size || estimate) ||
+            (bitrate ? `${bitrate} kbps` : '')
+      return {
+        ...option,
+        disabled: option.value !== 'auto' && needsPlaybackAccount.value,
+        badge: option.membership,
+        detail,
+        title: [option.label, option.membership, detail]
+          .filter(Boolean)
+          .join(' · '),
+      }
+    })
+)
 const accountInstruction = computed(() => {
   const platform = sourcePlatform.value
-  return needsPlaybackAccount.value && platform && platformAccountPlatforms.value.includes(platform)
+  return needsPlaybackAccount.value &&
+    platform &&
+    platformAccountPlatforms.value.includes(platform)
     ? `连接${qualityPlatformName.value}账号后可切换档位`
     : ''
 })
 const qualityHint = computed(() => {
-  const bitrate = state.actualBitrateKbps ? `${state.actualBitrateKbps} kbps` : ''
-  const data = actualSize.value ? `${preview.value ? '试听流量' : '音源流量'}约 ${actualSize.value}` : ''
-  return [qualityDisplay.value || qualityLabel.value, bitrate !== actualLabel.value ? bitrate : '', data, accountInstruction.value]
-    .filter(Boolean).join(' · ')
+  const bitrate = state.actualBitrateKbps
+    ? `${state.actualBitrateKbps} kbps`
+    : ''
+  const data = actualSize.value
+    ? `${preview.value ? '试听流量' : '音源流量'}约 ${actualSize.value}`
+    : ''
+  return [
+    qualityDisplay.value || qualityLabel.value,
+    bitrate !== actualLabel.value ? bitrate : '',
+    data,
+    accountInstruction.value,
+  ]
+    .filter(Boolean)
+    .join(' · ')
 })
 
 // 平台返回的字节数必须为正数才用于显示音源大小。
@@ -111,17 +186,31 @@ function validSize(bytes: number | null | undefined): bytes is number {
 }
 
 // 按音源码率和时长估算音频数据量，缺少任意一项时交给平台确认。
-function estimateSize(duration: number | undefined, bitrate: number | null | undefined): string {
+function estimateSize(
+  duration: number | undefined,
+  bitrate: number | null | undefined
+): string {
   if (!validSize(duration) || !validSize(bitrate)) return ''
-  return formatSize(duration * bitrate * 1000 / 8)
+  return formatSize((duration * bitrate * 1000) / 8)
 }
 
 // 保存当前平台的音质偏好；已保存的档位可在曲目资料补齐后重新请求。
 function selectPlaybackQuality(value: string): void {
   const platform = sourcePlatform.value
-  if (!platform || !qualityOptions.value.some(option => option.value === value && !option.disabled)) return
+  if (
+    !platform ||
+    !qualityOptions.value.some(
+      option => option.value === value && !option.disabled
+    )
+  )
+    return
   const key = playbackQualityKeys[platform]
-  if (current.value && value !== 'auto' && state.settings[key] === value && state.actualQuality !== value) {
+  if (
+    current.value &&
+    value !== 'auto' &&
+    state.settings[key] === value &&
+    state.actualQuality !== value
+  ) {
     controller()?.reloadPlayback()
     return
   }
@@ -237,7 +326,11 @@ function selectPlaybackQuality(value: string): void {
       <BaseButton
         v-if="trackCommentsAvailable"
         class="ctl small grid size-9 flex-none cursor-pointer place-items-center rounded-full border-none bg-transparent text-inherit hover:bg-white/10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white/75 aria-expanded:bg-white/10"
-        :class="{ on: trackCommentsOpen, 'transition-colors duration-150 motion-reduce:transition-none': settings.motion }"
+        :class="{
+          on: trackCommentsOpen,
+          'transition-colors duration-150 motion-reduce:transition-none':
+            settings.motion,
+        }"
         data-track-comments-trigger
         aria-label="歌曲评论"
         aria-haspopup="dialog"
@@ -255,7 +348,9 @@ function selectPlaybackQuality(value: string): void {
           stroke-linejoin="round"
           aria-hidden="true"
         >
-          <path d="M20 11.5c0 4-3.6 7.3-8 7.3-1.1 0-2.1-.2-3-.5L4 20l1.4-4.1A6.9 6.9 0 0 1 4 11.5c0-4 3.6-7.3 8-7.3s8 3.3 8 7.3ZM8.5 10h7m-7 3.2h4.5" />
+          <path
+            d="M20 11.5c0 4-3.6 7.3-8 7.3-1.1 0-2.1-.2-3-.5L4 20l1.4-4.1A6.9 6.9 0 0 1 4 11.5c0-4 3.6-7.3 8-7.3s8 3.3 8 7.3ZM8.5 10h7m-7 3.2h4.5"
+          />
         </svg>
       </BaseButton>
       <!-- 底栏队列：从当前按钮上方弹出，不改变全屏或页面状态。 -->

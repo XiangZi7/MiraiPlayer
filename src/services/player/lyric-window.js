@@ -15,7 +15,8 @@ export function createLyricWindow(viewport, count, renderRows) {
   for (let start = 0; start < count; start += groupSize) {
     const group = viewport.ownerDocument.createElement('div')
     group.className = 'fl-group'
-    group.style.height = Math.min(groupSize, count - start) * estimatedHeight + 'px'
+    group.style.height =
+      Math.min(groupSize, count - start) * estimatedHeight + 'px'
     groups.push(group)
     fragment.append(group)
   }
@@ -49,7 +50,10 @@ export function createLyricWindow(viewport, count, renderRows) {
     const anchor = groupAt(scrollTop)
     const anchorTop = groups[anchor].offsetTop
     const first = Math.max(0, anchor - 1)
-    const last = Math.min(groups.length - 1, groupAt(scrollTop + viewport.clientHeight) + 1)
+    const last = Math.min(
+      groups.length - 1,
+      groupAt(scrollTop + viewport.clientHeight) + 1
+    )
     const keep = new Set()
     for (let i = first; i <= last; i++) keep.add(i)
     keep.add(Math.floor(Math.max(0, active) / groupSize))
@@ -62,7 +66,8 @@ export function createLyricWindow(viewport, count, renderRows) {
       estimatedHeight = sample.offsetHeight / sample.childElementCount
       for (let i = 0; i < groups.length; i++) {
         if (!mounted.has(i))
-          groups[i].style.height = Math.min(groupSize, count - i * groupSize) * estimatedHeight + 'px'
+          groups[i].style.height =
+            Math.min(groupSize, count - i * groupSize) * estimatedHeight + 'px'
       }
     }
     for (const i of mounted) {
@@ -73,7 +78,8 @@ export function createLyricWindow(viewport, count, renderRows) {
       mounted.delete(i)
     }
     const correction = groups[anchor].offsetTop - anchorTop
-    if (correction) viewport.scrollTo({ top: scrollTop + correction, behavior: 'instant' })
+    if (correction)
+      viewport.scrollTo({ top: scrollTop + correction, behavior: 'instant' })
   }
 
   // 用时间轴的绝对行号查找节点；键盘跳到尚未挂载的目标时即时创建该组。
@@ -88,10 +94,14 @@ export function createLyricWindow(viewport, count, renderRows) {
 
 // 两种渲染方式共用相同的时间轴行号。
 export function lyricRow(viewport, index, ensure = false) {
-  return viewport._window ? viewport._window.row(index, ensure) : viewport.children[index]
+  return viewport._window
+    ? viewport._window.row(index, ensure)
+    : viewport.children[index]
 }
 
 // 浏览与指针命中只读取当前挂载的行，返回顺序始终与时间轴一致。
 export function mountedLyricRows(viewport) {
-  return viewport._window ? viewport.querySelectorAll('.fl-line') : viewport.children
+  return viewport._window
+    ? viewport.querySelectorAll('.fl-line')
+    : viewport.children
 }

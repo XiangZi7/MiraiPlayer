@@ -1,6 +1,17 @@
 <script setup lang="ts">
-import { computed, nextTick, onActivated, reactive, useTemplateRef, watch } from 'vue'
-import { useEventListener, useMediaQuery, useResizeObserver } from '@vueuse/core'
+import {
+  computed,
+  nextTick,
+  onActivated,
+  reactive,
+  useTemplateRef,
+  watch,
+} from 'vue'
+import {
+  useEventListener,
+  useMediaQuery,
+  useResizeObserver,
+} from '@vueuse/core'
 import { useRouter } from 'vue-router'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
@@ -30,7 +41,9 @@ const state = reactive({
   focused: -1,
 })
 const pitch = computed(() => state.cardHeight + rowGap)
-const rowCount = computed(() => Math.ceil(collections.value.length / columns.value))
+const rowCount = computed(() =>
+  Math.ceil(collections.value.length / columns.value)
+)
 const totalHeight = computed(() =>
   Math.max(0, rowCount.value * pitch.value - rowGap)
 )
@@ -53,12 +66,17 @@ const visibleCards = computed(() => {
     visible.unshift(state.focused)
   if (state.focused >= end && state.focused < collections.value.length)
     visible.push(state.focused)
-  return visible.map(position => ({ position, ...collections.value[position]! }))
+  return visible.map(position => ({
+    position,
+    ...collections.value[position]!,
+  }))
 })
 
 // 将选中卡片的平台、原曲及署名一起交给详情页。
 function openCollection(track: SourceTrack, index: number, name: string): void {
-  const path = router.resolve(collectionRoute(props.kind, track, index, name)).fullPath
+  const path = router.resolve(
+    collectionRoute(props.kind, track, index, name)
+  ).fullPath
   controller()?.navigate(props.kind, index, false, path)
 }
 
@@ -84,7 +102,12 @@ function syncScroll(): void {
 
 // 在完整集合内移动焦点；抵达两端时保留 Tab 的原生离开行为。
 async function browse(event: KeyboardEvent): Promise<void> {
-  if (event.ctrlKey || event.altKey || event.metaKey || !(event.target instanceof HTMLButtonElement))
+  if (
+    event.ctrlKey ||
+    event.altKey ||
+    event.metaKey ||
+    !(event.target instanceof HTMLButtonElement)
+  )
     return
   const last = collections.value.length - 1
   const current = Number(event.target.dataset.position)
@@ -108,7 +131,9 @@ async function browse(event: KeyboardEvent): Promise<void> {
   // 先挂载目标再滚动；即使浏览器合并滚动事件，连续 Home/End 也可立即移交焦点。
   state.focused = position
   await nextTick()
-  const card = element.querySelector<HTMLButtonElement>(`[data-position="${position}"]`)
+  const card = element.querySelector<HTMLButtonElement>(
+    `[data-position="${position}"]`
+  )
   if (!card || state.focused !== position) return
   card.focus({ preventScroll: true })
   const top = card.offsetTop
@@ -181,7 +206,8 @@ async function browse(event: KeyboardEvent): Promise<void> {
         />
         <b :title="name">{{ name }}</b>
         <span class="block truncate">{{
-          (track.catalog ? platformNames[track.catalog.platform] : '本地') + ' · ' +
+          (track.catalog ? platformNames[track.catalog.platform] : '本地') +
+          ' · ' +
           (kind === 'album' ? track.artist : track.album)
         }}</span>
       </BaseButton>

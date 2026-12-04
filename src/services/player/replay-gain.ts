@@ -3,8 +3,13 @@ export function replayGainScale(tags: unknown): number {
   if (!tags || typeof tags !== 'object') return 1
   const { gainDb, peak } = tags as { gainDb?: unknown; peak?: unknown }
   if (
-    typeof gainDb !== 'number' || !Number.isFinite(gainDb) || Math.abs(gainDb) > 60 ||
-    typeof peak !== 'number' || !Number.isFinite(peak) || peak <= 0 || peak > 8
+    typeof gainDb !== 'number' ||
+    !Number.isFinite(gainDb) ||
+    Math.abs(gainDb) > 60 ||
+    typeof peak !== 'number' ||
+    !Number.isFinite(peak) ||
+    peak <= 0 ||
+    peak > 8
   )
     return 1
   const gain = 10 ** (Math.max(-24, Math.min(6, gainDb)) / 20)

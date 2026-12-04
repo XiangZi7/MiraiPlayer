@@ -1,5 +1,10 @@
 import { computed, reactive, shallowRef, watch, type Ref } from 'vue'
-import type { CatalogPlaylist, CatalogTrack, LinkedMusicPlatform, MusicPlatform } from '@/api'
+import type {
+  CatalogPlaylist,
+  CatalogTrack,
+  LinkedMusicPlatform,
+  MusicPlatform,
+} from '@/api'
 import type { LinkedProfiles } from '@/stores/player'
 import type { CatalogSource, SourceTrack } from '@/types/prototype'
 import { notify } from '@/services/notification'
@@ -26,8 +31,14 @@ import { httpGet, httpPost } from '@/utils/http'
 // 酷狗账号按专辑曲目编号收藏，旧记录在确认版本前使用单独的查询标识。
 function favoriteId(source: CatalogSource): string {
   if (source.platform !== 'kugou') return source.id
-  return source.kugouAlbumAudioId || [source.kugouAlbumAudioId === null ? 'ambiguous' : 'hash',
-    source.id.toLowerCase(), source.albumRef?.id ?? ''].join(':')
+  return (
+    source.kugouAlbumAudioId ||
+    [
+      source.kugouAlbumAudioId === null ? 'ambiguous' : 'hash',
+      source.id.toLowerCase(),
+      source.albumRef?.id ?? '',
+    ].join(':')
+  )
 }
 
 // 各窗口按平台与歌曲 ID 判断同一红心的写入进度。
@@ -41,14 +52,17 @@ function authorizedOwner(platform: MusicPlatform): string | undefined {
     return playbackAccount.value?.favorites && playbackBearer()
       ? playbackAccount.value.userId
       : undefined
-  return platform === 'kugou' || platform === 'kuwo' ? tuneWeaveAccounts[platform]?.userId : undefined
+  return platform === 'kugou' || platform === 'kuwo'
+    ? tuneWeaveAccounts[platform]?.userId
+    : undefined
 }
 
 // 红心提示说明目标账号，未授权时给出对应的连接入口。
 export function favoriteHint(track?: SourceTrack): string {
   const platform = track?.catalog?.platform
   if (!platform) return '本机收藏'
-  if (!isLinkedMusicPlatform(platform)) return `${platformNames[platform]}暂未提供收藏同步`
+  if (!isLinkedMusicPlatform(platform))
+    return `${platformNames[platform]}暂未提供收藏同步`
   const owner = authorizedOwner(platform)
   if (platform === 'kugou' && owner) {
     const account = tuneWeaveAccounts.kugou
@@ -66,8 +80,13 @@ export function favoriteTarget(track?: SourceTrack): string {
   if (!track) return ''
   const source = track.catalog
   if (!source) return preferenceTrackKey(track)
-  const edition = source.platform === 'kugou' ? tuneWeaveAccounts.kugou?.edition : ''
-  return [favoriteKey(source), authorizedOwner(source.platform) ?? '', edition ?? ''].join('|')
+  const edition =
+    source.platform === 'kugou' ? tuneWeaveAccounts.kugou?.edition : ''
+  return [
+    favoriteKey(source),
+    authorizedOwner(source.platform) ?? '',
+    edition ?? '',
+  ].join('|')
 }
 
 // 兼容原生 IPC 的字符串错误与 HTTP 的 Error 对象。
@@ -206,7 +225,8 @@ function usePlatformFavorites(
   // 旧曲目只有成功定位发行版本后，才能读取该版本的账号红心与写入进度。
   function accountId(source: CatalogSource): string {
     return source.platform === 'kugou' && source.kugouAlbumAudioId === undefined
-      ? state.resolvedIds.get(source) ?? favoriteId(source) : favoriteId(source)
+      ? (state.resolvedIds.get(source) ?? favoriteId(source))
+      : favoriteId(source)
   }
 
   // 当前授权的已确认版本、写入结果和完整列表优先于公开歌单副本。
@@ -256,7 +276,12 @@ function usePlatformFavorites(
     let unresolvedIntent: boolean | undefined
     if (platform === 'kugou') {
       try {
-        id = await resolveKugouFavoriteId(owner, track, signal, kugouAccount?.edition)
+        id = await resolveKugouFavoriteId(
+          owner,
+          track,
+          signal,
+          kugouAccount?.edition
+        )
       } catch (error) {
         if (!signal.aborted) notify(errorMessage(error), 'error')
         return
@@ -264,14 +289,20 @@ function usePlatformFavorites(
       if (signal.aborted) return
       if (source.kugouAlbumAudioId === undefined) {
         // 第一次确认旧版本时保留用户看到的红心意图，避免点击空心后反而删除已有收藏。
-        if (!state.resolvedIds.has(source)) unresolvedIntent = !confirmed(source, inPlaylist)
+        if (!state.resolvedIds.has(source))
+          unresolvedIntent = !confirmed(source, inPlaylist)
         state.resolvedIds.set(source, id)
-        targetTrack = { ...track, catalog: { ...source, kugouAlbumAudioId: id } }
+        targetTrack = {
+          ...track,
+          catalog: { ...source, kugouAlbumAudioId: id },
+        }
       }
     }
     const alreadyPending = state.pending.has(id)
     const current = confirmed(source, inPlaylist)
-    const wanted = alreadyPending ? !state.pending.get(id) : unresolvedIntent ?? !current
+    const wanted = alreadyPending
+      ? !state.pending.get(id)
+      : (unresolvedIntent ?? !current)
     if (!alreadyPending && wanted === current) return
     if (
       wanted &&
@@ -323,7 +354,8 @@ function usePlatformFavorites(
       } catch (error) {
         if (!signal.aborted) {
           needsRead = true
-          if (platform !== 'netease') void refreshTuneWeaveAccount(platform).catch(() => {})
+          if (platform !== 'netease')
+            void refreshTuneWeaveAccount(platform).catch(() => {})
           notify(
             platformNames[platform] + '收藏未能确认。' + errorMessage(error),
             'error'
@@ -392,8 +424,13 @@ export function useTrackFavorites(
     const keys = new Set<string>()
     const preview = browsedList.value
     const saved = playlists.value
-    const lists = preview && !saved.some(list => list.platform === preview.platform && list.id === preview.id)
-      ? [...saved, preview] : saved
+    const lists =
+      preview &&
+      !saved.some(
+        list => list.platform === preview.platform && list.id === preview.id
+      )
+        ? [...saved, preview]
+        : saved
     for (const list of lists) {
       if (
         !list.favoriteOwnerId ||
@@ -440,8 +477,14 @@ export function useTrackFavorites(
       browsedList.value = list
   }
   // 系统喜欢歌单重新打开后，同步该账号的红心快照，保留并发写入的最终意图。
-  async function refreshPlaylistFavorites(list: CatalogPlaylist): Promise<void> {
-    if (isLinkedMusicPlatform(list.platform) && list.favoriteOwnerId && list.favoriteOwnerId === authorizedOwner(list.platform))
+  async function refreshPlaylistFavorites(
+    list: CatalogPlaylist
+  ): Promise<void> {
+    if (
+      isLinkedMusicPlatform(list.platform) &&
+      list.favoriteOwnerId &&
+      list.favoriteOwnerId === authorizedOwner(list.platform)
+    )
       await accounts[list.platform].refresh(true)
   }
   // 设备曲目直接保存在本机，在线曲目由对应的平台账号确认。
@@ -475,9 +518,16 @@ export function useTrackFavorites(
     const revision = playbackRevision.value
     const account = accounts.netease
     await account.refresh()
-    if (revision !== playbackRevision.value || owner !== authorizedOwner('netease')) return []
+    if (
+      revision !== playbackRevision.value ||
+      owner !== authorizedOwner('netease')
+    )
+      return []
     if (!account.state.ids) return null
-    return [...account.state.ids].filter(id => account.state.pending.get(id) ?? account.state.writes.get(id) ?? true)
+    return [...account.state.ids].filter(
+      id =>
+        account.state.pending.get(id) ?? account.state.writes.get(id) ?? true
+    )
   }
   return {
     liked,

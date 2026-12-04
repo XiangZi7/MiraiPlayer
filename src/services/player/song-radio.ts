@@ -41,7 +41,10 @@ export function createSongRadio(options: RadioOptions) {
   let session: RadioSession | undefined
 
   // 复用播放器的稳定身份，按原有顺序去重并尊重这次电台的移除操作。
-  function uniqueIndices(indices: number[], excluded = new Set<string>()): number[] {
+  function uniqueIndices(
+    indices: number[],
+    excluded = new Set<string>()
+  ): number[] {
     const seen = new Set(excluded)
     return indices.filter(index => {
       const source = tracks[index]?.catalog
@@ -62,13 +65,15 @@ export function createSongRadio(options: RadioOptions) {
     const rest: number[] = []
     tracks.forEach((track, index) => {
       if (index === seedIndex || !track.catalog) return
-      if (seed.album !== '—' && track.album === seed.album) sameAlbum.push(index)
+      if (seed.album !== '—' && track.album === seed.album)
+        sameAlbum.push(index)
       else if (track.artist === seed.artist) sameArtist.push(index)
       else rest.push(index)
     })
-    rest.sort((a, b) =>
-      metaSeed(seed.title + '|' + tracks[a]!.title) -
-      metaSeed(seed.title + '|' + tracks[b]!.title)
+    rest.sort(
+      (a, b) =>
+        metaSeed(seed.title + '|' + tracks[a]!.title) -
+        metaSeed(seed.title + '|' + tracks[b]!.title)
     )
     return [...sameAlbum, ...sameArtist, ...rest]
   }
@@ -76,12 +81,14 @@ export function createSongRadio(options: RadioOptions) {
   // 只有会话、种子和队列仍由同一个电台持有时，异步结果才可以写入。
   function currentSession(active: RadioSession): boolean {
     const source = tracks[active.seed]?.catalog
-    return session === active &&
+    return (
+      session === active &&
       state.radioOn &&
       state.radioSeed === active.seed &&
       state.queue === active.queue &&
       !!source &&
       catalogPlaybackKey(source) === active.seedKey
+    )
   }
 
   // 停止旧会话与排队的自动续播，交由调用者决定新队列。
@@ -116,16 +123,22 @@ export function createSongRadio(options: RadioOptions) {
       return
     }
     if (active.privateFm) {
-      active.waiting = { index: state.idx, ended: ended || active.waiting?.ended === true }
+      active.waiting = {
+        index: state.idx,
+        ended: ended || active.waiting?.ended === true,
+      }
       if (!active.request) {
-        const request = active.request = new AbortController()
+        const request = (active.request = new AbortController())
         state.radioLoading = true
         void loadPrivateFm(active, active.privateFm, request)
       }
       return
     }
 
-    const known = uniqueIndices([active.seed, ...localOrder(active.seed)], active.excluded)
+    const known = uniqueIndices(
+      [active.seed, ...localOrder(active.seed)],
+      active.excluded
+    )
     const queued = new Set(active.queue)
     const fresh = known.filter(index => !queued.has(index))
     if (!fresh.length && active.request) {
@@ -140,9 +153,10 @@ export function createSongRadio(options: RadioOptions) {
       ? fresh
       : known.filter(index => index !== state.idx)
     if (!fresh.length) {
-      candidates.sort((a, b) =>
-        metaSeed('again' + active.queue.length + '|' + tracks[a]!.title) -
-        metaSeed('again' + active.queue.length + '|' + tracks[b]!.title)
+      candidates.sort(
+        (a, b) =>
+          metaSeed('again' + active.queue.length + '|' + tracks[a]!.title) -
+          metaSeed('again' + active.queue.length + '|' + tracks[b]!.title)
       )
     }
     const first = candidates[0]
@@ -153,48 +167,77 @@ export function createSongRadio(options: RadioOptions) {
     }
 
     active.waiting = undefined
-    active.queue.splice(0, active.queue.length, state.idx, ...candidates.slice(0, 6))
+    active.queue.splice(
+      0,
+      active.queue.length,
+      state.idx,
+      ...candidates.slice(0, 6)
+    )
     state.queueRemoval = null
     options.refresh()
     options.selectTrack(first, true, 1)
   }
 
   // 排除不属于当前来源的曲目和已见标识，保持平台返回顺序。
-  function remoteIndices(items: CatalogTrack[], excluded = new Set<string>()): number[] {
+  function remoteIndices(
+    items: CatalogTrack[],
+    excluded = new Set<string>()
+  ): number[] {
     const seen = new Set(excluded)
-    const candidates = Array.isArray(items) ? items.filter(item => {
-      if (item?.platform !== 'netease' ||
-        typeof item.id !== 'string' || !/^[1-9]\d{0,19}$/.test(item.id) ||
-        typeof item.title !== 'string' || !item.title.trim() ||
-        !Array.isArray(item.artists) || !item.artists.every(name => typeof name === 'string') ||
-        typeof item.sourceUrl !== 'string'
-      ) return false
-      const key = catalogPlaybackKey(item)
-      if (seen.has(key)) return false
-      seen.add(key)
-      return true
-    }) : []
+    const candidates = Array.isArray(items)
+      ? items.filter(item => {
+          if (
+            item?.platform !== 'netease' ||
+            typeof item.id !== 'string' ||
+            !/^[1-9]\d{0,19}$/.test(item.id) ||
+            typeof item.title !== 'string' ||
+            !item.title.trim() ||
+            !Array.isArray(item.artists) ||
+            !item.artists.every(name => typeof name === 'string') ||
+            typeof item.sourceUrl !== 'string'
+          )
+            return false
+          const key = catalogPlaybackKey(item)
+          if (seen.has(key)) return false
+          seen.add(key)
+          return true
+        })
+      : []
     return options.registerCatalogTracks(candidates)
   }
 
   // 在线结果优先补在当前曲之后，同时保留已走过的前缀和手动编辑后的队列顺序。
-  async function loadSimilar(active: RadioSession, request: AbortController, id: string): Promise<void> {
+  async function loadSimilar(
+    active: RadioSession,
+    request: AbortController,
+    id: string
+  ): Promise<void> {
     try {
       const result = await getSimilarTracks(id, request.signal)
       if (request.signal.aborted || !currentSession(active)) return
       const position = active.queue.indexOf(state.idx)
       if (position < 0) return
-      const online = remoteIndices(result, new Set([...active.excluded, active.seedKey]))
+      const online = remoteIndices(
+        result,
+        new Set([...active.excluded, active.seedKey])
+      )
       if (online.length) {
         const insertion = active.edited ? active.queue.length : position + 1
         const prefix = active.queue.slice(0, insertion)
-        const merged = uniqueIndices([...prefix, ...online, ...active.queue.slice(insertion)], active.excluded)
+        const merged = uniqueIndices(
+          [...prefix, ...online, ...active.queue.slice(insertion)],
+          active.excluded
+        )
         active.queue.splice(0, active.queue.length, ...merged)
       }
     } catch {
       // 在线失败继续使用本机候选，不打断正在播放的种子。
     } finally {
-      if (session === active && active.request === request && !currentSession(active)) {
+      if (
+        session === active &&
+        active.request === request &&
+        !currentSession(active)
+      ) {
         reset()
         options.refresh()
       } else if (currentSession(active) && active.request === request) {
@@ -238,7 +281,10 @@ export function createSongRadio(options: RadioOptions) {
   }
 
   // 私人 FM 从已验证的首批节目开始，队尾只请求同账号的下一批。
-  function startPrivateFm(songs: CatalogTrack[], source: NonNullable<RadioSession['privateFm']>): boolean {
+  function startPrivateFm(
+    songs: CatalogTrack[],
+    source: NonNullable<RadioSession['privateFm']>
+  ): boolean {
     const queue = remoteIndices(songs)
     const seed = queue[0]
     const track = seed === undefined ? undefined : tracks[seed]?.catalog
@@ -250,8 +296,12 @@ export function createSongRadio(options: RadioOptions) {
     state.radioOn = true
     state.radioMode = 'private-fm'
     session = {
-      seed, seedKey: catalogPlaybackKey(track), queue: state.queue,
-      edited: false, excluded: new Set(), privateFm: source,
+      seed,
+      seedKey: catalogPlaybackKey(track),
+      queue: state.queue,
+      edited: false,
+      excluded: new Set(),
+      privateFm: source,
     }
     options.selectTrack(seed, true)
     return true
@@ -288,7 +338,8 @@ export function createSongRadio(options: RadioOptions) {
     const next = remoteIndices(songs, excluded)
     if (!next.length) {
       stop()
-      if (waiting?.ended && state.idx === waiting.index) options.finishWithoutNext()
+      if (waiting?.ended && state.idx === waiting.index)
+        options.finishWithoutNext()
       source.finish(failed)
       return
     }
@@ -313,5 +364,13 @@ export function createSongRadio(options: RadioOptions) {
     else session.excluded.delete(key)
   }
 
-  return { start, startPrivateFm, stop, reset, advanceAtTail, cancelAdvance, editedQueue }
+  return {
+    start,
+    startPrivateFm,
+    stop,
+    reset,
+    advanceAtTail,
+    cancelAdvance,
+    editedQueue,
+  }
 }

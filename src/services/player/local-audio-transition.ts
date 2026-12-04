@@ -18,12 +18,24 @@ export interface PcmTransitionSnapshot {
 
 interface TransitionEvents {
   /** 在下一首的第一个调度帧转交曲目和进度。 */
-  handoff?(event: { from: string; to: string; atFrame: number; overlapFrames: number }): void
+  handoff?(event: {
+    from: string
+    to: string
+    atFrame: number
+    overlapFrames: number
+  }): void
   /** 只报告当前主曲目自然结束时对应的调度帧。 */
   ended?(event: { key: string; atFrame: number }): void
 }
 
-export type PcmPrepareResult = 'ready' | 'scheduled' | 'unavailable' | 'unsupported' | 'late' | 'busy' | 'cancelled'
+export type PcmPrepareResult =
+  | 'ready'
+  | 'scheduled'
+  | 'unavailable'
+  | 'unsupported'
+  | 'late'
+  | 'busy'
+  | 'cancelled'
 
 const maxPcmBytes = 64 * 1024 * 1024
 const headerLimit = 64 * 1024
@@ -45,7 +57,12 @@ interface Scheduled extends Prepared {
 }
 
 // 原生读取器即使迟迟不返回，取消后也立即释放当前准备流程和音频缓冲区。
-async function readBytes(file: AuthorizedPcmFile, offset: number, length: number, signal: AbortSignal): Promise<Uint8Array> {
+async function readBytes(
+  file: AuthorizedPcmFile,
+  offset: number,
+  length: number,
+  signal: AbortSignal
+): Promise<Uint8Array> {
   signal.throwIfAborted()
   let abort: () => void = () => {}
   try {
@@ -65,11 +82,35 @@ async function readBytes(file: AuthorizedPcmFile, offset: number, length: number
 }
 
 // 首版只读原始 PCM16 数据，文件率和图的采样率一致，拒绝不确定的封装或超限缓冲。
-async function decodePcm(context: BaseAudioContext, file: AuthorizedPcmFile, signal: AbortSignal): Promise<Prepared | undefined> {
-  if (!file.key || !Number.isSafeInteger(file.byteLength) || file.byteLength < 46 || file.byteLength > maxPcmBytes / 2 + headerLimit) return
-  const prefix = await readBytes(file, 0, Math.min(file.byteLength, headerLimit), signal)
-  const header = new DataView(prefix.buffer, prefix.byteOffset, prefix.byteLength)
-  if (header.getUint32(0) !== 0x52494646 || header.getUint32(8) !== 0x57415645 || header.getUint32(4, true) + 8 !== file.byteLength) return
+async function decodePcm(
+  context: BaseAudioContext,
+  file: AuthorizedPcmFile,
+  signal: AbortSignal
+): Promise<Prepared | undefined> {
+  if (
+    !file.key ||
+    !Number.isSafeInteger(file.byteLength) ||
+    file.byteLength < 46 ||
+    file.byteLength > maxPcmBytes / 2 + headerLimit
+  )
+    return
+  const prefix = await readBytes(
+    file,
+    0,
+    Math.min(file.byteLength, headerLimit),
+    signal
+  )
+  const header = new DataView(
+    prefix.buffer,
+    prefix.byteOffset,
+    prefix.byteLength
+  )
+  if (
+    header.getUint32(0) !== 0x52494646 ||
+    header.getUint32(8) !== 0x57415645 ||
+    header.getUint32(4, true) + 8 !== file.byteLength
+  )
+    return
   let channels = 0
   let rate = 0
   let block = 0
@@ -80,24 +121,50 @@ async function decodePcm(context: BaseAudioContext, file: AuthorizedPcmFile, sig
     const end = start + size
     if (end > file.byteLength) return
     if (chunk === 0x666d7420) {
-      if (channels || size < 16 || start + 16 > prefix.byteLength || header.getUint16(start, true) !== 1 || header.getUint16(start + 14, true) !== 16) return
+      if (
+        channels ||
+        size < 16 ||
+        start + 16 > prefix.byteLength ||
+        header.getUint16(start, true) !== 1 ||
+        header.getUint16(start + 14, true) !== 16
+      )
+        return
       channels = header.getUint16(start + 2, true)
       rate = header.getUint32(start + 4, true)
       block = header.getUint16(start + 12, true)
-      if ((channels !== 1 && channels !== 2) || rate < 8000 || rate > 96000 || rate !== context.sampleRate || block !== 2 * channels || header.getUint32(start + 8, true) !== rate * block) return
+      if (
+        (channels !== 1 && channels !== 2) ||
+        rate < 8000 ||
+        rate > 96000 ||
+        rate !== context.sampleRate ||
+        block !== 2 * channels ||
+        header.getUint32(start + 8, true) !== rate * block
+      )
+        return
     } else if (chunk === 0x64617461) {
       if (!block || end !== file.byteLength || !size || size % block) return
       const frames = size / block
-      if (frames > maxSeconds * rate || frames * channels * Float32Array.BYTES_PER_ELEMENT > maxPcmBytes) return
+      if (
+        frames > maxSeconds * rate ||
+        frames * channels * Float32Array.BYTES_PER_ELEMENT > maxPcmBytes
+      )
+        return
       const buffer = context.createBuffer(channels, frames, rate)
-      const samples = Array.from({ length: channels }, (_, index) => buffer.getChannelData(index))
+      const samples = Array.from({ length: channels }, (_, index) =>
+        buffer.getChannelData(index)
+      )
       for (let position = start, frame = 0; position < end;) {
         const length = Math.min(readSize, end - position)
         const bytes = await readBytes(file, position, length, signal)
-        const pcm = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+        const pcm = new DataView(
+          bytes.buffer,
+          bytes.byteOffset,
+          bytes.byteLength
+        )
         for (let index = 0; index < length; index += block, frame++)
           for (let channel = 0; channel < channels; channel++)
-            samples[channel]![frame] = pcm.getInt16(index + 2 * channel, true) / 32768
+            samples[channel]![frame] =
+              pcm.getInt16(index + 2 * channel, true) / 32768
         position += length
       }
       signal.throwIfAborted()
@@ -108,8 +175,13 @@ async function decodePcm(context: BaseAudioContext, file: AuthorizedPcmFile, sig
 }
 
 // 将两段本机 PCM 安排到同一个时钟和调用方的输出总线，保持已有音量、EQ 和设备选择。
-export function createLocalAudioTransition(context: BaseAudioContext, output: AudioNode, events: TransitionEvents = {}) {
-  if (output.context !== context) throw new Error('音频过渡与输出必须共用同一音频上下文。')
+export function createLocalAudioTransition(
+  context: BaseAudioContext,
+  output: AudioNode,
+  events: TransitionEvents = {}
+) {
+  if (output.context !== context)
+    throw new Error('音频过渡与输出必须共用同一音频上下文。')
   const rate = context.sampleRate
   let current: Prepared | undefined
   let active: Scheduled | undefined
@@ -132,7 +204,11 @@ export function createLocalAudioTransition(context: BaseAudioContext, output: Au
   function stop(deck: Scheduled | undefined): void {
     if (!deck) return
     deck.node.onended = null
-    try { deck.node.stop() } catch { /* 已结束的音源无需再停止。 */ }
+    try {
+      deck.node.stop()
+    } catch {
+      /* 已结束的音源无需再停止。 */
+    }
     deck.node.disconnect()
     deck.gain.disconnect()
   }
@@ -142,16 +218,25 @@ export function createLocalAudioTransition(context: BaseAudioContext, output: Au
     clearTimeout(clockTimer)
     if (destroyed || !active || context.state !== 'running') return
     const frame = upcoming?.start ?? fadingOut?.end ?? active.end
-    clockTimer = setTimeout(sync, Math.max(4, Math.ceil((frame - now()) * 1000 / rate)))
+    clockTimer = setTimeout(
+      sync,
+      Math.max(4, Math.ceil(((frame - now()) * 1000) / rate))
+    )
   }
 
   // 已到达交接帧就先更新拥有者，旧音轨的结束只释放资源，不会推进两次队列。
   function sync(): void {
     if (destroyed) return
     const frame = now()
-    let handoff: Parameters<NonNullable<TransitionEvents['handoff']>>[0] | undefined
+    let handoff:
+      Parameters<NonNullable<TransitionEvents['handoff']>>[0] | undefined
     if (active && upcoming && frame >= upcoming.start) {
-      handoff = { from: active.key, to: upcoming.key, atFrame: upcoming.start, overlapFrames: active.end - upcoming.start }
+      handoff = {
+        from: active.key,
+        to: upcoming.key,
+        atFrame: upcoming.start,
+        overlapFrames: active.end - upcoming.start,
+      }
       fadingOut = active
       active = upcoming
       current = { key: active.key, buffer: active.buffer }
@@ -172,11 +257,23 @@ export function createLocalAudioTransition(context: BaseAudioContext, output: Au
     wake()
     const publishedIntent = intent
     if (handoff) events.handoff?.(handoff)
-    if (ended && intent === publishedIntent && !active && current?.key === ended.key) events.ended?.(ended)
+    if (
+      ended &&
+      intent === publishedIntent &&
+      !active &&
+      current?.key === ended.key
+    )
+      events.ended?.(ended)
   }
 
   // 新音轨调度前先设置初始增益，确保交叉淡化首帧为零。
-  function start(asset: Prepared, frame: number, from: number, gainValue: number, automate?: (gain: AudioParam) => void): Scheduled {
+  function start(
+    asset: Prepared,
+    frame: number,
+    from: number,
+    gainValue: number,
+    automate?: (gain: AudioParam) => void
+  ): Scheduled {
     const node = context.createBufferSource()
     const gain = context.createGain()
     gain.gain.value = gainValue
@@ -192,7 +289,14 @@ export function createLocalAudioTransition(context: BaseAudioContext, output: Au
       gain.disconnect()
       throw error
     }
-    return { ...asset, node, gain, start: frame, offset: from, end: frame + asset.buffer.length - from }
+    return {
+      ...asset,
+      node,
+      gain,
+      start: frame,
+      offset: from,
+      end: frame + asset.buffer.length - from,
+    }
   }
 
   // 对接点和淡化长度固定为帧；准备来不及就继续当前音轨并交回普通衔接。
@@ -202,18 +306,27 @@ export function createLocalAudioTransition(context: BaseAudioContext, output: Au
     const { asset, fade } = readyNext
     readyNext = undefined
     const frame = active.end - fade
-    if (fade >= asset.buffer.length || (fade && frame <= active.start)) return 'unsupported'
+    if (fade >= asset.buffer.length || (fade && frame <= active.start))
+      return 'unsupported'
     if (frame < now() + scheduleLead) return 'late'
     const outgoing = active
     try {
-      upcoming = start(asset, frame, 0, fade ? 0 : 1, fade ? gain => {
-        const begin = frame / rate
-        const finish = outgoing.end / rate
-        gain.setValueAtTime(0, begin)
-        gain.linearRampToValueAtTime(1, finish)
-        outgoing.gain.gain.setValueAtTime(1, begin)
-        outgoing.gain.gain.linearRampToValueAtTime(0, finish)
-      } : undefined)
+      upcoming = start(
+        asset,
+        frame,
+        0,
+        fade ? 0 : 1,
+        fade
+          ? gain => {
+              const begin = frame / rate
+              const finish = outgoing.end / rate
+              gain.setValueAtTime(0, begin)
+              gain.linearRampToValueAtTime(1, finish)
+              outgoing.gain.gain.setValueAtTime(1, begin)
+              outgoing.gain.gain.linearRampToValueAtTime(0, finish)
+            }
+          : undefined
+      )
     } catch {
       restoreGain(outgoing)
       return 'unavailable'
@@ -227,7 +340,8 @@ export function createLocalAudioTransition(context: BaseAudioContext, output: Au
     if (context.state === 'closed') return
     const gain = deck.gain.gain
     const time = context.currentTime
-    if (typeof gain.cancelAndHoldAtTime === 'function') gain.cancelAndHoldAtTime(time)
+    if (typeof gain.cancelAndHoldAtTime === 'function')
+      gain.cancelAndHoldAtTime(time)
     else {
       gain.cancelScheduledValues(time)
       gain.setValueAtTime(gain.value, time)
@@ -236,19 +350,29 @@ export function createLocalAudioTransition(context: BaseAudioContext, output: Au
   }
 
   // 只保留最新的准备任务，串行分配避免取消时出现第三份解码缓冲。
-  async function prepare(file: AuthorizedPcmFile, caller?: AbortSignal): Promise<Prepared | 'cancelled' | 'unavailable' | 'unsupported'> {
+  async function prepare(
+    file: AuthorizedPcmFile,
+    caller?: AbortSignal
+  ): Promise<Prepared | 'cancelled' | 'unavailable' | 'unsupported'> {
     load?.abort()
     const controller = new AbortController()
     load = controller
-    const signal = caller ? AbortSignal.any([caller, controller.signal]) : controller.signal
+    const signal = caller
+      ? AbortSignal.any([caller, controller.signal])
+      : controller.signal
     const operation = decodeQueue.then(() => decodePcm(context, file, signal))
-    decodeQueue = operation.then(() => undefined, () => undefined)
+    decodeQueue = operation.then(
+      () => undefined,
+      () => undefined
+    )
     try {
       const asset = await operation
       if (signal.aborted || load !== controller || destroyed) return 'cancelled'
       return asset ?? 'unsupported'
     } catch {
-      return signal.aborted || load !== controller || destroyed ? 'cancelled' : 'unavailable'
+      return signal.aborted || load !== controller || destroyed
+        ? 'cancelled'
+        : 'unavailable'
     } finally {
       if (load === controller) load = undefined
     }
@@ -273,12 +397,24 @@ export function createLocalAudioTransition(context: BaseAudioContext, output: Au
   function snapshot(): PcmTransitionSnapshot | undefined {
     sync()
     if (!current) return
-    const frame = active ? active.offset + Math.max(0, now() - active.start) : offset
-    return { key: current.key, frame: Math.min(frame, current.buffer.length), totalFrames: current.buffer.length, sampleRate: rate, playing: !!active }
+    const frame = active
+      ? active.offset + Math.max(0, now() - active.start)
+      : offset
+    return {
+      key: current.key,
+      frame: Math.min(frame, current.buffer.length),
+      totalFrames: current.buffer.length,
+      sampleRate: rate,
+      playing: !!active,
+    }
   }
 
   // 切换到新的文件，保留调用方指定的恢复秒数，准备动作本身不开始播放。
-  async function prepareCurrent(file: AuthorizedPcmFile, positionSeconds = 0, signal?: AbortSignal): Promise<PcmPrepareResult> {
+  async function prepareCurrent(
+    file: AuthorizedPcmFile,
+    positionSeconds = 0,
+    signal?: AbortSignal
+  ): Promise<PcmPrepareResult> {
     if (destroyed) return 'cancelled'
     discardNext()
     stop(active)
@@ -294,24 +430,45 @@ export function createLocalAudioTransition(context: BaseAudioContext, output: Au
   }
 
   // 只预载授权的下一份文件，混音期间等旧尾音结束再接收另一个缓冲。
-  async function prepareNext(file: AuthorizedPcmFile, fadeSeconds = 0, signal?: AbortSignal): Promise<PcmPrepareResult> {
+  async function prepareNext(
+    file: AuthorizedPcmFile,
+    fadeSeconds = 0,
+    signal?: AbortSignal
+  ): Promise<PcmPrepareResult> {
     sync()
     if (destroyed) return 'cancelled'
     if (!current) return 'unavailable'
     if (fadingOut) return 'busy'
     if (!active && offset >= current.buffer.length) return 'late'
-    if (file.key === current.key || !Number.isFinite(fadeSeconds) || fadeSeconds < 0 || fadeSeconds > 12) return 'unsupported'
+    if (
+      file.key === current.key ||
+      !Number.isFinite(fadeSeconds) ||
+      fadeSeconds < 0 ||
+      fadeSeconds > 12
+    )
+      return 'unsupported'
     const fade = Math.round(fadeSeconds * rate)
-    if (fade >= current.buffer.length - (active?.offset ?? offset)) return 'unsupported'
+    if (fade >= current.buffer.length - (active?.offset ?? offset))
+      return 'unsupported'
     discardNext()
     const owner = current
     const requested = intent
     const asset = await prepare(file, signal)
     if (typeof asset === 'string') return asset
     sync()
-    if (requested !== intent || current !== owner || signal?.aborted || destroyed) return 'cancelled'
+    if (
+      requested !== intent ||
+      current !== owner ||
+      signal?.aborted ||
+      destroyed
+    )
+      return 'cancelled'
     if (!active && offset >= owner.buffer.length) return 'late'
-    if (asset.buffer.numberOfChannels !== owner.buffer.numberOfChannels || fade >= asset.buffer.length) return 'unsupported'
+    if (
+      asset.buffer.numberOfChannels !== owner.buffer.numberOfChannels ||
+      fade >= asset.buffer.length
+    )
+      return 'unsupported'
     readyNext = { asset, fade }
     return scheduleNext()
   }
@@ -319,7 +476,14 @@ export function createLocalAudioTransition(context: BaseAudioContext, output: Au
   // 从保存的帧开始播放。调用方继续管理音频上下文的唤醒和系统输出。
   function play(): boolean {
     sync()
-    if (destroyed || context.state === 'closed' || active || !current || offset >= current.buffer.length) return false
+    if (
+      destroyed ||
+      context.state === 'closed' ||
+      active ||
+      !current ||
+      offset >= current.buffer.length
+    )
+      return false
     try {
       active = start(current, now() + scheduleLead, offset, 1)
     } catch {
@@ -348,7 +512,9 @@ export function createLocalAudioTransition(context: BaseAudioContext, output: Au
 
   // 进度换算后的帧必须在本曲容量内，非法位置安全回到起点。
   function positionFrame(seconds: number, frames: number): number {
-    return Number.isFinite(seconds) ? Math.min(frames, Math.max(0, Math.round(seconds * rate))) : 0
+    return Number.isFinite(seconds)
+      ? Math.min(frames, Math.max(0, Math.round(seconds * rate)))
+      : 0
   }
 
   // 定位会撤销旧交接和重叠音轨，播放状态按操作前保留。
@@ -379,5 +545,14 @@ export function createLocalAudioTransition(context: BaseAudioContext, output: Au
   }
 
   context.addEventListener('statechange', wake)
-  return { prepareCurrent, prepareNext, play, pause, seek, clearNext, snapshot, destroy }
+  return {
+    prepareCurrent,
+    prepareNext,
+    play,
+    pause,
+    seek,
+    clearNext,
+    snapshot,
+    destroy,
+  }
 }

@@ -273,12 +273,18 @@ function closeOutside(event: Event): void {
     !state.shown ||
     !(event.target instanceof Node) ||
     menu.value?.contains(event.target) ||
-    (event.type !== 'scroll' && activeToggleTrigger.value?.contains(event.target))
+    (event.type !== 'scroll' &&
+      activeToggleTrigger.value?.contains(event.target))
   )
     return
-  if (event.type === 'scroll' && triggerBounds && state.request?.trigger.isConnected) {
+  if (
+    event.type === 'scroll' &&
+    triggerBounds &&
+    state.request?.trigger.isConnected
+  ) {
     const bounds = state.request.trigger.getBoundingClientRect()
-    if (bounds.left === triggerBounds.left && bounds.top === triggerBounds.top) return
+    if (bounds.left === triggerBounds.left && bounds.top === triggerBounds.top)
+      return
   }
   const focusInMenu = menu.value?.contains(document.activeElement) ?? false
   close(event.type === 'scroll' && focusInMenu)

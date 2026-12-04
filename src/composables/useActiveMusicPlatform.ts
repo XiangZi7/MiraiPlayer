@@ -11,11 +11,13 @@ export function useActiveMusicPlatform() {
     if (playbackAccount.value) return 'netease'
     if (tuneWeaveAccounts.kugou) return 'kugou'
     if (tuneWeaveAccounts.kuwo) return 'kuwo'
-    const linked = linkedMusicPlatforms.filter(platform => !!state.linkedProfiles[platform]).sort(
-      (left, right) =>
-        state.linkedProfiles[right]!.syncedAt -
-        state.linkedProfiles[left]!.syncedAt
-    )
+    const linked = linkedMusicPlatforms
+      .filter(platform => !!state.linkedProfiles[platform])
+      .sort(
+        (left, right) =>
+          state.linkedProfiles[right]!.syncedAt -
+          state.linkedProfiles[left]!.syncedAt
+      )
     return linked[0] ?? 'netease'
   })
 }

@@ -1,5 +1,14 @@
 <script setup lang="ts">
-import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, reactive, useTemplateRef, watch } from 'vue'
+import {
+  computed,
+  nextTick,
+  onActivated,
+  onBeforeUnmount,
+  onDeactivated,
+  reactive,
+  useTemplateRef,
+  watch,
+} from 'vue'
 import { useRouter } from 'vue-router'
 import { useMediaQuery, useResizeObserver } from '@vueuse/core'
 import BaseButton from '@/components/ui/BaseButton.vue'
@@ -7,20 +16,27 @@ import CoverThumbnail from '@/components/player/CoverThumbnail.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import { usePlayer } from '@/composables/usePlayer'
 import type { CatalogTrack, MusicPlatform, PublicPlaylistSummary } from '@/api'
-import { catalogKey, defaultCover, platformNames } from '@/services/player/catalog'
+import {
+  catalogKey,
+  defaultCover,
+  platformNames,
+} from '@/services/player/catalog'
 import { loadDiscoveryPlaylist } from '@/pages/index/public-playlists'
 import { notify } from '@/services/notification'
 
-const props = withDefaults(defineProps<{
-  platform: MusicPlatform
-  playlists: PublicPlaylistSummary[]
-  loading: boolean
-  failed: boolean
-  heading?: string
-  feedLabel?: string
-  sourceLabel?: string
-  featured?: boolean
-}>(), { heading: '发现歌单', feedLabel: '热门歌单' })
+const props = withDefaults(
+  defineProps<{
+    platform: MusicPlatform
+    playlists: PublicPlaylistSummary[]
+    loading: boolean
+    failed: boolean
+    heading?: string
+    feedLabel?: string
+    sourceLabel?: string
+    featured?: boolean
+  }>(),
+  { heading: '发现歌单', feedLabel: '热门歌单' }
+)
 type PlaylistRef = { platform: MusicPlatform; id: string }
 const emit = defineEmits<{ retry: []; playPublic: [songs: CatalogTrack[]] }>()
 const { state, controller } = usePlayer()
@@ -43,19 +59,27 @@ const reducedMotion = useMediaQuery('(prefers-reduced-motion: reduce)')
 const animated = computed(() => state.settings.motion && !reducedMotion.value)
 
 // 首页只显示所属平台的真实预览，点击后用同一平台和 ID 打开完整歌单。
-const cards = computed(() => props.playlists.map(list => ({
-  key: catalogKey({ platform: props.platform, id: list.id }), name: list.title,
-  subtitle: platformNames[props.platform] + (list.trackCount != null ? ' · ' + list.trackCount + ' 首' : ''),
-  label: '查看《' + list.title + '》 · ' + platformNames[props.platform],
-  cover: list.coverUrl || defaultCover,
-  playlist: { platform: props.platform, id: list.id },
-})))
+const cards = computed(() =>
+  props.playlists.map(list => ({
+    key: catalogKey({ platform: props.platform, id: list.id }),
+    name: list.title,
+    subtitle:
+      platformNames[props.platform] +
+      (list.trackCount != null ? ' · ' + list.trackCount + ' 首' : ''),
+    label: '查看《' + list.title + '》 · ' + platformNames[props.platform],
+    cover: list.coverUrl || defaultCover,
+    playlist: { platform: props.platform, id: list.id },
+  }))
+)
 
 // 点击封面读取同一平台的完整歌单，返回首页时恢复该卡片的键盘焦点。
 function openPlaylist(playlist: PlaylistRef): void {
   cancelPlay()
   actions.opened = catalogKey(playlist)
-  const path = router.resolve({ name: 'discovery', params: { platform: playlist.platform, id: playlist.id } }).fullPath
+  const path = router.resolve({
+    name: 'discovery',
+    params: { platform: playlist.platform, id: playlist.id },
+  }).fullPath
   controller()?.navigate('discovery', undefined, false, path)
 }
 
@@ -74,12 +98,18 @@ function cancelPlay(): void {
 }
 onBeforeUnmount(cancelPlay)
 onDeactivated(cancelPlay)
-watch([() => state.queue, () => state.idx, () => props.platform], cancelPlay, { flush: 'sync' })
+watch([() => state.queue, () => state.idx, () => props.platform], cancelPlay, {
+  flush: 'sync',
+})
 onActivated(async () => {
   await nextTick()
   updateRailState()
   if (!actions.opened) return
-  root.value?.querySelector<HTMLElement>('[data-card-key="' + CSS.escape(actions.opened) + '"]')?.focus({ preventScroll: true })
+  root.value
+    ?.querySelector<HTMLElement>(
+      '[data-card-key="' + CSS.escape(actions.opened) + '"]'
+    )
+    ?.focus({ preventScroll: true })
   actions.opened = ''
 })
 
@@ -90,13 +120,23 @@ async function playFull(playlist: PlaylistRef): Promise<void> {
   playbackRequest = request
   actions.pending = catalogKey(playlist)
   try {
-    const full = await loadDiscoveryPlaylist(playlist.platform, playlist.id, request.signal)
+    const full = await loadDiscoveryPlaylist(
+      playlist.platform,
+      playlist.id,
+      request.signal
+    )
     if (request.signal.aborted) return
-    const songs = full.tracks.filter(track => track.metadataUnavailable !== true)
+    const songs = full.tracks.filter(
+      track => track.metadataUnavailable !== true
+    )
     if (songs.length) emit('playPublic', songs)
     else notify('歌单里没有可播放的曲目。')
   } catch (error) {
-    if (!request.signal.aborted) notify(error instanceof Error ? error.message : '无法读取整份歌单，请重试。', 'error')
+    if (!request.signal.aborted)
+      notify(
+        error instanceof Error ? error.message : '无法读取整份歌单，请重试。',
+        'error'
+      )
   } finally {
     if (playbackRequest === request) cancelPlay()
   }
@@ -110,7 +150,8 @@ function updateRailState(): void {
     return
   }
   railState.canPrev = element.scrollLeft > 4
-  railState.canNext = element.scrollLeft + element.clientWidth < element.scrollWidth - 4
+  railState.canNext =
+    element.scrollLeft + element.clientWidth < element.scrollWidth - 4
 }
 useResizeObserver(rail, updateRailState)
 
@@ -127,20 +168,32 @@ watch(
 // 箭头按一屏宽度横滑轨道，到达两端后保持禁用态，不改变已有焦点。
 function turnPage(direction: number): void {
   const element = rail.value
-  if (!element || !(direction < 0 ? railState.canPrev : railState.canNext)) return
-  element.scrollBy({ left: direction * element.clientWidth * 0.85, behavior: animated.value ? 'smooth' : 'auto' })
+  if (!element || !(direction < 0 ? railState.canPrev : railState.canNext))
+    return
+  element.scrollBy({
+    left: direction * element.clientWidth * 0.85,
+    behavior: animated.value ? 'smooth' : 'auto',
+  })
 }
 </script>
 
 <template>
   <!-- 首页发现歌单：进入音乐库查看更多，也可横滑当前平台的歌单。 -->
-  <section ref="root" :class="{ 'recommend-section-featured': featured }" aria-labelledby="home-recommend-title">
+  <section
+    ref="root"
+    :class="{ 'recommend-section-featured': featured }"
+    aria-labelledby="home-recommend-title"
+  >
     <div
       class="feat-head relative z-[1] m-[22px_2px_12px] flex flex-wrap items-center justify-between gap-x-3 gap-y-2"
     >
       <div class="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
         <h5 id="home-recommend-title">{{ heading }}</h5>
-        <span v-if="sourceLabel && cards.length" class="text-xs font-medium text-white/60">{{ sourceLabel }}</span>
+        <span
+          v-if="sourceLabel && cards.length"
+          class="text-xs font-medium text-white/60"
+          >{{ sourceLabel }}</span
+        >
       </div>
       <div class="flex flex-wrap items-center gap-2">
         <!-- 更多歌单沿用公共次操作按钮，直接打开音乐库歌单页。 -->
@@ -151,7 +204,13 @@ function turnPage(direction: number): void {
           >更多歌单</BaseButton
         >
         <!-- 当前平台有失败来源时提供重试，已成功的卡片留在原位。 -->
-        <BaseButton v-if="failed" class="recommend-link" :loading="loading" @click="emit('retry')">重试{{ feedLabel }}</BaseButton>
+        <BaseButton
+          v-if="failed"
+          class="recommend-link"
+          :loading="loading"
+          @click="emit('retry')"
+          >重试{{ feedLabel }}</BaseButton
+        >
         <!-- 推荐横滑按钮：边界状态保持可见，使用原有左右箭头。 -->
         <BaseButton
           v-for="direction in cards.length > 1 ? [-1, 1] : []"
@@ -159,7 +218,9 @@ function turnPage(direction: number): void {
           class="recommend-arrow grid size-8 shrink-0 place-items-center rounded-full border border-white/10 bg-white/[.07] text-white aria-disabled:cursor-default aria-disabled:opacity-35"
           :class="{ 'recommend-arrow-motion': animated }"
           :aria-label="direction === -1 ? '上一页推荐' : '下一页推荐'"
-          :aria-disabled="direction === -1 ? !railState.canPrev : !railState.canNext"
+          :aria-disabled="
+            direction === -1 ? !railState.canPrev : !railState.canNext
+          "
           aria-controls="home-recommend-albums"
           @click="turnPage(direction)"
         >
@@ -254,11 +315,24 @@ function turnPage(direction: number): void {
             v-else
             class="grid min-h-40 place-content-center justify-items-center gap-2 rounded-[18px] border border-white/10 bg-white/[.035] py-5"
           >
-            <EmptyState icon="playlist" aria-hidden="true" />
-            <p class="m-0 text-[13px] text-white/70">{{ failed ? '暂时无法获取' : '暂无' }}{{ feedLabel }}</p>
+            <EmptyState
+              icon="playlist"
+              aria-hidden="true"
+            />
+            <p class="m-0 text-[13px] text-white/70">
+              {{ failed ? '暂时无法获取' : '暂无' }}{{ feedLabel }}
+            </p>
             <div class="flex flex-wrap justify-center gap-2">
-              <BaseButton class="recommend-link" @click="controller()?.navigate('search')">搜索歌曲</BaseButton>
-              <BaseButton class="recommend-link" @click="controller()?.navigate('connect')">导入歌单</BaseButton>
+              <BaseButton
+                class="recommend-link"
+                @click="controller()?.navigate('search')"
+                >搜索歌曲</BaseButton
+              >
+              <BaseButton
+                class="recommend-link"
+                @click="controller()?.navigate('connect')"
+                >导入歌单</BaseButton
+              >
             </div>
           </div>
         </div>
@@ -268,11 +342,38 @@ function turnPage(direction: number): void {
 </template>
 
 <style scoped>
-.discover-play { position: absolute; right: 17px; bottom: 61px; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; border: 1px solid #ffffffa6; color: #1b1c22; background: #fffffff2; box-shadow: 0 3px 12px #0006; }
-.liquid-win .discover-play { background: linear-gradient(150deg, white, #e4e8efe8); box-shadow: inset 0 1px white, 0 3px 12px #0007; }
+.discover-play {
+  position: absolute;
+  right: 17px;
+  bottom: 61px;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 1px solid #ffffffa6;
+  color: #1b1c22;
+  background: #fffffff2;
+  box-shadow: 0 3px 12px #0006;
+}
+.liquid-win .discover-play {
+  background: linear-gradient(150deg, white, #e4e8efe8);
+  box-shadow:
+    inset 0 1px white,
+    0 3px 12px #0007;
+}
 @media (hover: hover) {
-  .discover-card:not(:hover):not(:focus-within) .discover-play:not([aria-busy=true]) { opacity: 0; pointer-events: none; transform: translateY(3px); }
-  .discover-play.has-motion { transition: opacity 160ms ease, transform 160ms ease; }
+  .discover-card:not(:hover):not(:focus-within)
+    .discover-play:not([aria-busy='true']) {
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(3px);
+  }
+  .discover-play.has-motion {
+    transition:
+      opacity 160ms ease,
+      transform 160ms ease;
+  }
 }
 .recommend-arrow-motion {
   transition:
@@ -372,7 +473,11 @@ button:focus-visible {
 }
 .liquid-win .recommend-section-featured .recommend-arrow {
   border-color: rgb(255 255 255 / 24%);
-  background-image: linear-gradient(155deg, rgb(255 255 255 / 14%), transparent);
+  background-image: linear-gradient(
+    155deg,
+    rgb(255 255 255 / 14%),
+    transparent
+  );
   box-shadow: inset 0 1px rgb(255 255 255 / 20%);
 }
 .featured-rail {
@@ -386,11 +491,19 @@ button:focus-visible {
   container-type: inline-size;
   border: 1px solid rgb(255 255 255 / 11%);
   border-radius: 16px;
-  background: linear-gradient(165deg, rgb(255 255 255 / 6%), rgb(255 255 255 / 2%));
+  background: linear-gradient(
+    165deg,
+    rgb(255 255 255 / 6%),
+    rgb(255 255 255 / 2%)
+  );
 }
 .liquid-win .featured-rail .discover-card {
   border-color: rgb(255 255 255 / 23%);
-  background: linear-gradient(150deg, rgb(255 255 255 / 13%), rgb(255 255 255 / 3%));
+  background: linear-gradient(
+    150deg,
+    rgb(255 255 255 / 13%),
+    rgb(255 255 255 / 3%)
+  );
   box-shadow: inset 0 1px rgb(255 255 255 / 15%);
 }
 .featured-rail .feat {
@@ -452,7 +565,9 @@ button:focus-visible {
   color: #17171e;
 }
 @media (hover: hover) {
-  .featured-rail .discover-card:not(:hover):not(:focus-within) .discover-play:not([aria-busy=true]) {
+  .featured-rail
+    .discover-card:not(:hover):not(:focus-within)
+    .discover-play:not([aria-busy='true']) {
     opacity: 1;
     pointer-events: auto;
     transform: none;

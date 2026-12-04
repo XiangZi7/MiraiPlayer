@@ -37,7 +37,10 @@ export const contextMenuState = reactive<ContextMenuState>({
 })
 
 // 在鼠标位置打开菜单：阻止浏览器默认菜单，坐标钳制与翻转由宿主按实测尺寸完成。
-export function openContextMenu(event: MouseEvent, items: ContextMenuItem[]): void {
+export function openContextMenu(
+  event: MouseEvent,
+  items: ContextMenuItem[]
+): void {
   event.preventDefault()
   event.stopPropagation()
   contextMenuState.x = event.clientX

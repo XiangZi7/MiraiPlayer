@@ -57,7 +57,8 @@ watch(
           /* 重开或卸载会取消当前关闭。 */
         }
       }
-      if (run === transitionRun && !open.value && element.open) closeDialog(element)
+      if (run === transitionRun && !open.value && element.open)
+        closeDialog(element)
     }
   },
   { flush: 'post' }
@@ -87,11 +88,13 @@ useEventListener(dialog, 'keydown', event => {
     element.querySelectorAll<HTMLElement>(
       'button, input, select, textarea, a[href], [tabindex]'
     )
-  ).filter(control => control.tabIndex >= 0 &&
-    !control.matches(':disabled, [type="hidden"]') &&
-    !control.closest('[inert]') &&
-    control.getClientRects().length > 0 &&
-    getComputedStyle(control).visibility === 'visible'
+  ).filter(
+    control =>
+      control.tabIndex >= 0 &&
+      !control.matches(':disabled, [type="hidden"]') &&
+      !control.closest('[inert]') &&
+      control.getClientRects().length > 0 &&
+      getComputedStyle(control).visibility === 'visible'
   )
   const controls = available.filter(control => {
     if (
@@ -100,12 +103,13 @@ useEventListener(dialog, 'keydown', event => {
       control.name &&
       !control.checked
     )
-      return !available.some(candidate =>
-        candidate instanceof HTMLInputElement &&
-        candidate.type === 'radio' &&
-        candidate.name === control.name &&
-        candidate.form === control.form &&
-        candidate.checked
+      return !available.some(
+        candidate =>
+          candidate instanceof HTMLInputElement &&
+          candidate.type === 'radio' &&
+          candidate.name === control.name &&
+          candidate.form === control.form &&
+          candidate.checked
       )
     return true
   })
@@ -153,7 +157,7 @@ onBeforeUnmount(() => {
 <template>
   <dialog
     ref="dialog"
-    class="m-auto max-h-[calc(100dvh-32px)] w-[calc(100vw-32px)] max-w-[500px] overflow-y-auto rounded-[22px] border border-white/15 bg-[#18181f] p-0 text-white shadow-[0_24px_96px_rgba(0,0,0,0.55)] backdrop:bg-black/55 backdrop:backdrop-blur-sm"
+    class="base-dialog m-auto max-h-[calc(100dvh-32px)] w-[calc(100vw-32px)] max-w-[500px] overflow-y-auto rounded-[22px] border border-white/15 bg-[#18181f] p-0 text-white shadow-[0_24px_96px_rgba(0,0,0,0.55)] backdrop:bg-black/55 backdrop:backdrop-blur-sm"
     :aria-labelledby="labelledBy"
     :aria-describedby="describedBy"
     @pointerdown="closeBackdrop"
@@ -161,3 +165,11 @@ onBeforeUnmount(() => {
     <slot />
   </dialog>
 </template>
+
+<style scoped>
+/* 原生模态遮罩在顶层独立绘制，自绘窗口还原时沿用可见外框的留白与圆角。 */
+.native-player.win10-frame .base-dialog::backdrop {
+  inset: var(--native-frame-inset, 24px);
+  border-radius: var(--native-frame-radius, 8px);
+}
+</style>

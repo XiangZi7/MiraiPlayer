@@ -187,6 +187,8 @@ async function mockPlatform(method, url, headers, postData, accountAuth) {
       expiresAt: new Date(Date.now() + 60_000).toISOString(),
       qrCodeUrl: testQrCode }]
   }
+  if (platform === 'netease' && api === 'auth' && first === 'playback' && last === 'end' && method === 'POST')
+    return [204]
   if (platform === 'netease' && api === 'auth' && first === 'history' && last === 'recent') {
     if (!hasAuthorization) return [401, { detail: { code: 'login_required' } }]
     const items = ['71010', '71009'].map((id, index) => ({
@@ -790,7 +792,8 @@ async function open(width, height, theme, profiles, imports = [playlist('kuwo', 
     }
     throw Error(label + '：' + await evaluate('location.hash + " / " + document.body.innerText.slice(-950)') + '\n' + errors.join('\n'))
   }
-  async function click(expression) {
+  // 等目标在滚动后的可见位置稳定，再用同一命中点发送鼠标事件。
+  async function pointAt(expression) {
     await wait('等待控件', '!!(' + expression + ')')
     await evaluate('(' + expression + ').scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" })')
     const inspectPoint = '(() => { const element = ' + expression + '; if (!element) return {};' +
@@ -811,8 +814,15 @@ async function open(width, height, theme, profiles, imports = [playlist('kuwo', 
         await evaluate('(' + expression + ')?.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" })')
       await delay(65)
     }
-    assert.ok(ready, '控件无法点击：' + JSON.stringify(point))
-    const button = { x: point.x, y: point.y, button: 'left', clickCount: 1 }
+    assert.ok(ready, '指针无法命中控件：' + JSON.stringify(point))
+    return { x: point.x, y: point.y }
+  }
+  // 通过真实指针触发浏览器悬停规则，不改动被测元素状态。
+  async function hover(expression) {
+    await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...await pointAt(expression) })
+  }
+  async function click(expression) {
+    const button = { ...await pointAt(expression), button: 'left', clickCount: 1 }
     await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...button })
     await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...button })
   }
@@ -843,7 +853,7 @@ async function open(width, height, theme, profiles, imports = [playlist('kuwo', 
     await call('Page.reload')
     await wait('等待重新加载后的文档', `performance.timeOrigin !== ${timeOrigin} && document.readyState !== 'loading'`)
   }
-  return { evaluate, wait, click, search, key, screenshot, resize, reduceMotion, navigate, reload }
+  return { evaluate, wait, hover, click, search, key, screenshot, resize, reduceMotion, navigate, reload }
 }
 
 const select = selector => 'document.querySelector(' + JSON.stringify(selector) + ')'
@@ -923,7 +933,7 @@ const recommendationAtEnd = `(() => {
 const homeCoversReady = `!!${recommendationRail} && [...${recommendationRail}.querySelectorAll('img')].some(image => image.naturalWidth > 0)`
 const loginDialog = select('dialog[open]')
 
-// 按卡片边界核对宽屏两列独立排布及窄屏顺序堆叠。
+// 核对宽窗主题卡片上下对齐，以及窄窗顺序和间距。
 function homeLayout(wide) {
   return `(() => {
     const cards = [${dailyTile}, ${heartbeatTile}, ${chartTile}, ${radioTile}, ${radar}]
@@ -933,10 +943,28 @@ function homeLayout(wide) {
     if (!cards.every((_, index) => index === 0 ||
         (cards[index - 1].compareDocumentPosition(cards[index]) & Node.DOCUMENT_POSITION_FOLLOWING))) return false
     if (![heart, radar].every(card => card.height >= 189 && card.height <= 220)) return false
-    const next = (previous, current) => Math.abs(current.top - previous.bottom - 16) <= 1 &&
-      Math.abs(current.left - previous.left) <= 1
+    const equal = (left, right) => Math.abs(left - right) <= 1
+    const next = (previous, current) => equal(current.top, previous.bottom + 16) &&
+      equal(current.left, previous.left) && equal(current.right, previous.right)
+    const themeContent = [
+      [cards[1], heart, '.hb-text b', '.hb-action'],
+      [cards[4], radar, '.radar-text b', '.radar-action'],
+    ].map(([card, bounds, heading, action]) => ({
+      bounds,
+      title: card.querySelector(heading)?.getBoundingClientRect(),
+      button: card.querySelector(action)?.getBoundingClientRect(),
+    }))
+    const themeCardContentFits = themeContent.every(({ bounds, title, button }) =>
+      title?.height > 0 && button?.height > 0 && title.bottom <= button.top + 1 &&
+        [title, button].every(item => item.left >= bounds.left - 1 && item.right <= bounds.right + 1 &&
+          item.top >= bounds.top - 1 && item.bottom <= bounds.bottom + 1))
+    if (!themeCardContentFits) return false
     if (!${wide}) return boxes.slice(1).every((card, index) => next(boxes[index], card))
-    return Math.abs(daily.top - chart.top) <= 1 && daily.right <= chart.left &&
+    const [heartContent, radarContent] = themeContent
+    const aligned = (left, right) => equal(left.top, right.top) && equal(left.bottom, right.bottom)
+    return equal(daily.top, chart.top) && equal(daily.right + 16, chart.left) &&
+      aligned(heart, radar) && aligned(heartContent.title, radarContent.title) &&
+      aligned(heartContent.button, radarContent.button) &&
       next(daily, heart) && next(chart, radio) && next(radio, radar)
   })()`
 }
@@ -967,6 +995,42 @@ async function checkSongTables() {
   const tableHead = scope => `[...document.querySelectorAll('${scope} .table-head span')].map(cell => cell.textContent.trim()).filter(Boolean)`
   const expectedHead = ['#', '标题', '专辑', '时长']
   const menuNext = select('.context-menu:not(.context-menu-leave-active) [data-action="play-next"]')
+  // 比较同一行在时长、更多按钮和键盘焦点处的绘制与列宽。
+  async function checkRowSurface(view) {
+    const inner = `(${smartRows}[1])`
+    const surface = `${inner}.closest('.track-table-row')`
+    const more = `${surface}.querySelector('.context-trigger')`
+    const duration = `${inner}.querySelector('.dur')`
+    const noFill = 'rgba(0, 0, 0, 0)'
+    const fill = `getComputedStyle(${surface}).backgroundColor`
+    const geometry = `(() => {
+      const row = ${surface}.getBoundingClientRect()
+      const action = ${more}.getBoundingClientRect()
+      const time = ${duration}.getBoundingClientRect()
+      return { rowWidth: row.width, rowHeight: row.height, timeRight: time.right, actionRight: action.right,
+        containsAction: action.right <= row.right && action.top >= row.top && action.bottom <= row.bottom }
+    })()`
+    await view.hover(duration)
+    await view.wait('时长所在行显示完整悬停底色', `${fill} !== '${noFill}' && !${surface}.getAnimations().length`)
+    const baseFill = await view.evaluate(fill)
+    const before = await view.evaluate(geometry)
+    assert.equal(before.containsAction, true)
+    assert.equal(await view.evaluate(`getComputedStyle(${inner}).backgroundColor`), noFill)
+    await view.hover(more)
+    await view.wait('更多按钮悬停时仍保留同一行底色', `${more}.matches(':hover') && ${fill} === '${baseFill}'`)
+    assert.deepEqual(await view.evaluate(geometry), before)
+    await view.hover(smartToggle)
+    await view.evaluate(`([...${surface}.querySelectorAll('button:enabled, a[href]')].filter(element =>
+      element.getClientRects().length).at(-2)).focus()`)
+    await view.key('Tab')
+    await view.wait('更多按钮的键盘焦点高亮整行', `${more}.matches(':focus-visible') &&
+      getComputedStyle(${surface}).outlineStyle === 'solid' && ${fill} !== '${noFill}'`)
+    await view.key('Enter')
+    await view.wait('更多菜单打开时行底色保留', `${more}.getAttribute('aria-expanded') === 'true' &&
+      ${fill} !== '${noFill}' && !!${menuNext}`)
+    await view.key('Escape')
+    await view.wait('关闭更多菜单后焦点回到该行', `${more}.getAttribute('aria-expanded') === 'false' && document.activeElement === ${more}`)
+  }
   const empty = await open(1140, 840, 'frosted', {}, [])
   await checkSidebar(empty)
   for (const path of ['/stats', '/mood']) {
@@ -988,6 +1052,11 @@ async function checkSongTables() {
     artists: ['表格歌手'], album: '表格专辑',
   }))
   library.total = library.tracks.length
+  const frosted = await open(440, 620, 'frosted', {}, [library])
+  await frosted.navigate('/smart')
+  await frosted.click(smartToggle)
+  await frosted.wait('毛玻璃窄窗显示标准曲目行', `${smartRows}.length === 8`)
+  await checkRowSurface(frosted)
   const member = await open(900, 720, 'liquid', {}, [library])
   await checkSidebar(member)
   await member.reduceMotion()
@@ -997,6 +1066,7 @@ async function checkSongTables() {
   assert.deepEqual(await member.evaluate(tableHead(smart)), expectedHead)
   assert.equal(await member.evaluate(`!${select(smart + ' .srow')}`), true)
   assert.equal(await member.evaluate(`${smartRows}.every(row => row.querySelector('.alb').textContent.trim() === '表格专辑' && row.querySelector('.dur').textContent === '2:44')`), true)
+  await checkRowSurface(member)
   const selectedTitles = await member.evaluate(rowTitles(smartRows))
   const selectedIds = selectedTitles.map(title => library.tracks.find(track => track.title === title).id)
   await member.click(smartPlay)
@@ -1029,10 +1099,11 @@ async function checkSongTables() {
         rightIndicator: ${smartRows}.some(element => element.querySelector('.bars')),
         columnsAligned: Math.abs(right - headerRight) < 1,
         durationStable: Math.abs(right - row.querySelector('.dur').getBoundingClientRect().right) < 1,
+        activeSurface: getComputedStyle(row.parentElement).backgroundColor !== 'rgba(0, 0, 0, 0)',
       }
     } finally { state.playing = playingBefore }
   })()`), { coverIndicator: 5, reducedMotion: true, pausedCover: true, coverWidthStable: true, rowHeightStable: true,
-    rightIndicator: false, columnsAligned: true, durationStable: true })
+    rightIndicator: false, columnsAligned: true, durationStable: true, activeSurface: true })
   await member.click(control(`《${selectedTitles[2]}》的更多操作`, select(smart)))
   await member.wait('随机重温标准菜单提供下一首播放', `${menuNext}?.textContent.trim() === '下一首播放'`)
   await member.click(menuNext)
@@ -1057,7 +1128,7 @@ async function checkSongTables() {
   await member.click(control(`《${upcomingTitles[0]}》的更多操作`, select(radio)))
   await member.wait('电台节目也提供标准曲目菜单', `${menuNext}?.textContent.trim() === '下一首播放'`)
   await member.key('Escape')
-  console.log('通过双材质侧栏、移除页面的旧地址、最近播放、随机重温、歌曲电台与队列拖放回归')
+  console.log('通过双材质歌曲整行悬停和焦点、侧栏、旧地址、最近播放、随机重温、歌曲电台与队列拖放回归')
 }
 
 
@@ -1096,6 +1167,7 @@ try {
   else if (process.argv.includes('--radio-alignment-only')) await checkRadioAlignment()
   else if (process.argv.includes('--romanization-only')) await checkRomanization()
   else if (process.argv.includes('--account-library-only')) await checkAccountLibrary()
+  else if (process.argv.includes('--account-menu-only')) await checkAvatarLogout()
   else if (process.argv.includes('--download-only')) await checkDownloadQueue()
   else if (process.argv.includes('--library-playlists-only')) await checkLibraryPlaylists()
   else if (process.argv.includes('--language-only')) await checkLanguage()
@@ -1121,6 +1193,7 @@ try {
       await checkPlatformConnections()
       await checkAccountAvailability()
       await checkAccountLibrary()
+      await checkAvatarLogout()
       await checkCatalogAccountLogin()
     }
   }
@@ -1134,6 +1207,51 @@ try {
     if (browser.exitCode === null) browser.kill()
   }
   await server?.close()
+}
+
+// 双材质下用键盘退出真实登录状态，检查服务端撤销与保留的本机数据。
+async function checkAvatarLogout() {
+  const avatar = select('[data-account-menu] .account-avatar')
+  const menu = select('.account-bubble:not(.account-bubble-leave-active)')
+  const logout = select('.account-bubble [data-account-logout]')
+  const linked = { userId: '801', displayName: '公开网易云账号', avatarUrl: 'https://img.example.test/avatar.png', syncedAt: 1 }
+  const saved = playlist('netease', '87021', '已导入歌单')
+  const profileKey = 'miraiMusic.publicPlatformProfiles.v1'
+  const listsKey = 'miraiMusic.publicPlaylists.v1'
+
+  for (const glass of ['frosted', 'liquid']) {
+    const page = await open(610, 500, glass, { netease: linked }, [saved])
+    await page.wait('已加载头像入口', `!!${avatar}`)
+    const localData = `JSON.stringify([localStorage.getItem('${profileKey}'), localStorage.getItem('${listsKey}')])`
+    const before = await page.evaluate(localData)
+    await page.evaluate(`${avatar}.focus()`)
+    await page.key('Enter')
+    await page.wait('公开关联显示已关联且没有退出操作', `${menu}?.innerText.includes('已关联') && !${logout}`)
+    await page.key('Escape')
+    await page.evaluate(`(async () => {
+      const { acceptPlaybackGrant } = await ${loadPlaybackSession}
+      await acceptPlaybackGrant({ userId: '801', displayName: '已登录网易云账号', avatarUrl: null }, {
+        token: 'L'.repeat(43), expiresAt: new Date(Date.now() + 60000).toISOString(), isVip: false, vipLevel: null,
+      })
+    })()`)
+    await page.key('Enter')
+    await page.wait('登录状态显示已登录和退出网易云入口', `${menu}?.innerText.includes('已登录网易云账号') &&
+      ${menu}.querySelector('.account-status')?.textContent.trim() === '已登录' && !!${logout}`)
+    await page.key('End')
+    await page.wait('可从键盘选中退出登录', `document.activeElement === ${logout}`)
+    const firstRequest = requests.length
+    await page.key('Enter')
+    await page.wait('退出后关闭菜单，焦点返回头像', `!${menu} && document.activeElement === ${avatar}`)
+    for (const end = Date.now() + 8000; !requests.slice(firstRequest).some(request => request.api === 'auth' &&
+      request.first === 'playback' && request.last === 'end') && Date.now() < end;) await delay(25)
+    assert.equal(requests.slice(firstRequest).filter(request => request.method === 'POST' && request.platform === 'netease' &&
+      request.api === 'auth' && request.first === 'playback' && request.last === 'end').length, 1)
+    await page.key('Enter')
+    await page.wait('退出后头像菜单恢复公开关联状态', `${menu}?.innerText.includes('公开网易云账号') &&
+      ${menu}.querySelector('.account-status')?.textContent.trim() === '已关联' && !${logout}`)
+    assert.equal(await page.evaluate(localData), before)
+  }
+  console.log('通过双材质头像菜单的已登录状态、键盘退出、服务端撤销及公开关联和导入歌单保留')
 }
 
 // 从单个卡片进入共享平台连接弹窗，按需展开账号选项。
@@ -1586,7 +1704,7 @@ async function checkLibraryPlaylists() {
   await guest.wait('网易云首页保留今日主打、推荐区及一组心动雷达',
     `${dailyTitle}?.textContent.trim() === '今日主打歌单' && ${dailyPreview} && ${recommendationRail} && ${homeCardsAreUnique}`)
   await guest.resize(1560, 930)
-  await guest.wait('毛玻璃宽窗两列独立排列，雷达在电台下方', homeLayout(true))
+  await guest.wait('毛玻璃宽窗心动和雷达上下对齐，榜单和电台依次排列', homeLayout(true))
   await guest.wait('宽窗推荐区保持单排且能横向滚动', recommendationSingleRow)
   await guest.wait('推荐歌单处于起点，只能向右翻', recommendationAtStart)
   await guest.evaluate(`${recommendationNext}.focus()`)

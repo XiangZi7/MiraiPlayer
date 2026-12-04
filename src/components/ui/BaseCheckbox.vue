@@ -16,8 +16,14 @@ const checked = defineModel<boolean>({ required: true })
       type="checkbox"
       class="base-checkbox-input absolute inset-0 z-10 m-0 size-full opacity-0 enabled:cursor-pointer"
     />
-    <span class="base-checkbox-box pointer-events-none grid place-items-center rounded-md border" aria-hidden="true">
-      <Icon :icon="uiIcons.check" class="base-checkbox-mark size-3.5" />
+    <span
+      class="base-checkbox-box pointer-events-none grid place-items-center rounded-md border"
+      aria-hidden="true"
+    >
+      <Icon
+        :icon="uiIcons.check"
+        class="base-checkbox-mark size-3.5"
+      />
     </span>
   </span>
 </template>
@@ -30,7 +36,11 @@ const checked = defineModel<boolean>({ required: true })
   --checkbox-mark: #181820;
 }
 .liquid-win .base-checkbox {
-  --checkbox-surface: linear-gradient(160deg, rgb(255 255 255 / 21%), rgb(255 255 255 / 5%));
+  --checkbox-surface: linear-gradient(
+    160deg,
+    rgb(255 255 255 / 21%),
+    rgb(255 255 255 / 5%)
+  );
   --checkbox-edge: rgb(255 255 255 / 54%);
   --checkbox-selected: linear-gradient(160deg, #fff, #dbe7ea);
   --checkbox-mark: #132023;
@@ -41,12 +51,16 @@ const checked = defineModel<boolean>({ required: true })
   background: var(--checkbox-surface);
   color: var(--checkbox-mark);
   box-shadow: var(--checkbox-highlight, none);
-  transition: border-color 150ms ease, opacity 150ms ease;
+  transition:
+    border-color 150ms ease,
+    opacity 150ms ease;
 }
 .base-checkbox-mark {
   opacity: 0;
   transform: scale(0.85);
-  transition: opacity 150ms ease, transform 150ms ease;
+  transition:
+    opacity 150ms ease,
+    transform 150ms ease;
 }
 .base-checkbox-input:checked + .base-checkbox-box {
   border-color: transparent;

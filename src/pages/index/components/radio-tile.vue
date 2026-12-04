@@ -18,19 +18,42 @@ const subtitle = computed(() => {
 <template>
   <BaseButton
     class="tile radio-tile"
-    :class="{ 'radio-live': state.radioOn, 'radio-anim': state.settings.motion }"
+    :class="{
+      'radio-live': state.radioOn,
+      'radio-anim': state.settings.motion,
+    }"
     aria-label="打开歌曲电台"
     @click="controller()?.navigate('radio')"
   >
     <!-- 同心波纹：以中心唱片为圆心荡开，播出中且动效允许时缓慢呼吸。 -->
-    <span class="radio-ripples" aria-hidden="true">
+    <span
+      class="radio-ripples"
+      aria-hidden="true"
+    >
       <span class="ripple ripple-1"></span>
       <span class="ripple ripple-2"></span>
       <span class="ripple ripple-3"></span>
       <span class="radio-disc">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-          <path d="M4.9 19.1a10 10 0 0 1 0-14.2M7.8 16.2a6 6 0 0 1 0-8.4M16.2 7.8a6 6 0 0 1 0 8.4M19.1 4.9a10 10 0 0 1 0 14.2" />
-          <circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none" />
+        <svg
+          width="20"
+          height="20"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          aria-hidden="true"
+        >
+          <path
+            d="M4.9 19.1a10 10 0 0 1 0-14.2M7.8 16.2a6 6 0 0 1 0-8.4M16.2 7.8a6 6 0 0 1 0 8.4M19.1 4.9a10 10 0 0 1 0 14.2"
+          />
+          <circle
+            cx="12"
+            cy="12"
+            r="1.6"
+            fill="currentColor"
+            stroke="none"
+          />
         </svg>
       </span>
     </span>
@@ -38,9 +61,27 @@ const subtitle = computed(() => {
       <b>歌曲电台</b>
       <span>{{ subtitle }}</span>
     </span>
-    <span v-if="state.radioOn" class="radio-onair" aria-hidden="true"><i></i><i></i><i></i></span>
-    <span class="radio-arrow" aria-hidden="true">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+    <span
+      v-if="state.radioOn"
+      class="radio-onair"
+      aria-hidden="true"
+      ><i></i><i></i><i></i
+    ></span>
+    <span
+      class="radio-arrow"
+      aria-hidden="true"
+    >
+      <svg
+        width="14"
+        height="14"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        aria-hidden="true"
+      >
+        <path d="m9 5 7 7-7 7" />
+      </svg>
     </span>
   </BaseButton>
 </template>
@@ -102,7 +143,11 @@ const subtitle = computed(() => {
   color: #fff;
 }
 .liquid-win .radio-disc {
-  background: linear-gradient(155deg, rgb(255 255 255 / 22%), rgb(255 255 255 / 7%));
+  background: linear-gradient(
+    155deg,
+    rgb(255 255 255 / 22%),
+    rgb(255 255 255 / 7%)
+  );
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 30%);
 }
 .radio-text {

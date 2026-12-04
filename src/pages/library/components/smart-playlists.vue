@@ -18,7 +18,10 @@ const previewId = useId()
   >
     <div class="smart-head flex items-start justify-between gap-[10px]">
       <!-- 智能歌单图标底衬：与设置页分组图标同一 24px 平涂色块配方。 -->
-      <span class="smart-chip" aria-hidden="true">
+      <span
+        class="smart-chip"
+        aria-hidden="true"
+      >
         <svg
           viewBox="0 0 24 24"
           fill="none"
@@ -59,8 +62,15 @@ const previewId = useId()
         >{{ smartOpen === 'rewind' ? '收起' : '展开' }}</BaseButton
       >
     </div>
-    <Transition name="smart-preview" :css="state.settings.motion">
-      <div v-if="smartOpen === 'rewind'" :id="previewId" class="mt-2">
+    <Transition
+      name="smart-preview"
+      :css="state.settings.motion"
+    >
+      <div
+        v-if="smartOpen === 'rewind'"
+        :id="previewId"
+        class="mt-2"
+      >
         <!-- 随机重温表格：沿用曲库歌曲行、更多操作和波普空态。 -->
         <TrackList
           :indices="indices"
@@ -97,8 +107,12 @@ const previewId = useId()
 }
 @media (prefers-reduced-motion: no-preference) {
   .smart-preview-enter-active,
-  .smart-preview-leave-active { transition: opacity 180ms ease; }
+  .smart-preview-leave-active {
+    transition: opacity 180ms ease;
+  }
   .smart-preview-enter-from,
-  .smart-preview-leave-to { opacity: 0; }
+  .smart-preview-leave-to {
+    opacity: 0;
+  }
 }
 </style>

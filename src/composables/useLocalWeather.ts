@@ -345,7 +345,11 @@ export function createLocalWeatherClient(
   }
 
   // 本地匹配独立于天气显示，取消或移动后丢弃旧观测的地名。
-  async function attachCity(weather: LocalWeatherData, lat: number, lon: number): Promise<void> {
+  async function attachCity(
+    weather: LocalWeatherData,
+    lat: number,
+    lon: number
+  ): Promise<void> {
     const id = generation
     try {
       const city = await deps.nearbyCity(lat, lon)
@@ -420,7 +424,12 @@ export function createLocalWeatherClient(
       )
       if (!current(id, controller)) return
       cached = parseCurrentWeather(payload, deps.now())
-      if (cached) void attachCity(cached, position.coords.latitude, position.coords.longitude)
+      if (cached)
+        void attachCity(
+          cached,
+          position.coords.latitude,
+          position.coords.longitude
+        )
       else problem.value = '天气暂不可用'
     } catch {
       // 只显示失败类别，绝不输出 URL、位置或原始错误。

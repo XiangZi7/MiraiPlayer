@@ -24,10 +24,15 @@ export function catalogKey(item: {
 }
 
 // 从列表或旧缓存的字段读取有效 MV 编号，零值和空值均表示无关联。
-export function catalogMvId(track: Pick<CatalogTrack, 'mvid' | 'mvId'>): string | undefined {
+export function catalogMvId(
+  track: Pick<CatalogTrack, 'mvid' | 'mvId'>
+): string | undefined {
   const id = track.mvid === undefined ? track.mvId : track.mvid
-  const value = typeof id === 'number' && Number.isSafeInteger(id) ? String(id) : id
-  return typeof value === 'string' && /^[1-9]\d{0,19}$/.test(value) ? value : undefined
+  const value =
+    typeof id === 'number' && Number.isSafeInteger(id) ? String(id) : id
+  return typeof value === 'string' && /^[1-9]\d{0,19}$/.test(value)
+    ? value
+    : undefined
 }
 
 // 将 API 曲目转换为公用列表与播放队列的曲目类型。
@@ -51,7 +56,10 @@ export function toSourceTrack(track: CatalogTrack): SourceTrack {
       albumRef: track.albumRef,
       playbackQualities: track.playbackQualities ?? undefined,
       metadataUnavailable: track.metadataUnavailable === true || undefined,
-      kugouAlbumAudioId: track.platform === 'kugou' ? track.kugouAlbumAudioId ?? undefined : undefined,
+      kugouAlbumAudioId:
+        track.platform === 'kugou'
+          ? (track.kugouAlbumAudioId ?? undefined)
+          : undefined,
     },
   }
 }
@@ -76,7 +84,12 @@ export async function fetchLinkedPlaylist(
   onProgress?: (count: number) => void
 ): Promise<CatalogPlaylist> {
   const first = await getCatalogPlaylist(platform, id, 1, 100, signal)
-  if (first.platform !== platform || first.id !== id || first.pageNum !== 1 || !(first.pageSize > 0))
+  if (
+    first.platform !== platform ||
+    first.id !== id ||
+    first.pageNum !== 1 ||
+    !(first.pageSize > 0)
+  )
     throw new Error('音乐平台返回的歌单信息不一致，请重试。')
   return fetchFollowingPages(first, signal, onProgress)
 }
@@ -88,8 +101,12 @@ async function fetchFollowingPages(
   onProgress?: (count: number) => void
 ): Promise<CatalogPlaylist> {
   const pageSize = first.pageSize
-  if (first.pageNum !== 1 || !Number.isSafeInteger(pageSize) || pageSize <= 0 ||
-    !hasCompletePlaylistPage(first, first.total))
+  if (
+    first.pageNum !== 1 ||
+    !Number.isSafeInteger(pageSize) ||
+    pageSize <= 0 ||
+    !hasCompletePlaylistPage(first, first.total)
+  )
     throw new Error('音乐平台未返回这份歌单的完整曲目，请重试。')
   const tracks = [...first.tracks]
   onProgress?.(tracks.length)
@@ -112,12 +129,16 @@ async function fetchFollowingPages(
     if (
       page.id !== first.id ||
       page.platform !== first.platform ||
-      page.pageNum !== pageNum || page.pageSize !== pageSize
+      page.pageNum !== pageNum ||
+      page.pageSize !== pageSize
     ) {
       throw new Error('音乐平台返回了其他歌单的曲目，请重试。')
     }
-    if (page.total !== first.total || page.orderRevision !== first.orderRevision ||
-      !hasCompletePlaylistPage(page, first.total))
+    if (
+      page.total !== first.total ||
+      page.orderRevision !== first.orderRevision ||
+      !hasCompletePlaylistPage(page, first.total)
+    )
       throw new Error('歌单在读取期间发生变化或分页不完整，请重试。')
     tracks.push(...page.tracks)
     onProgress?.(tracks.length)
@@ -127,10 +148,22 @@ async function fetchFollowingPages(
 }
 
 // 上游给出总数时核对每一页的实际长度，短页或越界曲目都不能覆盖已保存歌单。
-function hasCompletePlaylistPage(page: CatalogPlaylist, total: number | null): boolean {
-  if (!Array.isArray(page.tracks) || page.tracks.length > page.pageSize ||
-    page.tracks.some(track => !track?.id || track.platform !== page.platform)) return false
+function hasCompletePlaylistPage(
+  page: CatalogPlaylist,
+  total: number | null
+): boolean {
+  if (
+    !Array.isArray(page.tracks) ||
+    page.tracks.length > page.pageSize ||
+    page.tracks.some(track => !track?.id || track.platform !== page.platform)
+  )
+    return false
   if (total === null) return true
-  const expected = Math.min(page.pageSize, total - (page.pageNum - 1) * page.pageSize)
-  return Number.isSafeInteger(total) && total >= 0 && page.tracks.length === expected
+  const expected = Math.min(
+    page.pageSize,
+    total - (page.pageNum - 1) * page.pageSize
+  )
+  return (
+    Number.isSafeInteger(total) && total >= 0 && page.tracks.length === expected
+  )
 }

@@ -26,7 +26,11 @@ import { sleepTimerOptions } from '@/services/player/sleep-timer'
 import { audioOutputOptions } from '@/services/player/audio-output'
 import type { AutostartDraft } from '@/services/player/autostart'
 
-const props = defineProps<{ section: SettingsSection; autostart: AutostartDraft; autostartSaving: boolean }>()
+const props = defineProps<{
+  section: SettingsSection
+  autostart: AutostartDraft
+  autostartSaving: boolean
+}>()
 const emit = defineEmits<{ 'toggle-autostart': [] }>()
 const { state, qualityPlatform, setSetting, setNowPlaying } = usePlayer()
 const { t } = useI18n()
@@ -40,32 +44,47 @@ const outputDescriptionId = useId()
 const autostartDescriptionId = useId()
 const autostartDescription = computed(() => {
   if (props.autostartSaving) return '正在应用 Windows 开机启动设置。'
-  if (props.autostart.status === 'loading') return '正在读取 Windows 开机启动状态。'
-  if (props.autostart.status === 'error') return '无法读取 Windows 开机启动状态。'
-  if (props.autostart.status === 'unavailable') return 'Windows 安装版支持在当前用户登录时启动。'
+  if (props.autostart.status === 'loading')
+    return '正在读取 Windows 开机启动状态。'
+  if (props.autostart.status === 'error')
+    return '无法读取 Windows 开机启动状态。'
+  if (props.autostart.status === 'unavailable')
+    return 'Windows 安装版支持在当前用户登录时启动。'
   return `Windows 当前${props.autostart.active ? '已开启' : '已关闭'}。点击应用后更新登录时的启动设置。`
 })
 const languageDescriptionId = useId()
-const outputOptions = computed(() => audioOutputOptions(state.audioOutput.devices))
+const outputOptions = computed(() =>
+  audioOutputOptions(state.audioOutput.devices)
+)
 const outputDescription = computed(() => {
   const output = state.audioOutput
   if (output.busy) return '正在切换歌曲输出设备。'
   if (!output.supported) return '当前环境的歌曲播放使用系统默认输出。'
   if (output.devices.length) return '应用后切换歌曲输出，仅对本次会话生效。'
-  return output.canRequest ? '可在播放器的输出菜单授权设备。' : '当前仅有系统默认输出。'
+  return output.canRequest
+    ? '可在播放器的输出菜单授权设备。'
+    : '当前仅有系统默认输出。'
 })
 const qualityPlatformName = computed(() => platformNames[qualityPlatform.value])
 const qualityKey = computed(() => playbackQualityKeys[qualityPlatform.value])
-const qualityOptions = computed(() => playbackQualityOptions(qualityPlatform.value))
+const qualityOptions = computed(() =>
+  playbackQualityOptions(qualityPlatform.value)
+)
 const qualityDescription = computed(() =>
   qualityPlatform.value === 'netease'
     ? `${qualityPlatformName.value}点播时优先请求所选音质，实际音质由平台返回。`
     : `桌面版连接${qualityPlatformName.value}账号后，将优先请求所选音质。`
 )
-const sleepClock = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
-const sleepDescription = computed(() => state.sleepDeadline === null
-  ? '应用所选时间后开始计时，到期暂停歌曲。'
-  : `预计 ${sleepClock.format(state.sleepDeadline)} 暂停歌曲。`)
+const sleepClock = new Intl.DateTimeFormat('zh-CN', {
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+})
+const sleepDescription = computed(() =>
+  state.sleepDeadline === null
+    ? '应用所选时间后开始计时，到期暂停歌曲。'
+    : `预计 ${sleepClock.format(state.sleepDeadline)} 暂停歌曲。`
+)
 
 // 桌面窗口在系统浏览器打开项目主页，网页预览沿用链接的原生行为。
 async function openProject(event: MouseEvent): Promise<void> {
@@ -80,7 +99,10 @@ async function openProject(event: MouseEvent): Promise<void> {
 
 // 淡化滑块更新当前设置草稿，由底栏的应用或保存统一提交。
 function updateCrossfade(event: Event): void {
-  setSetting('localPcmFadeSeconds', Number((event.target as HTMLInputElement).value))
+  setSetting(
+    'localPcmFadeSeconds',
+    Number((event.target as HTMLInputElement).value)
+  )
 }
 
 const bannerArtInput = useTemplateRef<HTMLInputElement>('bannerArtInput')
@@ -185,7 +207,11 @@ function pickBannerCharacter(value: string): void {
           <div class="set-row flex items-center gap-[14px] p-[12px_0]">
             <div class="set-txt min-w-[0] flex-1">
               <b>无缝播放</b>
-              <span :id="gaplessDescriptionId">{{ localTransitionAvailable ? '顺序播放兼容的本机 PCM16 WAV 时，按采样帧衔接下一首。' : '在桌面版顺序播放本机 PCM16 WAV 时可用。' }}</span>
+              <span :id="gaplessDescriptionId">{{
+                localTransitionAvailable
+                  ? '顺序播放兼容的本机 PCM16 WAV 时，按采样帧衔接下一首。'
+                  : '在桌面版顺序播放本机 PCM16 WAV 时可用。'
+              }}</span>
             </div>
             <!-- 页面操作按钮：复用公共按钮的点击、禁用与加载语义。 -->
             <BaseButton
@@ -203,7 +229,11 @@ function pickBannerCharacter(value: string): void {
           <div class="set-row flex items-center gap-[14px] p-[12px_0]">
             <div class="set-txt min-w-[0] flex-1">
               <b>交叉淡化</b>
-              <span :id="crossfadeDescriptionId">{{ localTransitionAvailable ? '在兼容的本机 WAV 之间重叠淡入淡出。开启时优先采用所设淡化时长。' : '在桌面版顺序播放本机 PCM16 WAV 时可用。' }}</span>
+              <span :id="crossfadeDescriptionId">{{
+                localTransitionAvailable
+                  ? '在兼容的本机 WAV 之间重叠淡入淡出。开启时优先采用所设淡化时长。'
+                  : '在桌面版顺序播放本机 PCM16 WAV 时可用。'
+              }}</span>
             </div>
             <!-- 页面操作按钮：复用公共按钮的点击、禁用与加载语义。 -->
             <BaseButton
@@ -213,7 +243,9 @@ function pickBannerCharacter(value: string): void {
               :aria-checked="settings.localPcmCrossfade"
               :aria-describedby="crossfadeDescriptionId"
               :disabled="!localTransitionAvailable"
-              @click="setSetting('localPcmCrossfade', !settings.localPcmCrossfade)"
+              @click="
+                setSetting('localPcmCrossfade', !settings.localPcmCrossfade)
+              "
               aria-label="交叉淡化"
               ><i></i
             ></BaseButton>
@@ -234,8 +266,12 @@ function pickBannerCharacter(value: string): void {
                 max="12"
                 step="1"
                 :value="settings.localPcmFadeSeconds"
-                :style="{ '--p': (settings.localPcmFadeSeconds / 12) * 100 + '%' }"
-                :disabled="!localTransitionAvailable || !settings.localPcmCrossfade"
+                :style="{
+                  '--p': (settings.localPcmFadeSeconds / 12) * 100 + '%',
+                }"
+                :disabled="
+                  !localTransitionAvailable || !settings.localPcmCrossfade
+                "
                 @input="updateCrossfade"
                 aria-label="交叉淡化时长"
               />
@@ -243,7 +279,10 @@ function pickBannerCharacter(value: string): void {
           </div>
           <div class="set-row flex items-center gap-[14px] p-[12px_0]">
             <div class="set-txt min-w-[0] flex-1">
-              <b>音量标准化</b><span>按 ReplayGain 曲目增益与峰值标签调整本地 FLAC 的响度。</span>
+              <b>音量标准化</b
+              ><span
+                >按 ReplayGain 曲目增益与峰值标签调整本地 FLAC 的响度。</span
+              >
             </div>
             <!-- 页面操作按钮：复用公共按钮的点击、禁用与加载语义。 -->
             <BaseButton
@@ -269,7 +308,8 @@ function pickBannerCharacter(value: string): void {
         >
           <div class="set-row flex items-center gap-[14px] p-[12px_0]">
             <div class="set-txt min-w-[0] flex-1">
-              <b>睡眠定时器</b><span data-sleep-timer-status>{{ sleepDescription }}</span>
+              <b>睡眠定时器</b
+              ><span data-sleep-timer-status>{{ sleepDescription }}</span>
             </div>
             <!-- 页面分类与排序组件：复用公共标签条和原稿滑动胶囊。 -->
             <PlayerTabs
@@ -293,7 +333,9 @@ function pickBannerCharacter(value: string): void {
         <div
           class="set-card rounded-[16px] border border-transparent p-[4px_14px]"
         >
-          <div class="set-row flex flex-wrap items-center gap-x-[14px] gap-y-2 py-[5px]">
+          <div
+            class="set-row flex flex-wrap items-center gap-x-[14px] gap-y-2 py-[5px]"
+          >
             <div class="set-txt min-w-0 flex-1 basis-44">
               <b>默认播放音质</b>
               <span :id="qualityDescriptionId">{{ qualityDescription }}</span>
@@ -309,9 +351,12 @@ function pickBannerCharacter(value: string): void {
               @select="setSetting(qualityKey, $event)"
             />
           </div>
-          <div class="set-row flex flex-wrap items-center gap-x-[14px] gap-y-2 py-[5px]">
+          <div
+            class="set-row flex flex-wrap items-center gap-x-[14px] gap-y-2 py-[5px]"
+          >
             <div class="set-txt min-w-0 flex-1 basis-44">
-              <b>输出设备</b><span :id="outputDescriptionId">{{ outputDescription }}</span>
+              <b>输出设备</b
+              ><span :id="outputDescriptionId">{{ outputDescription }}</span>
             </div>
             <BaseChoiceMenu
               variant="field"
@@ -319,8 +364,15 @@ function pickBannerCharacter(value: string): void {
               :description-id="outputDescriptionId"
               :value="settings.output"
               :options="outputOptions"
-              :display-value="outputOptions.find(option => option.value === settings.output)?.label ?? '设备不可用'"
-              :enabled="state.audioOutput.supported && !state.audioOutput.busy && (outputOptions.length > 1 || Boolean(settings.output))"
+              :display-value="
+                outputOptions.find(option => option.value === settings.output)
+                  ?.label ?? '设备不可用'
+              "
+              :enabled="
+                state.audioOutput.supported &&
+                !state.audioOutput.busy &&
+                (outputOptions.length > 1 || Boolean(settings.output))
+              "
               :busy="state.audioOutput.busy"
               :motion="settings.motion"
               @select="setSetting('output', $event)"
@@ -332,7 +384,10 @@ function pickBannerCharacter(value: string): void {
       <DeferredSettingsPanel section="audio" />
     </template>
     <!-- 缓存与下载完整设置：目录草稿、实际占用、下载音质与安全清理。 -->
-    <DeferredSettingsPanel v-if="section === 'storage'" section="storage" />
+    <DeferredSettingsPanel
+      v-if="section === 'storage'"
+      section="storage"
+    />
     <!-- 设置分组：保留原稿控件，按左侧分类展示。 -->
     <template v-if="section === 'appearance'"
       ><section>
@@ -365,10 +420,14 @@ function pickBannerCharacter(value: string): void {
               ]"
             />
           </div>
-          <div class="set-row flex flex-wrap items-center gap-x-[14px] gap-y-2 py-3">
+          <div
+            class="set-row flex flex-wrap items-center gap-x-[14px] gap-y-2 py-3"
+          >
             <div class="set-txt min-w-0 flex-1 basis-44">
               <b>{{ t('settings.language') }}</b>
-              <span :id="languageDescriptionId">{{ t('settings.languageHint') }}</span>
+              <span :id="languageDescriptionId">{{
+                t('settings.languageHint')
+              }}</span>
             </div>
             <BaseChoiceMenu
               variant="field"
@@ -410,7 +469,10 @@ function pickBannerCharacter(value: string): void {
                     :src="bannerArtThumb(option.value)"
                     alt=""
                   />
-                  <span v-else class="banner-art-empty">
+                  <span
+                    v-else
+                    class="banner-art-empty"
+                  >
                     <svg
                       viewBox="0 0 24 24"
                       fill="none"
@@ -422,7 +484,9 @@ function pickBannerCharacter(value: string): void {
                     >
                       <path d="M12 16V5" />
                       <path d="m7.5 9.5 4.5-4.5 4.5 4.5" />
-                      <path d="M4 16.5V19a1.5 1.5 0 0 0 1.5 1.5h13A1.5 1.5 0 0 0 20 19v-2.5" />
+                      <path
+                        d="M4 16.5V19a1.5 1.5 0 0 0 1.5 1.5h13A1.5 1.5 0 0 0 20 19v-2.5"
+                      />
                     </svg>
                     <span>未上传</span>
                   </span>
@@ -460,8 +524,9 @@ function pickBannerCharacter(value: string): void {
                 alt="自定义横幅图预览"
               />
               <div class="set-txt min-w-[0] flex-1">
-                <b>{{ customBannerArt ? '已上传自定义图' : '尚未上传' }}</b
-                ><span>{{
+                <b>{{
+                  customBannerArt ? '已上传自定义图' : '尚未上传'
+                }}</b><span>{{
                   customBannerArt
                     ? '横幅正在使用这张图，换一张会立即生效。'
                     : '还没上传时横幅先显示原始人物，上传后立即切换。'
@@ -498,13 +563,20 @@ function pickBannerCharacter(value: string): void {
             <div class="set-txt min-w-[0] flex-1">
               <b>底栏频谱</b><span>在播放进度条下方显示音频频谱</span>
             </div>
-            <BaseButton class="switch relative h-[25px] w-[42px] flex-none rounded-full p-0"
-              :class="{ on: settings.bottomSpectrum }" role="switch" aria-label="底栏频谱"
-              :aria-checked="settings.bottomSpectrum" @click="setSetting('bottomSpectrum', !settings.bottomSpectrum)"><i /></BaseButton>
+            <BaseButton
+              class="switch relative h-[25px] w-[42px] flex-none rounded-full p-0"
+              :class="{ on: settings.bottomSpectrum }"
+              role="switch"
+              aria-label="底栏频谱"
+              :aria-checked="settings.bottomSpectrum"
+              @click="setSetting('bottomSpectrum', !settings.bottomSpectrum)"
+              ><i
+            /></BaseButton>
           </div>
           <div class="set-row flex items-center gap-[14px] p-[12px_0]">
             <div class="set-txt min-w-[0] flex-1">
-              <b>天气胶囊</b><span>顶栏与全屏显示本地天气和附近城市，地名在设备上匹配。</span>
+              <b>天气胶囊</b
+              ><span>顶栏与全屏显示本地天气和附近城市，地名在设备上匹配。</span>
             </div>
             <!-- 页面操作按钮：复用公共按钮的点击、禁用与加载语义。 -->
             <BaseButton
@@ -582,7 +654,8 @@ function pickBannerCharacter(value: string): void {
           </div>
           <div class="set-row flex items-center gap-[14px] p-[12px_0]">
             <div class="set-txt min-w-[0] flex-1">
-              <b>桌面灵动岛贴边吸附</b><span>拖近屏幕工作区边缘后松开，胶囊会自动贴边</span>
+              <b>桌面灵动岛贴边吸附</b
+              ><span>拖近屏幕工作区边缘后松开，胶囊会自动贴边</span>
             </div>
             <BaseButton
               class="switch relative h-[25px] w-[42px] flex-none rounded-full p-0 disabled:opacity-50"
@@ -592,7 +665,8 @@ function pickBannerCharacter(value: string): void {
               :disabled="!settings.lyricIsland"
               aria-label="桌面灵动岛贴边吸附"
               @click="setSetting('lyricIslandSnap', !settings.lyricIslandSnap)"
-            ><i /></BaseButton>
+              ><i
+            /></BaseButton>
           </div>
           <div class="set-row flex items-center gap-[14px] p-[12px_0]">
             <div class="set-txt min-w-[0] flex-1">
@@ -652,7 +726,12 @@ function pickBannerCharacter(value: string): void {
           </div>
           <div class="set-row flex items-center gap-[14px] py-3">
             <div class="set-txt min-w-0 flex-1">
-              <b>开机启动</b><span :id="autostartDescriptionId" aria-live="polite">{{ autostartDescription }}</span>
+              <b>开机启动</b
+              ><span
+                :id="autostartDescriptionId"
+                aria-live="polite"
+                >{{ autostartDescription }}</span
+              >
             </div>
             <BaseButton
               class="switch relative h-[25px] w-[42px] flex-none rounded-full p-0"
@@ -664,7 +743,8 @@ function pickBannerCharacter(value: string): void {
               :disabled="autostart.status !== 'ready'"
               :loading="autostartSaving || autostart.status === 'loading'"
               @click="emit('toggle-autostart')"
-            ><i /></BaseButton>
+              ><i
+            /></BaseButton>
           </div>
         </div></section
     ></template>
@@ -739,7 +819,15 @@ function pickBannerCharacter(value: string): void {
         >
           <div class="set-row flex items-center gap-[14px] p-[12px_0]">
             <div class="set-txt min-w-[0] flex-1">
-              <b><img src="@/assets/miraiplayer.png" width="28" height="28" class="mr-2 inline-block align-middle" alt="" />Mirai Player</b><span>{{ appInfo.description }}</span>
+              <b
+                ><img
+                  src="@/assets/miraiplayer.png"
+                  width="28"
+                  height="28"
+                  class="mr-2 inline-block align-middle"
+                  alt=""
+                />Mirai Player</b
+              ><span>{{ appInfo.description }}</span>
             </div>
             <span
               class="about-val flex-none text-right font-mono text-[11.5px] font-bold opacity-[.72]"
@@ -747,7 +835,9 @@ function pickBannerCharacter(value: string): void {
               >v{{ appInfo.version }}</span
             >
           </div>
-          <div class="set-row flex flex-wrap items-center gap-[14px] p-[12px_0]">
+          <div
+            class="set-row flex flex-wrap items-center gap-[14px] p-[12px_0]"
+          >
             <div class="set-txt min-w-0 flex-1">
               <b>开发者</b><span>{{ appInfo.author }}</span>
             </div>
@@ -757,7 +847,8 @@ function pickBannerCharacter(value: string): void {
               rel="noopener noreferrer"
               class="rounded-sm text-[13px] font-semibold underline underline-offset-4 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-4"
               @click="openProject"
-            >GitHub 项目主页</a>
+              >GitHub 项目主页</a
+            >
           </div>
           <div class="set-row flex items-center gap-[14px] p-[12px_0]">
             <div class="set-txt min-w-[0] flex-1">

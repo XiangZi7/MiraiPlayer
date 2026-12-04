@@ -19,9 +19,13 @@ export function useLocalAudioLocation() {
   // 目录已失效或播放刚刚确认失败时提供入口，原生会再次验证当前文件。
   function canRelocate(track: SourceTrack | undefined): boolean {
     const source = track?.localAudio
-    return !!source && isTauri() && (!source.available || (
-      state.catalogStatus === 'error' && tracks[state.idx]?.localAudio?.localId === source.localId
-    ))
+    return (
+      !!source &&
+      isTauri() &&
+      (!source.available ||
+        (state.catalogStatus === 'error' &&
+          tracks[state.idx]?.localAudio?.localId === source.localId))
+    )
   }
 
   // 只合并原生确认的稳定 ID，保持队列和进度，完成后等待用户主动播放。
@@ -32,15 +36,22 @@ export function useLocalAudioLocation() {
     try {
       const result = await relocateLocalAudio(id)
       if (!result) return
-      if (result.id !== id || !result.available) throw new Error('无法确认重新定位的本机文件。')
+      if (result.id !== id || !result.available)
+        throw new Error('无法确认重新定位的本机文件。')
       registerLocalTracks([result])
-      if (tracks[state.idx]?.localAudio?.localId === id && state.catalogStatus === 'error')
+      if (
+        tracks[state.idx]?.localAudio?.localId === id &&
+        state.catalogStatus === 'error'
+      )
         state.catalogStatus = null
       savePreferences()
       controller()?.refresh()
       notify('已重新定位本机音频。')
     } catch (error) {
-      notify(error instanceof Error ? error.message : '无法重新定位本机音频。', 'error')
+      notify(
+        error instanceof Error ? error.message : '无法重新定位本机音频。',
+        'error'
+      )
     } finally {
       location.activeId = null
     }

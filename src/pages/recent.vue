@@ -16,10 +16,16 @@ import PlayerTabs from '@/components/player/PlayerTabs.vue'
 import TrackList from '@/components/player/TrackList.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import SlidingTabs from '@/components/ui/SlidingTabs.vue'
-import { recentHistoryPlatforms, useCatalogCapabilities } from '@/composables/useCatalogCapabilities'
+import {
+  recentHistoryPlatforms,
+  useCatalogCapabilities,
+} from '@/composables/useCatalogCapabilities'
 import { usePlayer } from '@/composables/usePlayer'
 import { toSourceTrack } from '@/services/player/catalog'
-import { playbackAccount, playbackRevision } from '@/services/player/playback-session'
+import {
+  playbackAccount,
+  playbackRevision,
+} from '@/services/player/playback-session'
 import { usePlayerStore } from '@/stores/player'
 
 const { state, controller } = usePlayer()
@@ -33,11 +39,14 @@ const sources = computed(() => [
   { value: 'device', label: t('recent.device') },
   { value: 'netease', label: t('recent.account') },
 ])
-const kinds = computed(() => [
-  { value: 'track', label: t('recent.songs') },
-  { value: 'album', label: t('nav.album') },
-  { value: 'playlist', label: t('nav.playlist') },
-] as const)
+const kinds = computed(
+  () =>
+    [
+      { value: 'track', label: t('recent.songs') },
+      { value: 'album', label: t('nav.album') },
+      { value: 'playlist', label: t('nav.playlist') },
+    ] as const
+)
 const view = reactive({
   // 默认显示本机历史，平台记录必须主动切换后才读取。
   source: 'device' as 'device' | 'netease',
@@ -55,63 +64,125 @@ const view = reactive({
   retry: 0,
 })
 const { source, phase, retry } = toRefs(view)
-const historySupported = computed(() => recentHistoryPlatforms.value.includes('netease'))
-const showPlatform = computed(() => historySupported.value && view.source === 'netease')
-const accountId = computed(() => playbackAccount.value?.history ? playbackAccount.value.userId : undefined)
-const kindOptions = computed(() => kinds.value.filter(option => option.value === 'track' || view.availableKinds?.includes(option.value)))
-const activeKind = computed(() => kindOptions.value.some(option => option.value === view.kind) ? view.kind : 'track')
-const historyScope = computed(() => `${accountId.value ?? ''}:${playbackRevision.value}`)
+const historySupported = computed(() =>
+  recentHistoryPlatforms.value.includes('netease')
+)
+const showPlatform = computed(
+  () => historySupported.value && view.source === 'netease'
+)
+const accountId = computed(() =>
+  playbackAccount.value?.history ? playbackAccount.value.userId : undefined
+)
+const kindOptions = computed(() =>
+  kinds.value.filter(
+    option =>
+      option.value === 'track' || view.availableKinds?.includes(option.value)
+  )
+)
+const activeKind = computed(() =>
+  kindOptions.value.some(option => option.value === view.kind)
+    ? view.kind
+    : 'track'
+)
+const historyScope = computed(
+  () => `${accountId.value ?? ''}:${playbackRevision.value}`
+)
 const visible = computed(() => route.meta.playerPage === 'recent')
 // 只复用当前账号、授权版本和类别刚刚成功读取的历史。
 let lastResult: { key: string; expires: number } | undefined
-const date = computed(() => new Intl.DateTimeFormat(locale.value, { dateStyle: 'short', timeStyle: 'short' }))
+const date = computed(
+  () =>
+    new Intl.DateTimeFormat(locale.value, {
+      dateStyle: 'short',
+      timeStyle: 'short',
+    })
+)
 
 // 使用平台给出的播放时间，缺失或无效值保留为空。
 function playbackDate(value: number | null): string {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= 253402300799999
-    ? date.value.format(value) : ''
+  return typeof value === 'number' &&
+    Number.isFinite(value) &&
+    value > 0 &&
+    value <= 253402300799999
+    ? date.value.format(value)
+    : ''
 }
 
-const sourceRows = computed(() => view.items.map(({ track, playedAt }) => {
-  const row = toSourceTrack(track)
-  const played = playbackDate(playedAt)
-  if (played) row.subtitle = [row.subtitle, t('recent.played', { date: played })].filter(Boolean).join(' · ')
-  return row
-}))
+const sourceRows = computed(() =>
+  view.items.map(({ track, playedAt }) => {
+    const row = toSourceTrack(track)
+    const played = playbackDate(playedAt)
+    if (played)
+      row.subtitle = [row.subtitle, t('recent.played', { date: played })]
+        .filter(Boolean)
+        .join(' · ')
+    return row
+  })
+)
 const rowIndices = computed(() => sourceRows.value.map((_, index) => index))
-const collectionRows = computed(() => view.collections.map(item => {
-  const played = playbackDate(item.playedAt)
-  return {
-    ...item,
-    played,
-    dateTime: played && item.playedAt !== null ? new Date(item.playedAt).toISOString() : undefined,
-    location: activeKind.value === 'album'
-      ? { path: '/album', query: { platform: 'netease', id: item.id } }
-      : { name: 'discovery', params: { platform: 'netease', id: item.id } },
-  }
-}))
+const collectionRows = computed(() =>
+  view.collections.map(item => {
+    const played = playbackDate(item.playedAt)
+    return {
+      ...item,
+      played,
+      dateTime:
+        played && item.playedAt !== null
+          ? new Date(item.playedAt).toISOString()
+          : undefined,
+      location:
+        activeKind.value === 'album'
+          ? { path: '/album', query: { platform: 'netease', id: item.id } }
+          : { name: 'discovery', params: { platform: 'netease', id: item.id } },
+    }
+  })
+)
 
 // 用户打开账号视图后探测可用类别，旧网关仍可显示原有歌曲记录。
-watch([showPlatform, visible], async ([show, opened], _, onCleanup) => {
-  if (!show || !opened || view.availableKinds !== null) return
-  const request = new AbortController()
-  onCleanup(() => request.abort())
-  try {
-    const response = await getRecentHistoryResources(AbortSignal.any([request.signal, AbortSignal.timeout(2_200)]))
-    if (request.signal.aborted || !Array.isArray(response)) return
-    const declared = response.find(row => row?.platform === 'netease')?.kinds
-    view.availableKinds = Array.isArray(declared) ? declared : []
-  } catch (error) {
-    if (!request.signal.aborted && error instanceof Error && error.name === 'route_not_found')
-      view.availableKinds = []
-  }
-}, { immediate: true, flush: 'sync' })
+watch(
+  [showPlatform, visible],
+  async ([show, opened], _, onCleanup) => {
+    if (!show || !opened || view.availableKinds !== null) return
+    const request = new AbortController()
+    onCleanup(() => request.abort())
+    try {
+      const response = await getRecentHistoryResources(
+        AbortSignal.any([request.signal, AbortSignal.timeout(2_200)])
+      )
+      if (request.signal.aborted || !Array.isArray(response)) return
+      const declared = response.find(row => row?.platform === 'netease')?.kinds
+      view.availableKinds = Array.isArray(declared) ? declared : []
+    } catch (error) {
+      if (
+        !request.signal.aborted &&
+        error instanceof Error &&
+        error.name === 'route_not_found'
+      )
+        view.availableKinds = []
+    }
+  },
+  { immediate: true, flush: 'sync' }
+)
 
 // 来源或授权改变时立即清除私有记录；短时间返回相同类别时保留分页和内容。
-watch([showPlatform, accountId, playbackRevision, visible, activeKind, () => view.retry],
+watch(
+  [
+    showPlatform,
+    accountId,
+    playbackRevision,
+    visible,
+    activeKind,
+    () => view.retry,
+  ],
   async ([show, uid, revision, opened, kind, retry], _, onCleanup) => {
     const key = JSON.stringify([uid, revision, kind, retry])
-    if (show && uid && lastResult?.key === key && (!opened || Date.now() < lastResult.expires)) return
+    if (
+      show &&
+      uid &&
+      lastResult?.key === key &&
+      (!opened || Date.now() < lastResult.expires)
+    )
+      return
     const sameResult = lastResult?.key === key
     lastResult = undefined
     view.items = []
@@ -132,25 +203,39 @@ watch([showPlatform, accountId, playbackRevision, visible, activeKind, () => vie
         if (request.signal.aborted) return
         if (response?.platform !== 'netease' || !Array.isArray(response.items))
           throw new Error('最近播放响应无效')
-        view.items = response.items.filter(item => item?.track?.platform === 'netease')
+        view.items = response.items.filter(
+          item => item?.track?.platform === 'netease'
+        )
       } else {
         const response = await getNeteaseRecentCollections(kind, request.signal)
         if (request.signal.aborted) return
         if (response?.platform !== 'netease' || !Array.isArray(response.items))
           throw new Error('最近播放响应无效')
-        view.collections = response.items.filter(item =>
-          item && typeof item.id === 'string' && /^[1-9][0-9]{0,19}$/.test(item.id) &&
-          typeof item.title === 'string' && item.title.trim()
+        view.collections = response.items.filter(
+          item =>
+            item &&
+            typeof item.id === 'string' &&
+            /^[1-9][0-9]{0,19}$/.test(item.id) &&
+            typeof item.title === 'string' &&
+            item.title.trim()
         )
       }
       lastResult = { key, expires: Date.now() + 60_000 }
       view.phase = 'idle'
     } catch (error) {
       if (!request.signal.aborted)
-        view.phase = error instanceof Error && ['history_scope_required', 'playback_session_expired', 'login_required'].includes(error.name)
-          ? 'permission' : 'failed'
+        view.phase =
+          error instanceof Error &&
+          [
+            'history_scope_required',
+            'playback_session_expired',
+            'login_required',
+          ].includes(error.name)
+            ? 'permission'
+            : 'failed'
     }
-  }, { immediate: true, flush: 'sync' }
+  },
+  { immediate: true, flush: 'sync' }
 )
 
 // 切换来源时保留原来的本机排序和分页。
@@ -166,17 +251,29 @@ function chooseKind(value: string): void {
 
 // 打开账号扫码弹窗，由用户主动勾选最近播放的授权。
 function authorizeHistory(): void {
-  void router.push({ path: '/connect', query: { platform: 'netease', account: 'recent' } })
+  void router.push({
+    path: '/connect',
+    query: { platform: 'netease', account: 'recent' },
+  })
 }
 
 // 只有用户点播时才登记平台曲目，浏览历史不会导入本机歌单。
 function playHistory(index: number, order: number[]): void {
-  if (!showPlatform.value || !accountId.value || activeKind.value !== 'track' || !view.items[index]) return
+  if (
+    !showPlatform.value ||
+    !accountId.value ||
+    activeKind.value !== 'track' ||
+    !view.items[index]
+  )
+    return
   const position = order.indexOf(index)
-  const tracks = order.flatMap(key => view.items[key] ? [view.items[key].track] : [])
+  const tracks = order.flatMap(key =>
+    view.items[key] ? [view.items[key].track] : []
+  )
   if (position < 0 || tracks.length !== order.length) return
   const queue = registerCatalogTracks(tracks)
-  if (queue[position] !== undefined) controller()?.playTracks(queue, queue[position])
+  if (queue[position] !== undefined)
+    controller()?.playTracks(queue, queue[position])
 }
 </script>
 
@@ -189,7 +286,10 @@ function playHistory(index: number, order: number[]): void {
     <div class="flex h-full min-h-0 flex-col">
       <!-- 页头波普点缀：与详情页同一半调配方，只铺标签条与工具栏一带。 -->
       <div class="lib-pop-head">
-        <span class="lib-pop-dots pop-halftone" aria-hidden="true" />
+        <span
+          class="lib-pop-dots pop-halftone"
+          aria-hidden="true"
+        />
         <!-- 页面分类与排序组件：复用公共标签条和原稿滑动胶囊。 -->
         <LibraryTabs flush />
         <!-- 紧凑工具栏：排序与清空历史共用一行，不重复页面标题。 -->
@@ -240,19 +340,61 @@ function playHistory(index: number, order: number[]): void {
           >
         </div>
       </div>
-      <Transition name="recent-source" mode="out-in" :css="state.settings.motion">
-        <div v-if="showPlatform" key="netease" class="flex min-h-0 flex-1 flex-col" data-netease-recent>
+      <Transition
+        name="recent-source"
+        mode="out-in"
+        :css="state.settings.motion"
+      >
+        <div
+          v-if="showPlatform"
+          key="netease"
+          class="flex min-h-0 flex-1 flex-col"
+          data-netease-recent
+        >
           <!-- 类别切换淡出旧内容，账号授权变化时直接移除原视图。 -->
-          <Transition :key="historyScope" name="recent-source" mode="out-in" :css="state.settings.motion">
-            <div v-if="phase !== 'idle'" key="status" class="grid min-h-0 flex-1 place-items-center px-4 text-center text-[13px]">
-              <p v-if="phase === 'loading'" role="status">{{ t('recent.loading') }}</p>
-              <div v-else-if="phase === 'permission'" class="grid justify-items-center gap-3">
+          <Transition
+            :key="historyScope"
+            name="recent-source"
+            mode="out-in"
+            :css="state.settings.motion"
+          >
+            <div
+              v-if="phase !== 'idle'"
+              key="status"
+              class="grid min-h-0 flex-1 place-items-center px-4 text-center text-[13px]"
+            >
+              <p
+                v-if="phase === 'loading'"
+                role="status"
+              >
+                {{ t('recent.loading') }}
+              </p>
+              <div
+                v-else-if="phase === 'permission'"
+                class="grid justify-items-center gap-3"
+              >
                 <p class="text-white/70">{{ t('recent.permissionHint') }}</p>
-                <BaseButton class="clear-btn min-h-8 rounded-full px-4" @click="authorizeHistory">{{ t('recent.authorize') }}</BaseButton>
+                <BaseButton
+                  class="clear-btn min-h-8 rounded-full px-4"
+                  @click="authorizeHistory"
+                  >{{ t('recent.authorize') }}</BaseButton
+                >
               </div>
-              <div v-else class="grid justify-items-center gap-3">
-                <p class="text-white/70" role="status">{{ t('recent.failed') }}</p>
-                <BaseButton class="clear-btn min-h-8 rounded-full px-4" @click="retry++">{{ t('common.reload') }}</BaseButton>
+              <div
+                v-else
+                class="grid justify-items-center gap-3"
+              >
+                <p
+                  class="text-white/70"
+                  role="status"
+                >
+                  {{ t('recent.failed') }}
+                </p>
+                <BaseButton
+                  class="clear-btn min-h-8 rounded-full px-4"
+                  @click="retry++"
+                  >{{ t('common.reload') }}</BaseButton
+                >
               </div>
             </div>
             <!-- 歌曲沿用可点播列表；浏览专辑或歌单时只进入对应详情。 -->
@@ -267,22 +409,70 @@ function playHistory(index: number, order: number[]): void {
               :empty="t('recent.emptyTracks')"
               @play-source="playHistory"
             />
-            <div v-else :key="activeKind" class="panel-scroll min-h-0 flex-1 overflow-y-auto">
-              <div v-if="!collectionRows.length" class="grid h-full place-items-center px-4 text-center text-[13px] text-white/70">
-                <p role="status">{{ t(activeKind === 'album' ? 'recent.emptyAlbums' : 'recent.emptyPlaylists') }}</p>
+            <div
+              v-else
+              :key="activeKind"
+              class="panel-scroll min-h-0 flex-1 overflow-y-auto"
+            >
+              <div
+                v-if="!collectionRows.length"
+                class="grid h-full place-items-center px-4 text-center text-[13px] text-white/70"
+              >
+                <p role="status">
+                  {{
+                    t(
+                      activeKind === 'album'
+                        ? 'recent.emptyAlbums'
+                        : 'recent.emptyPlaylists'
+                    )
+                  }}
+                </p>
               </div>
-              <ul v-else class="grid gap-0.5 px-1 py-2" :aria-label="t(activeKind === 'album' ? 'recent.albumsList' : 'recent.playlistsList')">
-                <li v-for="(item, position) in collectionRows" :key="item.id + ':' + position" class="min-w-0">
+              <ul
+                v-else
+                class="grid gap-0.5 px-1 py-2"
+                :aria-label="
+                  t(
+                    activeKind === 'album'
+                      ? 'recent.albumsList'
+                      : 'recent.playlistsList'
+                  )
+                "
+              >
+                <li
+                  v-for="(item, position) in collectionRows"
+                  :key="item.id + ':' + position"
+                  class="min-w-0"
+                >
                   <RouterLink
                     :to="item.location"
                     class="recent-resource flex min-w-0 items-center gap-3 rounded-xl px-2 py-1.5 text-left text-inherit hover:bg-white/10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white/80"
                     data-recent-collection
                   >
-                    <CoverThumbnail :src="item.coverUrl || ''" :size="40" class="size-10 flex-none rounded-lg object-cover" alt="" loading="lazy" />
+                    <CoverThumbnail
+                      :src="item.coverUrl || ''"
+                      :size="40"
+                      class="size-10 flex-none rounded-lg object-cover"
+                      alt=""
+                      loading="lazy"
+                    />
                     <span class="flex min-w-0 flex-col">
-                      <span class="truncate text-[13px] font-semibold" :title="item.title">{{ item.title }}</span>
-                      <time v-if="item.played" class="text-[11.5px] text-white/65" :datetime="item.dateTime">{{ t('recent.played', { date: item.played }) }}</time>
-                      <span v-else class="text-[11.5px] text-white/65">{{ t('recent.unknownTime') }}</span>
+                      <span
+                        class="truncate text-[13px] font-semibold"
+                        :title="item.title"
+                        >{{ item.title }}</span
+                      >
+                      <time
+                        v-if="item.played"
+                        class="text-[11.5px] text-white/65"
+                        :datetime="item.dateTime"
+                        >{{ t('recent.played', { date: item.played }) }}</time
+                      >
+                      <span
+                        v-else
+                        class="text-[11.5px] text-white/65"
+                        >{{ t('recent.unknownTime') }}</span
+                      >
                     </span>
                   </RouterLink>
                 </li>
@@ -307,16 +497,28 @@ function playHistory(index: number, order: number[]): void {
 
 <style scoped>
 /* 页头半调点阵：与歌手详情页同一配方（点阵色 9%、同尺寸），只铺页头带。 */
-.lib-pop-head { position: relative; }
+.lib-pop-head {
+  position: relative;
+}
 .lib-pop-dots {
   position: absolute;
   inset: -4px -8px;
   --pop-halftone-color: rgb(255 255 255 / 9%);
 }
-.lib-pop-head > :not(.lib-pop-dots) { position: relative; }
-.recent-source-leave-active { pointer-events: none; }
+.lib-pop-head > :not(.lib-pop-dots) {
+  position: relative;
+}
+.recent-source-leave-active {
+  pointer-events: none;
+}
 @media (prefers-reduced-motion: no-preference) {
-  .recent-source-enter-active, .recent-source-leave-active { transition: opacity 170ms ease; }
-  .recent-source-enter-from, .recent-source-leave-to { opacity: 0; }
+  .recent-source-enter-active,
+  .recent-source-leave-active {
+    transition: opacity 170ms ease;
+  }
+  .recent-source-enter-from,
+  .recent-source-leave-to {
+    opacity: 0;
+  }
 }
 </style>

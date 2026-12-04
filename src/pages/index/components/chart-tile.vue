@@ -12,44 +12,85 @@ const props = defineProps<{
   chart?: ChartTrackPage
   phase: 'loading' | 'ready' | 'unsupported' | 'empty' | 'failed'
 }>()
-const emit = defineEmits<{ play: [songs: CatalogTrack[], position: number]; retry: [] }>()
+const emit = defineEmits<{
+  play: [songs: CatalogTrack[], position: number]
+  retry: []
+}>()
 const { state, controller } = usePlayer()
 const router = useRouter()
 
 // 点播按平台返回的当前预览顺序建立队列。
 function playRow(position: number): void {
-  if (props.chart) emit('play', props.chart.tracks.map(row => row.track), position)
+  if (props.chart)
+    emit(
+      'play',
+      props.chart.tracks.map(row => row.track),
+      position
+    )
 }
 
 // 完整榜单保留当前平台和所见榜单，返回时仍沿用播放器导航历史。
 function openCharts(): void {
-  const path = router.resolve({ name: 'charts', params: {
-    platform: props.platform,
-    id: props.chart?.chart.id,
-  } }).fullPath
+  const path = router.resolve({
+    name: 'charts',
+    params: {
+      platform: props.platform,
+      id: props.chart?.chart.id,
+    },
+  }).fullPath
   controller()?.navigate('charts', undefined, false, path)
 }
 </script>
 
 <template>
-  <article class="tile chart-tile" aria-labelledby="chart-tile-title" data-home-chart>
+  <article
+    class="tile chart-tile"
+    aria-labelledby="chart-tile-title"
+    data-home-chart
+  >
     <!-- 波普贴纸：全页唯一一枚，黄星粗描边加白边，轻微旋转压在 tile 右上角。 -->
-    <span class="chart-sticker pop-sticker" aria-hidden="true">
+    <span
+      class="chart-sticker pop-sticker"
+      aria-hidden="true"
+    >
       <svg viewBox="0 0 24 24">
-        <path class="sticker-halo" d="M12 1.8l3.1 6.6 7.2.8-5.3 4.9 1.4 7.1L12 17.7l-6.4 3.5 1.4-7.1-5.3-4.9 7.2-.8z" />
-        <path class="sticker-star" d="M12 1.8l3.1 6.6 7.2.8-5.3 4.9 1.4 7.1L12 17.7l-6.4 3.5 1.4-7.1-5.3-4.9 7.2-.8z" />
+        <path
+          class="sticker-halo"
+          d="M12 1.8l3.1 6.6 7.2.8-5.3 4.9 1.4 7.1L12 17.7l-6.4 3.5 1.4-7.1-5.3-4.9 7.2-.8z"
+        />
+        <path
+          class="sticker-star"
+          d="M12 1.8l3.1 6.6 7.2.8-5.3 4.9 1.4 7.1L12 17.7l-6.4 3.5 1.4-7.1-5.3-4.9 7.2-.8z"
+        />
       </svg>
     </span>
     <!-- 榜单名称和完整浏览入口保留在卡片顶部。 -->
     <div class="chart-head">
       <h3 id="chart-tile-title">榜单</h3>
-      <span v-if="props.chart" class="chart-name">{{ props.chart.chart.title }} · {{ platformNames[props.chart.platform] }}</span>
-      <BaseButton class="chart-more ml-auto shrink-0 rounded-md px-2 py-1 text-xs hover:bg-white/10 focus-visible:outline-2"
-        data-open-charts @click="openCharts">全部榜单</BaseButton>
+      <span
+        v-if="props.chart"
+        class="chart-name"
+        >{{ props.chart.chart.title }} ·
+        {{ platformNames[props.chart.platform] }}</span
+      >
+      <BaseButton
+        class="chart-more ml-auto shrink-0 rounded-md px-2 py-1 text-xs hover:bg-white/10 focus-visible:outline-2"
+        data-open-charts
+        @click="openCharts"
+        >全部榜单</BaseButton
+      >
     </div>
     <!-- 预览只使用来源平台给出的名次，加载和不可用时保留同一内容区。 -->
-    <Transition name="chart-preview" mode="out-in" :css="state.settings.motion">
-      <div v-if="phase === 'ready' && props.chart" :key="props.chart.platform" class="chart-rows">
+    <Transition
+      name="chart-preview"
+      mode="out-in"
+      :css="state.settings.motion"
+    >
+      <div
+        v-if="phase === 'ready' && props.chart"
+        :key="props.chart.platform"
+        class="chart-rows"
+      >
         <BaseButton
           v-for="({ rank, track }, position) in props.chart.tracks"
           :key="rank + ':' + track.id + ':' + position"
@@ -58,22 +99,39 @@ function openCharts(): void {
           :title="track.title + ' · ' + track.artists.join(' / ')"
           @click="playRow(position)"
         >
-          <span class="chart-rank" :class="{ hot: rank <= 3 }" data-chart-rank>{{ rank }}</span>
+          <span
+            class="chart-rank"
+            :class="{ hot: rank <= 3 }"
+            data-chart-rank
+            >{{ rank }}</span
+          >
           <span class="chart-text">
             <b>{{ track.title }}</b>
             <span>{{ track.artists.join(' / ') }}</span>
           </span>
-          <span class="chart-dur">{{ track.durationMs ? formatTime(track.durationMs / 1000) : '—' }}</span>
+          <span class="chart-dur">{{
+            track.durationMs ? formatTime(track.durationMs / 1000) : '—'
+          }}</span>
         </BaseButton>
       </div>
-      <div v-else :key="phase" class="chart-empty" role="status">
+      <div
+        v-else
+        :key="phase"
+        class="chart-empty"
+        role="status"
+      >
         <span v-if="phase === 'loading'">正在读取榜单…</span>
-        <span v-else-if="phase === 'unsupported'">当前音乐服务暂未提供榜单。</span>
+        <span v-else-if="phase === 'unsupported'"
+          >当前音乐服务暂未提供榜单。</span
+        >
         <span v-else-if="phase === 'empty'">暂无榜单曲目。</span>
         <template v-else>
           <span>榜单读取失败。</span>
-          <BaseButton class="chart-more rounded-md px-2 py-1 hover:bg-white/10 focus-visible:outline-2"
-            @click="emit('retry')">重试</BaseButton>
+          <BaseButton
+            class="chart-more rounded-md px-2 py-1 hover:bg-white/10 focus-visible:outline-2"
+            @click="emit('retry')"
+            >重试</BaseButton
+          >
         </template>
       </div>
     </Transition>
@@ -198,7 +256,9 @@ function openCharts(): void {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
-.chart-more { color: rgb(255 255 255 / 72%); }
+.chart-more {
+  color: rgb(255 255 255 / 72%);
+}
 .chart-row:hover,
 .chart-row:focus-visible {
   background: rgb(255 255 255 / 8%);
@@ -223,10 +283,22 @@ function openCharts(): void {
   color: rgb(255 255 255 / 58%);
   text-align: center;
 }
-.chart-preview-enter-active, .chart-preview-leave-active { transition: opacity 170ms ease; }
-.chart-preview-leave-active { pointer-events: none; }
-.chart-preview-enter-from, .chart-preview-leave-to { opacity: 0; }
+.chart-preview-enter-active,
+.chart-preview-leave-active {
+  transition: opacity 170ms ease;
+}
+.chart-preview-leave-active {
+  pointer-events: none;
+}
+.chart-preview-enter-from,
+.chart-preview-leave-to {
+  opacity: 0;
+}
 @media (prefers-reduced-motion: reduce) {
-  .chart-row, .chart-preview-enter-active, .chart-preview-leave-active { transition: none; }
+  .chart-row,
+  .chart-preview-enter-active,
+  .chart-preview-leave-active {
+    transition: none;
+  }
 }
 </style>

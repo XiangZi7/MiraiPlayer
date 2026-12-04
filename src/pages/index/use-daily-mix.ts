@@ -6,7 +6,10 @@ import { formatTime } from '@/utils/format'
 import type { SourceTrack } from '@/types/prototype'
 
 // 每日推荐与当前队列的归属判断：顶部条与主打 tile 共用同一套主按钮状态，避免两处口径不一致。
-export function useDailyMix(songs: MaybeRefOrGetter<SourceTrack[]>, loading: MaybeRefOrGetter<boolean>) {
+export function useDailyMix(
+  songs: MaybeRefOrGetter<SourceTrack[]>,
+  loading: MaybeRefOrGetter<boolean>
+) {
   const { state, tracks, controller } = usePlayer()
   // 只在所有曲目都有时长时展示整组总时长。
   const duration = computed(() => {
@@ -22,13 +25,16 @@ export function useDailyMix(songs: MaybeRefOrGetter<SourceTrack[]>, loading: May
   const currentMix = computed(() => {
     const list = toValue(songs)
     const queue = state.queue
-    return !state.radioOn && queue?.length === list.length &&
+    return (
+      !state.radioOn &&
+      queue?.length === list.length &&
       queue.every((index, position) => {
         const current = tracks[index]?.catalog
         const pick = list[position]?.catalog
         return current && pick && catalogKey(current) === catalogKey(pick)
       }) &&
       queue.includes(state.idx)
+    )
   })
   const playing = computed(() => currentMix.value && state.playing)
   const pending = computed(() => currentMix.value && state.audioLoading)

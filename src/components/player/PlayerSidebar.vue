@@ -7,27 +7,49 @@ import { useEventListener } from '@vueuse/core'
 import type { Playlist } from '@/stores/player'
 import { usePlayer } from '@/composables/usePlayer'
 import { useI18n } from 'vue-i18n'
-import { contentImportPlatforms, podcastPlatforms, refreshPlatformAccountPlatforms, useCatalogCapabilities } from '@/composables/useCatalogCapabilities'
+import {
+  contentImportPlatforms,
+  podcastPlatforms,
+  refreshPlatformAccountPlatforms,
+  useCatalogCapabilities,
+} from '@/composables/useCatalogCapabilities'
 import { useContentImportAccounts } from '@/composables/useContentImportAccounts'
 import { defaultCover, isLinkedMusicPlatform } from '@/constants/music'
-import { catalogAccountDesktop, refreshCatalogAccount } from '@/services/player/catalog-account-session'
+import {
+  catalogAccountDesktop,
+  refreshCatalogAccount,
+} from '@/services/player/catalog-account-session'
 import { firstTrackIndices } from '@/services/player/library'
 const { state, tracks, controller } = usePlayer()
 const { t } = useI18n()
 useCatalogCapabilities('podcasts', 'platforms', 'trackCatalog')
-const { accounts, accountPlatforms } = useContentImportAccounts(toRef(state, 'linkedProfiles'))
+const { accounts, accountPlatforms } = useContentImportAccounts(
+  toRef(state, 'linkedProfiles')
+)
 // 网关确认可用后从原生内存恢复账号摘要，打开内容导入之前也能看到实际计数。
-watch(accountPlatforms, (platforms, previous) => {
-  if (!catalogAccountDesktop) return
-  for (const platform of platforms) {
-    if (!isLinkedMusicPlatform(platform) && !previous?.includes(platform)) void refreshCatalogAccount(platform).catch(() => {})
-  }
-}, { immediate: true })
-if (catalogAccountDesktop) useEventListener(window, 'focus', () => { void refreshPlatformAccountPlatforms(false) })
+watch(
+  accountPlatforms,
+  (platforms, previous) => {
+    if (!catalogAccountDesktop) return
+    for (const platform of platforms) {
+      if (!isLinkedMusicPlatform(platform) && !previous?.includes(platform))
+        void refreshCatalogAccount(platform).catch(() => {})
+    }
+  },
+  { immediate: true }
+)
+if (catalogAccountDesktop)
+  useEventListener(window, 'focus', () => {
+    void refreshPlatformAccountPlatforms(false)
+  })
 const router = useRouter()
 const sidebarRoot = useTemplateRef<HTMLElement>('sidebarRoot')
 const albums = computed(() => firstTrackIndices(tracks, 'album', true))
-const indexedPlaylist = computed(() => router.currentRoute.value.path === '/playlist' && router.currentRoute.value.query.playlist === undefined)
+const indexedPlaylist = computed(
+  () =>
+    router.currentRoute.value.path === '/playlist' &&
+    router.currentRoute.value.query.playlist === undefined
+)
 // 侧栏本地专辑入口按曲库索引打开。
 function openPlaylist(index: number): void {
   controller()?.navigate('playlist', index)
@@ -35,21 +57,34 @@ function openPlaylist(index: number): void {
 
 // 已导入和本机自建歌单都按稳定编号导航；仅重选平台同步歌单时强制回源。
 function openCustom(item: Playlist): void {
-  const id = item.id ??= 'session:' + crypto.randomUUID()
-  if (router.currentRoute.value.path === '/playlist' && router.currentRoute.value.query.playlist === id) {
-    if (!item.localCopy && state.imported.some(list => list.id === id)) state.playlistReload++
+  const id = (item.id ??= 'session:' + crypto.randomUUID())
+  if (
+    router.currentRoute.value.path === '/playlist' &&
+    router.currentRoute.value.query.playlist === id
+  ) {
+    if (!item.localCopy && state.imported.some(list => list.id === id))
+      state.playlistReload++
     return
   }
-  const path = router.resolve({ path: '/playlist', query: { playlist: id } }).fullPath
+  const path = router.resolve({
+    path: '/playlist',
+    query: { playlist: id },
+  }).fullPath
   controller()?.navigate('playlist', state.playlistIdx, false, path)
 }
 
 // 新建歌单只加入本窗口的列表，首次打开就分配独立于名称与顺序的地址。
 function createPlaylist(): void {
   let name: string
-  do { name = '新建歌单 ' + ++state._plSeq }
-  while (state.myLists.some(list => list.name === name))
-  const playlist: Playlist = { name, source: '本地自建', count: 0, trackIndices: [] }
+  do {
+    name = '新建歌单 ' + ++state._plSeq
+  } while (state.myLists.some(list => list.name === name))
+  const playlist: Playlist = {
+    name,
+    source: '本地自建',
+    count: 0,
+    trackIndices: [],
+  }
   state.myLists.push(playlist)
   openCustom(playlist)
 }
@@ -82,7 +117,9 @@ function confirmDelete(item: Playlist): void {
 function remove(index: number): void {
   const item = state.myLists[index]
   if (!item) return
-  const opened = router.currentRoute.value.path === '/playlist' && router.currentRoute.value.query.playlist === item.id
+  const opened =
+    router.currentRoute.value.path === '/playlist' &&
+    router.currentRoute.value.query.playlist === item.id
   state.myLists.splice(index, 1)
   state._delPl = null
   state._renaming = -1
@@ -105,15 +142,8 @@ watch(
   },
   { flush: 'post' }
 )
-const {
-  page,
-  customPl,
-  playlistIdx,
-  myLists,
-  _renaming,
-  _delPl,
-  imported,
-} = toRefs(state)
+const { page, customPl, playlistIdx, myLists, _renaming, _delPl, imported } =
+  toRefs(state)
 </script>
 
 <template>
@@ -128,8 +158,21 @@ const {
       aria-hidden="true"
     ></div>
     <div class="brand flex items-center gap-[12px] p-[6px_8px_16px]">
-      <img class="logo" src="@/assets/miraiplayer.png" width="40" height="40" alt="" />
-      <div class="min-w-0"><b>Mirai Player</b><span>{{ state.settings.glassStyle === 'liquid' ? 'LIQUID EDITION' : 'FROSTED EDITION' }}</span></div>
+      <img
+        class="logo"
+        src="@/assets/miraiplayer.png"
+        width="40"
+        height="40"
+        alt=""
+      />
+      <div class="min-w-0">
+        <b>Mirai Player</b
+        ><span>{{
+          state.settings.glassStyle === 'liquid'
+            ? 'LIQUID EDITION'
+            : 'FROSTED EDITION'
+        }}</span>
+      </div>
     </div>
     <BaseButton
       class="navitem on flex min-h-[38px] w-full items-center gap-[10px] rounded-[11px] border-none bg-transparent p-[9px_10px] text-left text-[13.5px] font-bold text-inherit"
@@ -159,14 +202,29 @@ const {
       data-hub="src"
       icon="link"
     >
-      {{ t('nav.connect') }}<span class="count" :title="t('nav.connectedPlatforms', { linked: accounts.size, total: accountPlatforms.length, available: contentImportPlatforms.length })">{{ accounts.size }}/{{ accountPlatforms.length }}</span>
+      {{ t('nav.connect')
+      }}<span
+        class="count"
+        :title="
+          t('nav.connectedPlatforms', {
+            linked: accounts.size,
+            total: accountPlatforms.length,
+            available: contentImportPlatforms.length,
+          })
+        "
+        >{{ accounts.size }}/{{ accountPlatforms.length }}</span
+      >
     </BaseButton>
     <BaseButton
       class="navitem flex min-h-[38px] w-full items-center gap-[10px] rounded-[11px] border-none bg-transparent p-[9px_10px] text-left text-[13.5px] font-bold text-inherit"
       data-nav="radio"
       icon="radio"
     >
-      {{ t('nav.radio') }}<span class="count" data-radio-count></span>
+      {{ t('nav.radio')
+      }}<span
+        class="count"
+        data-radio-count
+      ></span>
     </BaseButton>
     <BaseButton
       v-if="podcastPlatforms.includes('netease')"
@@ -179,8 +237,7 @@ const {
     <div
       class="side-label side-mini-label flex items-center justify-between p-[12px_10px_6px] pr-[6px] text-[10.5px] font-extrabold tracking-[.12em] opacity-[.55]"
     >
-      <span>{{ t('nav.myPlaylists') }}</span
-      ><BaseButton
+      <span>{{ t('nav.myPlaylists') }}</span><BaseButton
         class="newpl-btn inline-flex min-h-[22px] items-center gap-1 rounded-full p-[3px_9px] text-[10.5px] font-extrabold [&>svg]:size-3"
         data-newpl
         type="button"
@@ -189,7 +246,10 @@ const {
         >{{ t('nav.newPlaylist') }}</BaseButton
       >
     </div>
-    <div data-sidebar-lists :data-index-selection="indexedPlaylist || undefined">
+    <div
+      data-sidebar-lists
+      :data-index-selection="indexedPlaylist || undefined"
+    >
       <BaseButton
         v-for="index in albums"
         :key="index"
@@ -200,7 +260,9 @@ const {
             tracks[playlistIdx]?.album === tracks[index]!.album,
         }"
         @click="openPlaylist(index)"
-        ><img decoding="async" loading="lazy"
+        ><img
+          decoding="async"
+          loading="lazy"
           :src="tracks[index]!.cover"
           alt=""
         /><span>{{ tracks[index]!.album }}</span></BaseButton
@@ -256,9 +318,13 @@ const {
           <BaseButton
             class="plist flex min-h-[40px] w-full items-center gap-[10px] rounded-[11px] border-none bg-transparent p-[7px_10px] text-left text-[13px] font-semibold text-inherit"
             :data-custom="item.id ?? item.name"
-            :class="{ on: page === 'playlist' && item.id && customPl?.id === item.id }"
+            :class="{
+              on: page === 'playlist' && item.id && customPl?.id === item.id,
+            }"
             @click="openCustom(item)"
-            ><img decoding="async" loading="lazy"
+            ><img
+              decoding="async"
+              loading="lazy"
               :src="item.cover || defaultCover"
               alt=""
             /><span>{{ item.name }}</span></BaseButton
@@ -269,15 +335,16 @@ const {
               title="重命名"
               icon="pencil"
               @click.stop="rename(index)"
-              />
+            />
             ><BaseButton
               class="pl-act grid h-[26px] w-[26px] cursor-pointer place-items-center rounded-[8px] p-0 text-white"
               :aria-label="'删除歌单 ' + item.name"
               title="删除"
               icon="trash-2"
               @click.stop="confirmDelete(item)"
-              />
-          ></span>
+            />
+            ></span
+          >
         </div>
       </template>
       <BaseButton
@@ -287,7 +354,9 @@ const {
         :data-custom="item.id"
         :class="{ on: page === 'playlist' && customPl?.id === item.id }"
         @click="openCustom(item)"
-        ><img decoding="async" loading="lazy"
+        ><img
+          decoding="async"
+          loading="lazy"
           :src="item.cover || defaultCover"
           alt=""
         /><span>{{ item.name }}</span></BaseButton

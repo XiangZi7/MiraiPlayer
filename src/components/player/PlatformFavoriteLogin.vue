@@ -129,9 +129,7 @@ async function verify(): Promise<void> {
       return
     }
     throw new Error(
-      status === 'expired'
-        ? '本次登录已过期。'
-        : '平台未确认本次登录。'
+      status === 'expired' ? '本次登录已过期。' : '平台未确认本次登录。'
     )
   } catch (error) {
     if (version !== generation) return
@@ -191,14 +189,17 @@ async function start(): Promise<void> {
     }
     const expiresAt = Date.parse(challenge.expiresAt ?? '')
     if (Number.isFinite(expiresAt))
-      expiry = setTimeout(() => {
-        if (version !== generation) return
-        if (platform === 'kugou') failChallenge('登录二维码已过期。')
-        else {
-          cancelChallenge()
-          notify('本次登录已过期，请重新获取。')
-        }
-      }, Math.min(Math.max(0, expiresAt - Date.now()), 2_147_483_647))
+      expiry = setTimeout(
+        () => {
+          if (version !== generation) return
+          if (platform === 'kugou') failChallenge('登录二维码已过期。')
+          else {
+            cancelChallenge()
+            notify('本次登录已过期，请重新获取。')
+          }
+        },
+        Math.min(Math.max(0, expiresAt - Date.now()), 2_147_483_647)
+      )
   } catch (error) {
     if (version !== generation) return
     failChallenge(error)
@@ -303,18 +304,14 @@ onBeforeUnmount(cancelChallenge)
         v-else-if="!tuneWeaveDesktop"
         class="m-0 text-[12px] leading-relaxed text-white/70"
       >
-        请在 MiraiPlayer 桌面版登录，登录后可以切换音质并同步{{
-          name
-        }}收藏。
+        请在 MiraiPlayer 桌面版登录，登录后可以切换音质并同步{{ name }}收藏。
       </p>
       <div
         v-else
         key="login"
       >
         <p class="mt-0 mb-3 text-[12px] leading-relaxed text-white/65">
-          登录后可以切换{{
-            name
-          }}的播放音质并同步收藏。退出播放器后需重新登录。
+          登录后可以切换{{ name }}的播放音质并同步收藏。退出播放器后需重新登录。
         </p>
         <template v-if="platform === 'kugou'">
           <p
@@ -326,11 +323,22 @@ onBeforeUnmount(cancelChallenge)
               account?.userId
             }}）。确认两端的喜欢歌单相同后，喜欢与取消喜欢都会同步到该歌单。
           </p>
-          <div v-else class="mb-3">
+          <div
+            v-else
+            class="mb-3"
+          >
             <p class="mb-2 text-[12px] font-bold">酷狗版本</p>
-            <SlidingTabs kind="segment" role="group" aria-label="酷狗版本" data-kugou-editions arrow-navigation
-              class="set-seg inline-flex max-w-full flex-wrap" :model-value="state.edition" :options="kugouEditions"
-              @update:model-value="selectEdition" />
+            <SlidingTabs
+              kind="segment"
+              role="group"
+              aria-label="酷狗版本"
+              data-kugou-editions
+              arrow-navigation
+              class="set-seg inline-flex max-w-full flex-wrap"
+              :model-value="state.edition"
+              :options="kugouEditions"
+              @update:model-value="selectEdition"
+            />
           </div>
           <p
             v-if="state.edition === 'concept'"

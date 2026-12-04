@@ -10,7 +10,10 @@ export interface AutostartDraft {
 }
 
 // 初次打开或系统状态变更时同步实际值，保留尚未应用的选择。
-export function mergeAutostartStatus(draft: AutostartDraft, active: boolean | null): AutostartDraft {
+export function mergeAutostartStatus(
+  draft: AutostartDraft,
+  active: boolean | null
+): AutostartDraft {
   const keepDraft = draft.active !== null && draft.selected !== draft.active
   return {
     status: active === null ? 'unavailable' : 'ready',

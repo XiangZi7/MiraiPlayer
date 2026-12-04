@@ -211,13 +211,17 @@ onMounted(refresh)
     >
       <div class="grid grid-cols-2 gap-x-5 gap-y-3">
         <div>
-          <b class="block text-[19px] leading-6 tabular-nums">{{ cacheUsage }}</b>
+          <b class="block text-[19px] leading-6 tabular-nums">{{
+            cacheUsage
+          }}</b>
           <p class="mt-[5px] mb-0 text-[11px] leading-4 text-white/60">
             音频缓存 · {{ info?.cacheFiles || 0 }} 个文件
           </p>
         </div>
         <div>
-          <b class="block text-[19px] leading-6 tabular-nums">{{ downloadUsage }}</b>
+          <b class="block text-[19px] leading-6 tabular-nums">{{
+            downloadUsage
+          }}</b>
           <p class="mt-[5px] mb-0 text-[11px] leading-4 text-white/60">
             已登记下载 · {{ info?.downloadCount || 0 }} 份
           </p>

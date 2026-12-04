@@ -45,7 +45,9 @@ const scrollContent = computed(() => {
   return element instanceof HTMLElement ? element : undefined
 })
 const field = computed(() => props.variant === 'field')
-const canOpen = computed(() => props.enabled && props.options.some(option => !option.disabled))
+const canOpen = computed(
+  () => props.enabled && props.options.some(option => !option.disabled)
+)
 const selected = computed(() =>
   props.options.find(option => option.value === props.value)
 )
@@ -141,7 +143,9 @@ async function openMenu(edge?: 'first' | 'last'): Promise<void> {
   if (!open.value || request !== openRequest) return
   alignMenu()
   if (!open.value) return
-  const items = menu.value?.querySelectorAll<HTMLButtonElement>('[data-choice]:enabled')
+  const items = menu.value?.querySelectorAll<HTMLButtonElement>(
+    '[data-choice]:enabled'
+  )
   if (!items?.length) return
   focusOption(
     edge === 'last'
@@ -169,7 +173,10 @@ function choose(value: string): void {
 
 // 指针按到禁用档位时保留当前键盘焦点，仍可用 Escape 收起。
 function keepDisabledOptionFocus(event: PointerEvent): void {
-  if (event.target instanceof Element && event.target.closest('[data-choice]:disabled'))
+  if (
+    event.target instanceof Element &&
+    event.target.closest('[data-choice]:disabled')
+  )
     event.preventDefault()
 }
 
@@ -196,7 +203,8 @@ function keydown(event: KeyboardEvent): void {
     return
   }
   const items = Array.from(
-    menu.value?.querySelectorAll<HTMLButtonElement>('[data-choice]:enabled') ?? []
+    menu.value?.querySelectorAll<HTMLButtonElement>('[data-choice]:enabled') ??
+      []
   )
   if (!items.length) return
   const index = items.findIndex(item => item === document.activeElement)
@@ -230,7 +238,8 @@ watch(canOpen, enabled => {
 })
 // 音源或设置分类改变时结束旧菜单，防止同名档位提交到新平台。
 watch([() => props.label, () => props.contextKey], () => {
-  if (open.value) close(canOpen.value && !!menu.value?.contains(document.activeElement))
+  if (open.value)
+    close(canOpen.value && !!menu.value?.contains(document.activeElement))
 })
 // 当前曲目的档位资料补齐后，重新贴合入口并限制弹层高度。
 watch(() => props.options, alignMenu, { flush: 'post' })
@@ -247,8 +256,12 @@ watch(() => props.options, alignMenu, { flush: 'post' })
       :class="
         variant === 'icon'
           ? 'choice-trigger-icon ctl small grid h-[36px] w-[36px] place-items-center rounded-full border-none bg-transparent text-inherit [&>svg]:size-[18px]'
-          : ['choice-trigger flex max-w-full items-center gap-1.5 rounded-[9px] border border-white/14 font-semibold enabled:cursor-pointer disabled:opacity-55',
-             field ? 'min-h-9 min-w-24 justify-between px-2.5 text-xs text-white' : 'h-[30px] px-2 text-[11px] text-white/80']
+          : [
+              'choice-trigger flex max-w-full items-center gap-1.5 rounded-[9px] border border-white/14 font-semibold enabled:cursor-pointer disabled:opacity-55',
+              field
+                ? 'min-h-9 min-w-24 justify-between px-2.5 text-xs text-white'
+                : 'h-[30px] px-2 text-[11px] text-white/80',
+            ]
       "
       :aria-label="`${label}，${visibleValue}`"
       :aria-describedby="descriptionId"
@@ -274,7 +287,11 @@ watch(() => props.options, alignMenu, { flush: 'post' })
       >
         <path :d="visibleOption.icon" />
       </svg>
-      <span v-if="variant !== 'icon'" class="min-w-0 truncate">{{ visibleValue }}</span>
+      <span
+        v-if="variant !== 'icon'"
+        class="min-w-0 truncate"
+        >{{ visibleValue }}</span
+      >
       <svg
         v-if="variant !== 'icon' && (field || canOpen)"
         viewBox="0 0 16 16"
@@ -335,12 +352,23 @@ watch(() => props.options, alignMenu, { flush: 'post' })
               <path :d="option.icon" />
             </svg>
             <span class="min-w-0 wrap-anywhere">{{ option.label }}</span>
-            <span v-if="option.badge" class="shrink-0 rounded border border-amber-200/30 bg-amber-200/10 px-1 text-[9px] font-bold text-amber-100">{{ option.badge }}</span>
-            <span v-if="option.detail" class="ml-auto min-w-0 text-right text-[10px] font-medium text-white/65">{{ option.detail }}</span>
+            <span
+              v-if="option.badge"
+              class="shrink-0 rounded border border-amber-200/30 bg-amber-200/10 px-1 text-[9px] font-bold text-amber-100"
+              >{{ option.badge }}</span
+            >
+            <span
+              v-if="option.detail"
+              class="ml-auto min-w-0 text-right text-[10px] font-medium text-white/65"
+              >{{ option.detail }}</span
+            >
             <svg
               viewBox="0 0 16 16"
               class="size-3 shrink-0"
-              :class="{ invisible: value !== option.value, 'ml-auto': !option.detail }"
+              :class="{
+                invisible: value !== option.value,
+                'ml-auto': !option.detail,
+              }"
               fill="none"
               stroke="currentColor"
               stroke-width="1.5"

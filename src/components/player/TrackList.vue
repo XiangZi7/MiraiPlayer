@@ -56,7 +56,9 @@ const pageSize = computed(() => {
   )
 })
 const rows = computed(() => props.sourceTracks ?? tracks)
-const sorted = computed(() => sortTrackIndices(rows.value, props.indices, state.sorts[props.listKey]))
+const sorted = computed(() =>
+  sortTrackIndices(rows.value, props.indices, state.sorts[props.listKey])
+)
 const current = computed({
   get: () =>
     Math.min(
@@ -80,8 +82,10 @@ const selectedPosition = computed(() => {
     const playablePositions = sorted.value.flatMap((index, position) =>
       isPlayableTrack(rows.value[index]) ? [position] : []
     )
-    if (queue.length === playablePositions.length &&
-      queue.every((index, i) => index === sorted.value[playablePositions[i]!]))
+    if (
+      queue.length === playablePositions.length &&
+      queue.every((index, i) => index === sorted.value[playablePositions[i]!])
+    )
       return playablePositions[state.queuePosition] ?? -1
   }
   return sorted.value.indexOf(state.idx)
@@ -90,7 +94,8 @@ const selectedPosition = computed(() => {
 // 选择曲目回到同一播放器，保留原稿自动播放与切歌动画的顺序。
 function play(index: number, position = 0): void {
   if (props.sourceTracks) emit('playSource', index, sorted.value)
-  else if (props.preserveOccurrences) controller()?.playOrderedTracks(sorted.value, position)
+  else if (props.preserveOccurrences)
+    controller()?.playOrderedTracks(sorted.value, position)
   else if (props.playAsQueue) controller()?.playTracks(sorted.value, index)
   else controller()?.selectTrack(index, true)
 }
@@ -102,11 +107,17 @@ function isCurrent(index: number, position: number): boolean {
   if (!props.sourceTracks) return index === idx.value
   const song = rows.value[index]?.catalog
   const current = tracks[idx.value]?.catalog
-  return !!song && !!current && catalogPlaybackKey(song) === catalogPlaybackKey(current)
+  return (
+    !!song &&
+    !!current &&
+    catalogPlaybackKey(song) === catalogPlaybackKey(current)
+  )
 }
 // 从列表当前排序中的第一个可播放位置开始，保留曲目的表内位置。
 function playFirst(): void {
-  const position = sorted.value.findIndex(index => isPlayableTrack(rows.value[index]))
+  const position = sorted.value.findIndex(index =>
+    isPlayableTrack(rows.value[index])
+  )
   if (position >= 0) play(sorted.value[position]!, position)
 }
 // 随机播放只打乱能播放的曲目，资料暂缺的行继续留在原歌单中。
@@ -129,7 +140,10 @@ defineExpose({ playFirst, playShuffled })
 <template>
   <div :class="{ 'flex min-h-0 flex-1 flex-col': fitHeight }">
     <TrackTableHeader v-if="indices.length" />
-    <div ref="viewport" :class="{ 'flex min-h-0 flex-1 flex-col': fitHeight }">
+    <div
+      ref="viewport"
+      :class="{ 'flex min-h-0 flex-1 flex-col': fitHeight }"
+    >
       <div
         data-vue-tracklist
         :class="{ 'flex min-h-0 flex-1 flex-col overflow-y-auto': fitHeight }"

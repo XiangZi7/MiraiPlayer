@@ -17,12 +17,20 @@ import {
 } from '@/api/comments'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import { commentActionKind } from '@/api/comment-actions'
-import CommentActionDialog from '@/components/player/comments/CommentActionDialog.vue'
+import CommentActionDialog, {
+  type CommentOperation,
+} from '@/components/player/comments/CommentActionDialog.vue'
 import PaginationBar from '@/components/ui/PaginationBar.vue'
+import SlidingTabs from '@/components/ui/SlidingTabs.vue'
 import CommentItem from '@/components/player/comments/comment-item.vue'
+import CommentReplyButton from '@/components/player/comments/comment-reply-button.vue'
 import CommentReplies from '@/components/player/comments/comment-replies.vue'
+import { useCommentReactions } from '@/components/player/comments/use-comment-reactions'
 import { notify } from '@/services/notification'
-import { neteaseCommentActions, useCatalogCapabilities } from '@/composables/useCatalogCapabilities'
+import {
+  neteaseCommentActions,
+  useCatalogCapabilities,
+} from '@/composables/useCatalogCapabilities'
 import { playbackAccount } from '@/services/player/playback-session'
 import { HttpError } from '@/utils/http'
 
@@ -41,39 +49,69 @@ const threadedBatchSize = 100
 const fastThreadedBatchSize = 1000
 const maxUpstreamPage = 1000
 const commentsBody = useTemplateRef<HTMLElement>('commentsBody')
+const commentRows = useTemplateRef<HTMLUListElement>('commentRows')
 useCatalogCapabilities('commentActions')
 const actionKind = computed(() => commentActionKind(props.resource))
 const actions = computed(() => {
   const capability = neteaseCommentActions.value
-  return props.active && props.platform === 'netease' && capability?.resourceKinds.includes(actionKind.value) ? capability : undefined
+  return props.active &&
+    props.platform === 'netease' &&
+    capability?.resourceKinds.includes(actionKind.value)
+    ? capability
+    : undefined
 })
-const canWrite = computed(() => !!actions.value && playbackAccount.value?.comments === true)
+const canWrite = computed(
+  () => !!actions.value && playbackAccount.value?.comments === true
+)
+const canReply = computed(() => canWrite.value && actions.value?.reply === true)
+const canReplyToNested = computed(
+  () => canReply.value && actions.value?.nestedReply === true
+)
 const editor = reactive({
-  // 评论发布和点赞共用当前资源内的操作弹窗。
+  // 发布和回复评论共用当前资源内的编辑弹窗。
   open: false,
   // 打开弹窗时记录确切的评论目标，切页后旧弹窗关闭。
-  operation: null as { mode: 'post' } | { mode: 'reply' | 'like'; comment: MusicComment } | null,
-  // 记录平台刚确认的点赞数，局部更新已显示的评论行。
-  likeCounts: {} as Record<string, number>,
+  operation: null as CommentOperation | null,
 })
 
 // 打开提交操作前检查当前服务和账号能力。
-function openCommentAction(operation: Exclude<typeof editor.operation, null>): void {
+function openCommentAction(
+  operation: Exclude<typeof editor.operation, null>
+): void {
   if (!canWrite.value || actions.value?.[operation.mode] !== true) return
+  if (operation.mode === 'reply' && operation.floor && !canReplyToNested.value)
+    return
   editor.operation = operation
   editor.open = true
 }
 
-// 将平台确认的点赞数同步到当前评论列表。
-function updateLikeCount(id: string, count: number | null): void {
-  if (typeof count === 'number' && Number.isSafeInteger(count) && count >= 0) editor.likeCounts[id] = count
+// 用已加载的根楼层和页游标定位用户选择的楼中楼回复。
+function replyToNested(
+  root: MusicComment,
+  reply: MusicComment,
+  cursor?: string
+): void {
+  openCommentAction({
+    mode: 'reply',
+    comment: reply,
+    floor: { id: root.id, cursor },
+  })
 }
 
 // 换资源或退出时关闭弹窗，避免沿用旧资源的评论状态。
-watch([() => props.active, () => props.platform, () => props.resource, () => props.id, canWrite], () => {
-  editor.open = false
-  editor.likeCounts = {}
-}, { flush: 'sync' })
+watch(
+  [
+    () => props.active,
+    () => props.platform,
+    () => props.resource,
+    () => props.id,
+    canWrite,
+  ],
+  () => {
+    editor.open = false
+  },
+  { flush: 'sync' }
+)
 const sortLabels: Record<CommentSort, string> = {
   latest: '最新',
   hot: '热门',
@@ -85,6 +123,14 @@ const listLabels: Record<CommentResource, string> = {
 }
 const sorts = computed<readonly CommentSort[]>(() =>
   props.sorts?.length ? props.sorts : ['latest', 'hot']
+)
+const sortOptions = computed(() =>
+  sorts.value.map(value => ({ value, label: sortLabels[value] }))
+)
+const showToolbar = computed(
+  () =>
+    sorts.value.length > 1 ||
+    (!!actions.value && (!canWrite.value || actions.value.post === true))
 )
 const state = reactive({
   // 当前评论排序，平台可用时允许切换。
@@ -122,14 +168,6 @@ const threadedPageCount = computed(() =>
       )
     : Math.ceil(state.threadedComments.length / pageSize)
 )
-// 所有主评论读取完成后才显示具体页数。
-const threadedPageSummary = computed(() => {
-  if (!cursorPaging.value || !state.result) return ''
-  if (state.indexingPages) return '正在统计页数'
-  return !hasMoreThreaded.value && threadedPageCount.value
-    ? `共 ${threadedPageCount.value} 页`
-    : ''
-})
 // 未知总数的普通分页只信当前接口返回的下一页状态。
 const hasNextPage = computed(
   () => state.result?.pageNum === state.pageNum && state.result.hasMore
@@ -151,6 +189,18 @@ const visibleComments = computed(() => {
   const start = (state.pageNum - 1) * pageSize
   return state.threadedComments.slice(start, start + pageSize)
 })
+// 点赞请求仅在平台能力和当前设备授权同时有效时发起。
+const reactionTarget = computed(() => {
+  const account = playbackAccount.value
+  return account?.comments && actions.value?.like === true
+    ? { userId: account.userId, kind: actionKind.value, id: props.id }
+    : null
+})
+const { state: reactions, toggle: toggleReaction } = useCommentReactions(
+  reactionTarget,
+  commentRows,
+  visibleComments
+)
 let loadedKey = ''
 let pageIndexRequest: AbortController | undefined
 let pageIndexFailed = false
@@ -179,9 +229,10 @@ function resetComments(): void {
 }
 
 // 点选评论排序时按该排序单独加载评论和总数。
-function changeSort(value: CommentSort): void {
-  if (value === state.sort) return
-  state.sort = value
+function changeSort(value: string): void {
+  const order = sorts.value.find(option => option === value)
+  if (!order || order === state.sort) return
+  state.sort = order
   resetComments()
 }
 
@@ -239,7 +290,8 @@ async function loadThreadedBatch(signal: AbortSignal): Promise<void> {
   const cursor = previous?.nextCursor ?? undefined
   const data = await fetchComments(
     page,
-    previous?.pageSize ?? (props.resource === 'playlists' ? pageSize : threadedBatchSize),
+    previous?.pageSize ??
+      (props.resource === 'playlists' ? pageSize : threadedBatchSize),
     signal,
     cursor
   )
@@ -281,7 +333,8 @@ async function expandFirstBatch(signal: AbortSignal): Promise<void> {
 // 后台只为歌曲及 MV 计算确切页数，歌单按用户翻页继续请求。
 async function indexCommentPages(): Promise<void> {
   if (
-    !props.active || props.resource === 'playlists' ||
+    !props.active ||
+    props.resource === 'playlists' ||
     !hasMoreThreaded.value ||
     pageIndexRequest ||
     pageIndexFailed
@@ -409,7 +462,7 @@ watch(
 </script>
 
 <template>
-  <!-- 排序、评论权限和分页留在正文滚动区外。 -->
+  <!-- 排序和发表留在页头，评论数量与页码贴在滚动区底部。 -->
   <div
     :class="
       compact
@@ -417,34 +470,41 @@ watch(
         : 'grid min-h-52 content-start gap-3'
     "
   >
-    <div
-      v-if="sorts.length > 1 || actions || result?.total != null || threadedPageSummary"
+    <header
+      v-if="$slots.heading || showToolbar"
       class="min-w-0 shrink-0"
-      :class="[
-        actions ? 'grid gap-1.5' : 'flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5',
-        { 'border-b border-white/10 px-4 py-2': compact },
-      ]"
+      :class="{
+        'comments-header-dense border-b border-white/10 px-4 py-2': compact,
+      }"
+      data-music-comments-header
     >
       <div
-        v-if="sorts.length > 1 || (actions && (!canWrite || actions.post))"
-        class="flex flex-wrap items-center justify-between gap-2"
+        v-if="$slots.heading"
+        class="comments-header-heading min-w-0"
       >
-        <div
+        <slot name="heading" />
+      </div>
+      <div
+        v-if="$slots.close"
+        class="comments-header-close"
+      >
+        <slot name="close" />
+      </div>
+      <div
+        v-if="showToolbar"
+        class="comments-header-tools flex flex-wrap items-center justify-between gap-2"
+      >
+        <SlidingTabs
           v-if="sorts.length > 1"
-          class="sort-seg inline-flex w-fit items-center gap-0.5 rounded-full p-0.5"
+          class="sort-seg inline-flex w-fit items-center gap-[3px] rounded-full p-[3px]"
           role="group"
           aria-label="评论排序"
-        >
-          <BaseButton
-            v-for="order in sorts"
-            :key="order"
-            class="comment-button comment-sort-button"
-            :aria-pressed="sort === order"
-            @click="changeSort(order)"
-          >
-            {{ sortLabels[order] }}
-          </BaseButton>
-        </div>
+          kind="segment"
+          arrow-navigation
+          :model-value="sort"
+          :options="sortOptions"
+          @update:model-value="changeSort"
+        />
         <BaseButton
           v-if="canWrite && actions?.post === true"
           class="comment-button comment-primary ml-auto"
@@ -455,43 +515,24 @@ watch(
         </BaseButton>
         <RouterLink
           v-else-if="actions && !canWrite"
-          :to="{ path: '/connect', query: { platform: 'netease', account: 'comments' } }"
+          :to="{
+            path: '/connect',
+            query: { platform: 'netease', account: 'comments' },
+          }"
           class="comment-button comment-access-link ml-auto border border-white/18 bg-white/5"
           data-music-comments-authorize
         >
           开启评论权限
         </RouterLink>
       </div>
-      <div
-        v-if="result?.total != null || threadedPageSummary || actions"
-        class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs leading-4"
-      >
-        <p
-          v-if="result?.total != null || threadedPageSummary"
-          class="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-white/62"
-        >
-          <span v-if="result?.total != null" class="font-semibold text-white/86">
-            {{ result.total.toLocaleString('zh-CN') }} 条评论
-          </span>
-          <span v-if="threadedPageSummary">{{ threadedPageSummary }}</span>
-          <span v-if="indexingPages" class="sr-only" role="status">正在统计总页数</span>
-        </p>
-        <p
-          v-if="actions"
-          class="ml-auto inline-flex items-center gap-1.5"
-          :class="canWrite ? 'text-emerald-200' : 'text-white/62'"
-          :data-music-comments-access="canWrite ? 'granted' : 'browse'"
-        >
-          <span class="size-1.5 rounded-full bg-current" aria-hidden="true" />
-          {{ canWrite ? '评论权限已开启' : '仅可浏览' }}
-        </p>
-      </div>
-    </div>
+    </header>
 
     <!-- 载入、失败、空态和真实评论在同一内容区显示。 -->
     <div
       ref="commentsBody"
-      :class="{ 'panel-scroll min-h-0 flex-1 overflow-y-auto pl-4 pr-3': compact }"
+      :class="{
+        'panel-scroll min-h-0 flex-1 overflow-y-auto pr-3 pl-4': compact,
+      }"
       :tabindex="compact ? 0 : undefined"
       :role="compact ? 'region' : undefined"
       :aria-label="compact ? '评论正文' : undefined"
@@ -537,62 +578,109 @@ watch(
         <ul
           v-else
           :key="pageNum"
+          ref="commentRows"
           class="grid min-w-0 list-none"
           :aria-label="listLabels[resource]"
         >
           <li
             v-for="comment in visibleComments"
             :key="comment.id"
+            :data-reaction-id="comment.id"
             class="min-w-0 border-b border-white/9 last:border-b-0"
             :class="compact ? 'py-2.25' : 'py-3'"
           >
             <CommentItem
-              :comment="editor.likeCounts[comment.id] === undefined ? comment : { ...comment, likeCount: editor.likeCounts[comment.id] ?? null }"
+              :comment="{
+                ...comment,
+                likeCount:
+                  reactions.results.get(comment.id)?.likeCount ??
+                  comment.likeCount,
+              }"
               :platform="platform"
               :dense="compact"
             >
-              <div v-if="canWrite && (actions?.reply === true || actions?.like === true)" class="mt-1 flex flex-wrap items-center gap-1.5">
-                <BaseButton v-if="actions?.reply === true" class="comment-button comment-row-action"
-                  :aria-label="`回复 ${comment.author}`" @click="openCommentAction({ mode: 'reply', comment })">回复</BaseButton>
-                <BaseButton v-if="actions?.like === true" class="comment-button comment-row-action"
-                  :aria-label="`查看 ${comment.author} 的评论点赞状态`" @click="openCommentAction({ mode: 'like', comment })">点赞状态</BaseButton>
-              </div>
               <CommentReplies
                 v-if="
-                  repliesSupported &&
-                  comment.replyCount != null &&
-                  comment.replyCount > 0
+                  (repliesSupported && comment.replyCount) ||
+                  canReply ||
+                  reactions.results.has(comment.id)
                 "
                 :key="platform + ':' + id + ':' + comment.id"
                 :platform="platform"
                 :id="id"
                 :resource="resource"
                 :parent-comment-id="comment.id"
-                :count="comment.replyCount"
+                :count="
+                  repliesSupported
+                    ? (comment.replyCount ?? undefined)
+                    : undefined
+                "
                 :motion="motion"
                 :dense="compact"
-              />
+                :reply-available="canReplyToNested"
+                @reply="
+                  (reply, cursor) => replyToNested(comment, reply, cursor)
+                "
+              >
+                <div
+                  v-if="canReply || reactions.results.has(comment.id)"
+                  class="comment-row-controls flex min-w-0 flex-wrap items-center gap-1.5"
+                >
+                  <CommentReplyButton
+                    v-if="canReply"
+                    :author="comment.author"
+                    @click="openCommentAction({ mode: 'reply', comment })"
+                  />
+                  <BaseButton
+                    v-if="reactions.results.has(comment.id)"
+                    icon="thumbs-up"
+                    class="comment-button comment-row-action"
+                    :aria-label="`${reactions.results.get(comment.id)?.liked ? '取消点赞' : '点赞'} ${comment.author} 的评论`"
+                    :aria-pressed="reactions.results.get(comment.id)?.liked"
+                    :loading="reactions.writing.has(comment.id)"
+                    @click="toggleReaction(comment.id)"
+                    >{{
+                      reactions.results.get(comment.id)?.liked
+                        ? '已点赞'
+                        : '点赞'
+                    }}</BaseButton
+                  >
+                </div>
+              </CommentReplies>
             </CommentItem>
           </li>
         </ul>
       </Transition>
     </div>
-    <CommentActionDialog v-if="editor.operation" v-model="editor.open" :operation="editor.operation"
-      :kind="actionKind" :resource-id="id" @liked="updateLikeCount" />
+    <CommentActionDialog
+      v-if="editor.operation"
+      v-model="editor.open"
+      :operation="editor.operation"
+      :kind="actionKind"
+      :resource-id="id"
+    />
 
     <!-- 统计中继续显示可访问的页码，完成后直接显示真实末页数字。 -->
     <div
-      v-if="result && paginated"
+      v-if="result && ((result.total ?? 0) > 0 || paginated || indexingPages)"
       class="comment-pagination flex shrink-0 flex-wrap items-center justify-center gap-x-3 gap-y-1"
       :class="compact ? 'panel-actions' : 'border-t border-white/10 pt-2'"
+      data-music-comments-footer
     >
       <p
-        class="text-xs leading-4 text-white/68"
-        data-music-comments-page-summary
+        v-if="result.total != null && result.total > 0"
+        class="text-xs leading-4 font-semibold text-white/75"
       >
-        第 {{ pageNum }} 页 · 每页 {{ pageSize }} 条
+        {{ result.total.toLocaleString('zh-CN') }} 条评论
       </p>
+      <span
+        v-if="indexingPages"
+        class="sr-only"
+        role="status"
+        >正在统计总页数</span
+      >
       <PaginationBar
+        v-if="paginated"
         v-model:current="pageNum"
         page-key="mv-comments"
         :mode="pagerMode"
@@ -610,6 +698,30 @@ watch(
 </template>
 
 <style scoped>
+.music-comments-dense {
+  container: comment-panel / inline-size;
+}
+.comments-header-dense {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-areas: 'heading tools close';
+  align-items: center;
+  gap: 4px 8px;
+}
+.comments-header-dense .comments-header-heading {
+  grid-area: heading;
+}
+.comments-header-dense .comments-header-tools {
+  grid-area: tools;
+}
+.comments-header-dense .comments-header-close {
+  grid-area: close;
+}
+@container comment-panel (max-width: 25rem) {
+  .comments-header-dense:has(.comments-header-tools) {
+    grid-template-areas: 'heading heading close' 'tools tools tools';
+  }
+}
 .comment-button {
   display: inline-flex;
   align-items: center;
@@ -632,20 +744,15 @@ watch(
   background-color: rgb(255 255 255 / 11%);
   color: white;
 }
-.sort-seg .comment-sort-button {
-  opacity: 1;
-}
-.comment-sort-button[aria-pressed='true'],
 .comment-primary {
   color: #14141c;
   background-color: rgb(255 255 255 / 94%);
 }
-.comment-sort-button[aria-pressed='true']:hover,
 .comment-primary:hover {
   color: #14141c;
   background-color: white;
 }
-.liquid-win :is(.comment-sort-button[aria-pressed='true'], .comment-primary) {
+.liquid-win .comment-primary {
   background: linear-gradient(
     155deg,
     rgb(255 255 255 / 96%),
@@ -666,9 +773,11 @@ watch(
 }
 .comment-row-action {
   min-height: 28px;
-  margin-inline-start: -2px;
   padding-inline: 8px;
-  color: rgb(255 255 255 / 70%);
+  color: rgb(255 255 255 / 75%);
+}
+.comment-row-action[aria-pressed='true'] {
+  color: var(--color-emerald-200);
 }
 .comment-pagination :deep(.pager) {
   margin: 0;

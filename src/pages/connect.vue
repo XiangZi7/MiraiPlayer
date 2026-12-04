@@ -1,7 +1,15 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onDeactivated, reactive, toRefs, watch } from 'vue'
+import {
+  computed,
+  defineAsyncComponent,
+  nextTick,
+  onDeactivated,
+  reactive,
+  toRefs,
+  watch,
+} from 'vue'
 import type { LinkedMusicPlatform, MusicPlatform } from '@/api'
-import type { QrLoginProfile, QrLoginScopes } from '@/api/auth'
+import type { QrLoginScopes } from '@/api/auth'
 import { useRoute, useRouter } from 'vue-router'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseDialog from '@/components/ui/BaseDialog.vue'
@@ -12,23 +20,42 @@ import EmptyState from '@/components/ui/EmptyState.vue'
 import { usePlatformImport } from '@/composables/usePlatformImport'
 import { usePlatformQrLogin } from '@/composables/usePlatformQrLogin'
 import { useContentImportAccounts } from '@/composables/useContentImportAccounts'
-import { accountCollectionsCapability, accountLibraryCapability, contentImportPlatforms, neteaseCommentActions, platformAccountPlatforms, recentHistoryPlatforms, useCatalogCapabilities } from '@/composables/useCatalogCapabilities'
+import {
+  accountCollectionsCapability,
+  accountLibraryCapability,
+  contentImportPlatforms,
+  neteaseCommentActions,
+  platformAccountPlatforms,
+  recentHistoryPlatforms,
+  useCatalogCapabilities,
+} from '@/composables/useCatalogCapabilities'
 import { isLinkedMusicPlatform } from '@/constants/music'
 import { defaultCover, platformNames } from '@/services/player/catalog'
-import { playbackAccount, playbackRevision } from '@/services/player/playback-session'
+import {
+  playbackAccount,
+  playbackRevision,
+} from '@/services/player/playback-session'
 import type { CatalogAccountPlatform } from '@/services/player/catalog-account-session'
 import { tuneWeaveAccounts } from '@/services/player/tuneweave-session'
 import { notify } from '@/services/notification'
 import { usePlayerStore } from '@/stores/player'
 
-const KugouAccountPlaylists = defineAsyncComponent(() => import('@/pages/connect-account-playlists.vue'))
-const NeteaseAccountPlaylists = defineAsyncComponent(() => import('@/pages/connect-netease-playlists.vue'))
-const NeteaseAccountCollections = defineAsyncComponent(() => import('@/components/player/NeteaseAccountCollections.vue'))
+const KugouAccountPlaylists = defineAsyncComponent(
+  () => import('@/pages/connect-account-playlists.vue')
+)
+const NeteaseAccountPlaylists = defineAsyncComponent(
+  () => import('@/pages/connect-netease-playlists.vue')
+)
+const NeteaseAccountCollections = defineAsyncComponent(
+  () => import('@/components/player/NeteaseAccountCollections.vue')
+)
 const route = useRoute()
 const router = useRouter()
 const player = usePlayerStore()
 const importer = usePlatformImport()
-const { accounts, accountPlatforms } = useContentImportAccounts(importer.linkedProfiles)
+const { accounts, accountPlatforms } = useContentImportAccounts(
+  importer.linkedProfiles
+)
 type ConnectionMode = 'profile' | 'login' | 'favorites' | 'catalog'
 const {
   active,
@@ -64,6 +91,8 @@ const state = reactive({
   dialogPlatform: null as MusicPlatform | null,
   // 当前连接方式，只有登录面板可启动短期扫码请求。
   dialogMode: 'profile' as ConnectionMode,
+  // 打开弹窗时已有的网易云登录；主动切换账号或申请权限时启动新扫码。
+  useExistingNeteaseSession: false,
   // 账号歌单只在独立选择弹窗展示，不占据平台页主体。
   selectionOpen: false,
   // 每次打开连接弹窗时单独选择，本次扫码才会申请平台最近播放权限。
@@ -88,14 +117,33 @@ const state = reactive({
   optionsOpen: false,
 })
 const { dialogOpen, dialogPlatform, dialogMode, selectionOpen } = toRefs(state)
-useCatalogCapabilities('platforms', 'trackCatalog', 'recentHistory', 'accountLibrary', 'accountCollections', 'commentActions')
-const historySupported = computed(() => state.dialogPlatform === 'netease' && recentHistoryPlatforms.value.includes('netease'))
-const librarySupported = computed(() => state.dialogPlatform === 'netease' && !!accountLibraryCapability.value)
-const collectionsSupported = computed(() => state.dialogPlatform === 'netease' && !!accountCollectionsCapability.value)
-const commentsSupported = computed(() => state.dialogPlatform === 'netease' && !!neteaseCommentActions.value)
+useCatalogCapabilities(
+  'platforms',
+  'trackCatalog',
+  'recentHistory',
+  'accountLibrary',
+  'accountCollections',
+  'commentActions'
+)
+const historySupported = computed(
+  () =>
+    state.dialogPlatform === 'netease' &&
+    recentHistoryPlatforms.value.includes('netease')
+)
+const librarySupported = computed(
+  () => state.dialogPlatform === 'netease' && !!accountLibraryCapability.value
+)
+const collectionsSupported = computed(
+  () =>
+    state.dialogPlatform === 'netease' && !!accountCollectionsCapability.value
+)
+const commentsSupported = computed(
+  () => state.dialogPlatform === 'netease' && !!neteaseCommentActions.value
+)
 // 可用的权限状态只来自本机已验证的账号授权。
 const grantedScopes = computed<QrLoginScopes>(() => {
-  const account = state.dialogPlatform === 'netease' ? playbackAccount.value : null
+  const account =
+    state.dialogPlatform === 'netease' ? playbackAccount.value : null
   return {
     history: historySupported.value && account?.history === true,
     library: librarySupported.value && account?.library === true,
@@ -110,12 +158,25 @@ const requestedScopes = computed<QrLoginScopes>(() => ({
   comments: commentsSupported.value && state.commentsOptIn,
 }))
 // 新授权或退出时收起旧目录，重新打开时读取当前身份的数据。
-watch(playbackRevision, () => {
-  state.neteaseLibraryOpen = false
-  state.neteaseCollectionsOpen = false
-}, { flush: 'sync' })
+watch(
+  playbackRevision,
+  () => {
+    state.neteaseLibraryOpen = false
+    state.neteaseCollectionsOpen = false
+  },
+  { flush: 'sync' }
+)
+// 只沿用打开弹窗前验证的会话，避免新授权到达时提前取消正在确认的二维码流程。
+const signedInAccount = computed(() =>
+  state.dialogPlatform === 'netease' &&
+  state.useExistingNeteaseSession &&
+  !state.scopeIntent
+    ? playbackAccount.value
+    : null
+)
 const loginEnabled = computed(
-  () => state.dialogOpen && state.dialogMode === 'login'
+  () =>
+    state.dialogOpen && state.dialogMode === 'login' && !signedInAccount.value
 )
 const login = usePlatformQrLogin(dialogPlatform, loginEnabled, requestedScopes)
 const {
@@ -128,33 +189,57 @@ const {
 } = login
 // 评论入口只根据扫码确认的账号及其实际权限显示结果。
 const commentsOutcome = computed(() => {
-  if (state.scopeIntent !== 'comments' || loginStatus.value !== 'authorized') return undefined
-  return grantedScopes.value.comments && playbackAccount.value?.userId === loginProfile.value?.userId
-    ? 'granted' as const : 'missing' as const
+  if (state.scopeIntent !== 'comments' || loginStatus.value !== 'authorized')
+    return undefined
+  return grantedScopes.value.comments &&
+    playbackAccount.value?.userId === loginProfile.value?.userId
+    ? ('granted' as const)
+    : ('missing' as const)
 })
-const accountHints = { netease: '扫码或主页关联', kugou: '扫码登录', kuwo: '主页关联' } as const
+const accountHints = {
+  netease: '扫码或主页关联',
+  kugou: '扫码登录',
+  kuwo: '主页关联',
+} as const
 const publicCatalog = {
   qq: { caption: '歌曲搜索 · 官方试听', action: '搜索歌曲' },
   bilibili: { caption: 'AU 编号或音频页链接', action: '打开音频' },
   migu: { caption: '搜索公开歌曲', action: '搜索歌曲' },
   soda: { caption: '歌曲编号或详情链接', action: '打开歌曲' },
 }
-const dialogAccountSupported = computed(() =>
-  state.dialogPlatform !== null && platformAccountPlatforms.value.includes(state.dialogPlatform)
+const dialogAccountSupported = computed(
+  () =>
+    state.dialogPlatform !== null &&
+    platformAccountPlatforms.value.includes(state.dialogPlatform)
 )
-const kugouAccountPlaylistsAvailable = computed(() =>
-  platformAccountPlatforms.value.includes('kugou') && !!tuneWeaveAccounts.kugou?.edition
+const kugouAccountPlaylistsAvailable = computed(
+  () =>
+    platformAccountPlatforms.value.includes('kugou') &&
+    !!tuneWeaveAccounts.kugou?.edition
 )
-const platformCards = computed(() => contentImportPlatforms.value.map(id => {
-  const linked = isLinkedMusicPlatform(id)
-  const account = accounts.value.get(id)
-  const opensDialog = linked || platformAccountPlatforms.value.includes(id)
-  const caption = account ?? (linked ? accountHints[id] : opensDialog
-    ? id === 'migu' ? '短信登录' : '扫码登录'
-    : publicCatalog[id].caption)
-  const action = !linked && !opensDialog ? `${platformNames[id]} · ${publicCatalog[id].action}` : `连接${platformNames[id]}`
-  return { id, linked, account, opensDialog, caption, action }
-}))
+const platformCards = computed(() =>
+  contentImportPlatforms.value.map(id => {
+    const linked = isLinkedMusicPlatform(id)
+    const account = accounts.value.get(id)
+    const opensDialog = linked || platformAccountPlatforms.value.includes(id)
+    const caption =
+      id === 'netease' && playbackAccount.value && account
+        ? `已登录 · ${account}`
+        : (account ??
+          (linked
+            ? accountHints[id]
+            : opensDialog
+              ? id === 'migu'
+                ? '短信登录'
+                : '扫码登录'
+              : publicCatalog[id].caption))
+    const action =
+      !linked && !opensDialog
+        ? `${platformNames[id]} · ${publicCatalog[id].action}`
+        : `连接${platformNames[id]}`
+    return { id, linked, account, opensDialog, caption, action }
+  })
+)
 const activeProfile = computed(() =>
   importer.active.value
     ? importer.linkedProfiles.value[importer.active.value]
@@ -162,12 +247,21 @@ const activeProfile = computed(() =>
 )
 const publicPlaylistPlatform = computed(() => {
   const platform = state.dialogPlatform
-  return (platform === 'netease' || platform === 'kuwo') && importer.linkedProfiles.value[platform] ? platform : null
+  return (platform === 'netease' || platform === 'kuwo') &&
+    importer.linkedProfiles.value[platform]
+    ? platform
+    : null
 })
-const hasAccountOptions = computed(() => !!publicPlaylistPlatform.value ||
-  (state.dialogPlatform === 'netease' && (!!accountLibraryCapability.value || !!accountCollectionsCapability.value)) ||
-  (state.dialogPlatform === 'kugou' && kugouAccountPlaylistsAvailable.value))
-const optionsButtonClass = 'up-ghostbtn flex min-h-9 w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-[13px] font-semibold'
+const hasAccountOptions = computed(
+  () =>
+    !!publicPlaylistPlatform.value ||
+    (state.dialogPlatform === 'netease' &&
+      (!!accountLibraryCapability.value ||
+        !!accountCollectionsCapability.value)) ||
+    (state.dialogPlatform === 'kugou' && kugouAccountPlaylistsAvailable.value)
+)
+const optionsButtonClass =
+  'up-ghostbtn flex min-h-9 w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-[13px] font-semibold'
 const dialogInitialValue = computed(() => {
   const platform = state.dialogPlatform
   return platform === 'netease' || platform === 'kuwo'
@@ -178,19 +272,23 @@ const dialogInitialValue = computed(() => {
 // 按所选入口打开收藏授权、扫码或主页关联；切换到收藏时停止公开资料扫码。
 function openConnectionDialog(
   platform: MusicPlatform,
-  mode: ConnectionMode = platform === 'kuwo' ? 'profile' : 'login'
+  mode: ConnectionMode = platform === 'kuwo' ? 'profile' : 'login',
+  switchAccount = false
 ): void {
+  const account =
+    platform === 'netease' && !switchAccount ? playbackAccount.value : null
   state.optionsOpen = false
   state.selectionOpen = false
   state.accountPlaylistsOpen = false
-  state.historyOptIn = false
-  state.libraryOptIn = false
-  state.collectionsOptIn = false
-  state.commentsOptIn = false
+  state.historyOptIn = account?.history === true
+  state.libraryOptIn = account?.library === true
+  state.collectionsOptIn = account?.collections === true
+  state.commentsOptIn = account?.comments === true
   state.neteaseLibraryOpen = false
   state.neteaseCollectionsOpen = false
   state.directoryIntent = null
   state.scopeIntent = null
+  state.useExistingNeteaseSession = !!account
   state.dialogMode = mode
   state.dialogPlatform = platform
   clearProfileError()
@@ -198,7 +296,9 @@ function openConnectionDialog(
 }
 
 // 从账号目录启动独立授权，权限仍由用户在扫码弹窗中勾选。
-function openDirectoryConnection(directory: NonNullable<typeof state.directoryIntent>): void {
+function openDirectoryConnection(
+  directory: NonNullable<typeof state.directoryIntent>
+): void {
   openConnectionDialog('netease', 'login')
   state.directoryIntent = directory
   state.scopeIntent = directory
@@ -212,18 +312,47 @@ function openPublicCatalog(platform: CatalogAccountPlatform): void {
 // 各平台卡只保留一个入口，按当前账号能力打开连接弹窗或公开曲库。
 function openPlatformCard(platform: MusicPlatform): void {
   if (!isLinkedMusicPlatform(platform)) {
-    if (platformAccountPlatforms.value.includes(platform)) openConnectionDialog(platform, 'catalog')
+    if (platformAccountPlatforms.value.includes(platform))
+      openConnectionDialog(platform, 'catalog')
     else openPublicCatalog(platform)
     return
   }
-  const canViewPublic = platform !== 'kugou' && !!importer.linkedProfiles.value[platform]
-  const nativeAccount = platform !== 'netease' && platformAccountPlatforms.value.includes(platform) && !!tuneWeaveAccounts[platform]
-  openConnectionDialog(platform, nativeAccount ? 'favorites' : canViewPublic ? 'profile' : undefined)
+  const canViewPublic =
+    platform !== 'kugou' && !!importer.linkedProfiles.value[platform]
+  const neteaseSignedIn = platform === 'netease' && !!playbackAccount.value
+  const nativeAccount =
+    platform !== 'netease' &&
+    platformAccountPlatforms.value.includes(platform) &&
+    !!tuneWeaveAccounts[platform]
+  openConnectionDialog(
+    platform,
+    neteaseSignedIn
+      ? 'login'
+      : nativeAccount
+        ? 'favorites'
+        : canViewPublic
+          ? 'profile'
+          : undefined
+  )
   state.optionsOpen = canViewPublic || (platform === 'kugou' && nativeAccount)
 }
 
+// 已登录时只在明确切换账号或提交授权变更后启动新二维码。
+function startNeteaseQr(switchAccount = false): void {
+  if (!signedInAccount.value) return
+  if (switchAccount) {
+    state.historyOptIn = false
+    state.libraryOptIn = false
+    state.collectionsOptIn = false
+    state.commentsOptIn = false
+  }
+  state.useExistingNeteaseSession = false
+}
+
 // 在共用连接弹窗中打开已关联的公开歌单选择。
-async function openPublicPlaylists(platform: LinkedMusicPlatform): Promise<void> {
+async function openPublicPlaylists(
+  platform: LinkedMusicPlatform
+): Promise<void> {
   state.dialogOpen = false
   await nextTick()
   if (state.dialogOpen || state.dialogPlatform !== platform) return
@@ -256,11 +385,20 @@ async function submitProfile(input: string): Promise<void> {
     login.status.value === 'authorized' && login.profile.value?.userId === input
       ? login.profile.value
       : null
-  if (platform === 'netease' && verifiedProfile && state.scopeIntent === 'comments') return
-  const directory = platform === 'netease' && verifiedProfile ? state.directoryIntent : null
+  if (
+    platform === 'netease' &&
+    verifiedProfile &&
+    state.scopeIntent === 'comments'
+  )
+    return
+  const directory =
+    platform === 'netease' && verifiedProfile ? state.directoryIntent : null
   if (directory) {
     const account = playbackAccount.value
-    if (account?.userId === verifiedProfile?.userId && account?.[directory] === true) {
+    if (
+      account?.userId === verifiedProfile?.userId &&
+      account?.[directory] === true
+    ) {
       state.dialogOpen = false
       if (directory === 'library') state.neteaseLibraryOpen = true
       else state.neteaseCollectionsOpen = true
@@ -278,13 +416,21 @@ async function submitProfile(input: string): Promise<void> {
   if (platform === 'netease' && verifiedProfile) reportScopeResult()
   state.dialogOpen = false
   await nextTick()
-  if (!state.dialogOpen && state.dialogPlatform === platform) state.selectionOpen = platform !== 'kugou'
+  if (!state.dialogOpen && state.dialogPlatform === platform)
+    state.selectionOpen = platform !== 'kugou'
 }
 
 // 评论扫码换号时同步已关联的公开身份，避免重启后旧 UID 清除新账号授权。
-function syncCommentsAccount(profile: NonNullable<typeof loginProfile.value>): void {
+function syncCommentsAccount(
+  profile: NonNullable<typeof loginProfile.value>
+): void {
   const linked = importer.linkedProfiles.value.netease
-  if (!linked || linked.userId === profile.userId || commentsOutcome.value !== 'granted') return
+  if (
+    !linked ||
+    linked.userId === profile.userId ||
+    commentsOutcome.value !== 'granted'
+  )
+    return
   try {
     player.setLinkedProfile('netease', { ...profile, syncedAt: Date.now() })
   } catch {
@@ -294,11 +440,22 @@ function syncCommentsAccount(profile: NonNullable<typeof loginProfile.value>): v
 
 // 普通扫码直接进入歌单选择时，用通知呈现本次申请的权限结果。
 function reportScopeResult(): void {
-  const labels = { history: '最近播放', library: '账号歌单', collections: '收藏与关注', comments: '评论互动' } as const
-  const requested = (Object.keys(labels) as (keyof QrLoginScopes)[]).filter(scope => requestedScopes.value[scope])
+  const labels = {
+    history: '最近播放',
+    library: '账号歌单',
+    collections: '收藏与关注',
+    comments: '评论互动',
+  } as const
+  const requested = (Object.keys(labels) as (keyof QrLoginScopes)[]).filter(
+    scope => requestedScopes.value[scope]
+  )
   if (!requested.length) return
   const missing = requested.filter(scope => !grantedScopes.value[scope])
-  if (missing.length) notify(`${missing.map(scope => labels[scope]).join('、')}未授权，可重新扫码申请。`, 'error')
+  if (missing.length)
+    notify(
+      `${missing.map(scope => labels[scope]).join('、')}未授权，可重新扫码申请。`,
+      'error'
+    )
   else notify(`${requested.map(scope => labels[scope]).join('、')}权限已生效。`)
 }
 
@@ -307,24 +464,21 @@ function finishCommentsAuthorization(): void {
   if (commentsOutcome.value !== 'granted') return
   state.dialogOpen = false
   const previous = router.options.history.state.back
-  if (typeof previous === 'string' && previous.startsWith('/') && router.resolve(previous).path !== route.path)
+  if (
+    typeof previous === 'string' &&
+    previous.startsWith('/') &&
+    router.resolve(previous).path !== route.path
+  )
     router.back()
 }
 
-// 展示已确认的账号后继续原入口；关闭、切换方式或重扫时不再提交旧账号。
-function continueQrLogin(profile: QrLoginProfile): void {
-  if (
-    state.dialogOpen && state.dialogMode === 'login' &&
-    state.scopeIntent !== 'comments' &&
-    login.status.value === 'authorized' && login.profile.value === profile &&
-    importer.loading.value !== 'profile'
-  )
-    void submitProfile(profile.userId)
-}
-// 评论授权保留结果供用户确认，关联身份在授权回执到达时立即同步。
+// 账号确认后继续原入口；评论授权保留结果，其余流程直接读取目录。
 watch(loginProfile, profile => {
-  if (profile && state.dialogOpen && state.dialogMode === 'login' && state.scopeIntent === 'comments')
-    syncCommentsAccount(profile)
+  if (!profile || !loginEnabled.value || loginStatus.value !== 'authorized')
+    return
+  if (state.scopeIntent === 'comments') syncCommentsAccount(profile)
+  else if (importer.loading.value !== 'profile')
+    void submitProfile(profile.userId)
 })
 watch(() => state.dialogPlatform, cancelProfileConnection)
 
@@ -332,11 +486,19 @@ watch(() => state.dialogPlatform, cancelProfileConnection)
 watch(
   () => [route.path, route.query.platform, route.query.account] as const,
   ([path, platform, account]) => {
-    if (path === '/connect' && platform === 'netease' && account === 'collections') {
+    if (
+      path === '/connect' &&
+      platform === 'netease' &&
+      account === 'collections'
+    ) {
       openDirectoryConnection('collections')
       return
     }
-    if (path === '/connect' && platform === 'netease' && account === 'comments') {
+    if (
+      path === '/connect' &&
+      platform === 'netease' &&
+      account === 'comments'
+    ) {
       openConnectionDialog('netease', 'login')
       state.scopeIntent = 'comments'
       return
@@ -345,7 +507,14 @@ watch(
       path === '/connect' &&
       (platform === 'netease' || platform === 'kugou' || platform === 'kuwo')
     )
-      openConnectionDialog(platform, platformAccountPlatforms.value.includes(platform) ? 'favorites' : platform === 'kuwo' ? 'profile' : 'login')
+      openConnectionDialog(
+        platform,
+        platformAccountPlatforms.value.includes(platform)
+          ? 'favorites'
+          : platform === 'kuwo'
+            ? 'profile'
+            : 'login'
+      )
   },
   { immediate: true }
 )
@@ -419,33 +588,75 @@ onDeactivated(() => {
     />
 
     <!-- 统计压成一行，给平台入口留出空间。 -->
-    <dl class="platform-stats mt-4 mb-0 flex flex-wrap items-baseline gap-x-5 gap-y-2 border-y border-white/10 py-3 text-xs">
-      <div><dt>已关联账号</dt><dd>{{ accounts.size }} / {{ accountPlatforms.length }}</dd></div>
-      <div><dt>已导入歌单</dt><dd>{{ imported.length }}</dd></div>
-      <div><dt>已导入歌曲</dt><dd>{{ importedCount }}</dd></div>
-      <div v-if="latestSync !== '—'"><dt>最近同步</dt><dd>{{ latestSync }}</dd></div>
+    <dl
+      class="platform-stats mt-4 mb-0 flex flex-wrap items-baseline gap-x-5 gap-y-2 border-y border-white/10 py-3 text-xs"
+    >
+      <div>
+        <dt>已关联账号</dt>
+        <dd>{{ accounts.size }} / {{ accountPlatforms.length }}</dd>
+      </div>
+      <div>
+        <dt>已导入歌单</dt>
+        <dd>{{ imported.length }}</dd>
+      </div>
+      <div>
+        <dt>已导入歌曲</dt>
+        <dd>{{ importedCount }}</dd>
+      </div>
+      <div v-if="latestSync !== '—'">
+        <dt>最近同步</dt>
+        <dd>{{ latestSync }}</dd>
+      </div>
     </dl>
 
     <!-- 彩色平台卡统一为一个可点击入口。 -->
-    <section class="platform-grid mt-4 grid gap-2.5" aria-label="音乐平台">
-      <article v-for="card in platformCards" :key="card.id" :data-plat-card="card.id" class="platform-card">
-        <span class="platform-halftone pop-halftone" aria-hidden="true" />
+    <section
+      class="platform-grid mt-4 grid gap-2.5"
+      aria-label="音乐平台"
+    >
+      <article
+        v-for="card in platformCards"
+        :key="card.id"
+        :data-plat-card="card.id"
+        class="platform-card"
+      >
+        <span
+          class="platform-halftone pop-halftone"
+          aria-hidden="true"
+        />
         <!-- 支持账号的平台打开同一个连接弹窗，公开入口沿用相同的卡片布局。 -->
-        <BaseButton class="plat-btn platform-card-button" icon="chevron-right"
+        <BaseButton
+          class="plat-btn platform-card-button"
+          icon="chevron-right"
           :disabled="card.linked && !!loading"
           :aria-label="card.action"
           :aria-haspopup="card.opensDialog ? 'dialog' : undefined"
-          :aria-controls="card.opensDialog ? 'platform-connection-dialog' : undefined"
-          :aria-expanded="card.opensDialog ? state.dialogOpen && state.dialogPlatform === card.id : undefined"
+          :aria-controls="
+            card.opensDialog ? 'platform-connection-dialog' : undefined
+          "
+          :aria-expanded="
+            card.opensDialog
+              ? state.dialogOpen && state.dialogPlatform === card.id
+              : undefined
+          "
           :data-platform-options="card.linked ? card.id : undefined"
-          :data-platform-account="!card.linked && card.opensDialog ? card.id : undefined"
+          :data-platform-account="
+            !card.linked && card.opensDialog ? card.id : undefined
+          "
           :data-platform-search="!card.opensDialog ? card.id : undefined"
-          @click="openPlatformCard(card.id)">
+          @click="openPlatformCard(card.id)"
+        >
           <!-- Logo 和账号状态沿用原有平台资源。 -->
           <span class="shrink-0"><PlatformIcon :platform="card.id" /></span>
           <span class="min-w-0 flex-1">
-            <strong class="block truncate text-[13px] leading-5">{{ platformNames[card.id] }}</strong>
-            <span class="platform-caption mt-0.5 block truncate text-[11px] leading-4" :title="card.caption">{{ card.caption }}</span>
+            <strong class="block truncate text-[13px] leading-5">{{
+              platformNames[card.id]
+            }}</strong>
+            <span
+              class="platform-caption mt-0.5 block truncate text-[11px] leading-4"
+              :title="card.caption"
+              >{{ card.caption }}</span
+            >
           </span>
         </BaseButton>
       </article>
@@ -498,7 +709,7 @@ onDeactivated(() => {
         <BaseButton
           class="imp-pick rounded-full px-[11px] py-[6px] text-[12px]"
           :disabled="!!loading"
-          @click="active && openConnectionDialog(active)"
+          @click="active && openConnectionDialog(active, undefined, true)"
           >更换账号</BaseButton
         >
         <BaseButton
@@ -542,7 +753,8 @@ onDeactivated(() => {
             class="playlist-pick mb-[7px] flex min-h-[62px] cursor-pointer items-center gap-[12px] rounded-[13px] border border-white/8 bg-white/3 px-[12px] py-[9px] transition-colors hover:bg-white/6"
             :class="{ 'playlist-picked': selected.includes(item.id) }"
           >
-            <img decoding="async"
+            <img
+              decoding="async"
               :src="item.coverUrl || defaultCover"
               alt=""
               loading="lazy"
@@ -574,9 +786,7 @@ onDeactivated(() => {
           </label>
         </template>
       </section>
-      <footer
-        class="panel-actions flex flex-wrap items-center gap-[8px]"
-      >
+      <footer class="panel-actions flex flex-wrap items-center gap-[8px]">
         <!-- 歌单选择底栏：全选保持跨页选择，用户显式确认后才导入。 -->
         <BaseButton
           class="imp-pick rounded-full px-[12px] py-[7px]"
@@ -609,7 +819,9 @@ onDeactivated(() => {
           :disabled="!selected.length || !!loading"
           :loading="loading === 'selection'"
           @click="importPlaylists('selection')"
-          ><span>{{ loading === 'selection' ? '正在导入…' : '导入 / 更新所选' }}</span></BaseButton
+          ><span>{{
+            loading === 'selection' ? '正在导入…' : '导入 / 更新所选'
+          }}</span></BaseButton
         >
         <span
           v-if="loading === 'selection'"
@@ -686,13 +898,22 @@ onDeactivated(() => {
         >重试未完成项（{{ retryTasks.length }}）</BaseButton
       >
     </div>
-    <KugouAccountPlaylists v-if="kugouAccountPlaylistsAvailable" v-model="state.accountPlaylistsOpen" />
-    <NeteaseAccountPlaylists v-if="accountLibraryCapability && playbackAccount?.library"
-      v-model="state.neteaseLibraryOpen" :capability="accountLibraryCapability" />
+    <KugouAccountPlaylists
+      v-if="kugouAccountPlaylistsAvailable"
+      v-model="state.accountPlaylistsOpen"
+    />
+    <NeteaseAccountPlaylists
+      v-if="accountLibraryCapability && playbackAccount?.library"
+      v-model="state.neteaseLibraryOpen"
+      :capability="accountLibraryCapability"
+    />
     <!-- 收藏目录只供已授权账号查看，退出时随原目录一并卸载。 -->
-    <NeteaseAccountCollections v-if="accountCollectionsCapability && playbackAccount?.collections"
-      v-model="state.neteaseCollectionsOpen" :capability="accountCollectionsCapability"
-      @authorize="openDirectoryConnection('collections')" />
+    <NeteaseAccountCollections
+      v-if="accountCollectionsCapability && playbackAccount?.collections"
+      v-model="state.neteaseCollectionsOpen"
+      :capability="accountCollectionsCapability"
+      @authorize="openDirectoryConnection('collections')"
+    />
     <!-- 七个平台共用同一个弹窗，保留各平台实际支持的登录与授权选项。 -->
     <PlatformConnectionDialog
       v-model="dialogOpen"
@@ -710,6 +931,7 @@ onDeactivated(() => {
       :login-error="loginError"
       :login-profile="loginProfile"
       :login-scan-preview="loginScanPreview"
+      :signed-in-account="signedInAccount"
       :granted-scopes="grantedScopes"
       :comments-outcome="commentsOutcome"
       :history-supported="historySupported"
@@ -726,25 +948,53 @@ onDeactivated(() => {
       @update:comments-opt-in="state.commentsOptIn = $event"
       @mode-change="dialogMode = $event"
       @profile="submitProfile"
-      @account-shown="continueQrLogin"
+      @switch-account="startNeteaseQr(true)"
+      @update-authorization="startNeteaseQr()"
       @clear-error="clearProfileError"
       @refresh-login="refreshLogin"
       @finish-authorization="finishCommentsAuthorization"
     >
       <!-- 账号的次要入口收在共用弹窗内，已关联时可直接查看歌单。 -->
-      <template v-if="hasAccountOptions" #actions>
-        <BaseButton v-if="publicPlaylistPlatform" :class="optionsButtonClass"
-          @click="openPublicPlaylists(publicPlaylistPlatform)">查看歌单</BaseButton>
+      <template
+        v-if="hasAccountOptions"
+        #actions
+      >
+        <BaseButton
+          v-if="publicPlaylistPlatform"
+          :class="optionsButtonClass"
+          @click="openPublicPlaylists(publicPlaylistPlatform)"
+          >查看歌单</BaseButton
+        >
         <template v-if="dialogPlatform === 'netease'">
-          <BaseButton v-if="accountLibraryCapability" :class="optionsButtonClass" @click="openNeteaseOptions('library')">
-            {{ playbackAccount?.library ? '管理网易云账号歌单' : '授权网易云账号歌单' }}
+          <BaseButton
+            v-if="accountLibraryCapability"
+            :class="optionsButtonClass"
+            @click="openNeteaseOptions('library')"
+          >
+            {{
+              playbackAccount?.library
+                ? '管理网易云账号歌单'
+                : '授权网易云账号歌单'
+            }}
           </BaseButton>
-          <BaseButton v-if="accountCollectionsCapability" :class="optionsButtonClass" @click="openNeteaseOptions('collections')">
-            {{ playbackAccount?.collections ? '查看网易云收藏与关注' : '授权网易云收藏与关注' }}
+          <BaseButton
+            v-if="accountCollectionsCapability"
+            :class="optionsButtonClass"
+            @click="openNeteaseOptions('collections')"
+          >
+            {{
+              playbackAccount?.collections
+                ? '查看网易云收藏与关注'
+                : '授权网易云收藏与关注'
+            }}
           </BaseButton>
         </template>
-        <BaseButton v-if="dialogPlatform === 'kugou' && kugouAccountPlaylistsAvailable"
-          :class="optionsButtonClass" @click="openKugouAccountPlaylists">打开酷狗账号歌单</BaseButton>
+        <BaseButton
+          v-if="dialogPlatform === 'kugou' && kugouAccountPlaylistsAvailable"
+          :class="optionsButtonClass"
+          @click="openKugouAccountPlaylists"
+          >打开酷狗账号歌单</BaseButton
+        >
       </template>
     </PlatformConnectionDialog>
   </div>
@@ -757,32 +1007,66 @@ onDeactivated(() => {
 }
 /* 平台卡随内容宽度换列，侧栏和小窗口下始终保留可点按的控件。 */
 .platform-grid {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(198px, calc((100% - 30px) / 4))), 1fr));
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(min(100%, max(198px, calc((100% - 30px) / 4))), 1fr)
+  );
 }
-.platform-stats div { display: flex; align-items: baseline; gap: 6px; }
-.platform-stats dt { color: rgb(255 255 255 / 65%); }
-.platform-stats dd { margin: 0; font-weight: 750; }
+.platform-stats div {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.platform-stats dt {
+  color: rgb(255 255 255 / 65%);
+}
+.platform-stats dd {
+  margin: 0;
+  font-weight: 750;
+}
 .platform-card {
   position: relative;
   min-width: 0;
   isolation: isolate;
   border: 1px solid rgb(255 255 255 / 18%);
   border-radius: 14px;
-  background: linear-gradient(110deg, rgb(13 10 27 / 25%), transparent 80%), var(--platform-color);
+  background:
+    linear-gradient(110deg, rgb(13 10 27 / 25%), transparent 80%),
+    var(--platform-color);
 }
 :global(.liquid-win) .platform-card {
   border-color: rgb(255 255 255 / 37%);
-  background: linear-gradient(150deg, rgb(15 11 27 / 21%), rgb(255 255 255 / 10%) 55%, rgb(16 14 32 / 8%)),
+  background:
+    linear-gradient(
+      150deg,
+      rgb(15 11 27 / 21%),
+      rgb(255 255 255 / 10%) 55%,
+      rgb(16 14 32 / 8%)
+    ),
     color-mix(in srgb, var(--platform-color) 91%, transparent);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 24%);
 }
-[data-plat-card='netease'] { --platform-color: var(--pop-pink); }
-[data-plat-card='kugou'] { --platform-color: var(--pop-blue); }
-[data-plat-card='kuwo'] { --platform-color: var(--pop-violet); }
-[data-plat-card='qq'] { --platform-color: #167f5a; }
-[data-plat-card='bilibili'] { --platform-color: #b2336b; }
-[data-plat-card='migu'] { --platform-color: #a82d84; }
-[data-plat-card='soda'] { --platform-color: #434d82; }
+[data-plat-card='netease'] {
+  --platform-color: var(--pop-pink);
+}
+[data-plat-card='kugou'] {
+  --platform-color: var(--pop-blue);
+}
+[data-plat-card='kuwo'] {
+  --platform-color: var(--pop-violet);
+}
+[data-plat-card='qq'] {
+  --platform-color: #167f5a;
+}
+[data-plat-card='bilibili'] {
+  --platform-color: #b2336b;
+}
+[data-plat-card='migu'] {
+  --platform-color: #a82d84;
+}
+[data-plat-card='soda'] {
+  --platform-color: #434d82;
+}
 .platform-halftone {
   position: absolute;
   z-index: -1;
@@ -791,8 +1075,15 @@ onDeactivated(() => {
   --pop-halftone-size: 13px;
   --pop-halftone-color: rgb(255 255 255 / 16%);
 }
-.platform-card :deep(.plat-logo) { display: block; width: 34px; height: 34px; }
-.platform-caption { color: rgb(255 255 255 / 88%); font-weight: 500; }
+.platform-card :deep(.plat-logo) {
+  display: block;
+  width: 34px;
+  height: 34px;
+}
+.platform-caption {
+  color: rgb(255 255 255 / 88%);
+  font-weight: 500;
+}
 .platform-card .platform-card-button {
   display: flex;
   width: 100%;
@@ -808,20 +1099,39 @@ onDeactivated(() => {
   text-align: left;
   text-shadow: 0 1px 2px rgb(10 8 19 / 40%);
 }
-.platform-card-button :deep(> svg) { order: 1; opacity: .85; }
-.platform-card .platform-card-button:hover:not(:disabled) { background: rgb(255 255 255 / 12%); }
-.platform-card .platform-card-button:active:not(:disabled) { background: rgb(0 0 0 / 12%); }
-.platform-card .platform-card-button:disabled { opacity: .6; }
+.platform-card-button :deep(> svg) {
+  order: 1;
+  opacity: 0.85;
+}
+.platform-card .platform-card-button:hover:not(:disabled) {
+  background: rgb(255 255 255 / 12%);
+}
+.platform-card .platform-card-button:active:not(:disabled) {
+  background: rgb(0 0 0 / 12%);
+}
+.platform-card .platform-card-button:disabled {
+  opacity: 0.6;
+}
 .platform-card-button:focus-visible,
 .share-action:focus-visible,
-.share-import-input:focus-visible { outline: 2px solid rgb(255 255 255 / 86%); outline-offset: 2px; }
+.share-import-input:focus-visible {
+  outline: 2px solid rgb(255 255 255 / 86%);
+  outline-offset: 2px;
+}
 /* 分享导入跟随主区的实际宽度，窄窗优先留足输入空间。 */
-.share-form { container: share-import / inline-size; }
+.share-form {
+  container: share-import / inline-size;
+}
 @container share-import (min-width: 27rem) {
-  .share-form-fields { grid-template-columns: minmax(0, 1fr) auto; }
+  .share-form-fields {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
 }
 .share-import-input,
-.share-action { font-size: 13px; line-height: 20px; }
+.share-action {
+  font-size: 13px;
+  line-height: 20px;
+}
 .share-import-input {
   background: rgb(255 255 255 / 7%);
   border: 1px solid rgb(255 255 255 / 18%);
@@ -829,13 +1139,23 @@ onDeactivated(() => {
   overflow-wrap: anywhere;
 }
 :global(.liquid-win) .share-import-input {
-  background: linear-gradient(160deg, rgb(255 255 255 / 13%), rgb(255 255 255 / 5%));
+  background: linear-gradient(
+    160deg,
+    rgb(255 255 255 / 13%),
+    rgb(255 255 255 / 5%)
+  );
   border-color: rgb(255 255 255 / 30%);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 13%);
 }
-.share-import-input::placeholder { color: rgb(255 255 255 / 55%); }
-.share-import-input:disabled { opacity: .65; }
-.share-action.imp-pick:hover { border-color: rgb(255 255 255 / 56%); }
+.share-import-input::placeholder {
+  color: rgb(255 255 255 / 55%);
+}
+.share-import-input:disabled {
+  opacity: 0.65;
+}
+.share-action.imp-pick:hover {
+  border-color: rgb(255 255 255 / 56%);
+}
 .share-import {
   border: 1px solid rgb(255 255 255 / 68%);
   background: #f6f6f8;
@@ -845,7 +1165,9 @@ onDeactivated(() => {
   background: linear-gradient(165deg, #fff, #d9d9e3);
   box-shadow: inset 0 1px 0 #fff;
 }
-.share-import:not(:disabled):hover { filter: brightness(.93); }
+.share-import:not(:disabled):hover {
+  filter: brightness(0.93);
+}
 .share-import:disabled {
   border-color: rgb(255 255 255 / 13%);
   background: rgb(255 255 255 / 5%);

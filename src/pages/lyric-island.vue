@@ -1,10 +1,28 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, reactive, shallowRef, useTemplateRef } from 'vue'
+import {
+  computed,
+  nextTick,
+  onMounted,
+  onUnmounted,
+  reactive,
+  shallowRef,
+  useTemplateRef,
+} from 'vue'
 import { useEventListener, usePreferredReducedMotion } from '@vueuse/core'
 import { isTauri } from '@tauri-apps/api/core'
 import { emitTo, listen, type UnlistenFn } from '@tauri-apps/api/event'
-import { currentMonitor, cursorPosition, getCurrentWindow, monitorFromPoint, type Monitor } from '@tauri-apps/api/window'
-import { LogicalPosition, LogicalSize, PhysicalPosition } from '@tauri-apps/api/dpi'
+import {
+  currentMonitor,
+  cursorPosition,
+  getCurrentWindow,
+  monitorFromPoint,
+  type Monitor,
+} from '@tauri-apps/api/window'
+import {
+  LogicalPosition,
+  LogicalSize,
+  PhysicalPosition,
+} from '@tauri-apps/api/dpi'
 import { Menu } from '@tauri-apps/api/menu'
 import IslandCover from '@/components/player/IslandCover.vue'
 import IslandPlayer from '@/components/player/IslandPlayer.vue'
@@ -24,7 +42,8 @@ let contextMenu: Menu | undefined
 let contextOpening = false
 const trigger = useTemplateRef<HTMLButtonElement>('trigger')
 const surface = useTemplateRef<HTMLElement>('surface')
-const styledMenu = useTemplateRef<InstanceType<typeof BaseContextMenu>>('styledMenu')
+const styledMenu =
+  useTemplateRef<InstanceType<typeof BaseContextMenu>>('styledMenu')
 const reducedMotion = usePreferredReducedMotion()
 const keyboardFocus = useIslandKeyboardFocus()
 const panel = reactive({
@@ -39,60 +58,90 @@ const panel = reactive({
 let savedPosition: PhysicalPosition | undefined
 let resizing = Promise.resolve()
 type IslandDrag = {
-  id: number; x: number; y: number; running: boolean; pending: boolean; released: boolean
+  id: number
+  x: number
+  y: number
+  running: boolean
+  pending: boolean
+  released: boolean
 }
 let dragStart: IslandDrag | undefined
 let dragged = false
 
 // 约束的是可见胶囊；32 像素透明阴影可以移出工作区，贴顶时不会留下空隙。
-function fitPosition(x: number, y: number, monitor: Monitor, height: number, snap: boolean): PhysicalPosition {
+function fitPosition(
+  x: number,
+  y: number,
+  monitor: Monitor,
+  height: number,
+  snap: boolean
+): PhysicalPosition {
   const { position, size } = monitor.workArea
   const scale = monitor.scaleFactor
   const inset = Math.round(32 * scale)
   const gap = snap ? Math.round(20 * scale) : 0
   // 沿单个轴吸附，靠近角落时两个方向均可贴齐。
-  function fit(value: number, origin: number, extent: number, body: number): number {
+  function fit(
+    value: number,
+    origin: number,
+    extent: number,
+    body: number
+  ): number {
     const min = origin - inset
     const max = Math.max(min, min + extent - Math.round(body * scale))
     if (value <= min + gap) return min
     if (value >= max - gap) return max
     return Math.round(value)
   }
-  return new PhysicalPosition(fit(x, position.x, size.width, 320), fit(y, position.y, size.height, height))
+  return new PhysicalPosition(
+    fit(x, position.x, size.width, 320),
+    fit(y, position.y, size.height, height)
+  )
 }
 
 // 每端只调整一次原生画布；中间帧由 WebView 内同一外壳和封面连续过渡。
 function resizeIsland(expanded: boolean): void {
-  resizing = resizing.then(async () => {
-    if (disposed || expanded !== panel.open) return
-    const win = getCurrentWindow()
-    if (expanded) {
-      if (!savedPosition) {
-        const [position, monitor] = await Promise.all([win.outerPosition(), currentMonitor()])
-        if (!panel.open || disposed) return
-        savedPosition = position
-        await win.setSize(new LogicalSize(384, 222))
-        if (monitor) {
-          const { x, y } = fitPosition(position.x, position.y, monitor, 158, false)
-          if (x !== position.x || y !== position.y) {
-            panel.anchorX = (position.x - x) / monitor.scaleFactor
-            panel.anchorY = (position.y - y) / monitor.scaleFactor
-            await win.setPosition(new PhysicalPosition(x, y))
+  resizing = resizing
+    .then(async () => {
+      if (disposed || expanded !== panel.open) return
+      const win = getCurrentWindow()
+      if (expanded) {
+        if (!savedPosition) {
+          const [position, monitor] = await Promise.all([
+            win.outerPosition(),
+            currentMonitor(),
+          ])
+          if (!panel.open || disposed) return
+          savedPosition = position
+          await win.setSize(new LogicalSize(384, 222))
+          if (monitor) {
+            const { x, y } = fitPosition(
+              position.x,
+              position.y,
+              monitor,
+              158,
+              false
+            )
+            if (x !== position.x || y !== position.y) {
+              panel.anchorX = (position.x - x) / monitor.scaleFactor
+              panel.anchorY = (position.y - y) / monitor.scaleFactor
+              await win.setPosition(new PhysicalPosition(x, y))
+            }
           }
         }
+        if (panel.open && !disposed) panel.expanded = true
+      } else if (savedPosition) {
+        await win.setPosition(savedPosition)
+        panel.anchorX = 0
+        panel.anchorY = 0
+        await win.setSize(new LogicalSize(384, 104))
+        savedPosition = undefined
       }
-      if (panel.open && !disposed) panel.expanded = true
-    } else if (savedPosition) {
-      await win.setPosition(savedPosition)
-      panel.anchorX = 0
-      panel.anchorY = 0
-      await win.setSize(new LogicalSize(384, 104))
-      savedPosition = undefined
-    }
-  }).catch(() => {
-    if (expanded && panel.open) closePanel()
-    notify('无法调整桌面灵动岛窗口，请重试', 'error')
-  })
+    })
+    .catch(() => {
+      if (expanded && panel.open) closePanel()
+      notify('无法调整桌面灵动岛窗口，请重试', 'error')
+    })
 }
 
 // 保存指针在透明窗口中的逻辑坐标，跨屏时按目标屏幕缩放换算。
@@ -101,7 +150,14 @@ function startDrag(event: PointerEvent): void {
   event.preventDefault()
   trigger.value?.focus({ preventScroll: true })
   dragged = false
-  dragStart = { id: event.pointerId, x: event.clientX, y: event.clientY, running: false, pending: false, released: false }
+  dragStart = {
+    id: event.pointerId,
+    x: event.clientX,
+    y: event.clientY,
+    running: false,
+    pending: false,
+    released: false,
+  }
   trigger.value?.setPointerCapture(event.pointerId)
 }
 
@@ -114,11 +170,16 @@ async function positionDrag(gesture: IslandDrag): Promise<void> {
     while (gesture.pending && gesture === dragStart && !disposed) {
       gesture.pending = false
       const cursor = await cursorPosition()
-      const monitor = await monitorFromPoint(cursor.x, cursor.y) ?? await currentMonitor()
+      const monitor =
+        (await monitorFromPoint(cursor.x, cursor.y)) ?? (await currentMonitor())
       if (!monitor || gesture !== dragStart || disposed) break
-      const next = fitPosition(cursor.x - gesture.x * monitor.scaleFactor,
-        cursor.y - gesture.y * monitor.scaleFactor, monitor, 40,
-        gesture.released && snapshot.value?.lyricIslandSnap !== false)
+      const next = fitPosition(
+        cursor.x - gesture.x * monitor.scaleFactor,
+        cursor.y - gesture.y * monitor.scaleFactor,
+        monitor,
+        40,
+        gesture.released && snapshot.value?.lyricIslandSnap !== false
+      )
       await getCurrentWindow().setPosition(next)
     }
   } catch {
@@ -135,14 +196,19 @@ async function positionDrag(gesture: IslandDrag): Promise<void> {
 // 超过阈值才移动原生窗口，并忽略拖动结束后的合成点击。
 function moveDrag(event: PointerEvent): void {
   if (!dragStart || dragStart.id !== event.pointerId || !event.buttons) return
-  if (!dragged && Math.hypot(event.clientX - dragStart.x, event.clientY - dragStart.y) < 5) return
+  if (
+    !dragged &&
+    Math.hypot(event.clientX - dragStart.x, event.clientY - dragStart.y) < 5
+  )
+    return
   dragged = true
   void positionDrag(dragStart)
 }
 
 // 普通点击不写窗口位置；系统取消捕获时放弃未提交的拖动。
 function endDrag(event: PointerEvent): void {
-  if (!dragStart || dragStart.id !== event.pointerId || dragStart.released) return
+  if (!dragStart || dragStart.id !== event.pointerId || dragStart.released)
+    return
   if (!dragged || event.type !== 'pointerup') {
     dragStart = undefined
     return
@@ -153,7 +219,7 @@ function endDrag(event: PointerEvent): void {
 
 // 点击或键盘激活后就地展开，原生窗口只在开关时调整尺寸。
 function openPanel(event: MouseEvent): void {
-  if (dragged && event.detail !== 0 || panel.open) return
+  if ((dragged && event.detail !== 0) || panel.open) return
   panel.open = true
   resizeIsland(true)
 }
@@ -171,28 +237,60 @@ async function closePanel(focus = true): Promise<void> {
   if (!panel.open && !disposed) resizeIsland(false)
 }
 useEventListener('blur', () => closePanel(false))
-useEventListener(document, 'visibilitychange', () => { if (document.hidden) closePanel(false) })
+useEventListener(document, 'visibilitychange', () => {
+  if (document.hidden) closePanel(false)
+})
 
 // 所有播放操作转发到已有主播放器。
 function controlPlayer(action: SourceAction): void {
-  void emitTo('main', 'player-action', action).catch(() => notify('无法控制主播放器，请重试', 'error'))
+  void emitTo('main', 'player-action', action).catch(() =>
+    notify('无法控制主播放器，请重试', 'error')
+  )
 }
 
 // 展开后的灵动岛显示玻璃菜单，收起的胶囊使用能越出自身边界的系统菜单。
-async function openContextMenu(event: MouseEvent | KeyboardEvent): Promise<void> {
+async function openContextMenu(
+  event: MouseEvent | KeyboardEvent
+): Promise<void> {
   const menu = styledMenu.value
-  if (!isTauri() || contextOpening || !menu?.handles(event) || !surface.value) return
+  if (!isTauri() || contextOpening || !menu?.handles(event) || !surface.value)
+    return
   const window = getCurrentWindow()
   if (window.label !== 'island') return
-  const target = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('button:enabled') : null
+  const target =
+    event.target instanceof Element
+      ? event.target.closest<HTMLButtonElement>('button:enabled')
+      : null
   const anchor = target ?? (panel.expanded ? surface.value : trigger.value)
-  if (anchor && menu.open(event, {
-    label: '灵动岛操作', trigger: anchor, boundary: surface.value, requireRoom: true,
-    sections: [
-      [{ id: 'open-main', label: '打开主播放器', icon: 'M4 5h16v14H4zm0 4h16', action: focusPlayer }],
-      [{ id: 'close', label: '关闭小窗', icon: 'm6 6 12 12M6 18 18 6', danger: true, action: () => window.close() }],
-    ],
-  })) return
+  if (
+    anchor &&
+    menu.open(event, {
+      label: '灵动岛操作',
+      trigger: anchor,
+      boundary: surface.value,
+      requireRoom: true,
+      sections: [
+        [
+          {
+            id: 'open-main',
+            label: '打开主播放器',
+            icon: 'M4 5h16v14H4zm0 4h16',
+            action: focusPlayer,
+          },
+        ],
+        [
+          {
+            id: 'close',
+            label: '关闭小窗',
+            icon: 'm6 6 12 12M6 18 18 6',
+            danger: true,
+            action: () => window.close(),
+          },
+        ],
+      ],
+    })
+  )
+    return
 
   event.preventDefault()
   event.stopPropagation()
@@ -213,9 +311,10 @@ async function openContextMenu(event: MouseEvent | KeyboardEvent): Promise<void>
     })
     const rect = surface.value?.getBoundingClientRect()
     if (!rect || disposed) return
-    const position = event instanceof MouseEvent
-      ? new LogicalPosition(event.clientX, event.clientY)
-      : new LogicalPosition(rect.left + 16, rect.bottom - 10)
+    const position =
+      event instanceof MouseEvent
+        ? new LogicalPosition(event.clientX, event.clientY)
+        : new LogicalPosition(rect.left + 16, rect.bottom - 10)
     await contextMenu.popup(position, window)
   } catch {
     notify('无法打开灵动岛菜单，请重试。', 'error')
@@ -264,12 +363,28 @@ function focusPlayer(): void {
     @contextmenu="openContextMenu"
     @keydown="openContextMenu"
   >
-    <div v-if="snapshot" ref="surface" class="island-surface" tabindex="-1"
-      :class="{ expanded: panel.expanded, animated: snapshot.motion && reducedMotion !== 'reduce', 'keyboard-focus': keyboardFocus }"
-      :style="{ '--anchor-x': panel.anchorX + 'px', '--anchor-y': panel.anchorY + 'px' }"
+    <div
+      v-if="snapshot"
+      ref="surface"
+      class="island-surface"
+      tabindex="-1"
+      :class="{
+        expanded: panel.expanded,
+        animated: snapshot.motion && reducedMotion !== 'reduce',
+        'keyboard-focus': keyboardFocus,
+      }"
+      :style="{
+        '--anchor-x': panel.anchorX + 'px',
+        '--anchor-y': panel.anchorY + 'px',
+      }"
     >
       <!-- 封面自始至终只挂载一次，在两种尺寸间平移、缩放并改变圆角。 -->
-      <IslandCover class="island-art" :src="snapshot.track.cover" :motion="snapshot.motion" large />
+      <IslandCover
+        class="island-art"
+        :src="snapshot.track.cover"
+        :motion="snapshot.motion"
+        large
+      />
       <button
         ref="trigger"
         type="button"
@@ -298,21 +413,39 @@ function focusPlayer(): void {
         >
           <i /><i /><i />
         </span>
-        <span class="pointer-events-none grid size-6 shrink-0 place-items-center text-[11px] opacity-70" aria-hidden="true">
+        <span
+          class="pointer-events-none grid size-6 shrink-0 place-items-center text-[11px] opacity-70"
+          aria-hidden="true"
+        >
           ▸
         </span>
       </button>
-      <IslandPlayer embedded :active="panel.open"
+      <IslandPlayer
+        embedded
+        :active="panel.open"
         :class="{ 'pointer-controls': !keyboardFocus }"
-        :track="snapshot.track" :time="snapshot.time" :duration="snapshot.track.dur"
-        :playing="snapshot.playing" :loading="!!snapshot.audioLoading"
+        :track="snapshot.track"
+        :time="snapshot.time"
+        :duration="snapshot.track.dur"
+        :playing="snapshot.playing"
+        :loading="!!snapshot.audioLoading"
         :playable="snapshot.playable ?? !!snapshot.track.catalog"
-        :motion="snapshot.motion" open-label="返回主播放器"
-        @action="controlPlayer" @close="closePanel()" @open="closePanel(false); focusPlayer()"
+        :motion="snapshot.motion"
+        open-label="返回主播放器"
+        @action="controlPlayer"
+        @close="closePanel()"
+        @open="
+          closePanel(false)
+          focusPlayer()
+        "
       />
     </div>
     <!-- 展开时显示玻璃快捷菜单，独立于播放器内容层。 -->
-    <BaseContextMenu ref="styledMenu" :motion="snapshot?.motion" :glass-style="snapshot?.glassStyle" />
+    <BaseContextMenu
+      ref="styledMenu"
+      :motion="snapshot?.motion"
+      :glass-style="snapshot?.glassStyle"
+    />
     <!-- 灵动岛操作失败时显示应用通知。 -->
     <NotificationHost class="island-notification" />
   </div>
@@ -330,17 +463,25 @@ function focusPlayer(): void {
   height: 100%;
   padding: 32px;
 }
-.island-notification { top: 32px; }
+.island-notification {
+  top: 32px;
+}
 /* 灵动岛均衡器柱走 bg-current，颜色随触发按钮的白色文字色，播放与暂停都保持白色。
    波普轮曾把播放态柱色染成 pop-yellow，用户要求恢复白色，故不再有任何播放态颜色覆盖；
    柱子的动画节奏在全局样式的 .cap-eq 关键帧里，本次不动。 */
 .liquid-win .island-surface {
   border-color: rgb(255 255 255 / 48%);
-  background: linear-gradient(160deg, rgb(58 58 74 / 98.5%), rgb(20 20 33 / 98%));
-  box-shadow: inset 0 1.5px 1px rgb(255 255 255 / 48%), 0 4px 12px rgb(0 0 0 / 24%);
+  background: linear-gradient(
+    160deg,
+    rgb(58 58 74 / 98.5%),
+    rgb(20 20 33 / 98%)
+  );
+  box-shadow:
+    inset 0 1.5px 1px rgb(255 255 255 / 48%),
+    0 4px 12px rgb(0 0 0 / 24%);
 }
 .island-surface {
-  --island-ease: cubic-bezier(.26,.74,.18,1);
+  --island-ease: cubic-bezier(0.26, 0.74, 0.18, 1);
   position: relative;
   left: var(--anchor-x);
   top: var(--anchor-y);
@@ -372,30 +513,63 @@ function focusPlayer(): void {
   left: 0;
   top: 0;
   transform-origin: top left;
-  transform: translate(8px, 6px) scale(.541667);
+  transform: translate(8px, 6px) scale(0.541667);
   border-radius: 50%;
 }
-.expanded .island-art { transform: translate(16px, 13px) scale(1); border-radius: 12px; }
+.expanded .island-art {
+  transform: translate(16px, 13px) scale(1);
+  border-radius: 12px;
+}
 .island-trigger {
   position: absolute;
   inset: 0 0 auto;
   height: 38px;
   padding: 0 8px 0 43px;
 }
-.expanded .island-trigger { opacity: 0; transform: translate(5px, 3px); }
-.island-surface :deep(.island-player-embedded) { opacity: 0; transform: translateY(-6px); }
-.island-surface.expanded :deep(.island-player-embedded) { opacity: 1; transform: none; }
+.expanded .island-trigger {
+  opacity: 0;
+  transform: translate(5px, 3px);
+}
+.island-surface :deep(.island-player-embedded) {
+  opacity: 0;
+  transform: translateY(-6px);
+}
+.island-surface.expanded :deep(.island-player-embedded) {
+  opacity: 1;
+  transform: none;
+}
 .animated {
-  transition: height 250ms var(--island-ease), transform 250ms var(--island-ease), border-radius 250ms var(--island-ease);
+  transition:
+    height 250ms var(--island-ease),
+    transform 250ms var(--island-ease),
+    border-radius 250ms var(--island-ease);
 }
 .animated .island-art {
-  transition: transform 250ms var(--island-ease), border-radius 250ms var(--island-ease);
+  transition:
+    transform 250ms var(--island-ease),
+    border-radius 250ms var(--island-ease);
 }
-.animated .island-trigger { transition: opacity 100ms ease 55ms, transform 180ms var(--island-ease); }
-.animated.expanded .island-trigger { transition-delay: 0ms; }
-.animated :deep(.island-player-embedded) { transition: opacity 95ms ease, transform 170ms var(--island-ease); }
-.animated.expanded :deep(.island-player-embedded) { transition: opacity 160ms ease 55ms, transform 205ms var(--island-ease) 35ms; }
-.island-trigger:focus { outline: none; }
+.animated .island-trigger {
+  transition:
+    opacity 100ms ease 55ms,
+    transform 180ms var(--island-ease);
+}
+.animated.expanded .island-trigger {
+  transition-delay: 0ms;
+}
+.animated :deep(.island-player-embedded) {
+  transition:
+    opacity 95ms ease,
+    transform 170ms var(--island-ease);
+}
+.animated.expanded :deep(.island-player-embedded) {
+  transition:
+    opacity 160ms ease 55ms,
+    transform 205ms var(--island-ease) 35ms;
+}
+.island-trigger:focus {
+  outline: none;
+}
 .island-surface.keyboard-focus:has(.island-trigger:focus-visible) {
   outline: 2px solid white;
   outline-offset: 2px;

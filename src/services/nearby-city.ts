@@ -26,9 +26,12 @@ export async function findNearbyCity(
   longitude: number
 ): Promise<string | undefined> {
   if (
-    !Number.isFinite(latitude) || !Number.isFinite(longitude) ||
-    Math.abs(latitude) > 90 || Math.abs(longitude) > 180
-  ) return
+    !Number.isFinite(latitude) ||
+    !Number.isFinite(longitude) ||
+    Math.abs(latitude) > 90 ||
+    Math.abs(longitude) > 180
+  )
+    return
   const cities = await loadCityTable()
   let closest = maxDistance
   let name: string | undefined
@@ -36,8 +39,11 @@ export async function findNearbyCity(
   const cosLatitude = Math.cos(latitude * radians)
   for (let index = band - 1; index <= band + 1; index++) {
     for (const [lat, lon, label] of cities[index] ?? []) {
-      const distance = Math.sin((lat - latitude) * radians / 2) ** 2 +
-        cosLatitude * Math.cos(lat * radians) * Math.sin((lon - longitude) * radians / 2) ** 2
+      const distance =
+        Math.sin(((lat - latitude) * radians) / 2) ** 2 +
+        cosLatitude *
+          Math.cos(lat * radians) *
+          Math.sin(((lon - longitude) * radians) / 2) ** 2
       if (distance < closest) {
         closest = distance
         name = label

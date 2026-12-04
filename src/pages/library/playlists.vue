@@ -76,26 +76,39 @@ let cardToRestore:
       currentFocus?: Element | null
     }
   | undefined
-const platformOptions = computed(() => onlineCatalogPlatforms.value.map(value => ({
-  value,
-  label: platformNames[value],
-})))
+const platformOptions = computed(() =>
+  onlineCatalogPlatforms.value.map(value => ({
+    value,
+    label: platformNames[value],
+  }))
+)
 const emptyMessage = computed(() =>
-  !platform.value ? '当前服务暂无可浏览的歌单平台' :
-    searchMode.value || category.value ? '没有匹配的歌单' : '此平台暂无歌单'
+  !platform.value
+    ? '当前服务暂无可浏览的歌单平台'
+    : searchMode.value || category.value
+      ? '没有匹配的歌单'
+      : '此平台暂无歌单'
 )
 
 // 平台下线或关键词搜索关闭时，把已聚焦的控件交给可用的平台或标题。
 watch([onlineCatalogPlatforms, canSearch], async ([options, searchable]) => {
   const focused = document.activeElement
   const previous = focused instanceof HTMLElement && focused.dataset.slideValue
-  const removedPlatform = previous && platformHeading.value?.contains(focused) &&
+  const removedPlatform =
+    previous &&
+    platformHeading.value?.contains(focused) &&
     !options.some(source => source === previous)
   if (!removedPlatform && (searchable || focused !== searchInput.value)) return
   await nextTick()
-  if (document.activeElement !== document.body && document.activeElement !== focused) return
-  const next = platformHeading.value?.querySelector<HTMLElement>('[aria-pressed="true"]') ??
-    platformHeading.value?.querySelector<HTMLElement>('h2')
+  if (
+    document.activeElement !== document.body &&
+    document.activeElement !== focused
+  )
+    return
+  const next =
+    platformHeading.value?.querySelector<HTMLElement>(
+      '[aria-pressed="true"]'
+    ) ?? platformHeading.value?.querySelector<HTMLElement>('h2')
   if (next?.getClientRects().length) next.focus({ preventScroll: true })
 })
 

@@ -21,7 +21,6 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   profile: [input: string]
-  accountShown: [account: QrLoginProfile]
 }>()
 const platformLabel = computed(() =>
   props.platform ? platformNames[props.platform] : '音乐平台'
@@ -29,8 +28,10 @@ const platformLabel = computed(() =>
 const compact = computed(() => props.platform === 'netease')
 // 扫码状态只显示已确认的当次进度，评论权限以服务端实际授权为准。
 const message = computed(() => {
-  if (props.commentsOutcome === 'granted') return '评论权限已生效，可以发表评论、回复和点赞。'
-  if (props.commentsOutcome === 'missing') return '本次扫码未开通评论权限。勾选「评论互动」后可重新扫码。'
+  if (props.commentsOutcome === 'granted')
+    return '评论权限已生效，可以发表评论、回复和点赞。'
+  if (props.commentsOutcome === 'missing')
+    return '本次扫码未开通评论权限。勾选「评论互动」后可重新扫码。'
   switch (props.status) {
     case 'idle':
     case 'creating':
@@ -60,7 +61,11 @@ const showQr = computed(
 
 <template>
   <section
-    :class="compact ? 'connection-qr @container rounded-[14px] border p-3' : 'mt-5 text-center'"
+    :class="
+      compact
+        ? 'connection-qr @container rounded-[14px] border p-3'
+        : 'mt-5 text-center'
+    "
     aria-label="扫码登录"
   >
     <PlatformLoginQr
@@ -70,23 +75,30 @@ const showQr = computed(
       :loading="status === 'idle' || status === 'creating'"
       :scanned="status === 'scanned'"
       :scan-preview="status === 'scanned' ? scanPreview : null"
-      :account="status === 'authorized' ? profile : null"
       :failed="status === 'error' || status === 'expired'"
       :compact="compact"
       :retry-available="retryAvailable"
-      @account-shown="emit('accountShown', $event)"
     >
-      <template v-if="compact" #title>
+      <template
+        v-if="
+          compact && (status !== 'authorized' || commentsOutcome === 'granted')
+        "
+        #title
+      >
         <h3 class="m-0 mb-1 text-sm font-semibold text-white/95">
-          {{ commentsOutcome === 'granted' ? '授权完成' : status === 'authorized' ? '账号资料' : '扫码确认' }}
+          {{ commentsOutcome === 'granted' ? '授权完成' : '扫码确认' }}
         </h3>
       </template>
       <template #details>
-        <p v-if="compact && !commentsOutcome && status !== 'error' && status !== 'expired'"
-          class="mt-2 mb-0 text-[11px] leading-relaxed text-white/65">
-          {{ rememberPlayback
-            ? '扫码后可同步红心、读取每日推荐与会员权益，并在此 Windows 设备上记住登录。'
-            : '扫码后，本次会话可同步红心，读取每日推荐与会员权益。' }}
+        <p
+          v-if="compact && (status === 'waiting' || status === 'scanned')"
+          class="mt-2 mb-0 text-[11px] leading-relaxed text-white/65"
+        >
+          {{
+            rememberPlayback
+              ? '扫码后可同步红心、读取每日推荐与会员权益，并在此 Windows 设备上记住登录。'
+              : '扫码后，本次会话可同步红心，读取每日推荐与会员权益。'
+          }}
         </p>
       </template>
     </PlatformLoginQr>
@@ -110,7 +122,10 @@ const showQr = computed(
             : '重试读取公开歌单'
       }}</BaseButton
     >
-    <p v-if="!compact" class="mt-4 mb-0 text-[11px] leading-relaxed text-white/55">
+    <p
+      v-if="!compact"
+      class="mt-4 mb-0 text-[11px] leading-relaxed text-white/55"
+    >
       酷狗扫码可关联公开资料，公开歌单可通过分享链接导入。
     </p>
   </section>

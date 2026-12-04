@@ -1,5 +1,10 @@
 import type { MusicPlatform } from '@/api'
-import type { QrLoginProfile, QrLoginResult, QrLoginSession, QrScanPreview } from '@/api/auth'
+import type {
+  QrLoginProfile,
+  QrLoginResult,
+  QrLoginSession,
+  QrScanPreview,
+} from '@/api/auth'
 import { publicAvatar } from '@/services/public-avatar'
 
 export type LoginViewStatus =
@@ -21,7 +26,10 @@ export interface PlatformLoginState {
 }
 
 export interface PlatformLoginApi {
-  authorized?: (profile: QrLoginProfile, grant?: QrLoginResult['playback']) => void | Promise<void>
+  authorized?: (
+    profile: QrLoginProfile,
+    grant?: QrLoginResult['playback']
+  ) => void | Promise<void>
   create: (
     platform: MusicPlatform,
     signal: AbortSignal
@@ -57,8 +65,11 @@ export function createPlatformLoginState(): PlatformLoginState {
 }
 
 // 扫码预览只接受网关明确提供的公开字段，缺少昵称时继续等待确认。
-function readScanPreview(value: QrScanPreview | null | undefined): QrScanPreview | null {
-  const name = typeof value?.displayName === 'string' ? value.displayName.trim() : ''
+function readScanPreview(
+  value: QrScanPreview | null | undefined
+): QrScanPreview | null {
+  const name =
+    typeof value?.displayName === 'string' ? value.displayName.trim() : ''
   if (!name || name.length > 200) return null
   return { displayName: name, avatarUrl: publicAvatar(value?.avatarUrl) }
 }

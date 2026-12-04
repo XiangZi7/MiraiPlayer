@@ -20,26 +20,67 @@ const router = useRouter()
 
 // 打开推荐歌单：沿用发现区的歌单详情路由，平台固定为网易云。
 function openPlaylist(list: PublicPlaylistSummary): void {
-  const path = router.resolve({ name: 'discovery', params: { platform: 'netease', id: list.id } }).fullPath
+  const path = router.resolve({
+    name: 'discovery',
+    params: { platform: 'netease', id: list.id },
+  }).fullPath
   controller()?.navigate('discovery', undefined, false, path)
 }
 </script>
 
 <template>
-  <section class="rec-section" aria-labelledby="home-rec-title">
-    <div class="feat-head m-[24px_2px_12px] flex items-center justify-between gap-2">
-      <h5 id="home-rec-title">推荐歌单 <span class="rec-sub">网易云音乐 · 按你的口味推荐</span></h5>
-      <BaseButton v-if="failed" class="rounded-md px-2 py-1 text-xs text-white/75 hover:bg-white/10 focus-visible:outline-2"
-        :loading="loading" @click="emit('retry')">重试</BaseButton>
+  <section
+    class="rec-section"
+    aria-labelledby="home-rec-title"
+  >
+    <div
+      class="feat-head m-[24px_2px_12px] flex items-center justify-between gap-2"
+    >
+      <h5 id="home-rec-title">
+        推荐歌单 <span class="rec-sub">网易云音乐 · 按你的口味推荐</span>
+      </h5>
+      <BaseButton
+        v-if="failed"
+        class="rounded-md px-2 py-1 text-xs text-white/75 hover:bg-white/10 focus-visible:outline-2"
+        :loading="loading"
+        @click="emit('retry')"
+        >重试</BaseButton
+      >
     </div>
-    <p v-if="loading && !playlists.length" class="rec-state">正在读取推荐歌单…</p>
-    <p v-else-if="failed && !playlists.length" class="rec-state">推荐歌单暂时不可用</p>
-    <div v-else class="rec-rail">
-      <BaseButton v-for="list in playlists.slice(0, 10)" :key="list.id" class="rec-card"
-        :aria-label="'查看《' + list.title + '》'" @click="openPlaylist(list)">
+    <p
+      v-if="loading && !playlists.length"
+      class="rec-state"
+    >
+      正在读取推荐歌单…
+    </p>
+    <p
+      v-else-if="failed && !playlists.length"
+      class="rec-state"
+    >
+      推荐歌单暂时不可用
+    </p>
+    <div
+      v-else
+      class="rec-rail"
+    >
+      <BaseButton
+        v-for="list in playlists.slice(0, 10)"
+        :key="list.id"
+        class="rec-card"
+        :aria-label="'查看《' + list.title + '》'"
+        @click="openPlaylist(list)"
+      >
         <span class="rec-cover">
-          <CoverThumbnail :src="list.coverUrl || defaultCover" :size="148" alt="" />
-          <span class="rec-count" v-if="list.trackCount != null">{{ list.trackCount }} 首</span>
+          <CoverThumbnail
+            :src="list.coverUrl || defaultCover"
+            :size="148"
+            alt=""
+          />
+          <span
+            class="rec-count"
+            v-if="list.trackCount != null"
+            >{{ list.trackCount }} 首</span
+          >
         </span>
         <span class="rec-name">{{ list.title }}</span>
       </BaseButton>
@@ -70,7 +111,9 @@ function openPlaylist(list: PublicPlaylistSummary): void {
   scrollbar-width: none;
   scroll-snap-type: x proximity;
 }
-.rec-rail::-webkit-scrollbar { display: none; }
+.rec-rail::-webkit-scrollbar {
+  display: none;
+}
 .rec-card {
   display: grid;
   gap: 8px;
@@ -102,7 +145,9 @@ function openPlaylist(list: PublicPlaylistSummary): void {
   object-fit: cover;
   transition: transform 220ms ease;
 }
-.rec-card:hover .rec-cover :deep(img) { transform: scale(1.045); }
+.rec-card:hover .rec-cover :deep(img) {
+  transform: scale(1.045);
+}
 .rec-count {
   position: absolute;
   right: 8px;
@@ -125,6 +170,8 @@ function openPlaylist(list: PublicPlaylistSummary): void {
   overflow: hidden;
 }
 @media (prefers-reduced-motion: reduce) {
-  .rec-cover :deep(img) { transition: none; }
+  .rec-cover :deep(img) {
+    transition: none;
+  }
 }
 </style>

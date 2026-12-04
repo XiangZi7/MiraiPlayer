@@ -10,7 +10,16 @@ const props = withDefaults(
     pageCount?: number
     slots?: (number | string)[]
     pageSize?: number
-    unit?: '首' | '个歌单' | '位歌手' | '张专辑' | '个 MV' | '条评论' | '条回复' | '部播客' | '条节目'
+    unit?:
+      | '首'
+      | '个歌单'
+      | '位歌手'
+      | '张专辑'
+      | '个 MV'
+      | '条评论'
+      | '条回复'
+      | '部播客'
+      | '条节目'
     mode?: 'numbered' | 'cursor' | 'load-more'
     hasNext?: boolean
     continues?: boolean
@@ -25,8 +34,15 @@ const emit = defineEmits<{ more: [] }>()
 const root = useTemplateRef<HTMLElement>('root')
 const { t } = useI18n()
 const unitNames = {
-  首: 'songs', 个歌单: 'playlists', 位歌手: 'artists', 张专辑: 'albums', '个 MV': 'videos',
-  条评论: 'comments', 条回复: 'replies', 部播客: 'podcasts', 条节目: 'episodes',
+  首: 'songs',
+  个歌单: 'playlists',
+  位歌手: 'artists',
+  张专辑: 'albums',
+  '个 MV': 'videos',
+  条评论: 'comments',
+  条回复: 'replies',
+  部播客: 'podcasts',
+  条节目: 'episodes',
 } as const
 // 优先使用实际可访问的页码数量，普通列表继续从条数和每页容量计算。
 const pages = computed(
@@ -36,7 +52,9 @@ const pages = computed(
       ? current.value + (props.hasNext ? 1 : 0)
       : Math.ceil((props.total ?? 0) / props.pageSize))
 )
-const pageLabel = computed(() => t(`pagination.labels.${unitNames[props.unit]}`))
+const pageLabel = computed(() =>
+  t(`pagination.labels.${unitNames[props.unit]}`)
+)
 const visible = computed(() =>
   props.mode === 'load-more' ? props.hasNext : pages.value > 1
 )
@@ -141,8 +159,7 @@ function go(page: number): void {
       <span
         v-if="total != null"
         class="pg-total m-[0_8px_0_6px] text-[11px] font-bold whitespace-nowrap opacity-[.6]"
-        >{{ t(`pagination.totals.${unitNames[unit]}`, total) }}</span
-      ><span
+        >{{ t(`pagination.totals.${unitNames[unit]}`, total) }}</span><span
         class="pg-pill pointer-events-none absolute top-[0] left-[0] z-[0] rounded-full opacity-[0]"
         data-slide-pill
         aria-hidden="true"

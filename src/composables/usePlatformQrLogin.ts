@@ -18,7 +18,7 @@ import {
 export function usePlatformQrLogin(
   platform: Ref<MusicPlatform | null>,
   enabled: Ref<boolean>,
-  scopes: Ref<QrLoginScopes>,
+  scopes: Ref<QrLoginScopes>
 ) {
   // 响应式状态：所有字段只用于当前弹窗，不保存账号凭证。
   const state = reactive(createPlatformLoginState())

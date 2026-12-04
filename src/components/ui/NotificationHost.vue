@@ -6,22 +6,41 @@ const host = useTemplateRef<HTMLElement>('host')
 const supportsPopover = typeof HTMLElement.prototype.showPopover === 'function'
 
 // 通知随弹窗层级移动，检查 DOM 已挂载后再放到浏览器顶层。
-watch([host, notificationDialog, () => notification.message], ([element, dialog, message], [, previousDialog]) => {
-  if (!supportsPopover || !element?.isConnected || !message) return
-  if (dialog !== previousDialog && element.matches(':popover-open')) element.hidePopover()
-  if (!element.matches(':popover-open')) element.showPopover()
-}, { flush: 'post' })
+watch(
+  [host, notificationDialog, () => notification.message],
+  ([element, dialog, message], [, previousDialog]) => {
+    if (!supportsPopover || !element?.isConnected || !message) return
+    if (dialog !== previousDialog && element.matches(':popover-open'))
+      element.hidePopover()
+    if (!element.matches(':popover-open')) element.showPopover()
+  },
+  { flush: 'post' }
+)
 
 // 等退出动画结束才移除顶层节点，期间忽略已换成下一条通知的旧回调。
 function hideToast(): void {
   const element = host.value
-  if (!notification.message && supportsPopover && element?.matches(':popover-open')) element.hidePopover()
+  if (
+    !notification.message &&
+    supportsPopover &&
+    element?.matches(':popover-open')
+  )
+    element.hidePopover()
 }
 </script>
 
 <template>
-  <Teleport :to="notificationDialog ?? 'body'" :disabled="!notificationDialog">
-    <div class="sr-only" role="status" aria-atomic="true">{{ notification.message }}</div>
+  <Teleport
+    :to="notificationDialog ?? 'body'"
+    :disabled="!notificationDialog"
+  >
+    <div
+      class="sr-only"
+      role="status"
+      aria-atomic="true"
+    >
+      {{ notification.message }}
+    </div>
     <div
       ref="host"
       class="notification-host pointer-events-none absolute inset-x-4 top-[104px] z-[140] flex justify-center"
@@ -29,13 +48,18 @@ function hideToast(): void {
       :data-in-dialog="notificationDialog ? '' : undefined"
       aria-hidden="true"
     >
-      <Transition name="toast" @after-leave="hideToast">
+      <Transition
+        name="toast"
+        @after-leave="hideToast"
+      >
         <div
           v-if="notification.message"
           class="notification-toast flex max-w-[420px] min-w-0 items-start gap-2.5 rounded-2xl border px-4 py-2.5 text-[13px] leading-5 font-semibold [overflow-wrap:anywhere] text-white"
         >
           <span
-            :class="notification.type === 'error' ? 'bg-red-400' : 'bg-emerald-300'"
+            :class="
+              notification.type === 'error' ? 'bg-red-400' : 'bg-emerald-300'
+            "
             class="mt-[7px] size-1.5 shrink-0 rounded-full"
           />
           <span>{{ notification.message }}</span>

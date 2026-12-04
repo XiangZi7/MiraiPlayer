@@ -16,7 +16,8 @@ import type { SourceTrack } from '@/types/prototype'
 const icons = {
   play: 'm8 5 12 7-12 7z',
   next: 'm4 5 8 7-8 7zM15 5v14m5-14v14',
-  radio: 'M12 12h.01M8.5 8.5a5 5 0 0 0 0 7m7-7a5 5 0 0 1 0 7M6 6a8.5 8.5 0 0 0 0 12M18 6a8.5 8.5 0 0 1 0 12',
+  radio:
+    'M12 12h.01M8.5 8.5a5 5 0 0 0 0 7m7-7a5 5 0 0 1 0 7M6 6a8.5 8.5 0 0 0 0 12M18 6a8.5 8.5 0 0 1 0 12',
   heart:
     'M20.8 5.6a5.2 5.2 0 0 0-7.4 0L12 7l-1.4-1.4a5.2 5.2 0 1 0-7.4 7.4L12 22l8.8-9a5.2 5.2 0 0 0 0-7.4Z',
   video: 'M4 5h16v14H4zm6 4 5 3-5 3z',
@@ -47,7 +48,10 @@ export function useTrackContext() {
   }
 
   // 直接打开目录给出的 MV，缺少编号时仅在菜单命令执行后核查所选歌曲的关联视频。
-  async function findAndOpenMv(track: SourceTrack, queueIndex?: number): Promise<void> {
+  async function findAndOpenMv(
+    track: SourceTrack,
+    queueIndex?: number
+  ): Promise<void> {
     activeMvLookup?.abort()
     const source = track.catalog
     if (!source || !controller()) return
@@ -56,7 +60,8 @@ export function useTrackContext() {
       openMv(source.platform, knownId)
       return
     }
-    const edition = source.platform === 'kugou' ? source.kugouAlbumAudioId : undefined
+    const edition =
+      source.platform === 'kugou' ? source.kugouAlbumAudioId : undefined
     if (edition === null) {
       notify('这首酷狗歌曲有多个发行版本，请从对应专辑选择曲目后再查找 MV。')
       return
@@ -82,25 +87,36 @@ export function useTrackContext() {
       state.page === page &&
       (page !== 'search' ||
         (state.queryRevision === queryRevision &&
-          state.searchPlatform === searchPlatform && state.searchKind === searchKind)) &&
-      (queueIndex === undefined || (state.queue === queue && queue?.includes(queueIndex))) &&
+          state.searchPlatform === searchPlatform &&
+          state.searchKind === searchKind)) &&
+      (queueIndex === undefined ||
+        (state.queue === queue && queue?.includes(queueIndex))) &&
       track.catalog === source &&
       catalogPlaybackKey(source) === key &&
       (source.platform !== 'kugou' || source.kugouAlbumAudioId === edition)
     const stop = watch(
       isCurrent,
-      current => { if (!current) request.abort() },
+      current => {
+        if (!current) request.abort()
+      },
       { flush: 'sync' }
     )
     // 菜单已恢复原焦点，Escape 仍可取消查询，不拦截其他界面的退出操作。
     window.addEventListener(
       'keydown',
-      event => { if (event.key === 'Escape') request.abort() },
+      event => {
+        if (event.key === 'Escape') request.abort()
+      },
       { capture: true, signal: request.signal }
     )
 
     try {
-      const result = await getTrackMv(source.platform, source.id, request.signal, edition)
+      const result = await getTrackMv(
+        source.platform,
+        source.id,
+        request.signal,
+        edition
+      )
       if (request.signal.aborted || !isCurrent()) return
       if (result.status === 'found') openMv(source.platform, result.id)
       else if (result.status === 'unsupported')
@@ -108,7 +124,10 @@ export function useTrackContext() {
       else notify('平台没有返回这首歌曲关联的 MV。')
     } catch (error) {
       if (!request.signal.aborted && isCurrent())
-        notify(error instanceof Error ? error.message : '查找 MV 失败，请重试。', 'error')
+        notify(
+          error instanceof Error ? error.message : '查找 MV 失败，请重试。',
+          'error'
+        )
     } finally {
       stop()
       request.abort()
@@ -146,7 +165,10 @@ export function useTrackContext() {
   }
 
   // 队列菜单绑定一个真实位置，曲目移走或队列替换后旧操作失效。
-  function queueEdits(index: number, queuePosition?: number): ContextMenuEntry[] {
+  function queueEdits(
+    index: number,
+    queuePosition?: number
+  ): ContextMenuEntry[] {
     const queue = state.queue
     if (!queue) return []
     const position = computed(() => {
@@ -154,8 +176,11 @@ export function useTrackContext() {
       if (queuePosition === undefined) return queue.indexOf(index)
       return queue[queuePosition] === index ? queuePosition : -1
     })
-    const playingPosition = computed(() => queue[state.queuePosition] === state.idx
-      ? state.queuePosition : queue.indexOf(state.idx))
+    const playingPosition = computed(() =>
+      queue[state.queuePosition] === state.idx
+        ? state.queuePosition
+        : queue.indexOf(state.idx)
+    )
 
     // 拖放接口使用移除前的插槽，向下移动一首需插到下一首之后。
     const move = (step: -1 | 1): void => {
@@ -170,14 +195,18 @@ export function useTrackContext() {
         id: 'move-up',
         label: '上移一位',
         icon: icons.up,
-        get disabled() { return position.value <= 0 },
+        get disabled() {
+          return position.value <= 0
+        },
         action: () => move(-1),
       },
       {
         id: 'move-down',
         label: '下移一位',
         icon: icons.down,
-        get disabled() { return position.value < 0 || position.value >= queue.length - 1 },
+        get disabled() {
+          return position.value < 0 || position.value >= queue.length - 1
+        },
         action: () => move(1),
       },
       {
@@ -185,9 +214,12 @@ export function useTrackContext() {
         label: '移出队列',
         icon: icons.remove,
         danger: true,
-        get disabled() { return position.value < 0 || position.value === playingPosition.value },
+        get disabled() {
+          return position.value < 0 || position.value === playingPosition.value
+        },
         action: () => {
-          if (position.value >= 0) controller()?.removeQueue(index, position.value)
+          if (position.value >= 0)
+            controller()?.removeQueue(index, position.value)
         },
       },
     ]
@@ -215,12 +247,16 @@ export function useTrackContext() {
         id: 'play-next',
         label: '下一首播放',
         icon: icons.next,
-        disabled: !canPlay || (index >= 0 && index === state.idx && (
-          queuePosition === undefined || queuePosition === state.queuePosition
-        )),
+        disabled:
+          !canPlay ||
+          (index >= 0 &&
+            index === state.idx &&
+            (queuePosition === undefined ||
+              queuePosition === state.queuePosition)),
         action: () => {
           const target = resolveTrack(track)
-          if (target !== undefined) controller()?.playNext(target, queuePosition)
+          if (target !== undefined)
+            controller()?.playNext(target, queuePosition)
         },
       },
     ]
@@ -229,7 +265,9 @@ export function useTrackContext() {
       playback.push({
         id: 'relocate-local',
         label: '重新定位文件',
-        get disabled() { return location.activeId !== null },
+        get disabled() {
+          return location.activeId !== null
+        },
         action: () => relocate(track),
       })
     }
@@ -259,7 +297,8 @@ export function useTrackContext() {
       },
     ]
     const knownMv = source && catalogMvId(source)
-    const canLookUpMv = source &&
+    const canLookUpMv =
+      source &&
       catalogMvCapabilities.value?.[source.platform]?.trackLookup !== false &&
       (source.platform !== 'kugou' || source.kugouAlbumAudioId !== null)
     if (source && (knownMv || canLookUpMv)) {
@@ -270,7 +309,11 @@ export function useTrackContext() {
         action: () => findAndOpenMv(track, queueIndex),
       })
     }
-    return [playback, info, queueIndex === undefined ? [] : queueEdits(queueIndex, queuePosition)]
+    return [
+      playback,
+      info,
+      queueIndex === undefined ? [] : queueEdits(queueIndex, queuePosition),
+    ]
   }
 
   return { sections }

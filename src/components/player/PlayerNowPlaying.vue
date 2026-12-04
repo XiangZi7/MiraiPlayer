@@ -46,7 +46,9 @@ async function openSource(event: MouseEvent): Promise<void> {
         class="r-glow absolute inset-[14%_8%_-6%] z-[-1] rounded-full opacity-[.55]"
         data-glow
       ></div>
-      <img decoding="async" loading="lazy"
+      <img
+        decoding="async"
+        loading="lazy"
         class="r-cover aspect-square w-full rounded-[20px] object-cover"
         data-cover
         alt="专辑封面"
@@ -56,7 +58,11 @@ async function openSource(event: MouseEvent): Promise<void> {
       <div>
         <h4 data-title></h4>
         <p data-artist></p>
-        <small class="track-subtitle" data-track-subtitle hidden></small>
+        <small
+          class="track-subtitle"
+          data-track-subtitle
+          hidden
+        ></small>
       </div>
       <BaseButton
         class="heart grid h-[36px] w-[36px] flex-none place-items-center rounded-full border-none bg-transparent text-inherit"
@@ -96,14 +102,18 @@ async function openSource(event: MouseEvent): Promise<void> {
         >打开原平台</a
       >
     </div>
-    <div v-if="canRelocate(currentTrack)" class="mt-[10px] flex flex-wrap items-center gap-2 text-xs">
+    <div
+      v-if="canRelocate(currentTrack)"
+      class="mt-[10px] flex flex-wrap items-center gap-2 text-xs"
+    >
       <span>本机音频不可用</span>
       <BaseButton
         class="rounded-md border border-white/20 bg-white/5 px-2 py-1.5 font-semibold hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2"
         :loading="location.activeId === currentTrack?.localAudio?.localId"
         :disabled="location.activeId !== null"
         @click="relocate(currentTrack)"
-      >重新定位文件</BaseButton>
+        >重新定位文件</BaseButton
+      >
     </div>
     <div
       class="lyricbox mt-[12px] hidden p-[13px_14px] text-[13px] leading-[1.95] font-semibold"

@@ -27,7 +27,10 @@ const likedIndices = computed(() =>
     <div class="flex h-full min-h-0 flex-col">
       <!-- 页头波普点缀：与详情页同一半调配方，只铺标签条与排序条一带。 -->
       <div class="lib-pop-head">
-        <span class="lib-pop-dots pop-halftone" aria-hidden="true" />
+        <span
+          class="lib-pop-dots pop-halftone"
+          aria-hidden="true"
+        />
         <!-- 页面分类与排序组件：复用公共标签条和原稿滑动胶囊。 -->
         <LibraryTabs flush />
         <!-- 收藏与最近播放共用紧凑排序布局，分类标签已说明当前页面。 -->
@@ -60,10 +63,16 @@ const likedIndices = computed(() =>
         </div>
       </div>
       <!-- 歌曲列表组件：统一曲目选择、排序、分页及播放状态。 -->
-      <Transition name="favorite-source" mode="out-in" :css="state.settings.motion">
+      <Transition
+        name="favorite-source"
+        mode="out-in"
+        :css="state.settings.motion"
+      >
         <TrackList
           :key="source"
-          :indices="source === 'legacy' ? library.legacyFavoriteIndices : likedIndices"
+          :indices="
+            source === 'legacy' ? library.legacyFavoriteIndices : likedIndices
+          "
           list-key="liked"
           fit-height
           empty-icon="heart"
@@ -77,15 +86,25 @@ const likedIndices = computed(() =>
 
 <style scoped>
 @media (prefers-reduced-motion: no-preference) {
-  .favorite-source-enter-active, .favorite-source-leave-active { transition: opacity 180ms ease; }
-  .favorite-source-enter-from, .favorite-source-leave-to { opacity: 0; }
+  .favorite-source-enter-active,
+  .favorite-source-leave-active {
+    transition: opacity 180ms ease;
+  }
+  .favorite-source-enter-from,
+  .favorite-source-leave-to {
+    opacity: 0;
+  }
 }
 /* 页头半调点阵：与歌手详情页同一配方（点阵色 9%、同尺寸），只铺页头带。 */
-.lib-pop-head { position: relative; }
+.lib-pop-head {
+  position: relative;
+}
 .lib-pop-dots {
   position: absolute;
   inset: -4px -8px;
   --pop-halftone-color: rgb(255 255 255 / 9%);
 }
-.lib-pop-head > :not(.lib-pop-dots) { position: relative; }
+.lib-pop-head > :not(.lib-pop-dots) {
+  position: relative;
+}
 </style>

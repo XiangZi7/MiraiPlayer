@@ -1,6 +1,10 @@
 import { invoke } from '@tauri-apps/api/core'
 import type { CatalogPlaylist, CatalogTrack } from '@/api'
-import { tuneWeaveAccounts, tuneWeaveDesktop, type KugouEdition } from '@/services/player/tuneweave-session'
+import {
+  tuneWeaveAccounts,
+  tuneWeaveDesktop,
+  type KugouEdition,
+} from '@/services/player/tuneweave-session'
 
 interface KugouIdentity {
   uid: string
@@ -53,40 +57,66 @@ export function kugouAccountPlaylistId(source: KugouPlaylistSource): string {
 // 检查请求使用的 UID 和版型仍是当前桌面授权。
 function assertActive(identity: KugouIdentity): void {
   const active = currentKugouIdentity()
-  if (!active || active.uid !== identity.uid || active.edition !== identity.edition)
+  if (
+    !active ||
+    active.uid !== identity.uid ||
+    active.edition !== identity.edition
+  )
     throw new Error('酷狗桌面账号已切换，请重新打开歌单。')
 }
 
 // 在原生校验之外确认各页连续、快照一致，防止重连后合并两份列表。
-function validatePage(page: NativePage, identity: KugouIdentity, offset: number, count: number, snapshotId?: string): void {
+function validatePage(
+  page: NativePage,
+  identity: KugouIdentity,
+  offset: number,
+  count: number,
+  snapshotId?: string
+): void {
   if (
-    page.uid !== identity.uid || page.edition !== identity.edition ||
-    typeof page.snapshotId !== 'string' || !page.snapshotId ||
+    page.uid !== identity.uid ||
+    page.edition !== identity.edition ||
+    typeof page.snapshotId !== 'string' ||
+    !page.snapshotId ||
     (snapshotId !== undefined && page.snapshotId !== snapshotId) ||
-    !Number.isSafeInteger(page.total) || page.total < offset + count ||
+    !Number.isSafeInteger(page.total) ||
+    page.total < offset + count ||
     page.nextOffset !== (offset + count < page.total ? offset + count : null) ||
     (count === 0 && offset < page.total)
-  ) throw new Error(invalidPage)
+  )
+    throw new Error(invalidPage)
 }
 
 // 按 TuneWeave 目录原序读取一页自建及收藏歌单。
 export async function listKugouAccountPlaylists(
-  identity: KugouIdentity, offset: number, signal: AbortSignal, snapshotId?: string
+  identity: KugouIdentity,
+  offset: number,
+  signal: AbortSignal,
+  snapshotId?: string
 ): Promise<KugouAccountPlaylistPage> {
   assertActive(identity)
   const account = tuneWeaveAccounts.kugou
   signal.throwIfAborted()
-  const page = await invoke<KugouAccountPlaylistPage>('tuneweave_kugou_account_playlists', {
-    ...identity, offset, limit: kugouPlaylistPageSize,
-  })
+  const page = await invoke<KugouAccountPlaylistPage>(
+    'tuneweave_kugou_account_playlists',
+    {
+      ...identity,
+      offset,
+      limit: kugouPlaylistPageSize,
+    }
+  )
   signal.throwIfAborted()
-  if (tuneWeaveAccounts.kugou !== account) throw new Error('酷狗桌面账号已切换，请重新打开歌单。')
+  if (tuneWeaveAccounts.kugou !== account)
+    throw new Error('酷狗桌面账号已切换，请重新打开歌单。')
   validatePage(page, identity, offset, page.items.length, snapshotId)
   return page
 }
 
 // 逐页核对账号、歌单引用、总量和快照，只向调用方提交读取完成的全部曲目。
-export async function readKugouAccountPlaylist(source: KugouPlaylistSource, signal: AbortSignal): Promise<CatalogTrack[]> {
+export async function readKugouAccountPlaylist(
+  source: KugouPlaylistSource,
+  signal: AbortSignal
+): Promise<CatalogTrack[]> {
   assertActive(source)
   const account = tuneWeaveAccounts.kugou
   const tracks: CatalogTrack[] = []
@@ -95,14 +125,25 @@ export async function readKugouAccountPlaylist(source: KugouPlaylistSource, sign
   let offset = 0
   do {
     signal.throwIfAborted()
-    const page: NativeTrackPage = await invoke('tuneweave_kugou_account_playlist_tracks', {
-      ...source, offset, limit: 60, snapshotId,
-    })
+    const page: NativeTrackPage = await invoke(
+      'tuneweave_kugou_account_playlist_tracks',
+      {
+        ...source,
+        offset,
+        limit: 60,
+        snapshotId,
+      }
+    )
     signal.throwIfAborted()
-    if (tuneWeaveAccounts.kugou !== account) throw new Error('酷狗桌面账号已切换，请重新打开歌单。')
+    if (tuneWeaveAccounts.kugou !== account)
+      throw new Error('酷狗桌面账号已切换，请重新打开歌单。')
     validatePage(page, source, offset, page.tracks.length, snapshotId)
-    if (page.reference !== source.reference || (total !== undefined && page.total !== total) ||
-      page.tracks.some(track => track.platform !== 'kugou')) throw new Error(invalidPage)
+    if (
+      page.reference !== source.reference ||
+      (total !== undefined && page.total !== total) ||
+      page.tracks.some(track => track.platform !== 'kugou')
+    )
+      throw new Error(invalidPage)
     tracks.push(...page.tracks)
     total = page.total
     snapshotId = page.snapshotId
@@ -115,14 +156,23 @@ export async function readKugouAccountPlaylist(source: KugouPlaylistSource, sign
 
 // 私人歌单保存可重取的原生引用和完整曲目副本，来源信息中没有登录凭据或签名音源。
 export async function importKugouAccountPlaylist(
-  identity: KugouIdentity, item: KugouAccountPlaylist, signal: AbortSignal,
+  identity: KugouIdentity,
+  item: KugouAccountPlaylist,
+  signal: AbortSignal
 ): Promise<CatalogPlaylist & { accountSource: KugouPlaylistSource }> {
   const accountSource = { ...identity, reference: item.reference }
   const tracks = await readKugouAccountPlaylist(accountSource, signal)
   return {
-    platform: 'kugou', id: kugouAccountPlaylistId(accountSource), title: item.title,
-    coverUrl: item.coverUrl, sourceUrl: '', pageNum: 1, pageSize: tracks.length || 1,
-    total: tracks.length, tracks, accountSource,
+    platform: 'kugou',
+    id: kugouAccountPlaylistId(accountSource),
+    title: item.title,
+    coverUrl: item.coverUrl,
+    sourceUrl: '',
+    pageNum: 1,
+    pageSize: tracks.length || 1,
+    total: tracks.length,
+    tracks,
+    accountSource,
     favoriteOwnerId: item.systemRole === 'favorites' ? identity.uid : undefined,
   }
 }

@@ -24,13 +24,19 @@ function fallbackCover(event: Event): void {
 </script>
 
 <template>
-  <article class="tile home-artists artist-tile" aria-labelledby="home-artist-title">
+  <article
+    class="tile home-artists artist-tile"
+    aria-labelledby="home-artist-title"
+  >
     <div class="artist-head">
       <h3 id="home-artist-title">歌手选听</h3>
       <span class="artist-sub">来自公开歌单的高频歌手</span>
     </div>
     <!-- 歌手以圆形头像横排，点任意一位直接播放其选听曲目。 -->
-    <div v-if="picks.length" class="artist-strip">
+    <div
+      v-if="picks.length"
+      class="artist-strip"
+    >
       <BaseButton
         v-for="pick in picks"
         :key="pick.name"
@@ -39,25 +45,59 @@ function fallbackCover(event: Event): void {
         :aria-label="'播放' + pick.name + '的 ' + pick.songs.length + ' 首歌曲'"
         @click="emit('play', pick.songs)"
       >
-        <span class="record" aria-hidden="true">
+        <span
+          class="record"
+          aria-hidden="true"
+        >
           <span class="record-label">
             {{ [...pick.name][0] }}
-            <CoverThumbnail v-if="pick.cover" :key="pick.cover" :src="pick.cover" :size="46" alt="" loading="lazy" @error="fallbackCover" />
+            <CoverThumbnail
+              v-if="pick.cover"
+              :key="pick.cover"
+              :src="pick.cover"
+              :size="46"
+              alt=""
+              loading="lazy"
+              @error="fallbackCover"
+            />
           </span>
         </span>
         <span class="artist-meta">
           <b>{{ pick.name }}</b>
           <span>选听 {{ pick.songs.length }} 首</span>
         </span>
-        <span class="artist-play" aria-hidden="true">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z" /></svg>
+        <span
+          class="artist-play"
+          aria-hidden="true"
+        >
+          <svg
+            width="12"
+            height="12"
+            viewBox="0 0 24 24"
+            fill="currentColor"
+          >
+            <path d="M8 5.5v13l11-6.5z" />
+          </svg>
         </span>
       </BaseButton>
     </div>
-    <div v-else-if="loading" class="artist-strip" aria-hidden="true">
-      <div v-for="slot in 3" :key="slot" class="artist-pick artist-skeleton"></div>
+    <div
+      v-else-if="loading"
+      class="artist-strip"
+      aria-hidden="true"
+    >
+      <div
+        v-for="slot in 3"
+        :key="slot"
+        class="artist-pick artist-skeleton"
+      ></div>
     </div>
-    <p v-else class="artist-empty">暂无歌手选听，公开歌单恢复后这里会按歌手聚合曲目。</p>
+    <p
+      v-else
+      class="artist-empty"
+    >
+      暂无歌手选听，公开歌单恢复后这里会按歌手聚合曲目。
+    </p>
   </article>
 </template>
 
@@ -115,7 +155,11 @@ function fallbackCover(event: Event): void {
 }
 .liquid-win .artist-pick {
   border-color: rgb(255 255 255 / 22%);
-  background: linear-gradient(155deg, rgb(255 255 255 / 12%), rgb(255 255 255 / 4%));
+  background: linear-gradient(
+    155deg,
+    rgb(255 255 255 / 12%),
+    rgb(255 255 255 / 4%)
+  );
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 20%);
 }
 .artist-pick:hover,

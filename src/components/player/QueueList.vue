@@ -1,7 +1,14 @@
 <script lang="ts">
 // 一行含底部间距，用于虚拟滚动及搜索面板的可见高度估算。
 export const queueRowHeight = 53
-const navigationKeys = new Set(['ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'])
+const navigationKeys = new Set([
+  'ArrowUp',
+  'ArrowDown',
+  'Home',
+  'End',
+  'PageUp',
+  'PageDown',
+])
 
 // 队列入口和已展开的列表使用相同的导航按键。
 export function isQueueNavigationKey(key: string): boolean {
@@ -43,8 +50,11 @@ const queueRows = computed(() => {
     return { index, position, key: `${index}:${occurrence}` }
   })
 })
-const currentPosition = computed(() => state.queue?.[state.queuePosition] === state.idx
-  ? state.queuePosition : state.queue?.indexOf(state.idx) ?? -1)
+const currentPosition = computed(() =>
+  state.queue?.[state.queuePosition] === state.idx
+    ? state.queuePosition
+    : (state.queue?.indexOf(state.idx) ?? -1)
+)
 const keyword = computed(() =>
   (props.search ?? '').normalize('NFKC').trim().toLowerCase()
 )
@@ -86,7 +96,9 @@ async function reveal(
   )
     scrollTo(position, { block: 'nearest', behavior: 'instant' })
   await nextTick()
-  const selector = `[data-qpos="${row.position}"]` + (focus === 'more' ? ' [data-queue-more]' : '')
+  const selector =
+    `[data-qpos="${row.position}"]` +
+    (focus === 'more' ? ' [data-queue-more]' : '')
   const element = viewport.querySelector<HTMLElement>(selector)
   if (!element?.getClientRects().length) return false
   if (focus) element.focus({ preventScroll: true })
@@ -94,7 +106,10 @@ async function reveal(
 }
 // 队列工具按实际位置定位，被当前条件筛掉时交给调用方处理焦点。
 function revealPosition(position: number, focus = true): Promise<boolean> {
-  return reveal(results.value.findIndex(row => row.position === position), focus)
+  return reveal(
+    results.value.findIndex(row => row.position === position),
+    focus
+  )
 }
 // 用户点击定位时聚焦当前行，首次打开弹层时只调整可见区域。
 function revealCurrent(focus = true): Promise<boolean> {
@@ -112,19 +127,24 @@ watch(queueRows, async (rows, previous) => {
   await nextTick()
   const active = document.activeElement
   if (
-    queueRows.value !== rows || !viewport.isConnected ||
+    queueRows.value !== rows ||
+    !viewport.isConnected ||
     (active !== focused && active !== document.body && active !== viewport)
-  ) return
+  )
+    return
   if (!resultCount.value) {
     viewport.focus({ preventScroll: true })
     return
   }
   const removed = state.queueRemoval
-  const newPosition = removed?.position === oldRow?.position && removed?.index === oldRow?.index
-    ? -1 : results.value.findIndex(item => item.key === oldRow?.key)
-  const position = newPosition >= 0
-    ? newPosition
-    : Math.min(oldPosition, resultCount.value - 1)
+  const newPosition =
+    removed?.position === oldRow?.position && removed?.index === oldRow?.index
+      ? -1
+      : results.value.findIndex(item => item.key === oldRow?.key)
+  const position =
+    newPosition >= 0
+      ? newPosition
+      : Math.min(oldPosition, resultCount.value - 1)
   await reveal(position, focus)
 })
 // 弹出队列直接显示当前曲目，侧栏保持自己的滚动位置。
@@ -158,23 +178,32 @@ function browse(event: KeyboardEvent): void {
       target = (position + 1) % length
       break
     default: {
-      const page = Math.max(1, Math.floor(viewport.clientHeight / queueRowHeight))
+      const page = Math.max(
+        1,
+        Math.floor(viewport.clientHeight / queueRowHeight)
+      )
       const firstVisible = Math.floor(viewport.scrollTop / queueRowHeight)
       const anchor = position < 0 ? firstVisible : position
       const offset = event.key === 'PageUp' ? -page : page
       target = Math.max(0, Math.min(anchor + offset, length - 1))
       if (target !== anchor)
-        scrollTo(Math.max(0, firstVisible + target - anchor), { behavior: 'instant' })
+        scrollTo(Math.max(0, firstVisible + target - anchor), {
+          behavior: 'instant',
+        })
     }
   }
   void reveal(target)
 }
 // 修改搜索条件后从结果首行展示，输入框继续接收键盘输入。
-watch(keyword, () => {
-  menu.value?.close()
-  end()
-  scrollTo(0, { behavior: 'instant' })
-}, { flush: 'post' })
+watch(
+  keyword,
+  () => {
+    menu.value?.close()
+    end()
+    scrollTo(0, { behavior: 'instant' })
+  },
+  { flush: 'post' }
+)
 // 全屏气泡的离场期间保留内容，下次展开时重新定位。
 watch(
   () => props.showCurrent,
@@ -191,7 +220,13 @@ watch(
 function containsMenu(target: EventTarget | null): boolean {
   return menu.value?.contains(target) ?? false
 }
-defineExpose({ browse, containsMenu, resultCount, revealCurrent, revealPosition })
+defineExpose({
+  browse,
+  containsMenu,
+  resultCount,
+  revealCurrent,
+  revealPosition,
+})
 const drag = reactive({
   /** 正在拖动的真实队列位置。 */ source: null as number | null,
   /** 拖放指针所在的真实队列位置。 */ over: null as number | null,
@@ -225,21 +260,32 @@ function end(): void {
 }
 
 // 整份队列替换时放弃旧队列上仍在进行的拖动与曲目菜单。
-watch(() => state.queue, () => {
-  end()
-  menu.value?.close(true)
-})
+watch(
+  () => state.queue,
+  () => {
+    end()
+    menu.value?.close(true)
+  }
+)
 
 // 在原队列内移动一个位置上的曲目，保留其他歌曲的相对顺序。
 function drop(event: DragEvent, position: number): void {
   event.preventDefault()
-  if (drag.source !== null && drag.source !== position && drag.over === position)
+  if (
+    drag.source !== null &&
+    drag.source !== position &&
+    drag.over === position
+  )
     controller()?.moveQueue(drag.source, position + Number(drag.after))
   end()
 }
 
 // 菜单接收当前项在完整队列的位置，让重复歌曲各自保留一套操作。
-function openMenu(event: MouseEvent | KeyboardEvent, index: number, position: number): void {
+function openMenu(
+  event: MouseEvent | KeyboardEvent,
+  index: number,
+  position: number
+): void {
   if (!menu.value?.handles(event)) return
   const track = tracks[index]
   const entry = event.currentTarget
@@ -255,7 +301,10 @@ function openMenu(event: MouseEvent | KeyboardEvent, index: number, position: nu
     label: `《${track.title}》的队列操作`,
     sections: sections(
       track,
-      () => { if (state.queue?.[position] === index) controller()?.selectQueuePosition(position) },
+      () => {
+        if (state.queue?.[position] === index)
+          controller()?.selectQueuePosition(position)
+      },
       index,
       position
     ),
@@ -366,7 +415,11 @@ function openMenu(event: MouseEvent | KeyboardEvent, index: number, position: nu
           title="更多操作"
           :aria-label="`《${tracks[index]!.title}》的更多操作`"
           aria-haspopup="menu"
-          :aria-expanded="menu?.activeToggleTrigger?.closest('[data-qpos]')?.getAttribute('data-qpos') === String(position)"
+          :aria-expanded="
+            menu?.activeToggleTrigger
+              ?.closest('[data-qpos]')
+              ?.getAttribute('data-qpos') === String(position)
+          "
           @click.stop="openMenu($event, index, position)"
           ><svg
             viewBox="0 0 24 24"

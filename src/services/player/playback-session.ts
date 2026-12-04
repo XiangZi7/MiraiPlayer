@@ -14,7 +14,15 @@ export const rememberPlayback =
     ['127.0.0.1', 'localhost', '[::1]'].includes(service.hostname))
 const server = service.href
 export const playbackAccount = shallowRef<
-  (QrLoginProfile & { badge: string; favorites: boolean; history: boolean; library: boolean; collections: boolean; comments: boolean }) | null
+  | (QrLoginProfile & {
+      badge: string
+      favorites: boolean
+      history: boolean
+      library: boolean
+      collections: boolean
+      comments: boolean
+    })
+  | null
 >(null)
 // 只有主动切换或撤销身份才丢弃当前音源，启动恢复不会打断首次点播。
 export const playbackRevision = shallowRef(0)
@@ -49,7 +57,7 @@ export async function previousPlaybackToken(): Promise<string> {
   const version = generation
   await vaultWrites
   const saved = await readCredential().catch(() => null)
-  return version === generation ? saved?.token ?? '' : playbackBearer()
+  return version === generation ? (saved?.token ?? '') : playbackBearer()
 }
 
 // 串行写入系统凭据，快速切换或解绑时最后一次操作生效。

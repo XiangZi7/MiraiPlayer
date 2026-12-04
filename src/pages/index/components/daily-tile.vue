@@ -21,7 +21,12 @@ const props = defineProps<{
   // 当前曲目的目录键，用于在迷你行里标出正在播放的那一首。
   currentKey: string
 }>()
-const emit = defineEmits<{ play: []; retry: []; open: []; playTrack: [position: number] }>()
+const emit = defineEmits<{
+  play: []
+  retry: []
+  open: []
+  playTrack: [position: number]
+}>()
 const { state: playerState } = usePlayer()
 const state = reactive({
   // 已加载失败的封面地址，大封面与迷你行统一回退通用封面。
@@ -42,7 +47,9 @@ const cover = computed(() => {
 const preview = computed(() => props.songs.slice(0, 6))
 // 背景色wash跟随主打封面的主色，无真实封面时保持中性深底。
 const washStyle = computed<CSSProperties | undefined>(() =>
-  state.accent ? ({ '--tile-accent': state.accent } as CSSProperties) : undefined
+  state.accent
+    ? ({ '--tile-accent': state.accent } as CSSProperties)
+    : undefined
 )
 
 // 记录加载失败的封面地址，tile 内所有使用处随之回退。
@@ -58,12 +65,17 @@ function coverSource(source?: string): string {
 
 // 判断一首迷你行是否为当前曲目，命中时行高亮并显示律动条。
 function isActive(song: SourceTrack): boolean {
-  return !!props.currentKey && !!song.catalog && catalogKey(song.catalog) === props.currentKey
+  return (
+    !!props.currentKey &&
+    !!song.catalog &&
+    catalogKey(song.catalog) === props.currentKey
+  )
 }
 
 // 主打卡片仅在首页露出时为第一首封面取色，全屏覆盖和路由切走时暂停取样。
 watch(
-  () => playerState.page === 'home' && !playerState.stage ? cover.value : undefined,
+  () =>
+    playerState.page === 'home' && !playerState.stage ? cover.value : undefined,
   async (source, _, onCleanup) => {
     if (!source) return
     let current = true
@@ -87,10 +99,23 @@ function onPlay(): void {
 </script>
 
 <template>
-  <article class="tile daily-tile" :style="washStyle" aria-labelledby="daily-tile-title">
+  <article
+    class="tile daily-tile"
+    :style="washStyle"
+    aria-labelledby="daily-tile-title"
+  >
     <!-- 背景：主打封面重模糊压暗作色wash，内容层在其上保持可读。 -->
-    <div class="daily-wash" aria-hidden="true">
-      <CoverThumbnail v-if="cover !== defaultCover" :src="cover" :size="152" alt="" @error="markCoverFailed(songs[0]?.cover)" />
+    <div
+      class="daily-wash"
+      aria-hidden="true"
+    >
+      <CoverThumbnail
+        v-if="cover !== defaultCover"
+        :src="cover"
+        :size="152"
+        alt=""
+        @error="markCoverFailed(songs[0]?.cover)"
+      />
     </div>
     <div class="daily-body">
       <div class="daily-head">
@@ -98,13 +123,31 @@ function onPlay(): void {
         <span class="daily-source">{{ sourceLabel }}</span>
       </div>
       <div class="daily-main">
-        <CoverThumbnail class="daily-cover" :src="cover" :size="152" alt="" @error="markCoverFailed(songs[0]?.cover)" />
+        <CoverThumbnail
+          class="daily-cover"
+          :src="cover"
+          :size="152"
+          alt=""
+          @error="markCoverFailed(songs[0]?.cover)"
+        />
         <div class="daily-info">
           <h3 id="daily-tile-title">今日主打歌单</h3>
           <p class="daily-meta">
-            <template v-if="songs.length">{{ songs.length }} 首歌<template v-if="duration"> · 共 {{ duration }}</template></template>
-            <template v-else>{{ loading ? '正在读取推荐…' : '暂无可播放的推荐曲目' }}</template>
-            <button v-if="retryAccount" class="ml-2 rounded underline underline-offset-2 focus-visible:outline-2" @click="emit('retry')">重试账号推荐</button>
+            <template v-if="songs.length"
+              >{{ songs.length }} 首歌<template v-if="duration">
+                · 共 {{ duration }}</template
+              ></template
+            >
+            <template v-else>{{
+              loading ? '正在读取推荐…' : '暂无可播放的推荐曲目'
+            }}</template>
+            <button
+              v-if="retryAccount"
+              class="ml-2 rounded underline underline-offset-2 focus-visible:outline-2"
+              @click="emit('retry')"
+            >
+              重试账号推荐
+            </button>
           </p>
           <div class="daily-actions">
             <BaseButton
@@ -115,50 +158,125 @@ function onPlay(): void {
               :title="pending ? '正在获取音频，点击取消' : undefined"
               @click="onPlay"
             >
-              <span v-if="pending" class="banner-pending" aria-hidden="true"></span>
-              <svg v-else-if="!loading" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                <path :d="playing ? 'M6 5h4v14H6zM14 5h4v14h-4z' : 'M8 5.5v13l11-6.5z'" />
+              <span
+                v-if="pending"
+                class="banner-pending"
+                aria-hidden="true"
+              ></span>
+              <svg
+                v-else-if="!loading"
+                viewBox="0 0 24 24"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <path
+                  :d="
+                    playing ? 'M6 5h4v14H6zM14 5h4v14h-4z' : 'M8 5.5v13l11-6.5z'
+                  "
+                />
               </svg>
               {{ actionLabel }}
             </BaseButton>
-            <BaseButton class="daily-ghost" @click="emit('open')">
+            <BaseButton
+              class="daily-ghost"
+              @click="emit('open')"
+            >
               查看歌单
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+              <svg
+                width="13"
+                height="13"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                aria-hidden="true"
+              >
+                <path d="m9 5 7 7-7 7" />
+              </svg>
             </BaseButton>
           </div>
         </div>
       </div>
       <!-- 前六首迷你行：两列三行，点行按位起播整份日推，与顶部条主按钮共用同一队列顺序。 -->
-      <div v-if="preview.length" class="daily-rows">
+      <div
+        v-if="preview.length"
+        class="daily-rows"
+      >
         <BaseButton
           v-for="(song, position) in preview"
-          :key="(song.catalog ? song.catalog.platform + ':' + song.catalog.id : song.title) + '-' + position"
+          :key="
+            (song.catalog
+              ? song.catalog.platform + ':' + song.catalog.id
+              : song.title) +
+            '-' +
+            position
+          "
           class="daily-row"
-          :class="{ on: isActive(song), 'daily-row-motion': playerState.settings.motion }"
+          :class="{
+            on: isActive(song),
+            'daily-row-motion': playerState.settings.motion,
+          }"
           :aria-current="isActive(song) ? 'true' : undefined"
           :title="song.title + ' · ' + song.artist"
           @click="emit('playTrack', position)"
         >
           <span class="daily-row-cover">
-            <CoverThumbnail :src="coverSource(song.cover)" :size="36" alt="" loading="lazy" @error="markCoverFailed(song.cover)" />
-            <span class="daily-row-play" aria-hidden="true">
-              <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z" /></svg>
+            <CoverThumbnail
+              :src="coverSource(song.cover)"
+              :size="36"
+              alt=""
+              loading="lazy"
+              @error="markCoverFailed(song.cover)"
+            />
+            <span
+              class="daily-row-play"
+              aria-hidden="true"
+            >
+              <svg
+                width="11"
+                height="11"
+                viewBox="0 0 24 24"
+                fill="currentColor"
+              >
+                <path d="M8 5.5v13l11-6.5z" />
+              </svg>
             </span>
           </span>
           <span class="daily-row-text">
             <b>{{ song.title }}</b>
             <span>{{ song.artist }}</span>
           </span>
-          <TrackPlaybackBars v-if="isActive(song)" :active="playerState.playing" />
-          <span v-else class="daily-row-dur">{{ song.dur ? formatTime(song.dur) : '—' }}</span>
+          <TrackPlaybackBars
+            v-if="isActive(song)"
+            :active="playerState.playing"
+          />
+          <span
+            v-else
+            class="daily-row-dur"
+            >{{ song.dur ? formatTime(song.dur) : '—' }}</span
+          >
         </BaseButton>
       </div>
-      <div v-else-if="!loading" class="daily-empty">
-        <EmptyState label="暂无推荐曲目" aria-hidden="true" />
+      <div
+        v-else-if="!loading"
+        class="daily-empty"
+      >
+        <EmptyState
+          label="暂无推荐曲目"
+          aria-hidden="true"
+        />
         <p>暂无可播放的推荐曲目，导入或连接平台后这里会生成今日主打。</p>
       </div>
-      <div v-else class="daily-rows" aria-hidden="true">
-        <div v-for="slot in 6" :key="slot" class="daily-row daily-skeleton"></div>
+      <div
+        v-else
+        class="daily-rows"
+        aria-hidden="true"
+      >
+        <div
+          v-for="slot in 6"
+          :key="slot"
+          class="daily-row daily-skeleton"
+        ></div>
       </div>
     </div>
   </article>
@@ -177,8 +295,11 @@ function onPlay(): void {
   inset: 0;
   z-index: -1;
   overflow: hidden;
-  background:
-    linear-gradient(120deg, color-mix(in srgb, var(--tile-accent, #3a3454) 44%, #17141f), #17141f 78%);
+  background: linear-gradient(
+    120deg,
+    color-mix(in srgb, var(--tile-accent, #3a3454) 44%, #17141f),
+    #17141f 78%
+  );
   transition: background 220ms ease;
 }
 .daily-wash img {
@@ -233,7 +354,8 @@ function onPlay(): void {
   object-fit: cover;
   box-shadow:
     0 16px 32px rgb(0 0 0 / 42%),
-    0 4px 14px color-mix(in srgb, var(--tile-accent, transparent) 32%, transparent);
+    0 4px 14px
+      color-mix(in srgb, var(--tile-accent, transparent) 32%, transparent);
 }
 .liquid-win .daily-cover {
   border-color: rgb(255 255 255 / 38%);

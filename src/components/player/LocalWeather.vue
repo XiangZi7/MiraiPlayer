@@ -5,7 +5,11 @@ import { useLocalWeather } from '@/composables/useLocalWeather'
 import { formatWeatherTemperature } from '@/services/local-weather'
 
 const props = withDefaults(
-  defineProps<{ enabled: boolean; motion?: boolean; variant?: 'titlebar' | 'fullscreen' }>(),
+  defineProps<{
+    enabled: boolean
+    motion?: boolean
+    variant?: 'titlebar' | 'fullscreen'
+  }>(),
   { motion: true, variant: 'titlebar' }
 )
 const weatherState = useLocalWeather(() => props.enabled)
@@ -158,7 +162,11 @@ function leaveImmediately(_element: Element, done: () => void): void {
         class="wx-temp text-[15px] leading-[1] font-extrabold tracking-[-.01em]"
         >{{ pill.temperatureText }}</span
       >
-      <span v-if="pill.nearbyCity" class="weather-place">{{ pill.nearbyCity }}附近</span>
+      <span
+        v-if="pill.nearbyCity"
+        class="weather-place"
+        >{{ pill.nearbyCity }}附近</span
+      >
       <span class="wx-cond text-[12px] leading-[1] font-bold opacity-[.85]">{{
         pill.label
       }}</span>

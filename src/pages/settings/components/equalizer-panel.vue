@@ -88,7 +88,7 @@ const statusLabel = computed(
 
 // 将增益位置换算成轨道填充区间，始终从 0 dB 填充到当前档位。
 function gainFill(gain: number, vertical = false) {
-  const position = 50 + (vertical ? -gain : gain) / 24 * 100
+  const position = 50 + ((vertical ? -gain : gain) / 24) * 100
   return {
     '--eq-fill-start': `${Math.min(position, 50)}%`,
     '--eq-fill-end': `${Math.max(position, 50)}%`,
@@ -365,9 +365,8 @@ function confirmDelete(): void {
       <p
         class="m-0 border-t border-white/8 pt-[10px] text-[11px] leading-[1.6] text-white/55"
       >
-        主窗口状态：{{
-          statusLabel
-        }}。应用或保存后生效。当前音源不支持 EQ 时会保持原声。
+        主窗口状态：{{ statusLabel }}。应用或保存后生效。当前音源不支持 EQ
+        时会保持原声。
       </p>
     </div>
     <!-- 内置预设：每项有明确用途说明，切换说明文字有短淡入淡出。 -->
@@ -485,13 +484,15 @@ input.eq-slider {
   margin: 0;
   border-radius: 999px;
   background:
-    linear-gradient(var(--eq-zero), var(--eq-zero)) center / var(--eq-zero-size) no-repeat,
+    linear-gradient(var(--eq-zero), var(--eq-zero)) center / var(--eq-zero-size)
+      no-repeat,
     linear-gradient(
-      var(--eq-track-direction),
-      var(--eq-track) 0 var(--eq-fill-start),
-      var(--eq-fill) var(--eq-fill-start) var(--eq-fill-end),
-      var(--eq-track) var(--eq-fill-end) 100%
-    ) center / var(--eq-track-size) no-repeat;
+        var(--eq-track-direction),
+        var(--eq-track) 0 var(--eq-fill-start),
+        var(--eq-fill) var(--eq-fill-start) var(--eq-fill-end),
+        var(--eq-track) var(--eq-fill-end) 100%
+      )
+      center / var(--eq-track-size) no-repeat;
 }
 
 input.eq-band {

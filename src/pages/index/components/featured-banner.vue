@@ -1,6 +1,16 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, reactive, useTemplateRef, watch } from 'vue'
-import { useDocumentVisibility, useElementVisibility, usePreferredReducedMotion } from '@vueuse/core'
+import {
+  computed,
+  defineAsyncComponent,
+  reactive,
+  useTemplateRef,
+  watch,
+} from 'vue'
+import {
+  useDocumentVisibility,
+  useElementVisibility,
+  usePreferredReducedMotion,
+} from '@vueuse/core'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import CoverThumbnail from '@/components/player/CoverThumbnail.vue'
 import type { BannerSpectrumFrame } from '@/services/player/spectrum'
@@ -29,8 +39,11 @@ const emit = defineEmits<{ play: []; retry: []; open: [] }>()
 // 横幅点阵引擎开关：'three' 为 three.js 覆盖场版（当前展示版），改回 'aligned'
 // 即恢复同位点叠加版——两版共用 spectrum.ts 的同一条音频平滑通路，可直接回退对比。
 const halftoneEngine = 'three' as 'aligned' | 'three'
-const HalftoneThree = defineAsyncComponent(() => import('@/components/ui/HalftoneThree.vue'))
-const dynamicLayer = useTemplateRef<InstanceType<typeof HalftoneThree>>('dynamicLayer')
+const HalftoneThree = defineAsyncComponent(
+  () => import('@/components/ui/HalftoneThree.vue')
+)
+const dynamicLayer =
+  useTemplateRef<InstanceType<typeof HalftoneThree>>('dynamicLayer')
 const bannerRoot = useTemplateRef<HTMLElement>('bannerRoot')
 const rootVisible = useElementVisibility(bannerRoot)
 const dotsCanvas = useTemplateRef<HTMLCanvasElement>('dotsCanvas')
@@ -49,12 +62,23 @@ const state = reactive({
   halftoneActive: false,
 })
 // 以整块横幅和实际页面判断可见性，保留折叠后仍在视口内的按钮反馈。
-const bannerVisible = computed(() => rootVisible.value && documentVisibility.value === 'visible' &&
-  playerState.page === 'home' && !playerState.stage)
-const bannerMotion = computed(() => bannerVisible.value &&
-  playerState.settings.motion && reducedMotion.value !== 'reduce')
+const bannerVisible = computed(
+  () =>
+    rootVisible.value &&
+    documentVisibility.value === 'visible' &&
+    playerState.page === 'home' &&
+    !playerState.stage
+)
+const bannerMotion = computed(
+  () =>
+    bannerVisible.value &&
+    playerState.settings.motion &&
+    reducedMotion.value !== 'reduce'
+)
 // 点阵和频谱只在展开的海报上绘制，折叠入口本身仍然可见。
-const spectrumVisible = computed(() => bannerVisible.value && canvasVisible.value)
+const spectrumVisible = computed(
+  () => bannerVisible.value && canvasVisible.value
+)
 // 当前选中的横幅人物（设置项 settings.bannerCharacter，选项见 banner-art.ts）。
 const selectedArt = computed(() => playerState.settings.bannerCharacter)
 // 自定义图真正生效的条件：选了自定义、已有图、且这张图没加载失败过。
@@ -72,18 +96,25 @@ const artAssets = computed<BannerArtAssets | null>(() => {
   if (picked && state.failedArt !== picked.art) return picked
   return bannerArtAssets.original!
 })
-const dotsEnabled = computed(() => bannerMotion.value && canvasVisible.value && !!artAssets.value)
+const dotsEnabled = computed(
+  () => bannerMotion.value && canvasVisible.value && !!artAssets.value
+)
 
 // 离开首页或关闭动效时立即释放合成层，重新可见后等待真实频谱再启动。
-watch(dotsEnabled, enabled => {
-  if (!enabled) state.halftoneActive = false
-}, { flush: 'sync' })
+watch(
+  dotsEnabled,
+  enabled => {
+    if (!enabled) state.halftoneActive = false
+  },
+  { flush: 'sync' }
+)
 
 // 只在实频首次抵达时请求 Three 模块，之后直接消费同一份频谱帧及暂停淡出。
 function updateHalftone(event: Event): void {
   if (!dotsEnabled.value) return
   const frame = (event as CustomEvent<BannerSpectrumFrame>).detail
-  state.halftoneActive = frame.fade > 0.002 && (frame.live || state.halftoneActive)
+  state.halftoneActive =
+    frame.fade > 0.002 && (frame.live || state.halftoneActive)
   if (state.halftoneActive) dynamicLayer.value?.drawFrame(frame)
 }
 // 横幅整图地址：自定义生效时用用户图，其余用当前内置素材的整图。
@@ -118,10 +149,14 @@ const cover = computed(() => {
 })
 // kicker 行对齐参照 hero：时段问候领起，其后是今日推荐的中英双语小字（拉丁部分靠
 // text-transform 与字距呈现大写跟踪效果），问候不另占一行。
-const kickerLine = computed(() => `${props.greeting} · 今日推荐 · TODAY'S RECOMMENDATION`)
+const kickerLine = computed(
+  () => `${props.greeting} · 今日推荐 · TODAY'S RECOMMENDATION`
+)
 // 大标题对齐参照 hero 用歌单名做题：日推歌单在主打 tile 里的定名就是「今日主打歌单」，
 // 横幅与 tile 同名同指；尚无曲目时回退到栏目名「每日推荐」。
-const mixTitle = computed(() => (props.songs.length ? '今日主打歌单' : '每日推荐'))
+const mixTitle = computed(() =>
+  props.songs.length ? '今日主打歌单' : '每日推荐'
+)
 // 摘要行对齐参照 hero 的 meta 结构：日期打头，其后是首数、来源与总时长；时长只在全部
 // 曲目可计时时由 useDailyMix 给出。日期从 dateline 里取月日与星期两段，不带推荐语尾巴。
 const metaLine = computed(() => {
@@ -161,14 +196,14 @@ watch(
 function fallbackCover(event: Event): void {
   const image = event.currentTarget as HTMLImageElement
   const source = image.getAttribute('src')
-  if (source && cover.value !== defaultCover && source === cover.value) markCoverFailed(source)
+  if (source && cover.value !== defaultCover && source === cover.value)
+    markCoverFailed(source)
 }
 
 // 主按钮点击：已是当前队列时切换播放状态，否则交给首页按日推顺序起播。
 function onPlay(): void {
   playFeatured(() => emit('play'))
 }
-
 </script>
 <template>
   <section
@@ -186,7 +221,10 @@ function onPlay(): void {
       :style="state.accent ? { '--banner-accent': state.accent } : undefined"
       aria-hidden="true"
     >
-      <Transition name="banner-character" :css="bannerMotion">
+      <Transition
+        name="banner-character"
+        :css="bannerMotion"
+      >
         <img
           :key="artSrc"
           class="banner-landscape"
@@ -321,7 +359,8 @@ function onPlay(): void {
         @error="fallbackCover"
       />
       <div class="banner-mini-caption">
-        {{ songs.length ? songs.length + ' 首歌' : sourceLabel }}<span data-banner-mini-title>每日推荐</span>
+        {{ songs.length ? songs.length + ' 首歌' : sourceLabel
+        }}<span data-banner-mini-title>每日推荐</span>
       </div>
       <BaseButton
         class="banner-play"
@@ -344,7 +383,9 @@ function onPlay(): void {
 </template>
 
 <style scoped>
-.banner-caption { pointer-events: none; }
+.banner-caption {
+  pointer-events: none;
+}
 
 /* 离屏时停住横幅自己的动画和过渡，包括公共按钮内部的加载图标及材质伪元素。 */
 .home-topbar[data-banner-suspended],
@@ -420,7 +461,12 @@ function onPlay(): void {
    底部再叠一道渐隐与页面衔接。 */
 .home-topbar .banner-bg::after {
   background:
-    linear-gradient(90deg, rgb(9 22 54 / 55%), rgb(9 22 54 / 18%) 34%, transparent 55%),
+    linear-gradient(
+      90deg,
+      rgb(9 22 54 / 55%),
+      rgb(9 22 54 / 18%) 34%,
+      transparent 55%
+    ),
     linear-gradient(0deg, rgb(10 8 18 / 42%), transparent 34%);
 }
 /* 窄窗时裁切窗口右偏：人物保持完整入框，文字仍落在左侧平整的深蓝留白上。 */

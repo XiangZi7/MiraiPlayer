@@ -8,18 +8,29 @@ export const sleepTimerOptions = [
 // 生产环境用系统时间和一次性回调，测试可代入可控时钟。
 const systemClock = {
   now: Date.now,
-  schedule: (callback: () => void, delay: number) => setTimeout(callback, delay),
+  schedule: (callback: () => void, delay: number) =>
+    setTimeout(callback, delay),
   cancel: (handle: ReturnType<typeof setTimeout>) => clearTimeout(handle),
 }
 
 // 只接受设置页提供的时长，关闭时清空当前会话的时间戳。
-export function sleepDeadlineFor(value: unknown, now = Date.now()): number | null | undefined {
+export function sleepDeadlineFor(
+  value: unknown,
+  now = Date.now()
+): number | null | undefined {
   const option = sleepTimerOptions.find(option => option.value === value)
-  return option ? (option.minutes ? now + option.minutes * 60_000 : null) : undefined
+  return option
+    ? option.minutes
+      ? now + option.minutes * 60_000
+      : null
+    : undefined
 }
 
 // 主播放器以会话内的绝对时间暂停歌曲，已替换或关闭的任务回调无法再次生效。
-export function createSleepTimer(expire: (deadline: number) => void, clock = systemClock) {
+export function createSleepTimer(
+  expire: (deadline: number) => void,
+  clock = systemClock
+) {
   let deadline: number | null = null
   let handle: ReturnType<typeof setTimeout> | undefined
   let revision = 0
@@ -43,16 +54,20 @@ export function createSleepTimer(expire: (deadline: number) => void, clock = sys
       return
     }
     const current = revision
-    handle = clock.schedule(() => {
-      if (current !== revision) return
-      handle = undefined
-      check()
-    }, Math.min(remaining, 2_147_483_647))
+    handle = clock.schedule(
+      () => {
+        if (current !== revision) return
+        handle = undefined
+        check()
+      },
+      Math.min(remaining, 2_147_483_647)
+    )
   }
 
   // 读取用户已应用的会话截止时间，关闭和布局卸载都通过 null 取消。
   function setDeadline(value: number | null): void {
-    deadline = typeof value === 'number' && Number.isFinite(value) ? value : null
+    deadline =
+      typeof value === 'number' && Number.isFinite(value) ? value : null
     check()
   }
 

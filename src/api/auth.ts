@@ -48,23 +48,32 @@ export interface PlaybackGrant {
   vipLevel: number | null
 }
 
-export type QrLoginScopes = Pick<PlaybackGrant, 'history' | 'library' | 'collections' | 'comments'>
+export type QrLoginScopes = Pick<
+  PlaybackGrant,
+  'history' | 'library' | 'collections' | 'comments'
+>
 
 // 网易云扫码同期申请点播和红心权限，其余账号用途按用户选择独立申请。
-export async function createQrLogin(platform: MusicPlatform, signal: AbortSignal, scopes: QrLoginScopes = {}) {
+export async function createQrLogin(
+  platform: MusicPlatform,
+  signal: AbortSignal,
+  scopes: QrLoginScopes = {}
+) {
   const netease = platform === 'netease'
   const previous = netease ? await previousPlaybackToken() : ''
   return httpPost<QrLoginSession>(`/${platform}/auth/qr`, undefined, {
     signal,
-    params: netease ? {
-      playback: true,
-      favorites: true,
-      remember: rememberPlayback || undefined,
-      history: scopes.history || undefined,
-      library: scopes.library || undefined,
-      collections: scopes.collections || undefined,
-      comments: scopes.comments || undefined,
-    } : undefined,
+    params: netease
+      ? {
+          playback: true,
+          favorites: true,
+          remember: rememberPlayback || undefined,
+          history: scopes.history || undefined,
+          library: scopes.library || undefined,
+          collections: scopes.collections || undefined,
+          comments: scopes.comments || undefined,
+        }
+      : undefined,
     headers: previous ? { Authorization: `Bearer ${previous}` } : undefined,
   })
 }

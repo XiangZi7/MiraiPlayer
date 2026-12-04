@@ -23,10 +23,22 @@ const sync = reactive({
   /** 保留可播放的上次完整内容时说明原因。 */
   error: '',
 })
-const openId = computed(() => route.path === '/playlist' && typeof route.query.playlist === 'string' ? route.query.playlist : '')
-const missingPlaylist = computed(() => route.path === '/playlist' && route.query.playlist !== undefined &&
-  (!openId.value || state.customPl?.id !== openId.value))
-const syncedId = computed(() => openId.value && state.imported.find(item => item.id === openId.value && !item.localCopy)?.id)
+const openId = computed(() =>
+  route.path === '/playlist' && typeof route.query.playlist === 'string'
+    ? route.query.playlist
+    : ''
+)
+const missingPlaylist = computed(
+  () =>
+    route.path === '/playlist' &&
+    route.query.playlist !== undefined &&
+    (!openId.value || state.customPl?.id !== openId.value)
+)
+const syncedId = computed(
+  () =>
+    openId.value &&
+    state.imported.find(item => item.id === openId.value && !item.localCopy)?.id
+)
 // 已导入歌单由平台和原始编号组成，本地合辑没有线上评论入口。
 const commentSource = computed(() => {
   if (state.customPl?.id !== openId.value) return
@@ -40,44 +52,65 @@ const sourceAccount = computed(() => {
 let syncedKey = ''
 let freshUntil = 0
 // 短暂离开后复用最近同步的歌单；切换歌单、身份或主动重选时仍完整回源。
-watch([syncedId, sourceAccount, () => state.playlistReload], async ([id, account, revision], _, onCleanup) => {
-  sync.pending = false
-  sync.error = ''
-  if (!id) return
-  const key = JSON.stringify([id, account, revision])
-  if (key === syncedKey && Date.now() < freshUntil) return
-  freshUntil = 0
-  const request = new AbortController()
-  onCleanup(() => request.abort())
-  sync.pending = true
-  try {
-    await store.refreshImportedPlaylist(id, request.signal)
-    if (!request.signal.aborted) {
-      syncedKey = key
-      freshUntil = Date.now() + catalogPageFreshnessMs
+watch(
+  [syncedId, sourceAccount, () => state.playlistReload],
+  async ([id, account, revision], _, onCleanup) => {
+    sync.pending = false
+    sync.error = ''
+    if (!id) return
+    const key = JSON.stringify([id, account, revision])
+    if (key === syncedKey && Date.now() < freshUntil) return
+    freshUntil = 0
+    const request = new AbortController()
+    onCleanup(() => request.abort())
+    sync.pending = true
+    try {
+      await store.refreshImportedPlaylist(id, request.signal)
+      if (!request.signal.aborted) {
+        syncedKey = key
+        freshUntil = Date.now() + catalogPageFreshnessMs
+      }
+    } catch (error) {
+      if (!request.signal.aborted)
+        sync.error = error instanceof Error ? error.message : '歌单同步失败。'
+    } finally {
+      if (!request.signal.aborted) sync.pending = false
     }
-  } catch (error) {
-    if (!request.signal.aborted) sync.error = error instanceof Error ? error.message : '歌单同步失败。'
-  } finally {
-    if (!request.signal.aborted) sync.pending = false
-  }
-}, { immediate: true })
+  },
+  { immediate: true }
+)
 const list = useTemplateRef<InstanceType<typeof TrackList>>('list')
 const imported = computed(() => state.customPl?.trackIndices)
-const hasPlayableTracks = computed(() => imported.value?.some(index => isPlayableTrack(tracks[index])) ?? false)
+const hasPlayableTracks = computed(
+  () => imported.value?.some(index => isPlayableTrack(tracks[index])) ?? false
+)
 const first = computed(() => tracks[state.playlistIdx])
-const playlistIndices = computed(() =>
-  imported.value ?? tracks.map((_, index) => (state.playlistIdx + index) % tracks.length)
-    .filter(index => !tracks[index]?.catalog)
+const playlistIndices = computed(
+  () =>
+    imported.value ??
+    tracks
+      .map((_, index) => (state.playlistIdx + index) % tracks.length)
+      .filter(index => !tracks[index]?.catalog)
 )
 const description = computed(() => {
-  if (state.customPl) return state.customPl.description || '来自 ' + state.customPl.source
-  return first.value?.album ? first.value.artist + ' 的专辑歌单 · ' + first.value.q : ''
+  if (state.customPl)
+    return state.customPl.description || '来自 ' + state.customPl.source
+  return first.value?.album
+    ? first.value.artist + ' 的专辑歌单 · ' + first.value.q
+    : ''
 })
 const meta = computed(() => {
   if (state.customPl) return '共 ' + state.customPl.count + ' 首'
-  const duration = playlistIndices.value.reduce((sum, index) => sum + tracks[index]!.dur, 0)
-  return '共 ' + playlistIndices.value.length + ' 首' + (duration ? ' · ' + formatTime(duration) : '')
+  const duration = playlistIndices.value.reduce(
+    (sum, index) => sum + tracks[index]!.dur,
+    0
+  )
+  return (
+    '共 ' +
+    playlistIndices.value.length +
+    ' 首' +
+    (duration ? ' · ' + formatTime(duration) : '')
+  )
 })
 
 // 搜索结果由当前列表选取；播放整份导入歌单时从原顺序中的第一首可播放曲目开始。
@@ -88,13 +121,15 @@ function playAll(indices: number[], searching: boolean): void {
   }
   const position = indices.findIndex(index => isPlayableTrack(tracks[index]))
   if (position < 0) return
-  if (state.customPl?.localCopy) controller()?.playOrderedTracks(indices, position)
+  if (state.customPl?.localCopy)
+    controller()?.playOrderedTracks(indices, position)
   else controller()?.playTracks(indices, indices[position]!)
 }
 
 // 随机播放导入歌单时只将实际可播放的曲目打乱入队。
 function playShuffled(): void {
-  const order = imported.value?.filter(index => isPlayableTrack(tracks[index])) ?? []
+  const order =
+    imported.value?.filter(index => isPlayableTrack(tracks[index])) ?? []
   if (!order.length) return
   for (let i = order.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1))
@@ -106,21 +141,65 @@ function playShuffled(): void {
 </script>
 
 <template>
-  <div class="page-panel hidden" data-panel="playlist">
+  <div
+    class="page-panel hidden"
+    data-panel="playlist"
+  >
     <!-- 删除歌单或重新打开会话地址后保留空态，避免回退到另一张本机专辑。 -->
-    <p v-if="missingPlaylist" role="status" class="grid min-h-40 place-content-center text-sm text-white/65">{{ t('playlist.unavailable') }}</p>
+    <p
+      v-if="missingPlaylist"
+      role="status"
+      class="grid min-h-40 place-content-center text-sm text-white/65"
+    >
+      {{ t('playlist.unavailable') }}
+    </p>
     <!-- 歌单详情与歌曲列表，公开来源可在页头打开歌单评论。 -->
-    <PlaylistLayout v-else :key="state.customPl?.id ?? state.playlistIdx" list-key="pl"
-      :tracks="tracks" :indices="playlistIndices" :title="state.customPl?.name || first?.album || '暂无歌单'"
-      :cover="state.customPl?.cover || first?.cover" :description="description" :meta="meta"
-      :playable="hasPlayableTracks" :comment-source="commentSource" show-list-tools @play="playAll" @shuffle="playShuffled">
+    <PlaylistLayout
+      v-else
+      :key="state.customPl?.id ?? state.playlistIdx"
+      list-key="pl"
+      :tracks="tracks"
+      :indices="playlistIndices"
+      :title="state.customPl?.name || first?.album || '暂无歌单'"
+      :cover="state.customPl?.cover || first?.cover"
+      :description="description"
+      :meta="meta"
+      :playable="hasPlayableTracks"
+      :comment-source="commentSource"
+      show-list-tools
+      @play="playAll"
+      @shuffle="playShuffled"
+    >
       <template #sync-status>
-        <span v-if="sync.pending || sync.error" role="status">{{ sync.pending ? '正在同步…' : '显示上次保存的歌单。' + sync.error }}</span>
-        <BaseButton v-if="sync.error" class="rounded-full border border-white/20 px-3 py-1" @click="state.playlistReload++">重新同步</BaseButton>
+        <span
+          v-if="sync.pending || sync.error"
+          role="status"
+          >{{
+            sync.pending ? '正在同步…' : '显示上次保存的歌单。' + sync.error
+          }}</span
+        >
+        <BaseButton
+          v-if="sync.error"
+          class="rounded-full border border-white/20 px-3 py-1"
+          @click="state.playlistReload++"
+          >重新同步</BaseButton
+        >
       </template>
       <template #default="{ indices }">
-        <TrackList ref="list" :indices="indices" :play-as-queue="!!imported" :preserve-occurrences="!!state.customPl?.localCopy"
-          :empty="sync.pending ? '正在读取歌单…' : imported ? '歌单里没有可读取的曲目。' : undefined" list-key="pl" />
+        <TrackList
+          ref="list"
+          :indices="indices"
+          :play-as-queue="!!imported"
+          :preserve-occurrences="!!state.customPl?.localCopy"
+          :empty="
+            sync.pending
+              ? '正在读取歌单…'
+              : imported
+                ? '歌单里没有可读取的曲目。'
+                : undefined
+          "
+          list-key="pl"
+        />
       </template>
     </PlaylistLayout>
   </div>

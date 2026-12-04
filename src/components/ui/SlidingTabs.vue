@@ -15,15 +15,31 @@ const props = defineProps<{
 useSlidingPill(root, () => props.modelValue, props.group)
 
 const arrowOffsets = new Map([
-  ['ArrowLeft', -1], ['ArrowUp', -1], ['ArrowRight', 1], ['ArrowDown', 1],
+  ['ArrowLeft', -1],
+  ['ArrowUp', -1],
+  ['ArrowRight', 1],
+  ['ArrowDown', 1],
 ])
 
 // 允许选择器沿用方向键切换选项，同时保留原生 Tab 与 Enter 行为。
 function navigateWithArrows(event: KeyboardEvent): void {
   const offset = arrowOffsets.get(event.key)
-  if (!props.arrowNavigation || props.disabled || offset === undefined ||
-    event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !root.value) return
-  const buttons = [...root.value.querySelectorAll<HTMLButtonElement>('button[data-slide-value]:enabled')]
+  if (
+    !props.arrowNavigation ||
+    props.disabled ||
+    offset === undefined ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey ||
+    !root.value
+  )
+    return
+  const buttons = [
+    ...root.value.querySelectorAll<HTMLButtonElement>(
+      'button[data-slide-value]:enabled'
+    ),
+  ]
   const current = buttons.findIndex(button => button === event.target)
   if (current < 0) return
   event.preventDefault()
@@ -33,7 +49,10 @@ function navigateWithArrows(event: KeyboardEvent): void {
 }
 </script>
 <template>
-  <div ref="root" @keydown="navigateWithArrows">
+  <div
+    ref="root"
+    @keydown="navigateWithArrows"
+  >
     <BaseButton
       v-for="option in options"
       :key="option.value"
@@ -42,13 +61,16 @@ function navigateWithArrows(event: KeyboardEvent): void {
       class="disabled:cursor-not-allowed disabled:opacity-40"
       :class="{
         on: modelValue === option.value,
-        'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/75': arrowNavigation,
+        'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/75':
+          arrowNavigation,
       }"
       :role="kind === 'segment' ? undefined : 'tab'"
       :aria-selected="
         kind !== 'segment' ? modelValue === option.value : undefined
       "
-      :aria-pressed="kind === 'segment' ? modelValue === option.value : undefined"
+      :aria-pressed="
+        kind === 'segment' ? modelValue === option.value : undefined
+      "
       @click="emit('update:modelValue', option.value)"
       >{{ option.label }}</BaseButton
     >
@@ -62,5 +84,7 @@ function navigateWithArrows(event: KeyboardEvent): void {
 </template>
 
 <style scoped>
-.calm .tab-pill { transition: none; }
+.calm .tab-pill {
+  transition: none;
+}
 </style>

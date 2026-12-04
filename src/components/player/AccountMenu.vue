@@ -10,18 +10,26 @@ import {
   watch,
 } from 'vue'
 import { useEventListener, useResizeObserver } from '@vueuse/core'
+import { useI18n } from 'vue-i18n'
 import { linkedMusicPlatforms, type LinkedMusicPlatform } from '@/api'
 import { platformAccountPlatforms } from '@/composables/useCatalogCapabilities'
 import type { LinkedProfile, LinkedProfiles } from '@/stores/player'
 import { platformNames } from '@/services/player/catalog'
 import { publicAvatar } from '@/services/public-avatar'
-import { playbackAccount } from '@/services/player/playback-session'
-import { refreshTuneWeaveAccount, tuneWeaveAccounts } from '@/services/player/tuneweave-session'
+import {
+  clearPlaybackGrant,
+  playbackAccount,
+} from '@/services/player/playback-session'
+import {
+  refreshTuneWeaveAccount,
+  tuneWeaveAccounts,
+} from '@/services/player/tuneweave-session'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import PlatformIcon from '@/components/player/PlatformIcon.vue'
 
 const props = defineProps<{ profiles: LinkedProfiles; motion: boolean }>()
 const emit = defineEmits<{ platform: [value: LinkedMusicPlatform] }>()
+const { t } = useI18n()
 const root = useTemplateRef<HTMLElement>('root')
 const trigger = useTemplateRef<HTMLButtonElement>('trigger')
 const panel = useTemplateRef<HTMLElement>('panel')
@@ -37,25 +45,48 @@ const avatar = computed(() =>
   publicAvatar((playbackAccount.value ?? latest.value)?.avatarUrl)
 )
 const favoriteAccounts = computed(() => ({
-  kugou: platformAccountPlatforms.value.includes('kugou') ? tuneWeaveAccounts.kugou : null,
-  kuwo: platformAccountPlatforms.value.includes('kuwo') ? tuneWeaveAccounts.kuwo : null,
+  kugou: platformAccountPlatforms.value.includes('kugou')
+    ? tuneWeaveAccounts.kugou
+    : null,
+  kuwo: platformAccountPlatforms.value.includes('kuwo')
+    ? tuneWeaveAccounts.kuwo
+    : null,
 }))
-const favoriteIdentity = computed(() => favoriteAccounts.value.kugou ?? favoriteAccounts.value.kuwo)
-const identity = computed(() => playbackAccount.value ?? latest.value ?? favoriteIdentity.value)
-const name = computed(() => identity.value?.displayName || (identity.value ? '音乐账号' : '访客'))
+const favoriteIdentity = computed(
+  () => favoriteAccounts.value.kugou ?? favoriteAccounts.value.kuwo
+)
+const identity = computed(
+  () => playbackAccount.value ?? latest.value ?? favoriteIdentity.value
+)
+const name = computed(
+  () => identity.value?.displayName || (identity.value ? '音乐账号' : '访客')
+)
+const checkStatus = 'M9 12l2 2 4-4 M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z'
 const statusIcons = {
-  '已关联': 'M9 12l2 2 4-4 M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
-  '收藏已连接': 'M20.5 4.9a5 5 0 0 0-7.1 0L12 6.3l-1.4-1.4a5 5 0 0 0-7.1 7.1L12 20.5l8.5-8.5a5 5 0 0 0 0-7.1Z',
-  '扫码连接': 'M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5M6 12h12',
-  '公开资料': 'M10 13a4 4 0 0 0 6 .3l3-3a4 4 0 0 0-6-6l-2 2m2 5a4 4 0 0 0-6-.3l-3 3a4 4 0 0 0 6 6l2-2',
+  signedIn: checkStatus,
+  linked: checkStatus,
+  favorites:
+    'M20.5 4.9a5 5 0 0 0-7.1 0L12 6.3l-1.4-1.4a5 5 0 0 0-7.1 7.1L12 20.5l8.5-8.5a5 5 0 0 0 0-7.1Z',
+  scan: 'M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5M6 12h12',
+  publicProfile:
+    'M10 13a4 4 0 0 0 6 .3l3-3a4 4 0 0 0-6-6l-2 2m2 5a4 4 0 0 0-6-.3l-3 3a4 4 0 0 0 6 6l2-2',
 }
-// 优先显示有权同步收藏的账号状态，公开资料保留单独的关联标识。
-const rows = computed(() => platforms.map(platform => {
-  const status = platform !== 'netease' && favoriteAccounts.value[platform] ? '收藏已连接'
-    : props.profiles[platform] || (platform === 'netease' && playbackAccount.value)
-    ? '已关联' : platform === 'kuwo' ? '公开资料' : '扫码连接'
-  return { platform, status, icon: statusIcons[status] }
-}))
+// 账号登录、收藏连接和公开资料关联各自显示实际状态。
+const rows = computed(() =>
+  platforms.map(platform => {
+    const status =
+      platform === 'netease' && playbackAccount.value
+        ? 'signedIn'
+        : platform !== 'netease' && favoriteAccounts.value[platform]
+          ? 'favorites'
+          : props.profiles[platform]
+            ? 'linked'
+            : platform === 'kuwo'
+              ? 'publicProfile'
+              : 'scan'
+    return { platform, status, icon: statusIcons[status] }
+  })
+)
 
 // 网关确认或窗口重新聚焦后，只同步已开启的原生账号摘要。
 function refreshFavoriteAccounts(): void {
@@ -90,7 +121,13 @@ function align(): void {
   const frame = host.getBoundingClientRect()
   const width = Math.min(272, host.clientWidth - 16)
   state.top = button.bottom - frame.top - host.clientTop + 7
-  state.right = Math.max(8, Math.min(host.clientWidth - width - 8, frame.right - host.clientLeft - button.right))
+  state.right = Math.max(
+    8,
+    Math.min(
+      host.clientWidth - width - 8,
+      frame.right - host.clientLeft - button.right
+    )
+  )
 }
 useResizeObserver(root, align)
 useEventListener(window, 'resize', align)
@@ -123,6 +160,13 @@ function select(platform: LinkedMusicPlatform): void {
   hide()
   emit('platform', platform)
 }
+// 清除当前设备的网易云登录，并把焦点交回头像按钮。
+function signOutNetease(): void {
+  if (!playbackAccount.value) return
+  hide()
+  trigger.value?.focus({ preventScroll: true })
+  clearPlaybackGrant()
+}
 // 在菜单里移动焦点，Escape 返回头像入口。
 async function keydown(event: KeyboardEvent): Promise<void> {
   if (event.key === 'Escape' && state.open) {
@@ -132,8 +176,10 @@ async function keydown(event: KeyboardEvent): Promise<void> {
     trigger.value?.focus()
     return
   }
-  const activate = event.target === trigger.value && ['Enter', ' '].includes(event.key)
-  if (!activate && !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+  const activate =
+    event.target === trigger.value && ['Enter', ' '].includes(event.key)
+  if (!activate && !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key))
+    return
   event.preventDefault()
   event.stopPropagation()
   show()
@@ -221,81 +267,228 @@ onBeforeUnmount(hide)
         </svg>
       </span>
     </button>
-    <Teleport defer to="[data-player]">
-    <Transition name="account-bubble" :css="motion">
-      <div
-        v-if="open"
-        :id="menuId"
-        ref="panel"
-        :style="{ top: state.top + 'px', right: state.right + 'px', maxHeight: 'calc(100% - ' + (state.top + 8) + 'px)' }"
-        role="menu"
-        aria-label="音乐平台账号"
-        class="account-bubble panel-scroll absolute z-[90] overflow-y-auto rounded-[18px] border p-1.5 text-white"
-        @pointerenter="show"
-        @pointerleave="leave"
-        @keydown="keydown"
+    <Teleport
+      defer
+      to="[data-player]"
+    >
+      <Transition
+        name="account-bubble"
+        :css="motion"
       >
-        <div class="account-identity">
-          <span class="identity-icon" aria-hidden="true">
-            <img v-if="avatar && !avatarFailed" :src="avatar" alt="" referrerpolicy="no-referrer" @error="avatarFailed = true" />
-            <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="8" r="3.5"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/></svg>
-          </span>
-          <div class="min-w-0"><b class="block truncate text-sm" :title="name">{{ name }}</b>
-            <span class="text-xs text-white/70">{{ playbackAccount ? '网易云播放账号' : latest ? '已关联的公开账号' : favoriteIdentity ? (tuneWeaveAccounts.kugou ? '酷狗收藏账号' : '酷我收藏账号') : '音乐平台账号' }}</span>
-          </div>
-          <span v-if="playbackAccount?.badge" class="account-level" :aria-label="'网易云会员 ' + playbackAccount.badge">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
-              <path d="m3 7 4.6 3L12 4l4.4 6L21 7l-2 9H5zM6 19h12"/>
-            </svg>
-            {{ playbackAccount.badge }}
-          </span>
-        </div>
-        <BaseButton
-          v-for="{ platform, status, icon } in rows"
-          :key="platform"
-          type="button"
-          role="menuitem"
-          class="account-row flex min-h-11 w-full items-center gap-2.5 rounded-xl px-2.5 text-left text-[13px] hover:bg-white/10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white/75"
-          @click="select(platform)"
+        <div
+          v-if="open"
+          :id="menuId"
+          ref="panel"
+          :style="{
+            top: state.top + 'px',
+            right: state.right + 'px',
+            maxHeight: 'calc(100% - ' + (state.top + 8) + 'px)',
+          }"
+          role="menu"
+          aria-label="音乐平台账号"
+          class="account-bubble panel-scroll absolute z-[90] overflow-y-auto rounded-[18px] border p-1.5 text-white"
+          @pointerenter="show"
+          @pointerleave="leave"
+          @keydown="keydown"
         >
-          <PlatformIcon :platform="platform" />
-          <span>{{ platformNames[platform] }}</span>
-          <span class="account-status" :class="{ linked: status === '已关联' || status === '收藏已连接' }">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="icon"/></svg>{{ status }}
-          </span>
-        </BaseButton>
-      </div>
-    </Transition>
+          <div class="account-identity">
+            <span
+              class="identity-icon"
+              aria-hidden="true"
+            >
+              <img
+                v-if="avatar && !avatarFailed"
+                :src="avatar"
+                alt=""
+                referrerpolicy="no-referrer"
+                @error="avatarFailed = true"
+              />
+              <svg
+                v-else
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.6"
+              >
+                <circle
+                  cx="12"
+                  cy="8"
+                  r="3.5"
+                />
+                <path d="M5 21v-2a7 7 0 0 1 14 0v2" />
+              </svg>
+            </span>
+            <div class="min-w-0">
+              <b
+                class="block truncate text-sm"
+                :title="name"
+                >{{ name }}</b
+              >
+              <span class="text-xs text-white/70">{{
+                playbackAccount
+                  ? '网易云播放账号'
+                  : latest
+                    ? '已关联的公开账号'
+                    : favoriteIdentity
+                      ? tuneWeaveAccounts.kugou
+                        ? '酷狗收藏账号'
+                        : '酷我收藏账号'
+                      : '音乐平台账号'
+              }}</span>
+            </div>
+            <span
+              v-if="playbackAccount?.badge"
+              class="account-level"
+              :aria-label="'网易云会员 ' + playbackAccount.badge"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="m3 7 4.6 3L12 4l4.4 6L21 7l-2 9H5zM6 19h12" />
+              </svg>
+              {{ playbackAccount.badge }}
+            </span>
+          </div>
+          <BaseButton
+            v-for="{ platform, status, icon } in rows"
+            :key="platform"
+            type="button"
+            role="menuitem"
+            class="account-row flex min-h-11 w-full items-center gap-2.5 rounded-xl px-2.5 text-left text-[13px] hover:bg-white/10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white/75"
+            @click="select(platform)"
+          >
+            <PlatformIcon :platform="platform" />
+            <span>{{ platformNames[platform] }}</span>
+            <span
+              class="account-status"
+              :class="{
+                linked:
+                  status === 'signedIn' ||
+                  status === 'linked' ||
+                  status === 'favorites',
+              }"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path :d="icon" /></svg
+              >{{ t('accountMenu.' + status) }}
+            </span>
+          </BaseButton>
+          <template v-if="playbackAccount">
+            <div
+              role="separator"
+              class="mx-1 my-1 border-t border-white/15"
+            />
+            <BaseButton
+              role="menuitem"
+              icon="log-out"
+              data-account-logout
+              class="flex min-h-11 w-full items-center gap-2.5 rounded-xl px-2.5 text-left text-[13px] text-red-200 hover:bg-red-400/10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white/75"
+              @click="signOutNetease"
+              >{{ t('accountMenu.signOutNetease') }}</BaseButton
+            >
+          </template>
+        </div>
+      </Transition>
     </Teleport>
   </div>
 </template>
 
 <style scoped>
-.account-avatar { width: 36px; border-radius: 50%; padding: 0; }
-.account-level, .account-status { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.account-avatar {
+  width: 36px;
+  border-radius: 50%;
+  padding: 0;
+}
+.account-level,
+.account-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
 .account-level {
-  flex: none; margin-left: auto; padding-left: 2px; color: #efcf91;
+  flex: none;
+  margin-left: auto;
+  padding-left: 2px;
+  color: #efcf91;
   font: 650 11px/1.45 var(--font-mono);
 }
-.account-level svg, .account-status svg { width: 13px; height: 13px; }
+.account-level svg,
+.account-status svg {
+  width: 13px;
+  height: 13px;
+}
 .account-bubble {
-  width: min(272px, calc(100% - 16px)); border-color: #ffffff35;
-  background: rgb(25 25 34 / 89%); backdrop-filter: blur(18px);
+  width: min(272px, calc(100% - 16px));
+  border-color: #ffffff35;
+  background: rgb(25 25 34 / 89%);
+  backdrop-filter: blur(18px);
   box-shadow: 0 12px 32px rgb(0 0 0 / 38%);
 }
 .liquid-win .account-bubble {
   background: linear-gradient(150deg, rgb(60 60 70 / 79%), rgb(20 22 31 / 82%));
-  border-color: #ffffff65; backdrop-filter: blur(16px) saturate(1.45);
-  box-shadow: inset 0 1px 1px #ffffff78, 0 12px 32px #0006;
+  border-color: #ffffff65;
+  backdrop-filter: blur(16px) saturate(1.45);
+  box-shadow:
+    inset 0 1px 1px #ffffff78,
+    0 12px 32px #0006;
 }
-.account-identity { display: flex; align-items: center; gap: 11px; margin: 0 4px 4px; padding: 10px 4px 12px; border-bottom: 1px solid #ffffff24; }
-.identity-icon { display: grid; place-items: center; width: 36px; height: 36px; flex: none; overflow: hidden; border: 1px solid #ffffff35; border-radius: 50%; background: #ffffff12; }
-.identity-icon img { width: 100%; height: 100%; object-fit: cover; }
-.identity-icon svg { width: 19px; height: 19px; }
-.account-row :deep(.plat-logo) { width: 25px; height: 25px; }
-.account-status { margin-left: auto; color: #ffffffbb; font-size: 11px; }
-.account-status.linked { color: #a9e4c1; }
-.account-bubble-leave-active { pointer-events: none; }
+.account-identity {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  margin: 0 4px 4px;
+  padding: 10px 4px 12px;
+  border-bottom: 1px solid #ffffff24;
+}
+.identity-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  overflow: hidden;
+  border: 1px solid #ffffff35;
+  border-radius: 50%;
+  background: #ffffff12;
+}
+.identity-icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.identity-icon svg {
+  width: 19px;
+  height: 19px;
+}
+.account-row :deep(.plat-logo) {
+  width: 25px;
+  height: 25px;
+}
+.account-status {
+  margin-left: auto;
+  color: #ffffffbb;
+  font-size: 11px;
+}
+.account-status.linked {
+  color: #a9e4c1;
+}
+.account-bubble-leave-active {
+  pointer-events: none;
+}
 .account-bubble-enter-active,
 .account-bubble-leave-active {
   transition:

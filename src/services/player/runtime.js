@@ -2,17 +2,41 @@ import { createFullscreenMotion } from '@/services/player/fullscreen-motion'
 import { fullscreenTitleClass } from '@/services/player/fullscreen-title'
 import { parseEqualizerGains } from '@/services/player/equalizer'
 import { createCatalogAudio } from '@/services/player/catalog-audio'
-import { loadCachedCatalogLyrics, readOnlyCatalogLyrics } from '@/services/player/catalog-lyrics'
+import {
+  loadCachedCatalogLyrics,
+  readOnlyCatalogLyrics,
+} from '@/services/player/catalog-lyrics'
 import { createSongRadio } from '@/services/player/song-radio'
 import { metaSeed } from '@/utils/stable-seed'
-import { createLyricWindow, lyricRow, mountedLyricRows } from '@/services/player/lyric-window'
+import {
+  createLyricWindow,
+  lyricRow,
+  mountedLyricRows,
+} from '@/services/player/lyric-window'
 import { getCatalogLyrics } from '@/api'
 import { getNeteaseAccountMode } from '@/api/netease-home'
-import { defaultCover, emptyTrack, isLinkedMusicPlatform, playbackQualityKeys } from '@/constants/music'
+import {
+  defaultCover,
+  emptyTrack,
+  isLinkedMusicPlatform,
+  playbackQualityKeys,
+} from '@/constants/music'
 import { notify } from '@/services/notification'
-import { catalogPlaybackKey, playbackPreferenceKey, recentSearches } from '@/services/player/preferences'
-import { isBrowserAudioFile, isPlayableTrack, toBrowserAudioTrack } from '@/services/player/local-audio'
-import { favoriteHint, favoriteKey, favoriteTarget } from '@/services/player/favorites'
+import {
+  catalogPlaybackKey,
+  playbackPreferenceKey,
+  recentSearches,
+} from '@/services/player/preferences'
+import {
+  isBrowserAudioFile,
+  isPlayableTrack,
+  toBrowserAudioTrack,
+} from '@/services/player/local-audio'
+import {
+  favoriteHint,
+  favoriteKey,
+  favoriteTarget,
+} from '@/services/player/favorites'
 import { apiBaseUrl } from '@/utils/http'
 
 // 此文件直接迁自 ui/music-player-glass-vs-minimal.html 的脚本。
@@ -107,7 +131,8 @@ export function mountSourcePlayer(root, options = {}) {
   }
   // 在有序时间轴中定位当前句，首句之前返回 -1，支持向前或向后拖动。
   function lyricIndexAt(lines, time) {
-    let left = 0, right = lines.length
+    let left = 0,
+      right = lines.length
     while (left < right) {
       const mid = Math.floor((left + right) / 2)
       if (lines[mid].t <= time + 0.001) left = mid + 1
@@ -149,7 +174,8 @@ export function mountSourcePlayer(root, options = {}) {
   const audio = createCatalogAudio(root, {
     time(time, duration) {
       const track = TRACKS[state.idx]
-      if (track?.localAudio && duration > 0 && track.dur !== duration) track.dur = duration
+      if (track?.localAudio && duration > 0 && track.dur !== duration)
+        track.dur = duration
       if (state.resumeTime > 0 && duration > 0) {
         const target = Math.min(duration - 0.1, state.resumeTime)
         state.resumeTime = 0
@@ -175,8 +201,15 @@ export function mountSourcePlayer(root, options = {}) {
     },
     playing(playing) {
       state.playing = playing
-      if (playing && isPlayableTrack(TRACKS[state.idx]) && state.recent[0] !== state.idx) {
-        state.recent = [state.idx, ...state.recent.filter(index => index !== state.idx)]
+      if (
+        playing &&
+        isPlayableTrack(TRACKS[state.idx]) &&
+        state.recent[0] !== state.idx
+      ) {
+        state.recent = [
+          state.idx,
+          ...state.recent.filter(index => index !== state.idx),
+        ]
       }
       render()
     },
@@ -218,12 +251,20 @@ export function mountSourcePlayer(root, options = {}) {
 
   // 在线歌曲以音频时长为准，加载前用平台曲目时长。
   function currentDuration() {
-    return state.streamDuration || (state.catalogStatus === 'preview' && lyricsReadOnly() ? 0 : TRACKS[state.idx]?.dur || 0)
+    return (
+      state.streamDuration ||
+      (state.catalogStatus === 'preview' && lyricsReadOnly()
+        ? 0
+        : TRACKS[state.idx]?.dur || 0)
+    )
   }
 
   // 播放范围未确认或是试听时，先以原平台整曲文本提供阅读。
   function lyricsReadOnly() {
-    return readOnlyCatalogLyrics(TRACKS[state.idx]?.catalog?.platform, state.catalogStatus)
+    return readOnlyCatalogLyrics(
+      TRACKS[state.idx]?.catalog?.platform,
+      state.catalogStatus
+    )
   }
 
   // 所有播放视图以实际播放时钟为准，跨过本机交接时定位新的当前曲目。
@@ -251,7 +292,9 @@ export function mountSourcePlayer(root, options = {}) {
       if (request.signal.aborted) return
       if (lines.length) {
         catalogLyrics = lines
-        hasTimedLyrics = lines.some(line => line.words || line.trWords || line.romanizedWords)
+        hasTimedLyrics = lines.some(
+          line => line.words || line.trWords || line.romanizedWords
+        )
         state.hasRomanization = lines.some(line => line.romanized)
         render()
       }
@@ -299,9 +342,10 @@ export function mountSourcePlayer(root, options = {}) {
     const smooth = state.settings.motion && !stageMotionPreference.matches
     for (const part of wordCue.parts) {
       const elapsed = time - part.word.start
-      const progress = smooth && part.word.duration > 0
-        ? Math.max(0, Math.min(1, elapsed / part.word.duration))
-        : Number(elapsed >= 0)
+      const progress =
+        smooth && part.word.duration > 0
+          ? Math.max(0, Math.min(1, elapsed / part.word.duration))
+          : Number(elapsed >= 0)
       const percent = Math.round(progress * 100)
       if (part.percent === percent) continue
       part.percent = percent
@@ -331,10 +375,17 @@ export function mountSourcePlayer(root, options = {}) {
       wordCue = undefined
     } else {
       const line = lines[index]
-      const row = line?.words || line?.trWords || line?.romanizedWords ? lyricRow(viewport, index) : undefined
+      const row =
+        line?.words || line?.trWords || line?.romanizedWords
+          ? lyricRow(viewport, index)
+          : undefined
       const parts = row && row === wordCue?.row ? wordCue.parts : []
       if (row && row !== wordCue?.row) {
-        const timings = [...(line.words ?? []), ...(line.romanizedWords ?? []), ...(line.trWords ?? [])]
+        const timings = [
+          ...(line.words ?? []),
+          ...(line.romanizedWords ?? []),
+          ...(line.trWords ?? []),
+        ]
         row.querySelectorAll('.fl-word').forEach((node, wordIndex) => {
           parts.push({ node, word: timings[wordIndex], percent: -1 })
         })
@@ -348,7 +399,8 @@ export function mountSourcePlayer(root, options = {}) {
       paintLyricWords(audio.position() ?? state.t)
     }
     if (wordCue && state.playing) {
-      if (wordFrame === undefined) wordFrame = requestAnimationFrame(tickLyricWords)
+      if (wordFrame === undefined)
+        wordFrame = requestAnimationFrame(tickLyricWords)
     } else if (wordFrame !== undefined) {
       cancelAnimationFrame(wordFrame)
       wordFrame = undefined
@@ -358,19 +410,33 @@ export function mountSourcePlayer(root, options = {}) {
   // 普通行使用完整文本，保留词段的真实空格与换行宽度。
   function lyricMarkup(className, text, words) {
     const inner = escHtml(words ? words.map(word => word.text).join('') : text)
-    return '<span class="' + className + (words ? ' fl-timed' : '') + '">' + inner + '</span>'
+    return (
+      '<span class="' +
+      className +
+      (words ? ' fl-timed' : '') +
+      '">' +
+      inner +
+      '</span>'
+    )
   }
 
   // 只有当前句需要逐字填色；移出高亮后合并词段，保留按钮、键盘焦点和行高。
   function setWordSpans(row, line, active) {
     if (!row || !line) return
-    for (const [selector, words] of [['.fl-o', line.words], ['.fl-romanized', line.romanizedWords], ['.fl-tr', line.trWords]]) {
+    for (const [selector, words] of [
+      ['.fl-o', line.words],
+      ['.fl-romanized', line.romanizedWords],
+      ['.fl-tr', line.trWords],
+    ]) {
       if (!words?.length) continue
       const text = row.querySelector(selector)
       if (!text) continue
-      if (active) text.innerHTML = words.map(word =>
-        '<span class="fl-word">' + escHtml(word.text) + '</span>'
-      ).join('')
+      if (active)
+        text.innerHTML = words
+          .map(
+            word => '<span class="fl-word">' + escHtml(word.text) + '</span>'
+          )
+          .join('')
       else text.textContent = text.textContent
     }
   }
@@ -379,7 +445,9 @@ export function mountSourcePlayer(root, options = {}) {
   // --chat-*（气泡宽、字号、行距），其余舞台消费 --lx-*（横向偏移、倾斜、字号
   // 因子、入场位移）；当前行在各舞台 CSS 中一律清零偏移与倾斜回到共享基线。
   function chatLineStyle(trackIndex, lineIndex) {
-    const seed = Math.imul(trackIndex + 1, 2654435761) ^ Math.imul(lineIndex + 1, 2246822519)
+    const seed =
+      Math.imul(trackIndex + 1, 2654435761) ^
+      Math.imul(lineIndex + 1, 2246822519)
     // 每个维度单独取样，切换主题再切回时仍得到同一排版。
     function sample(channel) {
       let value = seed ^ Math.imul(channel, 3266489917)
@@ -518,32 +586,54 @@ export function mountSourcePlayer(root, options = {}) {
   // 首次使用时建立队列，保留未选歌时的空队列及其待撤销记录。
   function ensureQueue() {
     if (!state.queue) state.queue = defaultQueue()
-    else if (!state.queue.length && isPlayableTrack(TRACKS[state.idx])) state.queue.push(state.idx)
+    else if (!state.queue.length && isPlayableTrack(TRACKS[state.idx]))
+      state.queue.push(state.idx)
   }
   // 同一首歌可以占据多个队列位置，播放和编辑都以正在播放的那一项为准。
   function qpos() {
     ensureQueue()
     const position = state.queuePosition
-    return state.queue[position] === state.idx ? position : state.queue.indexOf(state.idx)
+    return state.queue[position] === state.idx
+      ? position
+      : state.queue.indexOf(state.idx)
   }
   // 本机 PCM 只预读确定的顺序队列后继条目，重复歌曲用队列实际位置区分。
   function localTransitionTarget() {
-    const { localPcmGapless, localPcmCrossfade, localPcmFadeSeconds } = state.settings
-    if (!TRACKS[state.idx]?.localAudio || state.shuffle || state.repeat || state.radioOn ||
-      (!localPcmGapless && !localPcmCrossfade)) return
+    const { localPcmGapless, localPcmCrossfade, localPcmFadeSeconds } =
+      state.settings
+    if (
+      !TRACKS[state.idx]?.localAudio ||
+      state.shuffle ||
+      state.repeat ||
+      state.radioOn ||
+      (!localPcmGapless && !localPcmCrossfade)
+    )
+      return
     const current = qpos()
     if (current < 0) return
     const position = current + 1
     const index = state.queue[position]
     const track = TRACKS[index]?.localAudio
-    if (track?.available) return { track, index, position, fade: localPcmCrossfade ? localPcmFadeSeconds : 0 }
+    if (track?.available)
+      return {
+        track,
+        index,
+        position,
+        fade: localPcmCrossfade ? localPcmFadeSeconds : 0,
+      }
   }
 
   // 音频图交接后更新同一套队列、曲目、歌词和桌面快照，当前输出保持连续。
   function handoffLocalTrack(target, time, duration) {
     const expected = localTransitionTarget()
-    if (!expected || expected.index !== target.index || expected.position !== target.position ||
-      expected.track !== target.track || expected.fade !== target.fade) return false
+    if (
+      !expected ||
+      expected.index !== target.index ||
+      expected.position !== target.position ||
+      expected.track !== target.track ||
+      expected.fade !== target.fade
+    )
+      return false
     selectTrack(target.index, false, 1, target.position, { time, duration })
     return true
   }
@@ -559,7 +649,9 @@ export function mountSourcePlayer(root, options = {}) {
   }
   // 从实际可播放的曲库按本地日期抽取曲目，首页跨天时传入更新后的日期。
   function smartList(day = new Date().toDateString()) {
-    const arr = TRACKS.flatMap((track, index) => isPlayableTrack(track) ? [index] : [])
+    const arr = TRACKS.flatMap((track, index) =>
+      isPlayableTrack(track) ? [index] : []
+    )
     var seed = metaSeed('rewind|' + day)
     for (var i = arr.length - 1; i > 0; i--) {
       seed = (Math.imul(seed, 1103515245) + 12345) >>> 0
@@ -585,7 +677,13 @@ export function mountSourcePlayer(root, options = {}) {
   function startPrivateFm(songs) {
     return radio.startPrivateFm(songs, {
       load: signal => getNeteaseAccountMode('private-fm', signal),
-      finish: failed => notify(failed ? '暂时无法获取私人 FM 下一批节目' : '网易云私人 FM 暂无更多节目', failed ? 'error' : 'info'),
+      finish: failed =>
+        notify(
+          failed
+            ? '暂时无法获取私人 FM 下一批节目'
+            : '网易云私人 FM 暂无更多节目',
+          failed ? 'error' : 'info'
+        ),
     })
   }
   /* queue editing : play-next + drag reorder */
@@ -656,7 +754,10 @@ export function mountSourcePlayer(root, options = {}) {
     if (!isPlayableTrack(TRACKS[removal.index])) return
     const current = qpos()
     let position = Math.min(removal.position, queue.length)
-    if (queue[position] !== removal.next && queue[position - 1] !== removal.previous) {
+    if (
+      queue[position] !== removal.next &&
+      queue[position - 1] !== removal.previous
+    ) {
       const next = queue.indexOf(removal.next)
       const previous = queue.lastIndexOf(removal.previous)
       if (next >= 0) position = next
@@ -772,7 +873,9 @@ export function mountSourcePlayer(root, options = {}) {
       kind = 'pl'
     }
     if (!target && state.page === 'playlist') {
-      target = p.querySelectorAll('[data-sidebar-lists][data-index-selection] .plist')[albumPos()]
+      target = p.querySelectorAll(
+        '[data-sidebar-lists][data-index-selection] .plist'
+      )[albumPos()]
       kind = 'pl'
     }
     if (!target)
@@ -817,7 +920,9 @@ export function mountSourcePlayer(root, options = {}) {
         function (pl, i) {
           pl.classList.toggle(
             'on',
-            state.page === 'playlist' && !!pl.closest('[data-index-selection]') && i === albumPos()
+            state.page === 'playlist' &&
+              !!pl.closest('[data-index-selection]') &&
+              i === albumPos()
           )
         }
       )
@@ -989,9 +1094,16 @@ export function mountSourcePlayer(root, options = {}) {
     const reading = lyricsReadOnly()
     if (box._lines !== lines || box._lyricsReadOnly !== reading) {
       box.classList.toggle('long-lyrics', lines.length >= 96)
-      box.innerHTML = lines.map((line, i) =>
-        '<div class="' + (reading || i === index ? '' : 'dim') + '">' + escHtml(line.o) + '</div>'
-      ).join('')
+      box.innerHTML = lines
+        .map(
+          (line, i) =>
+            '<div class="' +
+            (reading || i === index ? '' : 'dim') +
+            '">' +
+            escHtml(line.o) +
+            '</div>'
+        )
+        .join('')
       box._lines = lines
       box._lyricsReadOnly = reading
     } else if (box._activeLine !== index) {
@@ -1025,7 +1137,10 @@ export function mountSourcePlayer(root, options = {}) {
   function updateStageLyrics(fl, lines, index, realign) {
     if (!fl) return
     const reading = lyricsReadOnly()
-    const rebuilt = fl._lines !== lines || fl._track !== state.idx || fl._lyricsReadOnly !== reading
+    const rebuilt =
+      fl._lines !== lines ||
+      fl._track !== state.idx ||
+      fl._lyricsReadOnly !== reading
     const previous = fl._activeLine ?? -1
     if (!rebuilt && previous === index && !realign) return
     if (rebuilt) {
@@ -1037,18 +1152,41 @@ export function mountSourcePlayer(root, options = {}) {
       fl.classList.toggle('lyrics-preview-text', reading)
       fl._activeLine = -1
       fl._window = createLyricWindow(fl, lines.length, (group, start, end) => {
-        group.innerHTML = lines.slice(start, end).map((line, offset) => {
-          const i = start + offset
-          const tag = reading ? 'div' : 'button'
-          return '<' + tag + (reading ? '' : ' type="button"') + ' class="fl-line" tabindex="-1" aria-current="false" data-lj="' +
-            i + '" style="' + chatLineStyle(state.idx, i) + '">' +
-            lyricMarkup('fl-o', line.o, line.words) +
-            (line.romanized ? lyricMarkup('fl-romanized', line.romanized, line.romanizedWords) : '') +
-            (line.tr ? lyricMarkup('fl-tr', line.tr, line.trWords) : '') + '</' + tag + '>'
-        }).join('')
+        group.innerHTML = lines
+          .slice(start, end)
+          .map((line, offset) => {
+            const i = start + offset
+            const tag = reading ? 'div' : 'button'
+            return (
+              '<' +
+              tag +
+              (reading ? '' : ' type="button"') +
+              ' class="fl-line" tabindex="-1" aria-current="false" data-lj="' +
+              i +
+              '" style="' +
+              chatLineStyle(state.idx, i) +
+              '">' +
+              lyricMarkup('fl-o', line.o, line.words) +
+              (line.romanized
+                ? lyricMarkup(
+                    'fl-romanized',
+                    line.romanized,
+                    line.romanizedWords
+                  )
+                : '') +
+              (line.tr ? lyricMarkup('fl-tr', line.tr, line.trWords) : '') +
+              '</' +
+              tag +
+              '>'
+            )
+          })
+          .join('')
         for (let i = start; i < end; i++) {
           const row = group.children[i - start]
-          row.setAttribute('aria-label', reading ? lines[i].o : fmt(lines[i].t) + ' ' + lines[i].o)
+          row.setAttribute(
+            'aria-label',
+            reading ? lines[i].o : fmt(lines[i].t) + ' ' + lines[i].o
+          )
           row.classList.toggle('d1', Math.abs(i - fl._activeLine) === 1)
         }
       })
@@ -1058,7 +1196,14 @@ export function mountSourcePlayer(root, options = {}) {
       if (!rebuilt) setWordSpans(lyricRow(fl, previous), lines[previous], false)
       setWordSpans(lyricRow(fl, index), lines[index], true)
       // 当前句、相邻句与唯一 Tab 入口均只涉及前后两个局部范围。
-      const changed = new Set([previous - 1, previous, previous + 1, index - 1, index, index + 1])
+      const changed = new Set([
+        previous - 1,
+        previous,
+        previous + 1,
+        index - 1,
+        index,
+        index + 1,
+      ])
       for (const i of changed) {
         const row = lyricRow(fl, i)
         if (!row) continue
@@ -1072,10 +1217,17 @@ export function mountSourcePlayer(root, options = {}) {
     const active = lyricRow(fl, index)
     if (!active || state._lyrHoldUntil > Date.now()) return
     // 远距离定位先展开目标附近的真实行高，再居中；相邻唱句沿用平滑跟随。
-    const centeredTop = () => Math.max(0, active.offsetTop - fl.clientHeight / 2 + active.offsetHeight / 2)
+    const centeredTop = () =>
+      Math.max(
+        0,
+        active.offsetTop - fl.clientHeight / 2 + active.offsetHeight / 2
+      )
     const top = centeredTop()
-    const jump = fl._window && (realign || Math.abs(fl.scrollTop - top) > fl.clientHeight * 2)
-    const instant = rebuilt || jump || !state.settings.motion || stageMotionPreference.matches
+    const jump =
+      fl._window &&
+      (realign || Math.abs(fl.scrollTop - top) > fl.clientHeight * 2)
+    const instant =
+      rebuilt || jump || !state.settings.motion || stageMotionPreference.matches
     fl._progUntil = Date.now() + (instant ? 90 : 780)
     fl.scrollTo({ top, behavior: instant ? 'instant' : 'smooth' })
     if (jump) {
@@ -1094,26 +1246,42 @@ export function mountSourcePlayer(root, options = {}) {
     const index = reading ? -1 : lyricIndexAt(lines, state.t)
     state.capsuleLyric = current ? lines[index]?.o || current.title : ''
     const key = state.idx + ':' + !!catalogLyrics + ':' + reading + ':' + index
-    if (!state.stage) audio.setSpectrumPlayback({
-      playing: state.playing, time: state.t, duration, seed: state.idx, demo: false,
-    })
+    if (!state.stage)
+      audio.setSpectrumPlayback({
+        playing: state.playing,
+        time: state.t,
+        duration,
+        seed: state.idx,
+        demo: false,
+      })
     players().forEach(p => {
       const surface = p.querySelector(state.stage ? '.fs-dock' : '.win-bottom')
       if (surface) {
         updateClockLabel(surface.querySelector('[data-cur]'), fmt(state.t))
         updateClockLabel(surface.querySelector('[data-dur]'), fmt(duration))
-        updateClockLabel(surface.querySelector('[data-remain]'), '-' + fmt(duration - state.t))
+        updateClockLabel(
+          surface.querySelector('[data-remain]'),
+          '-' + fmt(duration - state.t)
+        )
         const seek = surface.querySelector('[data-seek]')
         if (seek) {
           const value = String(Math.round(ratio * 1000))
           if (seek.value !== value) seek.value = value
           const fill = ratio * 100 + '%'
-          if (seek.style.getPropertyValue('--p') !== fill) seek.style.setProperty('--p', fill)
+          if (seek.style.getPropertyValue('--p') !== fill)
+            seek.style.setProperty('--p', fill)
         }
       }
       if (refreshLyrics || state._lyrKey !== key) {
-        if (state.stage) updateStageLyrics(p.querySelector('[data-fs-lyrics]'), lines, index, !state._lyrKey)
-        else if (state[nowPlayingKey()]) updateSidebarLyrics(p.querySelector('[data-lyric]'), lines, index)
+        if (state.stage)
+          updateStageLyrics(
+            p.querySelector('[data-fs-lyrics]'),
+            lines,
+            index,
+            !state._lyrKey
+          )
+        else if (state[nowPlayingKey()])
+          updateSidebarLyrics(p.querySelector('[data-lyric]'), lines, index)
       }
     })
     state._lyrKey = key
@@ -1142,12 +1310,18 @@ export function mountSourcePlayer(root, options = {}) {
       av = ambVars(tr.glow)
     }
     players().forEach(function (p) {
-      p.querySelectorAll('[data-like],[data-stage-toggle],[data-lyricbtn]').forEach(function (el) {
+      p.querySelectorAll(
+        '[data-like],[data-stage-toggle],[data-lyricbtn]'
+      ).forEach(function (el) {
         el.disabled = !current
       })
-      p.querySelectorAll('[data-seek],[data-radio-quick]').forEach(function (el) {
-        el.disabled = el.hasAttribute('data-radio-quick') ? !current?.catalog : !isPlayableTrack(current)
-      })
+      p.querySelectorAll('[data-seek],[data-radio-quick]').forEach(
+        function (el) {
+          el.disabled = el.hasAttribute('data-radio-quick')
+            ? !current?.catalog
+            : !isPlayableTrack(current)
+        }
+      )
       p.querySelectorAll('[data-prev],[data-next]').forEach(function (el) {
         el.disabled = !current && !state.queue?.length
       })
@@ -1219,7 +1393,11 @@ export function mountSourcePlayer(root, options = {}) {
         titleEl.setAttribute('title', tr.title)
       }
       p.querySelectorAll('[data-artist]').forEach(function (el) {
-        el.textContent = current ? [tr.artist, tr.album !== '—' && tr.album].filter(Boolean).join(' · ') : ''
+        el.textContent = current
+          ? [tr.artist, tr.album !== '—' && tr.album]
+              .filter(Boolean)
+              .join(' · ')
+          : ''
         el.title = el.textContent
       })
       p.querySelectorAll('[data-track-subtitle]').forEach(function (el) {
@@ -1237,7 +1415,12 @@ export function mountSourcePlayer(root, options = {}) {
           'aria-label',
           state.liked[state.idx] ? '取消收藏' : '收藏'
         )
-        el.setAttribute('aria-busy', String(!!tr.catalog && state.pendingFavorites.has(favoriteKey(tr.catalog))))
+        el.setAttribute(
+          'aria-busy',
+          String(
+            !!tr.catalog && state.pendingFavorites.has(favoriteKey(tr.catalog))
+          )
+        )
         el.title = el.getAttribute('aria-label') + ' · ' + favoriteHint(tr)
       })
       p.querySelectorAll('[data-shuffle]').forEach(function (el) {
@@ -1263,11 +1446,12 @@ export function mountSourcePlayer(root, options = {}) {
       var glow = p.querySelector('[data-glow]')
       if (glow) glow.style.backgroundImage = 'url(' + tr.cover + ')'
       p.querySelectorAll('[data-meta2]').forEach(function (el) {
-        el.textContent = current ?
-          'TRACK ' +
-          String(state.idx + 1).padStart(2, '0') +
-          ' / ' +
-          String(TRACKS.length).padStart(2, '0') : '暂无播放'
+        el.textContent = current
+          ? 'TRACK ' +
+            String(state.idx + 1).padStart(2, '0') +
+            ' / ' +
+            String(TRACKS.length).padStart(2, '0')
+          : '暂无播放'
       })
       p.querySelectorAll('[data-fs-giant]').forEach(function (el) {
         el.textContent = tr.artist.toUpperCase()
@@ -1325,9 +1509,7 @@ export function mountSourcePlayer(root, options = {}) {
       var ti = parseInt(b.getAttribute('data-ti'), 10)
       b.classList.toggle(
         'on',
-        !isNaN(ti) &&
-          !!TRACKS[ti] &&
-          TRACKS[ti].album === current?.album
+        !isNaN(ti) && !!TRACKS[ti] && TRACKS[ti].album === current?.album
       )
     })
 
@@ -1370,7 +1552,12 @@ export function mountSourcePlayer(root, options = {}) {
     if (!isPlayableTrack(track)) return
     if (source) {
       if (!catalogLyrics && !lyricRequest) void loadCatalogLyrics(source)
-      void audio.play(source, isLinkedMusicPlatform(source.platform) ? state.settings[playbackQualityKeys[source.platform]] : 'auto')
+      void audio.play(
+        source,
+        isLinkedMusicPlatform(source.platform)
+          ? state.settings[playbackQualityKeys[source.platform]]
+          : 'auto'
+      )
     } else if (local) void audio.play(local, 'auto', state.resumeTime)
   }
   // 点击加载中的播放按钮也可取消取源，键盘和桌面控制沿用同一行为。
@@ -1396,7 +1583,12 @@ export function mountSourcePlayer(root, options = {}) {
     if (!state.stage) return
     const lines = fsLinesFor(state.idx)
     const index = lyricsReadOnly() ? -1 : lyricIndexAt(lines, state.t)
-    updateStageLyrics(root.querySelector('[data-fs-lyrics]'), lines, index, true)
+    updateStageLyrics(
+      root.querySelector('[data-fs-lyrics]'),
+      lines,
+      index,
+      true
+    )
   }
 
   // 同步舞台与原页面的键盘可用性，打开沿用分层入场，关闭先取消在途动画。
@@ -1404,7 +1596,11 @@ export function mountSourcePlayer(root, options = {}) {
     if (!open && !state.stage) return
     const stage = root.querySelector('[data-fs]')
     if (stage) stage.inert = !open
-    root.querySelectorAll('.win-chrome, .win-body, .win-bottom').forEach(element => { element.inert = open })
+    root
+      .querySelectorAll('.win-chrome, .win-body, .win-bottom')
+      .forEach(element => {
+        element.inert = open
+      })
     if (open) {
       if (fsCloseTimer) {
         clearTimeout(fsCloseTimer)
@@ -1469,11 +1665,14 @@ export function mountSourcePlayer(root, options = {}) {
     }
     if (!continuous) audio.reset()
     state.playing = !!continuous
-    state.catalogStatus = continuous ? TRACKS[i].localAudio.status ?? 'full' : null
+    state.catalogStatus = continuous
+      ? (TRACKS[i].localAudio.status ?? 'full')
+      : null
     state.streamDuration = continuous?.duration ?? 0
     if (continuous) {
       TRACKS[i].dur = continuous.duration
-      if (state.recent[0] !== i) state.recent = [i, ...state.recent.filter(index => index !== i)]
+      if (state.recent[0] !== i)
+        state.recent = [i, ...state.recent.filter(index => index !== i)]
     }
     lyricRequest?.abort()
     lyricRequest = undefined
@@ -1482,7 +1681,8 @@ export function mountSourcePlayer(root, options = {}) {
     state.hasRomanization = false
     state.resumeTime = 0
     state.idx = i
-    state.queuePosition = state.queue[position] === i ? position : state.queue.indexOf(i)
+    state.queuePosition =
+      state.queue[position] === i ? position : state.queue.indexOf(i)
     state.t = continuous?.time ?? 0
     render()
     if (autoplay) setPlaying(true)
@@ -1497,7 +1697,9 @@ export function mountSourcePlayer(root, options = {}) {
   function playTracks(indices, index) {
     if (!isPlayableTrack(TRACKS[index]) || !indices.includes(index)) return
     radio.reset()
-    state.queue = [...new Set(indices.filter(index => isPlayableTrack(TRACKS[index])))]
+    state.queue = [
+      ...new Set(indices.filter(index => isPlayableTrack(TRACKS[index]))),
+    ]
     selectTrack(index, true)
   }
   // 按实际位置开始播放，保留本机歌单副本里的重复项与顺序。
@@ -1549,7 +1751,10 @@ export function mountSourcePlayer(root, options = {}) {
     ensureQueue()
     var q = state.queue,
       p = qpos()
-    selectQueuePosition(p === -1 ? q.length - 1 : (p - 1 + q.length) % q.length, -1)
+    selectQueuePosition(
+      p === -1 ? q.length - 1 : (p - 1 + q.length) % q.length,
+      -1
+    )
   }
 
   function bindPlayer(p) {
@@ -1696,13 +1901,17 @@ export function mountSourcePlayer(root, options = {}) {
         const mid = fl.scrollTop + fl.clientHeight / 2
         // 行高由原文和译文实测，按实际中心坐标二分定位。
         const center = i => rows[i].offsetTop + rows[i].offsetHeight / 2
-        let left = 0, right = rows.length - 1
+        let left = 0,
+          right = rows.length - 1
         while (left < right) {
           const index = Math.floor((left + right) / 2)
           if (center(index) < mid) left = index + 1
           else right = index
         }
-        const nearest = left > 0 && mid - center(left - 1) <= center(left) - mid ? left - 1 : left
+        const nearest =
+          left > 0 && mid - center(left - 1) <= center(left) - mid
+            ? left - 1
+            : left
         return Number(rows[nearest].getAttribute('data-lj'))
       }
       // 手动滚动暂停跟随并显示回到当前入口；键盘焦点停留期间不抢读词位置。
@@ -2013,7 +2222,13 @@ export function mountSourcePlayer(root, options = {}) {
         selected++
       }
       const skipped = list.length - selected
-      if (skipped) notify(selected ? `跳过 ${skipped} 个空文件或不支持的格式。` : '未找到所支持格式的非空音频文件。', selected ? 'info' : 'error')
+      if (skipped)
+        notify(
+          selected
+            ? `跳过 ${skipped} 个空文件或不支持的格式。`
+            : '未找到所支持格式的非空音频文件。',
+          selected ? 'info' : 'error'
+        )
       state._srcKey = ''
       render()
     }
@@ -2235,7 +2450,12 @@ export function mountSourcePlayer(root, options = {}) {
   bind()
   // MV 页面和弹层保留自身的键盘操作，避免同时控制底栏音乐。
   document.addEventListener('keydown', function (e) {
-    if (e.defaultPrevented || nativeDocument.fullscreenElement || e.target?.closest?.('[data-panel="mv"]')) return
+    if (
+      e.defaultPrevented ||
+      nativeDocument.fullscreenElement ||
+      e.target?.closest?.('[data-panel="mv"]')
+    )
+      return
     // 模态层自行处理键盘，避免 Escape 返回首页或空格改变背景播放。
     if (nativeDocument.querySelector('dialog[open]')) return
     if (e.code === 'Escape' && (state.stage || state.stageLoading)) {
@@ -2294,14 +2514,19 @@ export function mountSourcePlayer(root, options = {}) {
     const hero = scroller.querySelector('[data-banner]')
     if (!hero) return false
     const style = nativeWindow.getComputedStyle(hero)
-    const compactHeight = parseFloat(style.getPropertyValue('--banner-compact-height'))
+    const compactHeight = parseFloat(
+      style.getPropertyValue('--banner-compact-height')
+    )
     const shrink = hero.offsetHeight - compactHeight
     return scroller.scrollHeight - scroller.clientHeight - shrink >= 70
   }
 
   // 小窗只接收当前句及相邻歌词，以绝对行号定位动画，避免每次时钟广播整首文本。
   function getSnapshot() {
-    const track = { ...(TRACKS[state.idx] || emptyTrack), dur: currentDuration() }
+    const track = {
+      ...(TRACKS[state.idx] || emptyTrack),
+      dur: currentDuration(),
+    }
     const lines = lyricsReadOnly() ? [] : fsLinesFor(state.idx)
     const lyricIndex = Math.max(0, lyricIndexAt(lines, state.t))
     const lyricOffset = Math.max(0, lyricIndex - 1)
@@ -2309,13 +2534,17 @@ export function mountSourcePlayer(root, options = {}) {
       track,
       playing: state.playing,
       audioLoading: state.audioLoading,
-      playable: TRACKS[state.idx] ? isPlayableTrack(track) : !!state.queue?.length,
+      playable: TRACKS[state.idx]
+        ? isPlayableTrack(track)
+        : !!state.queue?.length,
       glassStyle: state.settings.glassStyle,
       lyricIslandSnap: state.settings.lyricIslandSnap,
       time: state.t,
       volume: effVol(),
       liked: !!state.liked[state.idx],
-      favoriteBusy: !!track.catalog && state.pendingFavorites.has(favoriteKey(track.catalog)),
+      favoriteBusy:
+        !!track.catalog &&
+        state.pendingFavorites.has(favoriteKey(track.catalog)),
       favoriteHint: favoriteHint(track),
       favoriteTarget: favoriteTarget(TRACKS[state.idx]),
       lyrics: lines.slice(lyricOffset, lyricIndex + 2).map(line => line.o),
@@ -2334,23 +2563,29 @@ export function mountSourcePlayer(root, options = {}) {
     if (action.type === 'toggle') togglePlayback()
     else if (action.type === 'play') {
       if (!state.playing) setPlaying(true)
-    }
-    else if (action.type === 'pause') {
-      if (state.playing || state.audioLoading || state.radioOn) setPlaying(false)
-    }
-    else if (action.type === 'next') nextTrack()
+    } else if (action.type === 'pause') {
+      if (state.playing || state.audioLoading || state.radioOn)
+        setPlaying(false)
+    } else if (action.type === 'next') nextTrack()
     else if (action.type === 'previous') prevTrack()
     else if (action.type === 'like') {
-      if (action.favoriteTarget && action.favoriteTarget === favoriteTarget(TRACKS[state.idx])) void toggleFavorite()
+      if (
+        action.favoriteTarget &&
+        action.favoriteTarget === favoriteTarget(TRACKS[state.idx])
+      )
+        void toggleFavorite()
       else render()
-    }
-    else if (action.type === 'volume') setVol(action.value)
+    } else if (action.type === 'volume') setVol(action.value)
     else if (action.type === 'seek') {
       seekTo(Math.max(0, Math.min(1, action.value)) * currentDuration())
-    }
-    else if (action.type === 'seek-to') {
+    } else if (action.type === 'seek-to') {
       const track = TRACKS[state.idx]
-      if (isPlayableTrack(track) && action.trackId === playbackPreferenceKey(track) && state.streamDuration > 0 && Number.isFinite(action.value))
+      if (
+        isPlayableTrack(track) &&
+        action.trackId === playbackPreferenceKey(track) &&
+        state.streamDuration > 0 &&
+        Number.isFinite(action.value)
+      )
         seekTo(action.value)
     }
   }
@@ -2389,7 +2624,11 @@ export function mountSourcePlayer(root, options = {}) {
     }
     state.queryDraft = query
     state.query = query.trim()
-    if (state.query) state.searchHistory = recentSearches([state.query, ...state.searchHistory])
+    if (state.query)
+      state.searchHistory = recentSearches([
+        state.query,
+        ...state.searchHistory,
+      ])
     state.queryRevision++
     if (songPlatform) {
       setPage('search')
@@ -2416,7 +2655,8 @@ export function mountSourcePlayer(root, options = {}) {
         bind()
         state._ambIdx = undefined
       } catch {
-        if (!destroyed && !request.signal.aborted) notify('全屏舞台加载失败，请重新打开', 'error')
+        if (!destroyed && !request.signal.aborted)
+          notify('全屏舞台加载失败，请重新打开', 'error')
         return
       } finally {
         if (stageRequest === request) {
@@ -2426,7 +2666,9 @@ export function mountSourcePlayer(root, options = {}) {
       }
     }
     setStage(true)
-    root.querySelector('.fs-top [data-stage-toggle]')?.focus({ preventScroll: true })
+    root
+      .querySelector('.fs-top [data-stage-toggle]')
+      ?.focus({ preventScroll: true })
   }
   // 取消仍在准备的舞台，或播放既有退场动画并把焦点交回入口。
   function closeStage() {

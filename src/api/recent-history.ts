@@ -35,15 +35,21 @@ export function getRecentHistoryResources(signal: AbortSignal) {
 }
 
 // 使用当前设备的网易云授权读取最近记录，请求只携带范围和条数。
-function getNeteaseHistory<T>(kind: 'track' | RecentHistoryResourceKind, signal: AbortSignal) {
+function getNeteaseHistory<T>(
+  kind: 'track' | RecentHistoryResourceKind,
+  signal: AbortSignal
+) {
   const token = playbackBearer()
   if (!token) return Promise.reject(new Error('需要网易云登录授权'))
   const suffix = kind === 'track' ? '' : `-${kind}s`
-  return httpGet<NeteaseRecentHistory<T>>(`/netease/auth/history/recent${suffix}`, {
-    signal,
-    headers: { Authorization: `Bearer ${token}` },
-    params: { limit: 100 },
-  })
+  return httpGet<NeteaseRecentHistory<T>>(
+    `/netease/auth/history/recent${suffix}`,
+    {
+      signal,
+      headers: { Authorization: `Bearer ${token}` },
+      params: { limit: 100 },
+    }
+  )
 }
 
 // 读取当前授权账号的最近歌曲，保留现有服务端路径。
@@ -52,6 +58,9 @@ export function getNeteaseRecentHistory(signal: AbortSignal) {
 }
 
 // 读取用户选中的最近专辑或歌单，响应只在当前账号视图使用。
-export function getNeteaseRecentCollections(kind: RecentHistoryResourceKind, signal: AbortSignal) {
+export function getNeteaseRecentCollections(
+  kind: RecentHistoryResourceKind,
+  signal: AbortSignal
+) {
   return getNeteaseHistory<RecentHistoryCollection>(kind, signal)
 }

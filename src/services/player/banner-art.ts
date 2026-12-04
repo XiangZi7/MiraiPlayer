@@ -18,7 +18,7 @@ export const bannerArtOptions: { value: string; label: string }[] = [
 // 校验存量的人物选择值：选项下线后旧值（如已撤下的 'mirai'）不再可达，
 // 统一回退原始人物，避免横幅空白或设置页无卡选中；store 初始化恢复偏好时调用。
 export function normalizeBannerCharacter(value: string): string {
-  return bannerArtOptions.some((option) => option.value === value)
+  return bannerArtOptions.some(option => option.value === value)
     ? value
     : 'original'
 }

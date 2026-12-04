@@ -174,14 +174,18 @@ let breathLevel = 0
 let shapeStamp: number | undefined
 
 // 从同一时刻的实频列还原峰值与平滑能量，避免每帧经 DOM 字符串往返。
-function readLevels({ fade, live, alphas, targets }: BannerSpectrumFrame): void {
+function readLevels({
+  fade,
+  live,
+  alphas,
+  targets,
+}: BannerSpectrumFrame): void {
   for (let col = 0; col < DOTS_COLS; col++) {
     const alpha = alphas[col] ?? 0
     levels[col] =
       fade > 0.05 ? Math.min(1, Math.max(0, alpha / DOTS_MAX_ALPHA)) : 0
     const raw = targets[col] ?? 0
-    rawLevels[col] =
-      live && fade > 0.05 ? Math.min(1, Math.max(0, raw)) : 0
+    rawLevels[col] = live && fade > 0.05 ? Math.min(1, Math.max(0, raw)) : 0
   }
 }
 
@@ -233,7 +237,11 @@ function syncGeometry(): void {
   if (glCanvas.value) {
     glCanvas.value.dataset.threePitch = (NATIVE_PITCH * scale).toFixed(2)
     // 细版点径上限的显示口径（CSS px），供 QA 与粗版触顶值同口径对比。
-    glCanvas.value.dataset.threeRmaxCss = (RADIUS_CAP * NATIVE_PITCH * scale).toFixed(2)
+    glCanvas.value.dataset.threeRmaxCss = (
+      RADIUS_CAP *
+      NATIVE_PITCH *
+      scale
+    ).toFixed(2)
     // 横向渐变参数（左缘不透明度下限 / 满格位置），供 QA 按同一公式核算 g(u)。
     glCanvas.value.dataset.threeGradMin = GRAD_MIN.toFixed(2)
     glCanvas.value.dataset.threeGradEnd = GRAD_END.toFixed(2)
@@ -242,12 +250,22 @@ function syncGeometry(): void {
 
 // 仅随底栏发来的实频或淡出帧绘制；素材尚未就绪时保留当前人物的整图。
 function drawFrame(frame: BannerSpectrumFrame): void {
-  if (!renderer || !scene || !camera || !material || !root.value || !glCanvas.value)
+  if (
+    !renderer ||
+    !scene ||
+    !camera ||
+    !material ||
+    !root.value ||
+    !glCanvas.value
+  )
     return
   // 慢加载或图片损坏时继续显示当前整图，直到新人物三层素材都可绘制。
-  const ready = material.uniforms.uCoverage!.value &&
-    background.value?.complete && background.value.naturalWidth > 0 &&
-    character.value?.complete && character.value.naturalWidth > 0
+  const ready =
+    material.uniforms.uCoverage!.value &&
+    background.value?.complete &&
+    background.value.naturalWidth > 0 &&
+    character.value?.complete &&
+    character.value.naturalWidth > 0
   const fade = ready ? frame.fade : 0
   root.value.style.opacity = fade > 0.002 ? String(fade) : '0'
   glCanvas.value.dataset.threeFade = fade.toFixed(3)
@@ -267,12 +285,19 @@ function drawFrame(frame: BannerSpectrumFrame): void {
   renderer.render(scene, camera)
   if (import.meta.env.DEV) {
     const debug = glCanvas.value.dataset
-    debug.threeModMax = (Math.sqrt(1 + COVERAGE_GAIN * Math.max(...dispLevels)) - 1).toFixed(3)
+    debug.threeModMax = (
+      Math.sqrt(1 + COVERAGE_GAIN * Math.max(...dispLevels)) - 1
+    ).toFixed(3)
     debug.threeLevels = Array.from(levels, value => value.toFixed(3)).join(',')
-    debug.threeDispLevels = Array.from(dispLevels, value => value.toFixed(3)).join(',')
+    debug.threeDispLevels = Array.from(dispLevels, value =>
+      value.toFixed(3)
+    ).join(',')
     debug.threeBreath = breathLevel.toFixed(3)
     const elapsed = performance.now() - started
-    debug.threeFrameMs = (Number(debug.threeFrameMs ?? elapsed) * 0.9 + elapsed * 0.1).toFixed(2)
+    debug.threeFrameMs = (
+      Number(debug.threeFrameMs ?? elapsed) * 0.9 +
+      elapsed * 0.1
+    ).toFixed(2)
   }
 }
 defineExpose({ drawFrame })
@@ -295,7 +320,15 @@ function loadCoverage(src: string): void {
 // 人物切换时同步新素材：覆盖场换纹理、图像空间尺寸换新图口径、裁切几何立即重算，
 // 不等下一次窗口尺寸变化才对齐。
 watch(
-  () => [props.coverageSrc, props.imageWidth, props.imageHeight, props.posX, props.posY, props.posXNarrow] as const,
+  () =>
+    [
+      props.coverageSrc,
+      props.imageWidth,
+      props.imageHeight,
+      props.posX,
+      props.posY,
+      props.posXNarrow,
+    ] as const,
   ([src]) => {
     if (!material) return
     material.uniforms.uImageSize!.value.set(props.imageWidth, props.imageHeight)
@@ -346,7 +379,8 @@ function initThree(): void {
   loadCoverage(props.coverageSrc)
   syncGeometry()
   observer = new ResizeObserver(syncGeometry)
-  if (glCanvas.value.parentElement) observer.observe(glCanvas.value.parentElement)
+  if (glCanvas.value.parentElement)
+    observer.observe(glCanvas.value.parentElement)
 }
 
 onMounted(initThree)

@@ -38,7 +38,10 @@ const logos: Record<LinkedMusicPlatform, IconifyIcon> = {
 }
 
 // 四个平台的官方 App Store 发行图标存放在本地，离线也能辨认来源。
-const catalogLogos: Record<Exclude<MusicPlatform, LinkedMusicPlatform>, string> = {
+const catalogLogos: Record<
+  Exclude<MusicPlatform, LinkedMusicPlatform>,
+  string
+> = {
   qq: '/images/platforms/qq.png', // apps.apple.com/cn/app/id414603431
   bilibili: '/images/platforms/bilibili.png', // apps.apple.com/cn/app/id736536022
   migu: '/images/platforms/migu.png', // apps.apple.com/cn/app/id725215315

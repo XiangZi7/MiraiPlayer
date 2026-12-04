@@ -27,7 +27,9 @@ function revealCover(event: Event): void {
       loading="lazy"
       referrerpolicy="no-referrer"
       class="block size-full object-cover opacity-0 data-[loaded]:opacity-100"
-      :class="{ 'motion-safe:transition-opacity motion-safe:duration-150': motion }"
+      :class="{
+        'motion-safe:transition-opacity motion-safe:duration-150': motion,
+      }"
       @load="revealCover"
     />
   </span>

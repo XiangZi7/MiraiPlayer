@@ -32,14 +32,20 @@ defineProps<{ trackCommentsAvailable: boolean; trackCommentsOpen: boolean }>()
 const emit = defineEmits<{ 'track-comments': [event: MouseEvent] }>()
 const player = usePlayer()
 const previewLyrics = computed(() =>
-  readOnlyCatalogLyrics(player.tracks[player.state.idx]?.catalog?.platform, player.state.catalogStatus)
+  readOnlyCatalogLyrics(
+    player.tracks[player.state.idx]?.catalog?.platform,
+    player.state.catalogStatus
+  )
 )
 const { settings, stage, playing, audioLoading, fsQ } = toRefs(player.state)
 // 首次展开队列才挂载虚拟列表，本次舞台内保留它完成退场，下次进场再按需创建。
-const queueMounted = computed<boolean>(previous => stage.value && (fsQ.value || previous === true))
+const queueMounted = computed<boolean>(
+  previous => stage.value && (fsQ.value || previous === true)
+)
 const queueId = useId()
 const queuePanel = useTemplateRef<HTMLElement>('queuePanel')
-const queueContent = useTemplateRef<InstanceType<typeof QueuePanelContent>>('queueContent')
+const queueContent =
+  useTemplateRef<InstanceType<typeof QueuePanelContent>>('queueContent')
 const queueCount = computed(() => player.state.queue?.length ?? 0)
 let queueOpening: { trigger: HTMLButtonElement } | undefined
 const lyrics = useTemplateRef<HTMLElement>('lyrics')
@@ -51,7 +57,10 @@ const themes = [
   { value: 'chat', label: '对话' },
 ] as const
 type LyricsTheme = (typeof themes)[number]['value']
-const savedTheme = useLocalStorage<string>('miraiMusic.lyricTheme', themes[0].value)
+const savedTheme = useLocalStorage<string>(
+  'miraiMusic.lyricTheme',
+  themes[0].value
+)
 
 // 响应式状态
 const state = reactive({
@@ -63,7 +72,8 @@ const state = reactive({
   reading: false,
   // 全屏歌词的样式，跨会话保留。
   theme:
-    themes.find(option => option.value === savedTheme.value)?.value ?? themes[0].value,
+    themes.find(option => option.value === savedTheme.value)?.value ??
+    themes[0].value,
 })
 const { showTranslation, showRomanization, reading, theme } = toRefs(state)
 // 对话主题用当前曲目封面作为来信头像，切歌时同步替换。
@@ -185,7 +195,9 @@ async function applyLyricsView(
 }
 
 // 阅读、译文和罗马音都可以独立开关，连续切换以后一次为准。
-function toggleLyricsView(kind: 'reading' | 'showTranslation' | 'showRomanization'): void {
+function toggleLyricsView(
+  kind: 'reading' | 'showTranslation' | 'showRomanization'
+): void {
   void applyLyricsView({ [kind]: !requested[kind] }, kind === 'reading')
 }
 
@@ -224,7 +236,9 @@ function closeQueue(): void {
 }
 
 // 点击入口切换队列，用导航键打开时在虚拟行挂载后执行本次按键。
-async function handleQueueTrigger(event: MouseEvent | KeyboardEvent): Promise<void> {
+async function handleQueueTrigger(
+  event: MouseEvent | KeyboardEvent
+): Promise<void> {
   const trigger = event.currentTarget
   if (!stage.value || !(trigger instanceof HTMLButtonElement)) return
   if (event instanceof KeyboardEvent) {
@@ -245,15 +259,26 @@ async function handleQueueTrigger(event: MouseEvent | KeyboardEvent): Promise<vo
 }
 
 // 子菜单和评论先处理 Escape，剩余事件只收起队列，下一次才退出舞台。
-useEventListener(document, 'keydown', event => {
-  if (
-    event.key !== 'Escape' || !stage.value || !fsQ.value ||
-    event.defaultPrevented || event.isComposing || event.keyCode === 229 || document.querySelector('dialog[open]')
-  ) return
-  event.preventDefault()
-  event.stopPropagation()
-  closeQueue()
-}, { capture: true })
+useEventListener(
+  document,
+  'keydown',
+  event => {
+    if (
+      event.key !== 'Escape' ||
+      !stage.value ||
+      !fsQ.value ||
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.keyCode === 229 ||
+      document.querySelector('dialog[open]')
+    )
+      return
+    event.preventDefault()
+    event.stopPropagation()
+    closeQueue()
+  },
+  { capture: true }
+)
 
 // 非必要动效随系统偏好即时关闭，保留用户已请求的阅读方式。
 useEventListener(reducedMotion, 'change', () => {
@@ -277,14 +302,27 @@ function alignLyrics(): void {
 }
 
 // 歌词显示方式变化后等待 Vue 完成布局，再交还原有歌词跟随逻辑。
-watch(() => [state.showTranslation, state.showRomanization, state.reading, state.theme], alignLyrics, {
-  flush: 'post',
-})
+watch(
+  () => [
+    state.showTranslation,
+    state.showRomanization,
+    state.reading,
+    state.theme,
+  ],
+  alignLyrics,
+  {
+    flush: 'post',
+  }
+)
 // 首次挂载也写回有效主题，将旧版微光偏好迁移到时尚。
-watch(theme, (value: LyricsTheme) => {
-  savedTheme.value = value
-}, { immediate: true })
-useResizeObserver(() => stage.value ? lyrics.value : null, alignLyrics)
+watch(
+  theme,
+  (value: LyricsTheme) => {
+    savedTheme.value = value
+  },
+  { immediate: true }
+)
+useResizeObserver(() => (stage.value ? lyrics.value : null), alignLyrics)
 // 本地手书字体加载后行宽可能改变，重新居中当前唱句。
 useEventListener(document.fonts, 'loadingdone', () => {
   if (state.theme === 'ink') alignLyrics()
@@ -364,7 +402,10 @@ const dust = [
     </div>
     <div class="fs-shade absolute inset-0 z-[1]"></div>
     <!-- 舞台波普半调点田：只铺右半幅氛围层，压在氛围光之下不进歌词与控件层。 -->
-    <span class="fs-halftone pop-halftone" aria-hidden="true" />
+    <span
+      class="fs-halftone pop-halftone"
+      aria-hidden="true"
+    />
     <FullscreenScenery
       :theme="theme"
       :moving="
@@ -428,12 +469,19 @@ const dust = [
         data-tauri-drag-region
       >
         <!-- 译文与阅读操作收进顶栏，歌词列留给对话与定位。 -->
-        <Transition name="romanization-control" :css="settings.motion">
-          <BaseButton v-if="player.state.hasRomanization"
+        <Transition
+          name="romanization-control"
+          :css="settings.motion"
+        >
+          <BaseButton
+            v-if="player.state.hasRomanization"
             class="fs-tool inline-flex h-[30px] shrink-0 items-center rounded-[9px] px-2 text-xs font-semibold"
-            :aria-pressed="showRomanization" aria-label="显示罗马音"
+            :aria-pressed="showRomanization"
+            aria-label="显示罗马音"
             :title="showRomanization ? '隐藏罗马音' : '显示罗马音'"
-            @click="toggleLyricsView('showRomanization')">罗马音</BaseButton>
+            @click="toggleLyricsView('showRomanization')"
+            >罗马音</BaseButton
+          >
         </Transition>
         <BaseButton
           class="fs-tool grid size-[30px] flex-none place-items-center rounded-[9px]"
@@ -572,16 +620,36 @@ const dust = [
             <i />
           </div>
           <!-- 封面角上小贴纸：只落在封面组右上与左下两角，与歌单页头同一星/加号配方，不进标题与歌词区。 -->
-          <span class="fs-pop-star pop-sticker" style="--pop-sticker-angle: 8deg" aria-hidden="true">
+          <span
+            class="fs-pop-star pop-sticker"
+            style="--pop-sticker-angle: 8deg"
+            aria-hidden="true"
+          >
             <svg viewBox="0 0 24 24">
-              <path class="sticker-halo" d="M12 1.8l3.1 6.6 7.2.8-5.3 4.9 1.4 7.1L12 17.7l-6.4 3.5 1.4-7.1-5.3-4.9 7.2-.8z" />
-              <path class="sticker-star" d="M12 1.8l3.1 6.6 7.2.8-5.3 4.9 1.4 7.1L12 17.7l-6.4 3.5 1.4-7.1-5.3-4.9 7.2-.8z" />
+              <path
+                class="sticker-halo"
+                d="M12 1.8l3.1 6.6 7.2.8-5.3 4.9 1.4 7.1L12 17.7l-6.4 3.5 1.4-7.1-5.3-4.9 7.2-.8z"
+              />
+              <path
+                class="sticker-star"
+                d="M12 1.8l3.1 6.6 7.2.8-5.3 4.9 1.4 7.1L12 17.7l-6.4 3.5 1.4-7.1-5.3-4.9 7.2-.8z"
+              />
             </svg>
           </span>
-          <span class="fs-pop-plus pop-sticker" style="--pop-sticker-angle: -10deg" aria-hidden="true">
+          <span
+            class="fs-pop-plus pop-sticker"
+            style="--pop-sticker-angle: -10deg"
+            aria-hidden="true"
+          >
             <svg viewBox="0 0 24 24">
-              <path class="sticker-halo" d="M9.5 3h5v6.5H21v5h-6.5V21h-5v-6.5H3v-5h6.5z" />
-              <path class="sticker-plus" d="M9.5 3h5v6.5H21v5h-6.5V21h-5v-6.5H3v-5h6.5z" />
+              <path
+                class="sticker-halo"
+                d="M9.5 3h5v6.5H21v5h-6.5V21h-5v-6.5H3v-5h6.5z"
+              />
+              <path
+                class="sticker-plus"
+                d="M9.5 3h5v6.5H21v5h-6.5V21h-5v-6.5H3v-5h6.5z"
+              />
             </svg>
           </span>
         </div>
@@ -594,7 +662,11 @@ const dust = [
           ></div>
           <h4 data-title></h4>
           <p data-artist></p>
-          <small class="track-subtitle" data-track-subtitle hidden></small>
+          <small
+            class="track-subtitle"
+            data-track-subtitle
+            hidden
+          ></small>
           <div
             class="fs-titleactions pointer-events-auto mt-[14px] flex items-center gap-[6px]"
           >
@@ -628,7 +700,11 @@ const dust = [
           data-fs-lyrics
           ref="lyrics"
           role="region"
-          :aria-label="previewLyrics ? '试听歌词，无片段对齐时间，可使用方向键浏览' : '同步歌词，可用上下方向键浏览，回车跳到选中句'"
+          :aria-label="
+            previewLyrics
+              ? '试听歌词，无片段对齐时间，可使用方向键浏览'
+              : '同步歌词，可用上下方向键浏览，回车跳到选中句'
+          "
         ></div>
         <BaseButton
           class="fs-lyrseek pointer-events-none absolute top-[50%] left-[12px] z-[6] flex cursor-pointer items-center gap-[9px] rounded-full p-[7px_12px_7px_11px] text-white opacity-[0]"
@@ -676,7 +752,10 @@ const dust = [
       </div>
       <div class="fs-dock-main grid items-center gap-[10px]">
         <div class="dock-left flex min-w-0 items-center gap-[11px]">
-          <PlayerTrackMetadata fullscreen @cover-error="markCoverFailed" />
+          <PlayerTrackMetadata
+            fullscreen
+            @cover-error="markCoverFailed"
+          />
           <BaseButton
             class="heart grid h-[36px] w-[36px] flex-none place-items-center rounded-full border-none bg-transparent text-inherit"
             data-like
@@ -761,7 +840,11 @@ const dust = [
             <BaseButton
               v-if="trackCommentsAvailable"
               class="ctl small grid cursor-pointer place-items-center rounded-full border-none bg-transparent text-inherit hover:bg-white/10 aria-expanded:bg-white/10"
-              :class="{ on: trackCommentsOpen, 'transition-colors duration-150 motion-reduce:transition-none': settings.motion }"
+              :class="{
+                on: trackCommentsOpen,
+                'transition-colors duration-150 motion-reduce:transition-none':
+                  settings.motion,
+              }"
               data-track-comments-trigger
               aria-label="歌曲评论"
               aria-haspopup="dialog"
@@ -779,7 +862,9 @@ const dust = [
                 stroke-linejoin="round"
                 aria-hidden="true"
               >
-                <path d="M20 11.5c0 4-3.6 7.3-8 7.3-1.1 0-2.1-.2-3-.5L4 20l1.4-4.1A6.9 6.9 0 0 1 4 11.5c0-4 3.6-7.3 8-7.3s8 3.3 8 7.3ZM8.5 10h7m-7 3.2h4.5" />
+                <path
+                  d="M20 11.5c0 4-3.6 7.3-8 7.3-1.1 0-2.1-.2-3-.5L4 20l1.4-4.1A6.9 6.9 0 0 1 4 11.5c0-4 3.6-7.3 8-7.3s8 3.3 8 7.3ZM8.5 10h7m-7 3.2h4.5"
+                />
               </svg>
             </BaseButton>
           </div>
@@ -859,8 +944,11 @@ const dust = [
           class="q-radio-chip rounded-full p-[3px_8px] text-[9.5px] font-extrabold tracking-[.06em] whitespace-nowrap text-white"
           data-radio-chip
           hidden
-        >电台续播中</span>
-        <span class="ml-auto shrink-0 font-mono text-[10.5px] font-bold tracking-[.02em] whitespace-nowrap text-white/55">
+          >电台续播中</span
+        >
+        <span
+          class="ml-auto shrink-0 font-mono text-[10.5px] font-bold tracking-[.02em] whitespace-nowrap text-white/55"
+        >
           {{ queueCount }} 首
         </span>
         <BaseButton
@@ -890,7 +978,7 @@ const dust = [
 
 <style scoped>
 .lyrics-preview-text :deep(.fl-line) {
-  opacity: .85;
+  opacity: 0.85;
   cursor: default;
 }
 @font-face {
@@ -1013,15 +1101,25 @@ const dust = [
   outline-offset: -2px;
   transition: none;
 }
-.fs :deep(.fl-romanized) { display: block; }
+.fs :deep(.fl-romanized) {
+  display: block;
+}
 .fs-no-translation :deep(.fl-tr),
 .fs-no-romanization :deep(.fl-romanized) {
   display: none;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .romanization-control-enter-active, .romanization-control-leave-active { transition: opacity 160ms ease; }
-  .romanization-control-enter-from, .romanization-control-leave-to { opacity: 0; }
-  .romanization-control-leave-active { pointer-events: none; }
+  .romanization-control-enter-active,
+  .romanization-control-leave-active {
+    transition: opacity 160ms ease;
+  }
+  .romanization-control-enter-from,
+  .romanization-control-leave-to {
+    opacity: 0;
+  }
+  .romanization-control-leave-active {
+    pointer-events: none;
+  }
 }
 .fs .fs-main .fs-lyrics {
   position: relative;
@@ -1085,10 +1183,19 @@ const dust = [
 }
 
 @keyframes artwork-float {
-  0%, 100% { transform: translateY(0); }
-  30% { transform: translateY(calc(var(--artwork-lift) * -0.67)); }
-  50% { transform: translateY(calc(var(--artwork-lift) * 0.27)); }
-  70% { transform: translateY(calc(var(--artwork-lift) * -1)); }
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  30% {
+    transform: translateY(calc(var(--artwork-lift) * -0.67));
+  }
+  50% {
+    transform: translateY(calc(var(--artwork-lift) * 0.27));
+  }
+  70% {
+    transform: translateY(calc(var(--artwork-lift) * -1));
+  }
 }
 
 /* 阅读模式直接切换空间布局，不用长过渡拖慢高频操作。 */

@@ -17,7 +17,9 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { LogicalPosition } from '@tauri-apps/api/dpi'
 import { Menu, MenuItem, type MenuOptions } from '@tauri-apps/api/menu'
 import BaseButton from '@/components/ui/BaseButton.vue'
-import BaseContextMenu, { type ContextMenuEntry } from '@/components/ui/BaseContextMenu.vue'
+import BaseContextMenu, {
+  type ContextMenuEntry,
+} from '@/components/ui/BaseContextMenu.vue'
 import NotificationHost from '@/components/ui/NotificationHost.vue'
 import CoverThumbnail from '@/components/player/CoverThumbnail.vue'
 import { notify } from '@/services/notification'
@@ -31,7 +33,8 @@ import type { SourceAction, SourceSnapshot } from '@/types/prototype'
 const route = useRoute()
 const root = useTemplateRef<HTMLElement>('root')
 const surface = useTemplateRef<HTMLElement>('surface')
-const styledMenu = useTemplateRef<InstanceType<typeof BaseContextMenu>>('styledMenu')
+const styledMenu =
+  useTemplateRef<InstanceType<typeof BaseContextMenu>>('styledMenu')
 const mode = computed(() => String(route.params.mode))
 // 响应式状态：小窗只接收原稿快照，不创建另一套播放器或改写原稿卡片。
 const state = reactive({
@@ -72,13 +75,13 @@ let volTipTimer: number | undefined
 const { snapshot } = toRefs(state)
 const track = computed(() => state.snapshot.track)
 // 快照仅包含当前句附近的歌词，旧快照的完整歌词仍从第零行开始。
-const lyricRow = computed(() => state.snapshot.lyricIndex - (state.snapshot.lyricOffset ?? 0))
+const lyricRow = computed(
+  () => state.snapshot.lyricIndex - (state.snapshot.lyricOffset ?? 0)
+)
 const previousLyric = computed(
   () => state.snapshot.lyrics[lyricRow.value - 1] || ''
 )
-const currentLyric = computed(
-  () => state.snapshot.lyrics[lyricRow.value] || ''
-)
+const currentLyric = computed(() => state.snapshot.lyrics[lyricRow.value] || '')
 const nextLyric = computed(
   () => state.snapshot.lyrics[lyricRow.value + 1] || ''
 )
@@ -107,26 +110,61 @@ async function toggleLyricLock(): Promise<void> {
 }
 
 // 在可点击卡片区域展示玻璃菜单，过矮的小窗交给系统菜单完整显示。
-async function openContextMenu(event: MouseEvent | KeyboardEvent): Promise<void> {
+async function openContextMenu(
+  event: MouseEvent | KeyboardEvent
+): Promise<void> {
   const menu = styledMenu.value
-  if (!isTauri() || contextOpening || !menu?.handles(event) || !root.value || !surface.value) return
+  if (
+    !isTauri() ||
+    contextOpening ||
+    !menu?.handles(event) ||
+    !root.value ||
+    !surface.value
+  )
+    return
   const window = getCurrentWindow()
   if (!['lyrics', 'mini', 'media'].includes(window.label)) return
-  const trigger = event.target instanceof HTMLButtonElement ? event.target : root.value
-  const primary: ContextMenuEntry[] = [{
-    id: 'open-main', label: '打开主播放器', action: () => emitTo<SourceAction>('main', 'player-action', { type: 'focus' }),
-    icon: 'M4 5h16v14H4zm0 4h16',
-  }]
+  const trigger =
+    event.target instanceof HTMLButtonElement ? event.target : root.value
+  const primary: ContextMenuEntry[] = [
+    {
+      id: 'open-main',
+      label: '打开主播放器',
+      action: () =>
+        emitTo<SourceAction>('main', 'player-action', { type: 'focus' }),
+      icon: 'M4 5h16v14H4zm0 4h16',
+    },
+  ]
   if (mode.value === 'lyrics') {
     primary.push({
-      id: 'lock', label: '锁定桌面歌词', checked: state.snapshot.locked,
-      icon: 'M6 11h12v9H6zm3 0V7a3 3 0 0 1 6 0v4', action: toggleLyricLock,
+      id: 'lock',
+      label: '锁定桌面歌词',
+      checked: state.snapshot.locked,
+      icon: 'M6 11h12v9H6zm3 0V7a3 3 0 0 1 6 0v4',
+      action: toggleLyricLock,
     })
   }
-  if (menu.open(event, {
-    label: '桌面小窗操作', trigger, boundary: surface.value, requireRoom: true,
-    sections: [primary, [{ id: 'close', label: '关闭小窗', icon: 'm6 6 12 12M6 18 18 6', danger: true, action: () => window.close() }]],
-  })) return
+  if (
+    menu.open(event, {
+      label: '桌面小窗操作',
+      trigger,
+      boundary: surface.value,
+      requireRoom: true,
+      sections: [
+        primary,
+        [
+          {
+            id: 'close',
+            label: '关闭小窗',
+            icon: 'm6 6 12 12M6 18 18 6',
+            danger: true,
+            action: () => window.close(),
+          },
+        ],
+      ],
+    })
+  )
+    return
 
   event.preventDefault()
   event.stopPropagation()
@@ -166,9 +204,10 @@ async function openContextMenu(event: MouseEvent | KeyboardEvent): Promise<void>
       )
     const rect = surface.value?.getBoundingClientRect()
     if (disposed || !rect) return
-    const position = event instanceof MouseEvent
-      ? new LogicalPosition(event.clientX, event.clientY)
-      : new LogicalPosition(rect.left + 16, rect.bottom - 10)
+    const position =
+      event instanceof MouseEvent
+        ? new LogicalPosition(event.clientX, event.clientY)
+        : new LogicalPosition(rect.left + 16, rect.bottom - 10)
     await contextMenu.popup(position, window)
   } catch {
     notify('无法打开桌面小窗菜单，请重试。', 'error')
@@ -202,9 +241,13 @@ useEventListener('keydown', event => {
 
 // 小窗收藏携带画面中的歌曲和账号标记，主窗口在切歌或切号后忽略过期的点击。
 function sendAction(type: SourceAction['type'], value?: number): void {
-  if (isTauri()) void emitTo('main', 'player-action', {
-    type, value, favoriteTarget: type === 'like' ? state.snapshot.favoriteTarget : undefined,
-  })
+  if (isTauri())
+    void emitTo('main', 'player-action', {
+      type,
+      value,
+      favoriteTarget:
+        type === 'like' ? state.snapshot.favoriteTarget : undefined,
+    })
 }
 // 原稿进度条点击时换算为歌曲的相对位置。
 function seekNative(event: MouseEvent): void {
@@ -244,7 +287,8 @@ watch(
   () => state.snapshot,
   async (current, previous) => {
     // Vue 替换封面前保留小窗实际显示的缩略图，切歌残影沿用已选中的分辨率。
-    const changingTrack = previous.index >= 0 && current.index !== previous.index
+    const changingTrack =
+      previous.index >= 0 && current.index !== previous.index
     const previousImage = changingTrack
       ? root.value?.querySelector<HTMLImageElement>('[data-desk-cover]')
       : undefined
@@ -255,7 +299,9 @@ watch(
       animateSourceDesktop(
         root.value,
         current.direction,
-        previousCover ? { ...previous.track, cover: previousCover } : previous.track,
+        previousCover
+          ? { ...previous.track, cover: previousCover }
+          : previous.track,
         current.motion
       )
     } else if (current.lyricIndex !== previous.lyricIndex) {
@@ -311,7 +357,13 @@ onUnmounted(() => {
         class="desk-lyr-head mb-[8px] flex cursor-default items-center gap-[8px] text-[10.5px] font-extrabold tracking-[.1em] opacity-[.75] select-none"
         id="deskLyrHead"
       >
-        <img src="@/assets/miraiplayer.png" width="18" height="18" class="pointer-events-none" alt="" /><span>桌面歌词 · Mirai Player</span
+        <img
+          src="@/assets/miraiplayer.png"
+          width="18"
+          height="18"
+          class="pointer-events-none"
+          alt=""
+        /><span>桌面歌词 · Mirai Player</span
         ><span
           class="desk-lyr-state ml-auto font-mono text-[10px] tracking-normal"
           id="deskLyrState"
@@ -363,7 +415,14 @@ onUnmounted(() => {
       <div
         class="tray-pop-head mb-[11px] flex items-center justify-between text-[11px] font-extrabold tracking-[.1em]"
       >
-        <span class="flex items-center gap-2"><img src="@/assets/miraiplayer.png" width="18" height="18" alt="" />正在播放 · Mirai Player</span><!-- 页面操作按钮：打开主窗口。 -->
+        <span class="flex items-center gap-2"
+          ><img
+            src="@/assets/miraiplayer.png"
+            width="18"
+            height="18"
+            alt=""
+          />正在播放 · Mirai Player</span
+        ><!-- 页面操作按钮：打开主窗口。 -->
         <BaseButton
           type="button"
           data-desk-open
@@ -372,7 +431,8 @@ onUnmounted(() => {
         >
       </div>
       <div class="tray-pop-main flex items-center gap-[11px]">
-        <CoverThumbnail loading="lazy"
+        <CoverThumbnail
+          loading="lazy"
           :src="track.cover"
           :size="46"
           data-desk-cover
@@ -506,7 +566,8 @@ onUnmounted(() => {
         class="smtc-tag absolute top-[-9px] left-[12px] rounded-[99px] bg-white p-[2px_8px] text-[9px] font-extrabold tracking-[.08em]"
         >系统媒体控制 · SMTC</span
       >
-      <CoverThumbnail loading="lazy"
+      <CoverThumbnail
+        loading="lazy"
         :src="track.cover"
         :size="52"
         data-desk-cover
@@ -581,7 +642,11 @@ onUnmounted(() => {
       </div>
     </div>
     <!-- 桌面小窗使用与主播放器一致的玻璃菜单，边界限制在原生可点击区域。 -->
-    <BaseContextMenu ref="styledMenu" :motion="snapshot.motion" :glass-style="snapshot.glassStyle" />
+    <BaseContextMenu
+      ref="styledMenu"
+      :motion="snapshot.motion"
+      :glass-style="snapshot.glassStyle"
+    />
     <!-- 桌面卡片的操作错误使用共享通知。 -->
     <NotificationHost class="desktop-notification" />
   </div>

@@ -49,9 +49,11 @@ export async function getTuneWeavePlayback(
     if (albumAudioId === undefined) {
       const detail = await getCatalogTrack(platform, track.id, signal)
       if (
-        detail.platform === platform && detail.id.toLowerCase() === track.id.toLowerCase() &&
+        detail.platform === platform &&
+        detail.id.toLowerCase() === track.id.toLowerCase() &&
         (!track.albumRef || detail.albumRef?.id === track.albumRef.id)
-      ) albumAudioId = detail.kugouAlbumAudioId
+      )
+        albumAudioId = detail.kugouAlbumAudioId
     }
     if (!albumAudioId)
       throw new Error('酷狗未确认这首歌的发行版本，请从对应专辑重新打开。')
@@ -60,13 +62,16 @@ export async function getTuneWeavePlayback(
 
   signal.throwIfAborted()
   try {
-    const source = await invoke<Omit<CatalogPlayback, 'sourceUrl'>>('tuneweave_playback', {
-      platform,
-      uid: account.userId,
-      edition: account.edition,
-      trackId,
-      quality,
-    })
+    const source = await invoke<Omit<CatalogPlayback, 'sourceUrl'>>(
+      'tuneweave_playback',
+      {
+        platform,
+        uid: account.userId,
+        edition: account.edition,
+        trackId,
+        quality,
+      }
+    )
     signal.throwIfAborted()
     return { ...source, sourceUrl: track.sourceUrl }
   } catch (error) {

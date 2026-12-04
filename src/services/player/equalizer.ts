@@ -324,7 +324,11 @@ export function createEqualizer(
   function apply(): void {
     if (!context || !normalization || !preamp || !dry || !wet) return
     const level = requestedGain()
-    ramp(normalization.gain, level, level < normalization.gain.value ? 0.03 : 0.07)
+    ramp(
+      normalization.gain,
+      level,
+      level < normalization.gain.value ? 0.03 : 0.07
+    )
     const gain = 10 ** (equalizerHeadroom(config, context.sampleRate) / 20)
     ramp(preamp.gain, gain, gain < preamp.gain.value ? 0.02 : 0.06)
     filters.forEach((filter, index) => ramp(filter.gain, config.gains[index]!))
@@ -384,7 +388,11 @@ export function createEqualizer(
     }
     const operation = Promise.race([resumed, cancelled])
       .then(success => {
-        if (destroyed || version !== requestVersion || (!processingRequested() && !pcmRequested))
+        if (
+          destroyed ||
+          version !== requestVersion ||
+          (!processingRequested() && !pcmRequested)
+        )
           return false
         if (!success || candidate.state !== 'running') {
           unavailable()
@@ -413,11 +421,15 @@ export function createEqualizer(
     nextDry.gain.value = forPcm && config.enabled ? 0 : 1
     nextWet.gain.value = forPcm && config.enabled ? 1 : 0
     input.gain.value = requestedGain()
-    nextPreamp.gain.value = 10 ** (equalizerHeadroom(config, candidate.sampleRate) / 20)
+    nextPreamp.gain.value =
+      10 ** (equalizerHeadroom(config, candidate.sampleRate) / 20)
     const nextFilters = equalizerBands.map((band, index) => {
       const filter = candidate.createBiquadFilter()
       filter.type = 'peaking'
-      filter.frequency.value = Math.min(band.frequency, candidate.sampleRate * 0.49)
+      filter.frequency.value = Math.min(
+        band.frequency,
+        candidate.sampleRate * 0.49
+      )
       filter.Q.value = q
       filter.gain.value = config.gains[index]!
       return filter
@@ -476,7 +488,15 @@ export function createEqualizer(
     const candidate = context
     if (events.prepareOutput) {
       const ready = await events.prepareOutput(candidate)
-      if (destroyed || requestVersion !== version || context !== candidate || audio.paused || !processingRequested() || supported !== true) return
+      if (
+        destroyed ||
+        requestVersion !== version ||
+        context !== candidate ||
+        audio.paused ||
+        !processingRequested() ||
+        supported !== true
+      )
+        return
       if (!ready || candidate.state !== 'running') {
         unavailable()
         return
@@ -495,13 +515,32 @@ export function createEqualizer(
   }
 
   // 在主动播放手势中唤醒现有图，为已获授权的 PCM 留出独立的音量输入和频谱采样。
-  async function preparePcm(volume: number): Promise<{ context: AudioContext; input: GainNode; analyser: AnalyserNode } | undefined> {
+  async function preparePcm(
+    volume: number
+  ): Promise<
+    | { context: AudioContext; input: GainNode; analyser: AnalyserNode }
+    | undefined
+  > {
     pcmRequested = true
     const requestVersion = version
-    if (!(await prepare()) || destroyed || requestVersion !== version || !context || !pcmRequested) return
+    if (
+      !(await prepare()) ||
+      destroyed ||
+      requestVersion !== version ||
+      !context ||
+      !pcmRequested
+    )
+      return
     const candidate = context
     if (events.prepareOutput && !(await events.prepareOutput(candidate))) return
-    if (destroyed || requestVersion !== version || context !== candidate || candidate.state !== 'running' || !pcmRequested) return
+    if (
+      destroyed ||
+      requestVersion !== version ||
+      context !== candidate ||
+      candidate.state !== 'running' ||
+      !pcmRequested
+    )
+      return
     try {
       const graph = connectGraph(candidate, true)
       const input = candidate.createGain()
@@ -580,7 +619,8 @@ export function createEqualizer(
       cancel()
       if (source && context?.state === 'running') apply()
       else publish('bypassed')
-    } else if (supported === false) publish(config.enabled ? 'unavailable' : 'bypassed')
+    } else if (supported === false)
+      publish(config.enabled ? 'unavailable' : 'bypassed')
     else if (source && context?.state === 'running' && supported === true)
       apply()
     else {
@@ -618,7 +658,16 @@ export function createEqualizer(
     destroyed = true
     cancel()
     context?.removeEventListener('statechange', contextChanged)
-    for (const node of [source, pcmInput, pcmAnalysis, normalization, preamp, dry, wet, ...filters]) {
+    for (const node of [
+      source,
+      pcmInput,
+      pcmAnalysis,
+      normalization,
+      preamp,
+      dry,
+      wet,
+      ...filters,
+    ]) {
       try {
         node?.disconnect()
       } catch {

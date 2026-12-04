@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import type { MusicPlatform } from '@/api'
+import type { MusicComment } from '@/api/comments'
 import type { CommentThreadNode } from '@/components/player/comments/comment-thread'
 import CommentItem from '@/components/player/comments/comment-item.vue'
+import CommentReplyButton from '@/components/player/comments/comment-reply-button.vue'
 
 defineOptions({ name: 'CommentReplyList' })
 withDefaults(
@@ -10,9 +12,11 @@ withDefaults(
     platform: MusicPlatform
     depth?: number
     dense?: boolean
+    replyAvailable?: boolean
   }>(),
   { depth: 0 }
 )
+const emit = defineEmits<{ reply: [comment: MusicComment] }>()
 </script>
 
 <template>
@@ -39,13 +43,25 @@ withDefaults(
         :platform="platform"
         :dense="dense"
         compact
-      />
+      >
+        <div
+          v-if="replyAvailable"
+          class="comment-row-controls mt-1 flex flex-wrap items-center gap-1.5"
+        >
+          <CommentReplyButton
+            :author="node.comment.author"
+            @click="emit('reply', node.comment)"
+          />
+        </div>
+      </CommentItem>
       <CommentReplyList
         v-if="node.children.length"
         :nodes="node.children"
         :platform="platform"
         :depth="depth + 1"
         :dense="dense"
+        :reply-available="replyAvailable"
+        @reply="emit('reply', $event)"
       />
     </li>
   </ul>

@@ -22,16 +22,30 @@ const router = useRouter()
 const route = useRoute()
 // 标题栏与浏览器共用已经提交的历史条目，快速取消的导航不会产生空白后退步骤。
 const navigation = shallowRef(router.options.history.state)
-onScopeDispose(router.afterEach(() => { navigation.value = router.options.history.state }))
+onScopeDispose(
+  router.afterEach(() => {
+    navigation.value = router.options.history.state
+  })
+)
 const { setLinkedProfile } = usePlayerStore()
 const title = computed(() => {
   const pageTitle = t('nav.' + state.page)
   if (!['album', 'artist', 'playlist'].includes(state.page)) return pageTitle
   const track = tracks[state.playlistIdx]
-  const catalogName = typeof route.query.name === 'string' ? route.query.name.trim() :
-    route.query.platform !== undefined ? '' : typeof route.query.artist === 'string' ? route.query.artist.trim() : undefined
-  const detail = state.page === 'playlist' ? state.customPl?.name ?? (route.query.playlist === undefined ? track?.album : '') :
-    catalogName ?? (state.page === 'artist' ? track?.artist : track?.album)
+  const catalogName =
+    typeof route.query.name === 'string'
+      ? route.query.name.trim()
+      : route.query.platform !== undefined
+        ? ''
+        : typeof route.query.artist === 'string'
+          ? route.query.artist.trim()
+          : undefined
+  const detail =
+    state.page === 'playlist'
+      ? (state.customPl?.name ??
+        (route.query.playlist === undefined ? track?.album : ''))
+      : (catalogName ??
+        (state.page === 'artist' ? track?.artist : track?.album))
   return detail ? pageTitle + ' · ' + detail : pageTitle
 })
 
@@ -129,8 +143,14 @@ function openSettings(): void {
     >
       {{ title }}
     </div>
-    <PlayerSearchBox variant="titlebar" :label="t('nav.catalogSearch')" />
-    <LocalWeather :enabled="settings.weather" :motion="settings.motion" />
+    <PlayerSearchBox
+      variant="titlebar"
+      :label="t('nav.catalogSearch')"
+    />
+    <LocalWeather
+      :enabled="settings.weather"
+      :motion="settings.motion"
+    />
     <div class="titlebar-account-actions flex flex-none items-center gap-1">
       <PlayerUpdateControl :motion="settings.motion" />
       <BaseButton

@@ -218,7 +218,10 @@ export function createFullscreenMotion({
       if (tbar)
         track(
           tbar.animate(
-            [{ opacity: 0, transform: 'translateY(-6px)' }, { opacity: 1, transform: 'translateY(0)' }],
+            [
+              { opacity: 0, transform: 'translateY(-6px)' },
+              { opacity: 1, transform: 'translateY(0)' },
+            ],
             { duration: 420, delay: 660, easing: 'ease-out', fill: 'both' }
           )
         )

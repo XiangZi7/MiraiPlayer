@@ -28,7 +28,9 @@ const subtitle = computed(() => {
 // 生成私人雷达：多颗种子的相似歌曲合并去重，排除种子本身后整队播放。
 async function startRadar(): Promise<void> {
   if (view.building) return
-  const seeds = props.seeds.filter(track => track.platform === 'netease').slice(0, 3)
+  const seeds = props.seeds
+    .filter(track => track.platform === 'netease')
+    .slice(0, 3)
   if (!seeds.length) {
     notify('雷达暂无可用种子，等今日推荐加载后再试', 'error')
     return
@@ -48,7 +50,9 @@ async function startRadar(): Promise<void> {
           queue.push(track)
           if (queue.length >= 24) break
         }
-      } catch { /* 单颗种子失败不阻断其余种子 */ }
+      } catch {
+        /* 单颗种子失败不阻断其余种子 */
+      }
       if (queue.length >= 24) break
     }
     if (!queue.length) throw new Error('相似歌曲暂不可用')
@@ -65,10 +69,19 @@ async function startRadar(): Promise<void> {
 </script>
 
 <template>
-  <BaseButton class="tile radar-tile" :class="{ 'radar-anim': state.settings.motion }" :disabled="view.building"
-    aria-label="生成私人雷达歌单" @click="startRadar">
+  <BaseButton
+    class="tile radar-tile"
+    :class="{ 'radar-anim': state.settings.motion }"
+    :disabled="view.building"
+    aria-label="生成私人雷达歌单"
+    @click="startRadar"
+  >
     <!-- 雷达盘：放大后贴右缘出血，整张卡像一台正在扫描的雷达屏。 -->
-    <span class="radar-scope" :class="{ scanning: view.building }" aria-hidden="true">
+    <span
+      class="radar-scope"
+      :class="{ scanning: view.building }"
+      aria-hidden="true"
+    >
       <span class="radar-ring radar-ring-1"></span>
       <span class="radar-ring radar-ring-2"></span>
       <span class="radar-ring radar-ring-3"></span>
@@ -83,18 +96,41 @@ async function startRadar(): Promise<void> {
       <b>雷达歌单</b>
       <span class="radar-sub">{{ subtitle }}</span>
       <!-- 来源 chips：把雷达的算法来源明示成两枚小签，生成后补一枚数量签。 -->
-      <span class="radar-chips" aria-hidden="true">
+      <span
+        class="radar-chips"
+        aria-hidden="true"
+      >
         <span class="radar-chip">推荐种子</span>
         <span class="radar-chip">相似扩展</span>
-        <span v-if="view.generated" class="radar-chip radar-chip-on">{{ view.generated }} 首</span>
+        <span
+          v-if="view.generated"
+          class="radar-chip radar-chip-on"
+          >{{ view.generated }} 首</span
+        >
       </span>
       <!-- 行动行落在文字流底部：圆钮加文字，不再孤立飘右。 -->
-      <span class="radar-action" aria-hidden="true">
+      <span
+        class="radar-action"
+        aria-hidden="true"
+      >
         <span class="radar-play">
-          <svg v-if="!view.building" width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z" /></svg>
-          <span v-else class="radar-spin"></span>
+          <svg
+            v-if="!view.building"
+            width="13"
+            height="13"
+            viewBox="0 0 24 24"
+            fill="currentColor"
+          >
+            <path d="M8 5.5v13l11-6.5z" />
+          </svg>
+          <span
+            v-else
+            class="radar-spin"
+          ></span>
         </span>
-        {{ view.building ? '扫描中…' : view.generated ? '重新扫描' : '开始扫描' }}
+        {{
+          view.building ? '扫描中…' : view.generated ? '重新扫描' : '开始扫描'
+        }}
       </span>
     </span>
   </BaseButton>
@@ -105,7 +141,7 @@ async function startRadar(): Promise<void> {
 .radar-tile {
   position: relative;
   display: flex;
-  align-items: center;
+  align-items: stretch;
   width: 100%;
   min-height: 150px;
   padding: 20px 22px;
@@ -135,7 +171,11 @@ async function startRadar(): Promise<void> {
   transform: translateY(-50%);
   border: 1px solid rgb(46 196 182 / 32%);
   border-radius: 50%;
-  background: radial-gradient(circle, rgb(46 196 182 / 10%) 0%, rgb(46 196 182 / 2%) 72%);
+  background: radial-gradient(
+    circle,
+    rgb(46 196 182 / 10%) 0%,
+    rgb(46 196 182 / 2%) 72%
+  );
   overflow: hidden;
   pointer-events: none;
 }
@@ -144,15 +184,26 @@ async function startRadar(): Promise<void> {
   border: 1px solid rgb(46 196 182 / 20%);
   border-radius: 50%;
 }
-.radar-ring-1 { inset: 30px; }
-.radar-ring-2 { inset: 60px; }
-.radar-ring-3 { inset: 86px; }
+.radar-ring-1 {
+  inset: 30px;
+}
+.radar-ring-2 {
+  inset: 60px;
+}
+.radar-ring-3 {
+  inset: 86px;
+}
 .radar-sweep {
   position: absolute;
   inset: 0;
   border-radius: 50%;
-  background: conic-gradient(from 0deg, rgb(46 196 182 / 50%), rgb(46 196 182 / 0) 62deg, transparent 70deg);
-  opacity: .85;
+  background: conic-gradient(
+    from 0deg,
+    rgb(46 196 182 / 50%),
+    rgb(46 196 182 / 0) 62deg,
+    transparent 70deg
+  );
+  opacity: 0.85;
 }
 .radar-blip {
   position: absolute;
@@ -162,23 +213,37 @@ async function startRadar(): Promise<void> {
   background: #2ec4b6;
   box-shadow: 0 0 7px rgb(46 196 182 / 85%);
 }
-.radar-blip-1 { left: 52px; top: 40px; }
-.radar-blip-2 { left: 96px; top: 84px; }
-.radar-blip-3 { left: 44px; bottom: 48px; }
-.radar-blip-4 { left: 118px; bottom: 30px; }
+.radar-blip-1 {
+  left: 52px;
+  top: 40px;
+}
+.radar-blip-2 {
+  left: 96px;
+  top: 84px;
+}
+.radar-blip-3 {
+  left: 44px;
+  bottom: 48px;
+}
+.radar-blip-4 {
+  left: 118px;
+  bottom: 30px;
+}
 .radar-text {
   position: relative;
   z-index: 2;
   min-width: 0;
   max-width: 68%;
   display: grid;
+  grid-template-rows: auto auto auto 1fr auto;
   gap: 2px;
+  align-items: start;
   justify-items: start;
 }
 .radar-kicker {
   font-size: 10px;
   font-weight: 700;
-  letter-spacing: .14em;
+  letter-spacing: 0.14em;
   color: rgb(46 196 182 / 85%);
 }
 .radar-text b {
@@ -241,11 +306,19 @@ async function startRadar(): Promise<void> {
   border: 2px solid rgb(11 32 29 / 30%);
   border-top-color: #0b201d;
   border-radius: 50%;
-  animation: radar-rotate .7s linear infinite;
+  animation: radar-rotate 0.7s linear infinite;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .radar-anim .radar-sweep { animation: radar-rotate 5s linear infinite; }
-  .radar-anim .radar-scope.scanning .radar-sweep { animation-duration: 1.1s; }
+  .radar-anim .radar-sweep {
+    animation: radar-rotate 5s linear infinite;
+  }
+  .radar-anim .radar-scope.scanning .radar-sweep {
+    animation-duration: 1.1s;
+  }
 }
-@keyframes radar-rotate { to { transform: rotate(360deg); } }
+@keyframes radar-rotate {
+  to {
+    transform: rotate(360deg);
+  }
+}
 </style>

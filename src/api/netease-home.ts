@@ -1,7 +1,4 @@
-import {
-  searchCatalog,
-  type CatalogTrack,
-} from '@/api'
+import { searchCatalog, type CatalogTrack } from '@/api'
 import { httpGet } from '@/utils/http'
 import { playbackBearer } from '@/services/player/playback-session'
 
@@ -9,17 +6,26 @@ export type AccountRecommendationMode = 'heartbeat' | 'private-fm'
 
 // 查询服务已发布的账号推荐入口，旧服务继续使用当前的公开选曲。
 export function getAccountRecommendationModes(signal: AbortSignal) {
-  return httpGet<{ netease?: AccountRecommendationMode[] }>('/platforms/account-recommendations', { signal })
+  return httpGet<{ netease?: AccountRecommendationMode[] }>(
+    '/platforms/account-recommendations',
+    { signal }
+  )
 }
 
 // 向网易云设备授权路由读取指定模式的队列，不向公共曲库发送账号资料。
-export function getNeteaseAccountMode(mode: AccountRecommendationMode, signal: AbortSignal) {
+export function getNeteaseAccountMode(
+  mode: AccountRecommendationMode,
+  signal: AbortSignal
+) {
   const token = playbackBearer()
   if (!token) return Promise.reject(new Error('需要网易云登录授权'))
-  return httpGet<CatalogTrack[]>(`/netease/auth/recommendations/modes/${mode}`, {
-    signal,
-    headers: { Authorization: `Bearer ${token}` },
-  })
+  return httpGet<CatalogTrack[]>(
+    `/netease/auth/recommendations/modes/${mode}`,
+    {
+      signal,
+      headers: { Authorization: `Bearer ${token}` },
+    }
+  )
 }
 
 // 查询红心歌曲的公开相似曲目，旧服务可使用同歌手的目录结果。

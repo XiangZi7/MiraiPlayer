@@ -68,7 +68,17 @@ export interface SourceSnapshot {
 }
 
 export interface SourceAction {
-  type: 'toggle' | 'play' | 'pause' | 'next' | 'previous' | 'like' | 'volume' | 'seek' | 'seek-to' | 'focus'
+  type:
+    | 'toggle'
+    | 'play'
+    | 'pause'
+    | 'next'
+    | 'previous'
+    | 'like'
+    | 'volume'
+    | 'seek'
+    | 'seek-to'
+    | 'focus'
   value?: number
   trackId?: string
   favoriteTarget?: string

@@ -31,4 +31,11 @@ export type SettingsAction =
       value: PlayerSettings[keyof PlayerSettings]
     }
   | { kind: 'panel'; value: boolean }
-  | { kind: 'apply'; settings: PlayerSettings; npOpen: boolean; sleepChanged?: boolean; outputRequest?: string; shortcutsApplied?: boolean }
+  | {
+      kind: 'apply'
+      settings: PlayerSettings
+      npOpen: boolean
+      sleepChanged?: boolean
+      outputRequest?: string
+      shortcutsApplied?: boolean
+    }

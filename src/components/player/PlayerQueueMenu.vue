@@ -20,7 +20,8 @@ const { settings, radioOn } = toRefs(player.state)
 const root = useTemplateRef<HTMLElement>('root')
 const panel = useTemplateRef<HTMLElement>('panel')
 const trigger = useTemplateRef<HTMLButtonElement>('trigger')
-const content = useTemplateRef<InstanceType<typeof QueuePanelContent>>('content')
+const content =
+  useTemplateRef<InstanceType<typeof QueuePanelContent>>('content')
 const menuId = useId()
 const count = computed(() => player.state.queue?.length || 0)
 // 响应式状态
@@ -173,10 +174,19 @@ onBeforeUnmount(() => close())
               播放队列 · QUEUE
             </h3>
             <!-- 波普星星贴纸：只做面板识别点缀，倾斜与投影走共享 .pop-sticker。 -->
-            <span class="queue-sticker pop-sticker" aria-hidden="true">
+            <span
+              class="queue-sticker pop-sticker"
+              aria-hidden="true"
+            >
               <svg viewBox="0 0 24 24">
-                <path class="sticker-halo" d="M12 1.8l3.1 6.6 7.2.8-5.3 4.9 1.4 7.1L12 17.7l-6.4 3.5 1.4-7.1-5.3-4.9 7.2-.8z" />
-                <path class="sticker-star" d="M12 1.8l3.1 6.6 7.2.8-5.3 4.9 1.4 7.1L12 17.7l-6.4 3.5 1.4-7.1-5.3-4.9 7.2-.8z" />
+                <path
+                  class="sticker-halo"
+                  d="M12 1.8l3.1 6.6 7.2.8-5.3 4.9 1.4 7.1L12 17.7l-6.4 3.5 1.4-7.1-5.3-4.9 7.2-.8z"
+                />
+                <path
+                  class="sticker-star"
+                  d="M12 1.8l3.1 6.6 7.2.8-5.3 4.9 1.4 7.1L12 17.7l-6.4 3.5 1.4-7.1-5.3-4.9 7.2-.8z"
+                />
               </svg>
             </span>
             <span
@@ -207,7 +217,10 @@ onBeforeUnmount(() => close())
             </BaseButton>
           </header>
           <!-- 气泡列表区：复用真实队列与下一首播放操作，空态不展示演示曲目。 -->
-          <QueuePanelContent ref="content" compact />
+          <QueuePanelContent
+            ref="content"
+            compact
+          />
         </section>
       </Transition>
     </Teleport>
