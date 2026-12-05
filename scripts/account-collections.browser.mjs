@@ -47,7 +47,13 @@ async function respond(sessionId, { requestId, request }) {
   let data = { detail: 'Not Found' }
   if (method === 'OPTIONS') status = 204
   else if (path === 'platforms' || path === 'platforms/recent-history') [status, data] = [200, ['netease']]
-  else if (path === 'platforms/account-library') [status, data] = [200, [{ platform: 'netease', playlistRead: true }]]
+  else if (path === 'platforms/account-library') {
+    if (fixture.capabilityGate) {
+      fixture.capabilityGate.started()
+      await fixture.capabilityGate.done
+    }
+    [status, data] = [200, [{ platform: 'netease', playlistRead: true }]]
+  }
   else if (path === 'platforms/account-collections' && fixture.modern)
     [status, data] = [200, [{ platform: 'netease', albumRead: true, albumWrite: true, artistRead: true, artistWrite: true }]]
   else if (path === 'netease/auth/qr') {
@@ -142,7 +148,8 @@ async function open(modern, glassStyle, width) {
   const { browserContextId } = await send('Target.createBrowserContext')
   const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId })
   const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true })
-  const fixture = { modern, states: new Map(), unconfirmed: false, catalogReads: 0 }
+  const fixture = { modern, states: new Map(), unconfirmed: false, catalogReads: 0,
+    capabilityGate: modern ? gate() : undefined }
   fixtures.set(sessionId, fixture)
   const call = (method, params) => send(method, params, sessionId)
   const navigate = path => call('Page.navigate', { url: origin + '/#' + path })
@@ -216,15 +223,25 @@ async function inspect(theme, width) {
   assert.equal(requests.slice(start).filter(item => item.path.includes('auth/collections')).length, 0)
   const paint = await page.evaluate(`getComputedStyle(${action}).backgroundImage`)
   await page.evaluate(`${action}.click()`)
-  const consent = `[...document.querySelectorAll('#platform-connection-dialog label')].find(label => label.textContent.includes('允许管理网易云专辑收藏和艺人关注'))?.querySelector('input')`
-  const scopeToggle = find('#platform-connection-dialog [data-platform-scope-toggle]')
-  await page.wait(`${scopeToggle}?.getAttribute('aria-expanded') === 'true' && ${consent}?.checked === false`)
-  for (const end = Date.now() + 8000; !requests.slice(start).some(item => item.path.endsWith('/qr')) && Date.now() < end;) await delay(30)
-  await page.evaluate(`(${consent}).click()`)
-  for (const end = Date.now() + 8000; !requests.slice(start).some(item => item.query.collections) && Date.now() < end;) await delay(30)
-  const scope = requests.slice(start).filter(item => item.path.endsWith('/qr')).map(item => item.query)
-  assert.ok(scope.some(item => item.collections === 'true' && !item.history && !item.library))
-  assert.ok(scope.some(item => !item.collections))
+  const connection = find('#platform-connection-dialog[open]')
+  const scopeToggle = find('#platform-connection-dialog[open] [data-platform-scope-toggle]')
+  try {
+    await page.wait(`!!${connection}`)
+    await Promise.race([page.fixture.capabilityGate.waiting,
+      delay(3000).then(() => { throw new Error('账号歌单能力请求没有发出') })])
+    await delay(250)
+    assert.equal(requests.slice(start).some(item => item.path.endsWith('/qr')), false, '等待能力响应时不生成缺少权限的二维码')
+  } finally {
+    page.fixture.capabilityGate.release()
+  }
+  await page.wait(`${scopeToggle}?.getAttribute('aria-expanded') === 'false' &&
+    ${connection}.querySelector('[data-platform-qr-image]') && !${connection}.querySelector('input[type="checkbox"]')`)
+  const scopes = requests.slice(start).filter(item => item.path.endsWith('/qr')).map(item => item.query)
+  assert.equal(scopes.length, 1, '首次进入收藏授权时只创建一个二维码')
+  assert.equal(scopes[0].collections, 'true')
+  assert.equal(scopes[0].history, 'true')
+  assert.equal(scopes[0].library, 'true')
+  assert.equal(scopes[0].comments, undefined, '未声明评论能力的网关不收到评论权限参数')
 
   page.fixture.scan = true
   await page.wait(`${find(modal)}?.textContent.includes('账号样本 A')`)
@@ -346,7 +363,7 @@ try {
   assert.equal(await legacy.evaluate(`!!${action}`), false)
   await legacy.close()
   assert.deepEqual(errors, [])
-  console.log('通过独立扫码、真实回读、写入不确定刷新、换号、分页、专辑与艺人详情、双材质和旧网关')
+  console.log('通过默认申请全部可用权限、真实回读、写入不确定刷新、换号、分页、专辑与艺人详情、双材质和旧网关')
 } finally {
   if (browser?.exitCode === null) {
     await Promise.race([send('Browser.close').catch(() => {}), delay(300)])

@@ -249,7 +249,7 @@ function chooseKind(value: string): void {
   if (option) view.kind = option.value
 }
 
-// 打开账号扫码弹窗，由用户主动勾选最近播放的授权。
+// 打开账号登录弹窗，通过平台扫码申请最近播放权限。
 function authorizeHistory(): void {
   void router.push({
     path: '/connect',

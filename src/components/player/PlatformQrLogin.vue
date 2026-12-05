@@ -31,7 +31,7 @@ const message = computed(() => {
   if (props.commentsOutcome === 'granted')
     return '评论权限已生效，可以发表评论、回复和点赞。'
   if (props.commentsOutcome === 'missing')
-    return '本次扫码未开通评论权限。勾选「评论互动」后可重新扫码。'
+    return '本次扫码未开通评论权限，请重新扫码并在网易云 App 内确认。'
   switch (props.status) {
     case 'idle':
     case 'creating':
@@ -96,8 +96,8 @@ const showQr = computed(
         >
           {{
             rememberPlayback
-              ? '扫码后可同步红心、读取每日推荐与会员权益，并在此 Windows 设备上记住登录。'
-              : '扫码后，本次会话可同步红心，读取每日推荐与会员权益。'
+              ? '扫码会申请当前可用的全部账号权限，并在此 Windows 设备上记住登录。'
+              : '扫码会为本次会话申请当前可用的全部账号权限。'
           }}
         </p>
       </template>

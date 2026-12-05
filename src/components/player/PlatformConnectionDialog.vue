@@ -13,7 +13,6 @@ import type { QrLoginProfile, QrLoginScopes, QrScanPreview } from '@/api/auth'
 import type { LoginViewStatus } from '@/services/platform-login'
 import BaseDialog from '@/components/ui/BaseDialog.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
-import BaseCheckbox from '@/components/ui/BaseCheckbox.vue'
 import SlidingTabs from '@/components/ui/SlidingTabs.vue'
 import PlatformIcon from '@/components/player/PlatformIcon.vue'
 import PlatformQrLogin from '@/components/player/PlatformQrLogin.vue'
@@ -33,7 +32,7 @@ const props = withDefaults(
     error?: string
     initialValue?: string
     initialMode?: Mode
-    expandedScope?: 'library' | 'collections' | 'comments'
+    authorizationPurpose?: 'library' | 'collections' | 'comments'
     optionsOpen?: boolean
     accountSupported?: boolean
     loginSupported?: boolean
@@ -43,16 +42,9 @@ const props = withDefaults(
     loginProfile?: QrLoginProfile | null
     loginScanPreview?: QrScanPreview | null
     signedInAccount?: QrLoginProfile | null
+    requestedScopes?: QrLoginScopes
     grantedScopes?: QrLoginScopes
     commentsOutcome?: 'granted' | 'missing'
-    historySupported?: boolean
-    historyOptIn?: boolean
-    librarySupported?: boolean
-    libraryOptIn?: boolean
-    collectionsSupported?: boolean
-    collectionsOptIn?: boolean
-    commentsSupported?: boolean
-    commentsOptIn?: boolean
   }>(),
   {
     busy: false,
@@ -69,13 +61,8 @@ const props = withDefaults(
 const open = defineModel<boolean>({ default: false })
 const emit = defineEmits<{
   profile: [input: string]
-  switchAccount: []
-  updateAuthorization: []
+  startLogin: []
   modeChange: [mode: Mode]
-  'update:historyOptIn': [enabled: boolean]
-  'update:libraryOptIn': [enabled: boolean]
-  'update:collectionsOptIn': [enabled: boolean]
-  'update:commentsOptIn': [enabled: boolean]
   clearError: []
   refreshLogin: []
   finishAuthorization: []
@@ -85,6 +72,7 @@ const titleId = `${id}-title`
 const descriptionId = `${id}-description`
 const errorId = `${id}-error`
 const inputId = `${id}-profile`
+const closeId = `${id}-close`
 const scopeId = `${id}-scopes`
 const actionsId = `${id}-actions`
 const profileField = useTemplateRef<HTMLInputElement>('profileField')
@@ -140,8 +128,9 @@ const preferredMode = computed<Mode>(() => {
     'login'
   )
 })
+// 根据登录用途和当前账号状态说明弹窗能完成的操作。
 const methodDescription = computed(() => {
-  if (props.expandedScope === 'comments' && state.mode === 'login')
+  if (props.authorizationPurpose === 'comments' && state.mode === 'login')
     return '扫码开通评论权限，用网易云账号发表评论、回复和点赞。'
   if (props.signedInAccount && state.mode === 'login')
     return '查看账号权限或更换账号。'
@@ -159,50 +148,40 @@ const scopeStatus = {
   ungranted: { label: '未授权', tone: 'bg-white/7 text-white/65' },
 } as const
 
-// 只展示服务支持的授权，并根据现有授权、申请草稿和扫码结果显示状态。
-const scopes = computed(() =>
-  (
-    [
-      {
-        key: 'history',
-        label: '最近播放',
-        description: '允许在音乐库读取网易云最近播放',
-        available: props.historySupported,
-        checked: props.historyOptIn,
-        change: (enabled: boolean) => emit('update:historyOptIn', enabled),
-      },
-      {
-        key: 'library',
-        label: '账号歌单',
-        description: '允许查看账号歌单和修改自己创建的歌单',
-        available: props.librarySupported,
-        checked: props.libraryOptIn,
-        change: (enabled: boolean) => emit('update:libraryOptIn', enabled),
-      },
-      {
-        key: 'collections',
-        label: '收藏与关注',
-        description: '允许管理网易云专辑收藏和艺人关注',
-        available: props.collectionsSupported,
-        checked: props.collectionsOptIn,
-        change: (enabled: boolean) => emit('update:collectionsOptIn', enabled),
-      },
-      {
-        key: 'comments',
-        label: '评论互动',
-        description: '允许使用网易云账号发表评论、回复和点赞',
-        available: props.commentsSupported,
-        checked: props.commentsOptIn,
-        change: (enabled: boolean) => emit('update:commentsOptIn', enabled),
-      },
-    ] as const
-  )
-    .filter(item => item.available)
+const scopeDetails = [
+  {
+    key: 'history',
+    label: '最近播放',
+    description: '在音乐库读取网易云最近播放',
+  },
+  {
+    key: 'library',
+    label: '账号歌单',
+    description: '查看账号歌单和修改自己创建的歌单',
+  },
+  {
+    key: 'collections',
+    label: '收藏与关注',
+    description: '管理网易云专辑收藏和艺人关注',
+  },
+  {
+    key: 'comments',
+    label: '评论互动',
+    description: '使用网易云账号发表评论、回复和点赞',
+  },
+] as const
+
+// 扫码期间只显示本次申请的进度，授权状态以已确认的账号为准。
+const scopes = computed(() => {
+  const confirmed =
+    !!props.signedInAccount || props.loginStatus === 'authorized'
+  const awaitingConfirmation =
+    props.loginStatus === 'waiting' || props.loginStatus === 'scanned'
+  return scopeDetails
+    .filter(option => props.requestedScopes?.[option.key])
     .map(option => {
-      const granted = props.grantedScopes?.[option.key] === true
-      const pending = props.signedInAccount
-        ? Boolean(option.checked) !== granted
-        : option.checked === true && props.loginStatus !== 'authorized'
+      const granted = confirmed && props.grantedScopes?.[option.key] === true
+      const pending = !confirmed && awaitingConfirmation
       return {
         ...option,
         granted,
@@ -214,7 +193,8 @@ const scopes = computed(() =>
             : scopeStatus.ungranted,
       }
     })
-)
+})
+// 折叠时展示授权进度，方便已登录用户找到缺少的权限。
 const scopesSummary = computed(() => {
   const granted = scopes.value.filter(option => option.granted).length
   const pending = scopes.value.filter(option => option.pending).length
@@ -239,7 +219,7 @@ const state = reactive({
   mode: 'profile' as Mode,
   // 用户填写的个人主页链接或 UID，不保存账号密码。
   draft: '',
-  // 默认折叠网易云的可选授权，专属授权入口可主动展开。
+  // 控制只读的网易云授权详情，默认折叠以保留扫码空间。
   scopeOpen: false,
   // 次级操作只在用户展开或走专门入口时显示。
   actionsOpen: false,
@@ -250,14 +230,15 @@ watch(
   () => state.mode,
   value => emit('modeChange', value)
 )
+// 打开连接弹窗时恢复初始方式，并折叠授权详情。
 watch(
   [open, () => props.platform],
   ([visible]) => {
     if (!visible) return
     state.mode = preferredMode.value
     state.draft = props.initialValue
-    state.scopeOpen = !!props.expandedScope
-    state.actionsOpen = !!props.optionsOpen && !props.expandedScope
+    state.scopeOpen = false
+    state.actionsOpen = !!props.optionsOpen && !props.authorizationPurpose
     emit('clearError')
   },
   { immediate: true }
@@ -266,12 +247,12 @@ watch(
 watch(preferredMode, value => {
   if (open.value) state.mode = value
 })
-watch(() => props.expandedScope, revealRequestedScope)
+watch(() => props.authorizationPurpose, closeActionsForAuthorization)
 // 在弹窗内进入指定账号选项时，只打开对应分组。
 watch(
   () => props.optionsOpen,
   expanded => {
-    if (open.value && expanded && !props.expandedScope) {
+    if (open.value && expanded && !props.authorizationPurpose) {
       state.scopeOpen = false
       state.actionsOpen = true
     }
@@ -308,14 +289,13 @@ function toggleDisclosure(section: 'actions' | 'scopes'): void {
   state.scopeOpen = next && section === 'scopes'
 }
 
-// 定向授权只展开说明，焦点从收起的操作区域回到开关。
-function revealRequestedScope(): void {
-  if (!open.value || !props.expandedScope) return
+// 从账号选项进入扫码时收起操作区，焦点回到仍然可用的开关。
+function closeActionsForAuthorization(): void {
+  if (!open.value || !props.authorizationPurpose) return
   if (document.getElementById(actionsId)?.contains(document.activeElement)) {
     document.getElementById(actionsId + '-toggle')?.focus()
   }
   state.actionsOpen = false
-  state.scopeOpen = true
 }
 
 // 重新选择同一项定向授权时，父级的授权类型可以保持原值。
@@ -326,7 +306,16 @@ async function finishAccountAction(event: MouseEvent): Promise<void> {
   )
     return
   await nextTick()
-  revealRequestedScope()
+  closeActionsForAuthorization()
+}
+
+// 启动新扫码前把焦点移到稳定控件，避免账号卡片切换时丢失焦点。
+function startLogin(): void {
+  const target =
+    document.getElementById(`${scopeId}-toggle`) ??
+    document.getElementById(closeId)
+  target?.focus()
+  emit('startLogin')
 }
 
 // 提交当前平台支持的公开主页或 UID。
@@ -369,7 +358,7 @@ function focusProfile(element: Element): void {
             class="m-0 text-[17px] font-extrabold break-words"
           >
             {{
-              expandedScope === 'comments' && mode === 'login'
+              authorizationPurpose === 'comments' && mode === 'login'
                 ? '网易云评论授权'
                 : signedInAccount && mode === 'login'
                   ? `${platformLabel}账号`
@@ -385,6 +374,7 @@ function focusProfile(element: Element): void {
         </div>
       </div>
       <BaseButton
+        :id="closeId"
         icon="x"
         class="grid size-8 shrink-0 place-items-center rounded-full bg-white/5 text-white/70 hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-white/60"
         aria-label="关闭连接弹窗"
@@ -410,7 +400,7 @@ function focusProfile(element: Element): void {
         @update:model-value="selectMode"
       />
 
-      <!-- 次级操作与可选授权先展示入口，展开内容占整行。 -->
+      <!-- 账号操作与授权详情按需展开，留出扫码区域。 -->
       <div
         v-if="$slots.actions || (mode === 'login' && scopes.length)"
         class="grid shrink-0"
@@ -438,7 +428,7 @@ function focusProfile(element: Element): void {
             @click="toggleDisclosure('scopes')"
           >
             <span class="flex min-w-0 flex-col gap-0.5">
-              <span>授权选项</span>
+              <span>授权详情</span>
               <span
                 class="text-[11px] leading-snug font-normal text-white/65"
                 >{{ scopesSummary }}</span
@@ -463,97 +453,40 @@ function focusProfile(element: Element): void {
             </div>
           </Transition>
 
-          <!-- 展开权限说明不会勾选复选框，也不会改变已有的授权范围。 -->
+          <!-- 只读展示本次申请的权限和平台确认的结果。 -->
           <Transition name="connection-section">
-            <div
+            <ul
               v-if="scopes.length"
               v-show="mode === 'login' && state.scopeOpen"
               :id="scopeId"
-              role="group"
               :aria-labelledby="scopeId + '-toggle'"
               :inert="mode !== 'login' || !state.scopeOpen"
-              class="connection-scope-list col-start-1 row-start-1 mt-2 self-start rounded-[14px] border px-3"
+              class="connection-scope-list col-start-1 row-start-1 m-0 mt-2 list-none self-start rounded-[14px] border px-3"
             >
-              <p
-                v-if="commentsOutcome !== 'granted'"
-                class="m-0 border-b border-white/10 py-2.5 text-xs leading-relaxed text-white/70"
-              >
-                勾选本次需要的权限，再扫码确认。<template
-                  v-if="scopes.some(option => option.granted)"
-                  >重新扫码会按本次勾选更新权限。</template
-                >
-              </p>
-              <label
+              <li
                 v-for="option in scopes"
                 :key="option.key"
-                class="connection-scope-row -mx-1 flex min-h-12 items-center gap-2.5 border-b border-white/10 px-1.5 py-2 last:border-b-0"
-                :class="{
-                  'connection-requested-scope': expandedScope === option.key,
-                }"
+                class="flex min-h-12 flex-col justify-center border-b border-white/10 py-2 last:border-b-0"
               >
-                <BaseCheckbox
-                  :data-platform-scope="option.key"
-                  :model-value="
-                    commentsOutcome === 'granted'
-                      ? option.granted
-                      : option.checked
-                  "
-                  :disabled="
-                    busy ||
-                    (loginStatus === 'authorized' &&
-                      commentsOutcome !== 'missing')
-                  "
-                  :aria-labelledby="`${scopeId}-${option.key}-label`"
-                  :aria-describedby="`${scopeId}-${option.key}-detail ${scopeId}-${option.key}-status`"
-                  @update:model-value="option.change"
-                />
-                <span class="min-w-0 flex-1">
-                  <span
-                    class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1"
-                  >
-                    <span
-                      :id="`${scopeId}-${option.key}-label`"
-                      class="text-xs font-semibold text-white/95"
-                      >{{ option.label }}</span
-                    >
-                    <span
-                      :id="`${scopeId}-${option.key}-status`"
-                      :data-platform-scope-status="option.key"
-                      class="flex flex-wrap gap-1"
-                    >
-                      <span
-                        class="rounded-full px-2 py-0.5 text-[11px] leading-tight font-medium"
-                        :class="option.badge.tone"
-                      >
-                        {{ option.badge.label }}
-                      </span>
-                      <span
-                        v-if="option.granted && option.pending"
-                        class="rounded-full px-2 py-0.5 text-[11px] leading-tight font-medium"
-                        :class="scopeStatus.pending.tone"
-                      >
-                        {{ scopeStatus.pending.label }}
-                      </span>
-                    </span>
-                  </span>
-                  <span
-                    :id="`${scopeId}-${option.key}-detail`"
-                    class="mt-0.5 block text-xs leading-relaxed text-white/65"
-                    >{{ option.description }}</span
-                  >
-                </span>
-              </label>
-              <div
-                v-if="signedInAccount && scopes.some(option => option.pending)"
-                class="flex justify-end border-t border-white/10 py-2.5"
-              >
-                <BaseButton
-                  class="min-h-9 rounded-full border border-white/15 px-4 text-xs font-semibold hover:bg-white/10"
-                  @click="emit('updateAuthorization')"
-                  >扫码更新授权</BaseButton
+                <span
+                  class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1"
                 >
-              </div>
-            </div>
+                  <span class="text-xs font-semibold text-white/95">{{
+                    option.label
+                  }}</span>
+                  <span
+                    :data-platform-scope-status="option.key"
+                    class="rounded-full px-2 py-0.5 text-[11px] leading-tight font-medium"
+                    :class="option.badge.tone"
+                  >
+                    {{ option.badge.label }}
+                  </span>
+                </span>
+                <span class="mt-0.5 text-xs leading-relaxed text-white/65">{{
+                  option.description
+                }}</span>
+              </li>
+            </ul>
           </Transition>
         </div>
       </div>
@@ -644,11 +577,19 @@ function focusProfile(element: Element): void {
               {{ signedInAccount.displayName }}
             </p>
           </div>
-          <BaseButton
-            class="min-h-9 rounded-full border border-white/15 px-4 text-xs font-semibold hover:bg-white/10"
-            @click="emit('switchAccount')"
-            >更换账号</BaseButton
-          >
+          <div class="flex flex-wrap gap-2">
+            <BaseButton
+              v-if="scopes.some(option => !option.granted)"
+              class="min-h-9 rounded-full border border-white/15 px-4 text-xs font-semibold hover:bg-white/10"
+              @click="startLogin"
+              >扫码更新授权</BaseButton
+            >
+            <BaseButton
+              class="min-h-9 rounded-full border border-white/15 px-4 text-xs font-semibold hover:bg-white/10"
+              @click="startLogin"
+              >更换账号</BaseButton
+            >
+          </div>
         </div>
 
         <div
@@ -735,15 +676,6 @@ function focusProfile(element: Element): void {
 .connection-disclosure-toggle:hover,
 .connection-disclosure-toggle[aria-expanded='true'] {
   border-color: rgb(255 255 255 / 30%);
-}
-
-.connection-scope-row:has(input:enabled) {
-  cursor: pointer;
-}
-
-.connection-scope-row:has(input:enabled):hover,
-.connection-requested-scope {
-  background: rgb(255 255 255 / 5%);
 }
 
 .connection-disclosure-toggle[aria-expanded='true'] :deep(svg) {

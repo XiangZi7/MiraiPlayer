@@ -92,10 +92,8 @@ function hideAvatar(event: Event): void {
         />
       </blockquote>
       <p
-        class="wrap-anywhere whitespace-pre-wrap text-white/88"
-        :class="
-          dense ? 'mt-0.5 text-sm leading-5' : 'mt-1 text-[13px] leading-[1.55]'
-        "
+        class="leading-5.5 wrap-anywhere whitespace-pre-wrap text-white/88"
+        :class="dense ? 'mt-1 text-sm' : 'mt-1.5 text-[13px]'"
       >
         <CommentText
           :platform="platform"

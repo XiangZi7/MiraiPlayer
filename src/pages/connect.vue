@@ -24,6 +24,7 @@ import {
   accountCollectionsCapability,
   accountLibraryCapability,
   contentImportPlatforms,
+  loadCatalogCapabilities,
   neteaseCommentActions,
   platformAccountPlatforms,
   recentHistoryPlatforms,
@@ -57,6 +58,12 @@ const { accounts, accountPlatforms } = useContentImportAccounts(
   importer.linkedProfiles
 )
 type ConnectionMode = 'profile' | 'login' | 'favorites' | 'catalog'
+const neteaseQrFeatures = [
+  'recentHistory',
+  'accountLibrary',
+  'accountCollections',
+  'commentActions',
+] as const
 const {
   active,
   page,
@@ -95,21 +102,13 @@ const state = reactive({
   useExistingNeteaseSession: false,
   // 账号歌单只在独立选择弹窗展示，不占据平台页主体。
   selectionOpen: false,
-  // 每次打开连接弹窗时单独选择，本次扫码才会申请平台最近播放权限。
-  historyOptIn: false,
-  // 当前网易云二维码是否额外申请账号歌单权限。
-  libraryOptIn: false,
-  // 当前二维码是否单独申请收藏专辑和关注艺人的权限。
-  collectionsOptIn: false,
-  // 当前二维码是否单独申请评论或回复的权限。
-  commentsOptIn: false,
   // 本账号授权下的网易云歌单管理弹窗。
   neteaseLibraryOpen: false,
   // 当前已授权账号的收藏目录是否打开。
   neteaseCollectionsOpen: false,
   // 发起授权的账号目录，扫码成功后返回所选入口。
   directoryIntent: null as 'library' | 'collections' | null,
-  // 从特定入口连接时，展开该用途的授权选项。
+  // 专属入口需要生成新二维码，并保留发起授权的用途。
   scopeIntent: null as 'library' | 'collections' | 'comments' | null,
   // 原生酷狗账号目录按已登录版型独立打开。
   accountPlaylistsOpen: false,
@@ -117,46 +116,28 @@ const state = reactive({
   optionsOpen: false,
 })
 const { dialogOpen, dialogPlatform, dialogMode, selectionOpen } = toRefs(state)
-useCatalogCapabilities(
-  'platforms',
-  'trackCatalog',
-  'recentHistory',
-  'accountLibrary',
-  'accountCollections',
-  'commentActions'
-)
-const historySupported = computed(
-  () =>
-    state.dialogPlatform === 'netease' &&
-    recentHistoryPlatforms.value.includes('netease')
-)
-const librarySupported = computed(
-  () => state.dialogPlatform === 'netease' && !!accountLibraryCapability.value
-)
-const collectionsSupported = computed(
-  () =>
-    state.dialogPlatform === 'netease' && !!accountCollectionsCapability.value
-)
-const commentsSupported = computed(
-  () => state.dialogPlatform === 'netease' && !!neteaseCommentActions.value
-)
+useCatalogCapabilities('platforms', 'trackCatalog', ...neteaseQrFeatures)
+// 扫码一次申请网关已公布的权限，旧网关只申请其实际支持的功能。
+const requestedScopes = computed<QrLoginScopes>(() => {
+  if (state.dialogPlatform !== 'netease') return {}
+  return {
+    history: recentHistoryPlatforms.value.includes('netease'),
+    library: !!accountLibraryCapability.value,
+    collections: !!accountCollectionsCapability.value,
+    comments: !!neteaseCommentActions.value,
+  }
+})
 // 可用的权限状态只来自本机已验证的账号授权。
 const grantedScopes = computed<QrLoginScopes>(() => {
   const account =
     state.dialogPlatform === 'netease' ? playbackAccount.value : null
   return {
-    history: historySupported.value && account?.history === true,
-    library: librarySupported.value && account?.library === true,
-    collections: collectionsSupported.value && account?.collections === true,
-    comments: commentsSupported.value && account?.comments === true,
+    history: account?.history === true,
+    library: account?.library === true,
+    collections: account?.collections === true,
+    comments: account?.comments === true,
   }
 })
-const requestedScopes = computed<QrLoginScopes>(() => ({
-  history: historySupported.value && state.historyOptIn,
-  library: librarySupported.value && state.libraryOptIn,
-  collections: collectionsSupported.value && state.collectionsOptIn,
-  comments: commentsSupported.value && state.commentsOptIn,
-}))
 // 新授权或退出时收起旧目录，重新打开时读取当前身份的数据。
 watch(
   playbackRevision,
@@ -178,7 +159,18 @@ const loginEnabled = computed(
   () =>
     state.dialogOpen && state.dialogMode === 'login' && !signedInAccount.value
 )
-const login = usePlatformQrLogin(dialogPlatform, loginEnabled, requestedScopes)
+
+// 等待能力探测后再申请首个二维码，避免首次打开时生成缺少权限的二维码。
+async function loadNeteaseScopes(): Promise<QrLoginScopes> {
+  await loadCatalogCapabilities(...neteaseQrFeatures)
+  return requestedScopes.value
+}
+
+const login = usePlatformQrLogin(
+  dialogPlatform,
+  loginEnabled,
+  loadNeteaseScopes
+)
 const {
   status: loginStatus,
   qrCodeUrl: loginQrCodeUrl,
@@ -280,10 +272,6 @@ function openConnectionDialog(
   state.optionsOpen = false
   state.selectionOpen = false
   state.accountPlaylistsOpen = false
-  state.historyOptIn = account?.history === true
-  state.libraryOptIn = account?.library === true
-  state.collectionsOptIn = account?.collections === true
-  state.commentsOptIn = account?.comments === true
   state.neteaseLibraryOpen = false
   state.neteaseCollectionsOpen = false
   state.directoryIntent = null
@@ -295,7 +283,7 @@ function openConnectionDialog(
   state.dialogOpen = true
 }
 
-// 从账号目录启动独立授权，权限仍由用户在扫码弹窗中勾选。
+// 从账号目录直接启动一次扫码授权，成功后返回该目录。
 function openDirectoryConnection(
   directory: NonNullable<typeof state.directoryIntent>
 ): void {
@@ -337,15 +325,9 @@ function openPlatformCard(platform: MusicPlatform): void {
   state.optionsOpen = canViewPublic || (platform === 'kugou' && nativeAccount)
 }
 
-// 已登录时只在明确切换账号或提交授权变更后启动新二维码。
-function startNeteaseQr(switchAccount = false): void {
+// 已登录时由更换账号或更新授权按钮启动新二维码。
+function startNeteaseQr(): void {
   if (!signedInAccount.value) return
-  if (switchAccount) {
-    state.historyOptIn = false
-    state.libraryOptIn = false
-    state.collectionsOptIn = false
-    state.commentsOptIn = false
-  }
   state.useExistingNeteaseSession = false
 }
 
@@ -403,7 +385,10 @@ async function submitProfile(input: string): Promise<void> {
       if (directory === 'library') state.neteaseLibraryOpen = true
       else state.neteaseCollectionsOpen = true
     } else {
-      notify('本次未取得所选目录的权限，请勾选对应选项后重新扫码。', 'error')
+      notify(
+        '本次未取得所选目录的权限，请重新扫码并在网易云 App 内确认。',
+        'error'
+      )
       refreshLogin()
     }
     return
@@ -482,7 +467,7 @@ watch(loginProfile, profile => {
 })
 watch(() => state.dialogPlatform, cancelProfileConnection)
 
-// 处理头像菜单及账号功能的连接入口，按用途展示对应授权选项。
+// 处理头像菜单及账号功能的连接入口，保留授权成功后的去向。
 watch(
   () => [route.path, route.query.platform, route.query.account] as const,
   ([path, platform, account]) => {
@@ -914,7 +899,7 @@ onDeactivated(() => {
       :capability="accountCollectionsCapability"
       @authorize="openDirectoryConnection('collections')"
     />
-    <!-- 七个平台共用同一个弹窗，保留各平台实际支持的登录与授权选项。 -->
+    <!-- 平台连接弹窗：展示当前平台的登录方式和本次扫码的授权详情。 -->
     <PlatformConnectionDialog
       v-model="dialogOpen"
       :platform="dialogPlatform"
@@ -922,7 +907,7 @@ onDeactivated(() => {
       :error="profileError"
       :initial-value="dialogInitialValue"
       :initial-mode="dialogMode"
-      :expanded-scope="state.scopeIntent ?? undefined"
+      :authorization-purpose="state.scopeIntent ?? undefined"
       :options-open="state.optionsOpen"
       :account-supported="dialogAccountSupported"
       :login-supported="loginSupported"
@@ -932,24 +917,12 @@ onDeactivated(() => {
       :login-profile="loginProfile"
       :login-scan-preview="loginScanPreview"
       :signed-in-account="signedInAccount"
+      :requested-scopes="requestedScopes"
       :granted-scopes="grantedScopes"
       :comments-outcome="commentsOutcome"
-      :history-supported="historySupported"
-      :history-opt-in="state.historyOptIn"
-      @update:history-opt-in="state.historyOptIn = $event"
-      :library-supported="librarySupported"
-      :library-opt-in="state.libraryOptIn"
-      @update:library-opt-in="state.libraryOptIn = $event"
-      :collections-supported="collectionsSupported"
-      :collections-opt-in="state.collectionsOptIn"
-      @update:collections-opt-in="state.collectionsOptIn = $event"
-      :comments-supported="commentsSupported"
-      :comments-opt-in="state.commentsOptIn"
-      @update:comments-opt-in="state.commentsOptIn = $event"
       @mode-change="dialogMode = $event"
       @profile="submitProfile"
-      @switch-account="startNeteaseQr(true)"
-      @update-authorization="startNeteaseQr()"
+      @start-login="startNeteaseQr"
       @clear-error="clearProfileError"
       @refresh-login="refreshLogin"
       @finish-authorization="finishCommentsAuthorization"

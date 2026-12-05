@@ -53,7 +53,7 @@ const discovery = reactive({
   > | null,
   // 已发布的网易云账号推荐入口，独立于公开的歌曲电台和搜索。
   accountRecommendations: null as AccountRecommendationMode[] | null,
-  // 已开放读取账号最近播放的平台，与用户是否单独授权分开核对。
+  // 已开放读取账号最近播放的平台，与账号是否已授权分开核对。
   recentHistory: null as MusicPlatform[] | null,
   // 单曲能力与歌单、榜单和账号无关，QQ 试听只在服务明确公布时开放。
   trackCatalog: null as Partial<
@@ -63,7 +63,7 @@ const discovery = reactive({
   accountAuth: null as MusicPlatform[] | null,
   // 播客目录有独立的公开能力，不影响歌曲电台。
   podcasts: null as MusicPlatform[] | null,
-  // 仅服务明确公布时开放账号歌单管理和扫码授权选项。
+  // 仅服务明确公布时开放账号歌单管理和扫码授权。
   accountLibrary: null as AccountLibraryCapability[] | null,
   // 账号艺人关注与专辑收藏使用独立能力。
   accountCollections: null as AccountCollectionsCapability[] | null,
@@ -287,6 +287,13 @@ export async function refreshPlatformAccountPlatforms(
   force = true
 ): Promise<void> {
   await discoverFeature('accountAuth', force)
+}
+
+// 等待指定能力的探测完成，复用页面已发起的请求和已确认的结果。
+export async function loadCatalogCapabilities(
+  ...features: Feature[]
+): Promise<void> {
+  await Promise.all(features.map(feature => discoverFeature(feature)))
 }
 
 // 页面只读取自己依赖的能力，返回页面时可重新探测临时失败的接口。

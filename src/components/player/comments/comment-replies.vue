@@ -158,8 +158,8 @@ function toggleReplies(): void {
 <template>
   <!-- 楼层按实际回复关系展开，加载更多沿用公共分页胶囊。 -->
   <div
-    class="grid min-w-0 justify-items-start gap-2"
-    :class="dense ? 'mt-1' : 'mt-2.5'"
+    class="grid min-w-0 justify-items-start gap-2.5"
+    :class="dense ? 'mt-1.5' : 'mt-2.5'"
   >
     <div class="flex min-w-0 flex-wrap items-center gap-1.5">
       <BaseButton

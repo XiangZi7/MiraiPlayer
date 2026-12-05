@@ -587,7 +587,7 @@ watch(
             :key="comment.id"
             :data-reaction-id="comment.id"
             class="min-w-0 border-b border-white/9 last:border-b-0"
-            :class="compact ? 'py-2.25' : 'py-3'"
+            :class="compact ? 'py-3.5' : 'py-4'"
           >
             <CommentItem
               :comment="{

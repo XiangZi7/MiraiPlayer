@@ -193,7 +193,7 @@ async function toggleSubscription(): Promise<void> {
   }
 }
 
-// 请求签发当前账号的新授权，扫码选项仍需用户单独勾选。
+// 打开扫码入口，为当前账号申请收藏与关注权限。
 function authorize(): void {
   void router.push({
     path: '/connect',

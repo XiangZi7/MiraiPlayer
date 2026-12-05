@@ -1951,7 +1951,7 @@ async function checkLibraryPlaylists() {
     .every(request => request.hasAuthorization))
   console.log('通过网易云官方心动、私人 FM 播放顺序和撤销授权取消')
 
-  // 针对新网关单独验证默认私有权限、扫码申请和账号历史与本机记录的切换。
+  // 验证网关声明的账号历史权限随首次扫码申请，并与本机记录独立显示。
   allowRecentHistory = true
   const accountHistory = await open(950, 680, 'frosted', {})
   const accountTab = control('网易云账号', select('[aria-label="最近播放来源"]'))
@@ -1961,19 +1961,15 @@ async function checkLibraryPlaylists() {
   const prompt = control('前往扫码授权', select('[data-netease-recent]'))
   await accountHistory.wait('无独立授权时引导扫码', '!!' + prompt)
   assert.ok(!requests.some(request => request.first === 'history'))
+  const historyStart = requests.length
   await accountHistory.click(prompt)
-  const consent = `([...${platformConnectionDialog}.querySelectorAll('label')].find(label => label.textContent.includes('允许在音乐库读取网易云最近播放'))?.querySelector('input'))`
-  await accountHistory.wait('显示历史授权或可展开授权项', `!!${platformConnectionDialog} && (!!${platformScopeToggle} || !!(${consent}))`)
-  if (await accountHistory.evaluate(`${platformScopeToggle}?.getAttribute('aria-expanded') === 'false'`))
-    await accountHistory.click(platformScopeToggle)
-  await accountHistory.wait('打开扫码面板，历史权限默认关闭', `${consent}?.checked === false`)
-  for (const end = Date.now() + 8000; !requests.some(request => request.first === 'qr' && !request.last) && Date.now() < end;)
-    await delay(30)
-  assert.ok(requests.some(request => request.first === 'qr' && !request.last && !request.historyOptIn))
-  await accountHistory.click(consent)
-  for (const end = Date.now() + 8000; !requests.some(request => request.historyOptIn) && Date.now() < end;)
-    await delay(30)
-  assert.ok(requests.some(request => request.first === 'qr' && !request.last && request.historyOptIn))
+  await accountHistory.wait('扫码二维码就绪，无需单独勾选历史权限',
+    `${platformConnectionDialog}?.querySelector('[data-platform-qr-image]')?.naturalWidth > 0 &&
+      !${platformConnectionDialog}.querySelector('input[type="checkbox"]')`)
+  const historyQr = requests.slice(historyStart).filter(request =>
+    request.platform === 'netease' && request.first === 'qr' && !request.last)
+  assert.equal(historyQr.length, 1)
+  assert.equal(historyQr[0].historyOptIn, true, '首发二维码包含账号历史权限')
   await accountHistory.evaluate(`(async () => {
     const { acceptPlaybackGrant } = await ${loadPlaybackSession}
     await acceptPlaybackGrant({ userId: '801', displayName: '最近播放账号', avatarUrl: null }, {
@@ -1991,7 +1987,7 @@ async function checkLibraryPlaylists() {
     clearPlaybackGrant()
   })()`)
   await accountHistory.wait('撤销后移除账号曲目并恢复授权提示', `!${rows} && !!(${prompt})`)
-  console.log('通过网易云最近播放的独立同意、Bearer 读取及注销清屏')
+  console.log('通过网易云最近播放的扫码申请、Bearer 读取及注销清屏')
 }
 
 // 原生服务使用模拟 IPC，真实 Chromium 完成选歌单、保存和失败后保留此前版本。
@@ -2602,6 +2598,7 @@ async function checkAccountLibrary() {
     tracks: new Map([['87010', [...playlist('netease', '88110', '写回样本').tracks, ...playlist('netease', '88111', '重新排列样本').tracks]]]),
   }
   await page.reload()
+  const firstRequest = requests.length
   await page.click(platformOptions('netease'))
   const collapsedLogin = `(() => {
     const dialog = ${platformConnectionDialog}
@@ -2616,6 +2613,11 @@ async function checkAccountLibrary() {
   await page.wait('普通登录的次级开关并排收起，窄弹窗中均可见', collapsedLogin)
   const qrImage = select('#platform-connection-dialog img[alt*="登录二维码"]')
   await page.wait('网易云打开时自动出码，无获取或刷新按钮', `${qrImage}?.naturalWidth > 0 && ${noQrActionButtons}`)
+  const qrRequests = () => requests.slice(firstRequest).filter(request =>
+    request.platform === 'netease' && request.first === 'qr' && !request.last)
+  assert.equal(qrRequests().length, 1)
+  assert.equal(qrRequests()[0].libraryOptIn, true, '首发二维码包含账号歌单权限')
+  assert.equal(qrRequests()[0].historyOptIn, allowRecentHistory, '按网关声明申请最近播放权限')
   if (process.env.MIRAI_CAPTURE_PLATFORM_CONNECTIONS === '1') {
     await page.screenshot('platform-connection-netease-standard', `${collapsedLogin} && ${qrImage}?.naturalWidth > 0`)
   }
@@ -2625,31 +2627,28 @@ async function checkAccountLibrary() {
   await page.key('Tab', { shift: true })
   await page.wait('Shift+Tab 返回账号选项', `document.activeElement === ${platformOptionsToggle}`)
   await page.key('Enter')
-  await page.wait('账号选项展开而授权选项仍收起', `${platformOptionsToggle}?.getAttribute('aria-expanded') === 'true' &&
+  await page.wait('账号选项展开而授权详情仍收起', `${platformOptionsToggle}?.getAttribute('aria-expanded') === 'true' &&
     ${platformScopeToggle}?.getAttribute('aria-expanded') === 'false'`)
   await page.key('Tab')
   await page.wait('展开后下一站仍为授权开关', `document.activeElement === ${platformScopeToggle}`)
   await page.key('Enter')
-  await page.wait('快速切换授权选项会关闭账号区', `${platformOptionsToggle}?.getAttribute('aria-expanded') === 'false' &&
-    ${platformScopeToggle}?.getAttribute('aria-expanded') === 'true'`)
+  await page.wait('快速打开只读授权详情会关闭账号区', `${platformOptionsToggle}?.getAttribute('aria-expanded') === 'false' &&
+    ${platformScopeToggle}?.getAttribute('aria-expanded') === 'true' && document.activeElement === ${platformScopeToggle} &&
+    ${platformConnectionDialog}.querySelector('[data-platform-scope-status="library"]')?.textContent.includes('待确认') &&
+    !${platformConnectionDialog}.querySelector('input[type="checkbox"]')`)
   await page.key('Tab')
-  await page.wait('跳过正在淡出的账号区进入授权复选框', `document.activeElement.matches('input[type="checkbox"]') &&
-    document.activeElement.closest('[role="group"]')?.id === ${platformScopeToggle}.getAttribute('aria-controls')`)
-  await page.key('Tab', { shift: true })
-  await page.wait('授权选项内的 Shift+Tab 回到开关', `document.activeElement === ${platformScopeToggle}`)
+  await page.wait('Tab 越过正在淡出的账号区和只读授权详情',
+    `![${platformOptionsToggle}, ${platformScopeToggle}].some(toggle =>
+      document.getElementById(toggle.getAttribute('aria-controls')).contains(document.activeElement))`)
+  assert.equal(qrRequests().length, 1, '查看授权详情并不重新生成二维码')
   await expandPlatformOptions(page)
   await page.wait('歌单授权可从账号选项进入', `!!(${libraryButton})`)
   await page.evaluate(`(${libraryButton}).focus()`)
   await page.key('Enter')
-  const consent = `([...${platformConnectionDialog}.querySelectorAll('label')].find(label => label.textContent.includes('允许查看账号歌单'))?.querySelector('input'))`
-  await page.wait('专项歌单授权接替账号选项、保持焦点且默认未勾选',
-    `${platformScopeToggle}?.getAttribute('aria-expanded') === 'true' && ${consent}?.checked === false &&
+  await page.wait('歌单授权接替账号选项，二维码可直接扫码且焦点回到开关',
+    `${platformScopeToggle}?.getAttribute('aria-expanded') === 'false' && ${qrImage}?.naturalWidth > 0 &&
       ${platformOptionsToggle}?.getAttribute('aria-expanded') === 'false' && document.activeElement === ${platformOptionsToggle}`)
-  const firstRequest = requests.length
-  await page.click(consent)
-  for (const end = Date.now() + 8000; !requests.slice(firstRequest).some(request => request.libraryOptIn) && Date.now() < end;)
-    await delay(30)
-  assert.ok(requests.slice(firstRequest).some(request => request.first === 'qr' && request.last === undefined && request.libraryOptIn && !request.historyOptIn))
+  assert.ok(qrRequests().every(request => request.libraryOptIn), '歌单入口的二维码均包含账号歌单权限')
   assert.equal(requests.filter(request => request.first === 'library').length, 0)
   accountLibraryFixture.authorize = true
   await page.wait('扫码成功直接进入已授权账号的歌单目录', `${loginDialog}?.innerText.includes('UID 801') && ${loginDialog}?.innerText.includes('自己的私密歌单')`)

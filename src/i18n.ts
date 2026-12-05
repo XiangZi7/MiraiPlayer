@@ -135,7 +135,8 @@ export const i18n = createI18n({
         duration: '时长',
         clear: '清空历史',
         loading: '正在读取网易云最近播放…',
-        permissionHint: '扫码时勾选最近播放权限，即可查看网易云账号的记录。',
+        permissionHint:
+          '扫码并在网易云 App 内确认授权后，即可查看账号的最近播放。',
         authorize: '前往扫码授权',
         failed: '暂时无法读取网易云最近播放。',
         emptyTracks: '这个网易云账号暂无最近播放。',
@@ -367,7 +368,7 @@ export const i18n = createI18n({
         clear: 'Clear history',
         loading: 'Loading NetEase listening history…',
         permissionHint:
-          'Enable listening history when you scan the sign-in code to view your NetEase history.',
+          'Scan the sign-in code and confirm access in the NetEase app to view your recent plays.',
         authorize: 'Sign in and grant access',
         failed: 'Could not load NetEase listening history.',
         emptyTracks: 'This NetEase account has no recent plays.',

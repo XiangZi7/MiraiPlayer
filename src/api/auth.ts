@@ -53,7 +53,7 @@ export type QrLoginScopes = Pick<
   'history' | 'library' | 'collections' | 'comments'
 >
 
-// 网易云扫码同期申请点播和红心权限，其余账号用途按用户选择独立申请。
+// 网易云扫码同时申请点播、红心和当前网关支持的其他账号权限。
 export async function createQrLogin(
   platform: MusicPlatform,
   signal: AbortSignal,
