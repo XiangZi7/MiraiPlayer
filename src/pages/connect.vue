@@ -8,7 +8,7 @@ import {
   toRefs,
   watch,
 } from 'vue'
-import type { LinkedMusicPlatform, MusicPlatform } from '@/api'
+import type { MusicPlatform } from '@/api'
 import type { QrLoginScopes } from '@/api/auth'
 import { useRoute, useRouter } from 'vue-router'
 import BaseButton from '@/components/ui/BaseButton.vue'
@@ -39,7 +39,6 @@ import {
 import type { CatalogAccountPlatform } from '@/services/player/catalog-account-session'
 import { tuneWeaveAccounts } from '@/services/player/tuneweave-session'
 import { notify } from '@/services/notification'
-import { usePlayerStore } from '@/stores/player'
 
 const KugouAccountPlaylists = defineAsyncComponent(
   () => import('@/pages/connect-account-playlists.vue')
@@ -52,7 +51,6 @@ const NeteaseAccountCollections = defineAsyncComponent(
 )
 const route = useRoute()
 const router = useRouter()
-const player = usePlayerStore()
 const importer = usePlatformImport()
 const { accounts, accountPlatforms } = useContentImportAccounts(
   importer.linkedProfiles
@@ -80,7 +78,6 @@ const {
   imported,
   importedCount,
   latestSync,
-  openPlatform,
   connectProfile,
   clearProfileError,
   cancelProfileConnection,
@@ -98,8 +95,6 @@ const state = reactive({
   dialogPlatform: null as MusicPlatform | null,
   // 当前连接方式，只有登录面板可启动短期扫码请求。
   dialogMode: 'profile' as ConnectionMode,
-  // 打开弹窗时已有的网易云登录；主动切换账号或申请权限时启动新扫码。
-  useExistingNeteaseSession: false,
   // 账号歌单只在独立选择弹窗展示，不占据平台页主体。
   selectionOpen: false,
   // 本账号授权下的网易云歌单管理弹窗。
@@ -108,12 +103,10 @@ const state = reactive({
   neteaseCollectionsOpen: false,
   // 发起授权的账号目录，扫码成功后返回所选入口。
   directoryIntent: null as 'library' | 'collections' | null,
-  // 专属入口需要生成新二维码，并保留发起授权的用途。
-  scopeIntent: null as 'library' | 'collections' | 'comments' | null,
+  // 专属入口需要生成新二维码，并保留发起授权的目录用途。
+  scopeIntent: null as 'library' | 'collections' | null,
   // 原生酷狗账号目录按已登录版型独立打开。
   accountPlaylistsOpen: false,
-  // 打开已有账号时直接展示同一弹窗内的歌单等操作。
-  optionsOpen: false,
 })
 const { dialogOpen, dialogPlatform, dialogMode, selectionOpen } = toRefs(state)
 useCatalogCapabilities('platforms', 'trackCatalog', ...neteaseQrFeatures)
@@ -147,17 +140,9 @@ watch(
   },
   { flush: 'sync' }
 )
-// 只沿用打开弹窗前验证的会话，避免新授权到达时提前取消正在确认的二维码流程。
-const signedInAccount = computed(() =>
-  state.dialogPlatform === 'netease' &&
-  state.useExistingNeteaseSession &&
-  !state.scopeIntent
-    ? playbackAccount.value
-    : null
-)
+// 登录页签一打开就启动扫码，不再区分是否已有登录会话。
 const loginEnabled = computed(
-  () =>
-    state.dialogOpen && state.dialogMode === 'login' && !signedInAccount.value
+  () => state.dialogOpen && state.dialogMode === 'login'
 )
 
 // 等待能力探测后再申请首个二维码，避免首次打开时生成缺少权限的二维码。
@@ -179,15 +164,6 @@ const {
   scanPreview: loginScanPreview,
   supported: loginSupported,
 } = login
-// 评论入口只根据扫码确认的账号及其实际权限显示结果。
-const commentsOutcome = computed(() => {
-  if (state.scopeIntent !== 'comments' || loginStatus.value !== 'authorized')
-    return undefined
-  return grantedScopes.value.comments &&
-    playbackAccount.value?.userId === loginProfile.value?.userId
-    ? ('granted' as const)
-    : ('missing' as const)
-})
 const accountHints = {
   netease: '扫码或主页关联',
   kugou: '扫码登录',
@@ -237,23 +213,6 @@ const activeProfile = computed(() =>
     ? importer.linkedProfiles.value[importer.active.value]
     : undefined
 )
-const publicPlaylistPlatform = computed(() => {
-  const platform = state.dialogPlatform
-  return (platform === 'netease' || platform === 'kuwo') &&
-    importer.linkedProfiles.value[platform]
-    ? platform
-    : null
-})
-const hasAccountOptions = computed(
-  () =>
-    !!publicPlaylistPlatform.value ||
-    (state.dialogPlatform === 'netease' &&
-      (!!accountLibraryCapability.value ||
-        !!accountCollectionsCapability.value)) ||
-    (state.dialogPlatform === 'kugou' && kugouAccountPlaylistsAvailable.value)
-)
-const optionsButtonClass =
-  'up-ghostbtn flex min-h-9 w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-[13px] font-semibold'
 const dialogInitialValue = computed(() => {
   const platform = state.dialogPlatform
   return platform === 'netease' || platform === 'kuwo'
@@ -264,19 +223,14 @@ const dialogInitialValue = computed(() => {
 // 按所选入口打开收藏授权、扫码或主页关联；切换到收藏时停止公开资料扫码。
 function openConnectionDialog(
   platform: MusicPlatform,
-  mode: ConnectionMode = platform === 'kuwo' ? 'profile' : 'login',
-  switchAccount = false
+  mode: ConnectionMode = platform === 'kuwo' ? 'profile' : 'login'
 ): void {
-  const account =
-    platform === 'netease' && !switchAccount ? playbackAccount.value : null
-  state.optionsOpen = false
   state.selectionOpen = false
   state.accountPlaylistsOpen = false
   state.neteaseLibraryOpen = false
   state.neteaseCollectionsOpen = false
   state.directoryIntent = null
   state.scopeIntent = null
-  state.useExistingNeteaseSession = !!account
   state.dialogMode = mode
   state.dialogPlatform = platform
   clearProfileError()
@@ -322,41 +276,6 @@ function openPlatformCard(platform: MusicPlatform): void {
           ? 'profile'
           : undefined
   )
-  state.optionsOpen = canViewPublic || (platform === 'kugou' && nativeAccount)
-}
-
-// 已登录时由更换账号或更新授权按钮启动新二维码。
-function startNeteaseQr(): void {
-  if (!signedInAccount.value) return
-  state.useExistingNeteaseSession = false
-}
-
-// 在共用连接弹窗中打开已关联的公开歌单选择。
-async function openPublicPlaylists(
-  platform: LinkedMusicPlatform
-): Promise<void> {
-  state.dialogOpen = false
-  await nextTick()
-  if (state.dialogOpen || state.dialogPlatform !== platform) return
-  openPlatform(platform)
-  state.selectionOpen = true
-}
-
-// 从平台操作面板进入单独的账号授权、管理或收藏目录。
-function openNeteaseOptions(directory: 'library' | 'collections'): void {
-  if (!playbackAccount.value?.[directory]) {
-    openDirectoryConnection(directory)
-    return
-  }
-  state.dialogOpen = false
-  if (directory === 'library') state.neteaseLibraryOpen = true
-  else state.neteaseCollectionsOpen = true
-}
-
-// 酷狗账号歌单使用已授权的桌面账号，关闭上一层操作面板。
-function openKugouAccountPlaylists(): void {
-  state.dialogOpen = false
-  state.accountPlaylistsOpen = true
 }
 
 // 独立授权核对账号与权限后进入对应目录，公开关联则进入公开歌单选择。
@@ -367,12 +286,6 @@ async function submitProfile(input: string): Promise<void> {
     login.status.value === 'authorized' && login.profile.value?.userId === input
       ? login.profile.value
       : null
-  if (
-    platform === 'netease' &&
-    verifiedProfile &&
-    state.scopeIntent === 'comments'
-  )
-    return
   const directory =
     platform === 'netease' && verifiedProfile ? state.directoryIntent : null
   if (directory) {
@@ -405,24 +318,6 @@ async function submitProfile(input: string): Promise<void> {
     state.selectionOpen = platform !== 'kugou'
 }
 
-// 评论扫码换号时同步已关联的公开身份，避免重启后旧 UID 清除新账号授权。
-function syncCommentsAccount(
-  profile: NonNullable<typeof loginProfile.value>
-): void {
-  const linked = importer.linkedProfiles.value.netease
-  if (
-    !linked ||
-    linked.userId === profile.userId ||
-    commentsOutcome.value !== 'granted'
-  )
-    return
-  try {
-    player.setLinkedProfile('netease', { ...profile, syncedAt: Date.now() })
-  } catch {
-    notify('当前评论权限已生效，本机未能保存新的账号关联。', 'error')
-  }
-}
-
 // 普通扫码直接进入歌单选择时，用通知呈现本次申请的权限结果。
 function reportScopeResult(): void {
   const labels = {
@@ -444,25 +339,11 @@ function reportScopeResult(): void {
   else notify(`${requested.map(scope => labels[scope]).join('、')}权限已生效。`)
 }
 
-// 完成评论授权后回到发起入口，直接打开连接页时只关闭弹窗。
-function finishCommentsAuthorization(): void {
-  if (commentsOutcome.value !== 'granted') return
-  state.dialogOpen = false
-  const previous = router.options.history.state.back
-  if (
-    typeof previous === 'string' &&
-    previous.startsWith('/') &&
-    router.resolve(previous).path !== route.path
-  )
-    router.back()
-}
-
-// 账号确认后继续原入口；评论授权保留结果，其余流程直接读取目录。
+// 账号确认后继续原入口，直接读取目录或关联公开资料。
 watch(loginProfile, profile => {
   if (!profile || !loginEnabled.value || loginStatus.value !== 'authorized')
     return
-  if (state.scopeIntent === 'comments') syncCommentsAccount(profile)
-  else if (importer.loading.value !== 'profile')
+  if (importer.loading.value !== 'profile')
     void submitProfile(profile.userId)
 })
 watch(() => state.dialogPlatform, cancelProfileConnection)
@@ -477,15 +358,6 @@ watch(
       account === 'collections'
     ) {
       openDirectoryConnection('collections')
-      return
-    }
-    if (
-      path === '/connect' &&
-      platform === 'netease' &&
-      account === 'comments'
-    ) {
-      openConnectionDialog('netease', 'login')
-      state.scopeIntent = 'comments'
       return
     }
     if (
@@ -542,7 +414,6 @@ function unlinkProfile(): void {
 }
 // 离开内容导入时关闭当前页面的账号与歌单弹层。
 onDeactivated(() => {
-  state.optionsOpen = false
   state.dialogOpen = false
   state.selectionOpen = false
   state.neteaseLibraryOpen = false
@@ -694,7 +565,7 @@ onDeactivated(() => {
         <BaseButton
           class="imp-pick rounded-full px-[11px] py-[6px] text-[12px]"
           :disabled="!!loading"
-          @click="active && openConnectionDialog(active, undefined, true)"
+          @click="active && openConnectionDialog(active)"
           >更换账号</BaseButton
         >
         <BaseButton
@@ -899,7 +770,7 @@ onDeactivated(() => {
       :capability="accountCollectionsCapability"
       @authorize="openDirectoryConnection('collections')"
     />
-    <!-- 平台连接弹窗：展示当前平台的登录方式和本次扫码的授权详情。 -->
+    <!-- 平台连接弹窗：展示当前平台的登录方式，登录页签直接扫码。 -->
     <PlatformConnectionDialog
       v-model="dialogOpen"
       :platform="dialogPlatform"
@@ -907,8 +778,6 @@ onDeactivated(() => {
       :error="profileError"
       :initial-value="dialogInitialValue"
       :initial-mode="dialogMode"
-      :authorization-purpose="state.scopeIntent ?? undefined"
-      :options-open="state.optionsOpen"
       :account-supported="dialogAccountSupported"
       :login-supported="loginSupported"
       :login-status="loginStatus"
@@ -916,60 +785,10 @@ onDeactivated(() => {
       :login-error="loginError"
       :login-profile="loginProfile"
       :login-scan-preview="loginScanPreview"
-      :signed-in-account="signedInAccount"
-      :requested-scopes="requestedScopes"
-      :granted-scopes="grantedScopes"
-      :comments-outcome="commentsOutcome"
       @mode-change="dialogMode = $event"
       @profile="submitProfile"
-      @start-login="startNeteaseQr"
       @clear-error="clearProfileError"
-      @refresh-login="refreshLogin"
-      @finish-authorization="finishCommentsAuthorization"
-    >
-      <!-- 账号的次要入口收在共用弹窗内，已关联时可直接查看歌单。 -->
-      <template
-        v-if="hasAccountOptions"
-        #actions
-      >
-        <BaseButton
-          v-if="publicPlaylistPlatform"
-          :class="optionsButtonClass"
-          @click="openPublicPlaylists(publicPlaylistPlatform)"
-          >查看歌单</BaseButton
-        >
-        <template v-if="dialogPlatform === 'netease'">
-          <BaseButton
-            v-if="accountLibraryCapability"
-            :class="optionsButtonClass"
-            @click="openNeteaseOptions('library')"
-          >
-            {{
-              playbackAccount?.library
-                ? '管理网易云账号歌单'
-                : '授权网易云账号歌单'
-            }}
-          </BaseButton>
-          <BaseButton
-            v-if="accountCollectionsCapability"
-            :class="optionsButtonClass"
-            @click="openNeteaseOptions('collections')"
-          >
-            {{
-              playbackAccount?.collections
-                ? '查看网易云收藏与关注'
-                : '授权网易云收藏与关注'
-            }}
-          </BaseButton>
-        </template>
-        <BaseButton
-          v-if="dialogPlatform === 'kugou' && kugouAccountPlaylistsAvailable"
-          :class="optionsButtonClass"
-          @click="openKugouAccountPlaylists"
-          >打开酷狗账号歌单</BaseButton
-        >
-      </template>
-    </PlatformConnectionDialog>
+    />
   </div>
 </template>
 

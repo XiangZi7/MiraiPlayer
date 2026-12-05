@@ -43,10 +43,7 @@ function hideAvatar(event: Event): void {
 
 <template>
   <!-- 主评论与楼中楼共用正文、引用关系及平台元数据。 -->
-  <article
-    class="comment-item flex min-w-0 items-start gap-3"
-    :class="{ 'dense-comment': dense }"
-  >
+  <article class="comment-item flex min-w-0 items-start gap-2.5">
     <div
       class="relative grid shrink-0 place-items-center overflow-hidden rounded-full border border-white/12 bg-white/10 text-xs text-white/75"
       :class="compact ? 'size-7' : 'size-8'"
@@ -66,25 +63,63 @@ function hideAvatar(event: Event): void {
       />
     </div>
     <div class="comment-copy min-w-0 flex-1">
-      <div
-        class="comment-author flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5"
-      >
+      <!-- 头行横向分开作者与时间属地，右侧不再留空。 -->
+      <div class="comment-head flex min-w-0 items-baseline justify-between gap-3">
+        <div
+          class="comment-author flex min-w-0 items-baseline gap-x-2"
+        >
+          <p
+            class="truncate text-xs leading-[14px] font-semibold text-white/92"
+            :title="comment.author"
+          >
+            {{ comment.author }}
+          </p>
+          <span
+            v-if="comment.replyTo?.author"
+            class="min-w-0 truncate text-xs text-white/64"
+            data-mv-reply-target
+            >回复 @{{ comment.replyTo.author }}</span
+          >
+        </div>
         <p
-          class="truncate text-xs leading-4 font-semibold text-white/92"
-          :title="comment.author"
+          v-if="date || location"
+          class="comment-head-meta flex shrink-0 items-center gap-2 text-[11px] leading-[14px] whitespace-nowrap text-white/55"
         >
-          {{ comment.author }}
+          <span
+            v-if="date"
+            role="img"
+            :aria-label="'评论日期 ' + date"
+            :title="'评论日期 ' + date"
+            data-comment-meta-date
+            class="inline-flex items-center gap-1"
+          >
+            <Icon
+              :icon="uiIcons['calendar-days']"
+              class="size-3 shrink-0"
+              aria-hidden="true"
+            />
+            <span>{{ date }}</span>
+          </span>
+          <span
+            v-if="location"
+            role="img"
+            :aria-label="'IP 属地 ' + location"
+            :title="'IP 属地 ' + location"
+            data-mv-comment-location
+            class="comment-location inline-flex items-center gap-1"
+          >
+            <Icon
+              :icon="uiIcons['map-pin']"
+              class="size-3 shrink-0"
+              aria-hidden="true"
+            />
+            <span>{{ location }}</span>
+          </span>
         </p>
-        <span
-          v-if="comment.replyTo?.author"
-          class="min-w-0 text-xs wrap-anywhere text-white/64"
-          data-mv-reply-target
-          >回复 @{{ comment.replyTo.author }}</span
-        >
       </div>
       <blockquote
         v-if="!compact && comment.replyTo?.content"
-        class="mt-1.5 line-clamp-2 rounded-md border-l-2 border-white/18 bg-white/5 px-2 py-1 text-xs leading-5 wrap-anywhere text-white/66"
+        class="mt-1 line-clamp-2 rounded-md border-l-2 border-white/18 bg-white/5 px-2 py-1 text-xs leading-5 wrap-anywhere text-white/66"
       >
         <CommentText
           :platform="platform"
@@ -92,56 +127,29 @@ function hideAvatar(event: Event): void {
         />
       </blockquote>
       <p
-        class="leading-5.5 wrap-anywhere whitespace-pre-wrap text-white/88"
-        :class="dense ? 'mt-1 text-sm' : 'mt-1.5 text-[13px]'"
+        class="text-[13.5px] leading-[1.55] wrap-anywhere whitespace-pre-wrap text-white/88"
+        :class="dense ? 'mt-0.5' : 'mt-1'"
       >
         <CommentText
           :platform="platform"
           :text="comment.content"
         />
       </p>
-      <p
-        v-if="date || location || likes"
-        class="comment-meta flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-white/60"
-        :class="dense ? 'mt-1 text-xs leading-4' : 'mt-1.5 text-[11px]'"
+      <!-- 底行左侧放回复操作，右侧放点赞计数，两端都用上。 -->
+      <div
+        v-if="likes || $slots.default"
+        class="comment-foot mt-0.5 flex min-w-0 items-start justify-between gap-3"
       >
-        <span
-          v-if="date"
-          role="img"
-          :aria-label="'评论日期 ' + date"
-          :title="'评论日期 ' + date"
-          data-comment-meta-date
-          class="inline-flex items-center gap-1 whitespace-nowrap"
-        >
-          <Icon
-            :icon="uiIcons['calendar-days']"
-            class="size-3 shrink-0"
-            aria-hidden="true"
-          />
-          <span>{{ date }}</span>
-        </span>
-        <span
-          v-if="location"
-          role="img"
-          :aria-label="'IP 属地 ' + location"
-          :title="'IP 属地 ' + location"
-          data-mv-comment-location
-          class="inline-flex max-w-full min-w-0 items-center gap-1"
-        >
-          <Icon
-            :icon="uiIcons['map-pin']"
-            class="size-3 shrink-0"
-            aria-hidden="true"
-          />
-          <span class="truncate">{{ location }}</span>
-        </span>
+        <div class="min-w-0 flex-1">
+          <slot />
+        </div>
         <span
           v-if="likes"
           role="img"
           :aria-label="likes + ' 赞'"
           :title="likes + ' 赞'"
           data-comment-meta-likes
-          class="inline-flex items-center gap-1 whitespace-nowrap"
+          class="mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-full bg-white/5 px-1.5 text-[11px] leading-4 text-white/65"
         >
           <Icon
             :icon="uiIcons['thumbs-up']"
@@ -150,13 +158,21 @@ function hideAvatar(event: Event): void {
           />
           <span>{{ likes }}</span>
         </span>
-      </p>
-      <slot />
+      </div>
     </div>
   </article>
 </template>
 
 <style scoped>
+.comment-item {
+  container: comment-item / inline-size;
+}
+/* 窄条目只保留日期，属地让位给作者与正文，避免头行溢出。 */
+@container comment-item (max-width: 340px) {
+  .comment-head-meta .comment-location {
+    display: none;
+  }
+}
 /* 为操作保留位置，鼠标只揭开所在楼层的按钮。触屏沿用常显操作。 */
 @media (hover: hover) and (pointer: fine) {
   .comment-item {
@@ -188,29 +204,6 @@ function hideAvatar(event: Event): void {
     transition:
       opacity 160ms ease-out,
       transform 160ms ease-out;
-  }
-}
-.dense-comment {
-  container: dense-comment / inline-size;
-}
-@container dense-comment (min-width: 24rem) {
-  .comment-copy {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    column-gap: 0.5rem;
-  }
-  .comment-copy > :not(.comment-author, .comment-meta) {
-    grid-column: 1 / -1;
-  }
-  .comment-copy > .comment-author {
-    grid-area: 1 / 1;
-  }
-  .comment-copy > .comment-meta {
-    grid-area: 1 / 2;
-    align-self: start;
-    justify-content: flex-end;
-    max-inline-size: 56cqi;
-    margin: 0;
   }
 }
 </style>

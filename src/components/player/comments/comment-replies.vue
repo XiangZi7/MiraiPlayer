@@ -158,8 +158,8 @@ function toggleReplies(): void {
 <template>
   <!-- 楼层按实际回复关系展开，加载更多沿用公共分页胶囊。 -->
   <div
-    class="grid min-w-0 justify-items-start gap-2.5"
-    :class="dense ? 'mt-1.5' : 'mt-2.5'"
+    class="grid min-w-0 justify-items-start gap-2"
+    :class="dense ? 'mt-1' : 'mt-2'"
   >
     <div class="flex min-w-0 flex-wrap items-center gap-1.5">
       <BaseButton
@@ -200,7 +200,7 @@ function toggleReplies(): void {
         v-if="count"
         v-show="state.open"
         :id="regionId"
-        class="mv-reply-panel grid w-full min-w-0 gap-2 pl-2.5 sm:pl-3.5"
+        class="mv-reply-panel grid w-full min-w-0 gap-1.5 pl-2.5 sm:pl-3.5"
         role="region"
         aria-label="评论回复"
         :aria-busy="state.pending"

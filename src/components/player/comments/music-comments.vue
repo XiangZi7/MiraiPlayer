@@ -60,8 +60,9 @@ const actions = computed(() => {
     ? capability
     : undefined
 })
+// 扫码一次授予全部可用权限，已登录且平台支持写操作即可发表评论。
 const canWrite = computed(
-  () => !!actions.value && playbackAccount.value?.comments === true
+  () => !!actions.value && !!playbackAccount.value
 )
 const canReply = computed(() => canWrite.value && actions.value?.reply === true)
 const canReplyToNested = computed(
@@ -128,9 +129,7 @@ const sortOptions = computed(() =>
   sorts.value.map(value => ({ value, label: sortLabels[value] }))
 )
 const showToolbar = computed(
-  () =>
-    sorts.value.length > 1 ||
-    (!!actions.value && (!canWrite.value || actions.value.post === true))
+  () => sorts.value.length > 1 || (canWrite.value && actions.value?.post === true)
 )
 const state = reactive({
   // 当前评论排序，平台可用时允许切换。
@@ -189,10 +188,10 @@ const visibleComments = computed(() => {
   const start = (state.pageNum - 1) * pageSize
   return state.threadedComments.slice(start, start + pageSize)
 })
-// 点赞请求仅在平台能力和当前设备授权同时有效时发起。
+// 点赞请求仅在已登录且平台能力允许时发起。
 const reactionTarget = computed(() => {
   const account = playbackAccount.value
-  return account?.comments && actions.value?.like === true
+  return account && actions.value?.like === true
     ? { userId: account.userId, kind: actionKind.value, id: props.id }
     : null
 })
@@ -513,17 +512,6 @@ watch(
         >
           发表评论
         </BaseButton>
-        <RouterLink
-          v-else-if="actions && !canWrite"
-          :to="{
-            path: '/connect',
-            query: { platform: 'netease', account: 'comments' },
-          }"
-          class="comment-button comment-access-link ml-auto border border-white/18 bg-white/5"
-          data-music-comments-authorize
-        >
-          开启评论权限
-        </RouterLink>
       </div>
     </header>
 
@@ -587,7 +575,7 @@ watch(
             :key="comment.id"
             :data-reaction-id="comment.id"
             class="min-w-0 border-b border-white/9 last:border-b-0"
-            :class="compact ? 'py-3.5' : 'py-4'"
+            :class="compact ? 'py-2.5' : 'py-3'"
           >
             <CommentItem
               :comment="{
@@ -759,10 +747,6 @@ watch(
     rgb(232 247 250 / 78%)
   );
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 90%);
-}
-.liquid-win .comment-access-link {
-  border-color: rgb(255 255 255 / 28%);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 13%);
 }
 .comment-button:focus-visible {
   outline: 2px solid rgb(255 255 255 / 76%);

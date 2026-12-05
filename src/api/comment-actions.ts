@@ -52,12 +52,12 @@ interface CommentLikeState {
   likeCount: number | null
 }
 
-// 只用当前账号访问固定的评论资源，令牌始终放在请求头。
+// 只用当前登录账号访问固定的评论资源，令牌始终放在请求头。
 function requestComment(target: CommentTarget, signal: AbortSignal) {
   const account = playbackAccount.value
   const token = playbackBearer()
-  if (!token || account?.userId !== target.userId || !account.comments)
-    throw new Error('请先授予网易云评论权限。')
+  if (!token || account?.userId !== target.userId)
+    throw new Error('请先扫码登录网易云账号。')
   const resource = `/netease/auth/comments/${target.kind}/${encodeURIComponent(target.id)}`
   return {
     endpoint: target.parent

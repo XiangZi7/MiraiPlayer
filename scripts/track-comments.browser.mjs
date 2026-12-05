@@ -8,8 +8,8 @@ import { renderSVG } from 'uqr'
 import { createServer } from 'vite'
 
 // node scripts/track-comments.browser.mjs 可用 MIRAI_TRACK_COMMENTS_ORIGIN 指定打包预览。
-// --authorization-only 只运行扫码预览、权限和评论写入夹具。
-// --ordinary-qr-only 验证普通扫码、已登录状态、主动换号和权限更新。
+// --authorization-only 只运行扫码预览和评论写入夹具。
+// --ordinary-qr-only 验证普通扫码、确认后读取重试和重开直接出码。
 const tracks = ['评论验证第一首', '评论验证第二首 · 一段明显更长、需要在全屏底栏截断的曲名'].map((title, index) => ({
   platform: 'netease',
   id: String(301 + index),
@@ -959,62 +959,27 @@ async function checkOrdinaryQrPreview(origin) {
   commentQrStatus = 'waiting'
 
   const platformCard = select('[data-plat-card="netease"] button')
-  const signedIn = select('#platform-connection-dialog[open] [data-platform-signed-in]')
   const originalStarts = qrStarts().length
   await wait('关闭选择后平台卡可以继续操作', `!${chooser} && ${clickable(platformCard)}`)
   await click(platformCard)
-  await wait('重开网易云账号时沿用已登录会话', `${signedIn}?.innerText.includes('已登录') &&
-    ${signedIn}.innerText.includes('首次扫码账号') && !${qr}`)
-  assert.equal(qrStarts().length, originalStarts, '打开已登录的账号不创建二维码')
-  await screenshot('account-login-signed-in')
-
-  // 等弹窗定位稳定后，对已登录账号执行实际的换号操作。
-  const switchAccount = `[...${signedIn}.querySelectorAll('button')].find(button => button.textContent.trim() === '更换账号')`
-  await evaluate(`(async () => {
-    const control = ${switchAccount}
-    await Promise.allSettled(control.closest('dialog').getAnimations({ subtree: true })
-      .filter(item => item.effect.getTiming().iterations !== Infinity).map(item => item.finished))
-    control.scrollIntoView({ block: 'nearest', behavior: 'instant' })
-  })()`)
-  assert.equal(await evaluate(clickable(switchAccount)), true, '过渡结束后的更换账号按钮可点击')
-  await click(switchAccount)
-  await wait('点击更换账号后才创建新二维码', `${qr}?.naturalWidth > 0 && !${signedIn}`)
-  assert.equal(qrStarts().length, originalStarts + 1)
+  await wait('重开网易云账号时直接显示新二维码，不再展示已登录卡片', `${qr}?.naturalWidth > 0 &&
+    !${select('#platform-connection-dialog[open] [data-platform-signed-in]')}`)
+  assert.equal(qrStarts().length, originalStarts + 1, '重开登录直接创建一个新二维码')
   assertFullQrScopes(qrStarts().at(-1))
+  await screenshot('account-login-qr-again')
   await click(close)
-  await wait('取消换号后平台卡恢复可操作', `!${dialog} && ${clickable(platformCard)}`)
-  await click(platformCard)
-  await wait('取消换号后恢复原来的已登录会话', `${signedIn}?.innerText.includes('已登录') && !${qr}`)
-  assert.equal(qrStarts().length, originalStarts + 1)
-
-  const update = `[...(${dialog}?.querySelectorAll('button') ?? [])].find(button => button.textContent.trim() === '扫码更新授权')`
-  await wait('已登录账号可直接更新缺少的权限', `${clickable(update)} && !${qr}`)
-  assert.equal(qrStarts().length, originalStarts + 1, '已登录时由用户主动更新权限')
-  await click(update)
-  await wait('明确更新授权后显示新二维码', `${qr}?.naturalWidth > 0 && !${signedIn}`)
-  assert.equal(qrStarts().length, originalStarts + 2)
-  assertFullQrScopes(qrStarts().at(-1))
-  await click(close)
-  await wait('取消更新后关闭账号弹窗', `!${dialog}`)
+  await wait('关闭账号弹窗后平台卡恢复可操作', `!${dialog} && ${clickable(platformCard)}`)
 }
 
-// 验证扫码预览、评论授权、写入意图和服务读回，只使用同一浏览器的模拟接口。
+// 验证普通扫码登录、评论写入意图和服务读回，只使用同一浏览器的模拟接口。
 async function checkCommentActions(origin) {
   actionFixturesEnabled = true
-  await checkOrdinaryQrPreview(origin)
   const playlistPath = `#/playlist?playlist=netease%3A${playlist.id}`
   const play = select('[data-panel="playlist"] [data-vue-tracklist] .track-row-play')
   const dialog = select('dialog[open]')
   const dialogButton = name => `[...(${dialog}?.querySelectorAll('button') ?? [])].find(button => button.textContent.trim() === ${JSON.stringify(name)})`
   const authLink = select('[data-music-comments-authorize]')
-  const scopeToggle = select('dialog[open] [data-platform-scope-toggle]')
-  const commentScopeStatus = select('dialog[open] [data-platform-scope-status="comments"]')
   const qr = select('dialog[open] [data-platform-qr-image]')
-  const scannedSquare = select('dialog[open] [data-platform-qr-phase="scanned"]')
-  const scanPreview = select('dialog[open] [data-platform-qr-scan-preview]')
-  const scanAvatar = select('dialog[open] img[data-platform-qr-scan-avatar]')
-  const account = select('dialog[open] [data-platform-qr-account]')
-  const done = select('[data-platform-authorization-done]')
   const formInput = select('dialog[open] textarea')
   const writeCalls = () => requests.filter(entry => entry.method === 'POST' && entry.path.includes('/auth/comments/'))
   await send('Emulation.setEmulatedMedia', {
@@ -1025,87 +990,18 @@ async function checkCommentActions(origin) {
   await click(play)
   await wait('评论入口已核对平台能力', `!!${bottom} && !${bottom}.disabled`)
   await click(bottom)
-  await wait('公开评论保留可执行的授权入口', `${authLink}?.textContent.includes('开启评论权限') &&
-    !(${button('发表评论')}) && !${panel}.innerText.includes('仅可浏览')`)
+  await wait('未登录时只浏览评论，发表与授权入口都不显示', `!(${button('发表评论')}) && !${authLink}`)
   assert.equal(writeCalls().length, 0)
-  const beforeAuthorization = requests.length
-  await click(authLink)
-  await wait('评论入口直接拉起二维码，授权详情默认折叠', `${dialog}?.innerText.includes('网易云评论授权') &&
-    ${scopeToggle}?.getAttribute('aria-expanded') === 'false' && ${qr}?.naturalWidth > 0 && !${done}`)
-  const starts = requests.slice(beforeAuthorization).filter(entry =>
-    entry.method === 'POST' && entry.path.endsWith('/netease/auth/qr'))
-  assert.equal(starts.length, 1, '无需在弹窗里选择即可一次出码')
-  assertFullQrScopes(starts[0])
-  await evaluate(`${scopeToggle}.focus()`)
-  await pressKey('Enter', 'Enter', 13)
-  await wait('键盘可打开只读授权详情，扫码前显示待确认', `${scopeToggle}?.getAttribute('aria-expanded') === 'true' &&
-    ${visible(commentScopeStatus)} && ${commentScopeStatus}.textContent.includes('待确认') &&
-    !${dialog}.querySelector('input[type="checkbox"]') && !${done}`)
-  assert.equal(await evaluate(`getComputedStyle(${qr}).filter`), 'none', '扫码前二维码保持清晰')
-  await screenshot('authorization-pending')
-  commentQrStatus = 'scanned'
-  await wait('旧网关只返回扫码状态时模糊二维码并继续等待手机确认', String.raw`(() => {
-    const square = ${scannedSquare}
-    const image = ${qr}
-    if (!square || !image?.naturalWidth || !square.contains(image) || ${visible(account)} || ${visible(scanPreview)}) return false
-    const blurred = [image, image.parentElement, square].some(element => {
-      const radius = getComputedStyle(element).filter.match(/blur\(([\d.]+)px\)/)
-      return Number(radius?.[1]) >= 1
-    })
-    return blurred && ${dialog}?.innerText.includes('已扫码') && ${commentScopeStatus}?.textContent.includes('待确认') && !${done}
-  })()`)
-  await evaluate(`Promise.allSettled(${qr}.getAnimations().map(animation => animation.finished)).then(() => true)`)
-  commentQrStatus = 'scanned-with-preview'
-  await wait('手机确认前在模糊二维码中央显示扫码昵称和头像，权限仍待确认', `(() => {
-    const square = ${scannedSquare}
-    const preview = ${scanPreview}
-    const image = ${qr}
-    const avatar = ${scanAvatar}
-    return square?.contains(preview) && square.contains(image) && image.naturalWidth > 0 &&
-      [image, image.parentElement, square].some(layer => getComputedStyle(layer).filter.includes('blur(')) &&
-      preview.textContent.includes(${JSON.stringify(fixtureScanPreview.displayName)}) && !preview.textContent.includes('UID') &&
-      avatar?.naturalWidth === 72 && avatar.currentSrc === ${JSON.stringify(fixtureScanPreview.avatarUrl)} &&
-      ${commentScopeStatus}?.textContent.includes('待确认') && !${done} && !${visible(account)}
-  })()`)
-  await evaluate(`Promise.allSettled(${scanPreview}.getAnimations().map(animation => animation.finished)).then(() => true)`)
-  await screenshot('authorization-scanned')
-  await send('Emulation.setDeviceMetricsOverride', { width: 560, height: 480, deviceScaleFactor: 1, mobile: false })
-  await wait('窄窗连接弹窗及可滚动内容位于窗口内', `(() => {
-    const { top, bottom, left, right } = ${dialog}.getBoundingClientRect()
-    const content = ${dialog}.querySelector('.panel-scroll')
-    return top >= 0 && bottom <= innerHeight && left >= 0 && right <= innerWidth && content.clientHeight > 0
-  })()`)
-  commentQrStatus = 'authorized-without-comments'
-  const retryAuth = dialogButton('重新扫码')
-  await wait('平台确认登录但没有评论授权时仍显示未授权并可重试', `${commentScopeStatus}?.textContent.includes('未授权') && ${clickable(retryAuth)} && !${done}`)
-  await wait('手机确认后收起预览和二维码', `!${account} && !${scanPreview} && !${qr} && !${dialog}.innerText.includes('UID 801')`)
-  commentQrStatus = 'waiting'
-  await click(retryAuth)
-  await wait('重试保留本次申请，清除旧账号并换回清晰二维码', `${commentScopeStatus}?.textContent.includes('待确认') && ${qr}?.naturalWidth > 0 && getComputedStyle(${qr}).filter === 'none' && !${visible(account)} && !${visible(scanPreview)}`)
-  commentQrStatus = 'scanned-with-preview'
-  await wait('新一次扫码可以显示本次预览', `${scannedSquare}?.contains(${scanPreview}) && ${visible(scanPreview)}`)
-  commentQrStatus = 'expired'
-  await wait('二维码过期后立即移除未获确认的账号预览', `${dialog}?.innerText.includes('二维码已过期') && ${clickable(retryAuth)} && !${visible(scanPreview)} && !${visible(account)} && !${done}`)
-  commentQrStatus = 'waiting'
-  await click(retryAuth)
-  await wait('重扫不复用过期预览', `${qr}?.naturalWidth > 0 && getComputedStyle(${qr}).filter === 'none' && !${visible(scanPreview)}`)
-  await send('Emulation.setEmulatedMedia', {
-    features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
-  })
+  await checkOrdinaryQrPreview(origin)
+  await send('Page.navigate', { url: `${origin}/?commentActions=1&fullscreenMotion=1#/connect?platform=netease` })
   commentQrStatus = 'authorized'
-  await wait('实际收到权限回执后才显示授权生效', `${dialog}?.innerText.includes('评论权限已生效') && ${commentScopeStatus}?.textContent.includes('已授权') && ${clickable(done)}`)
-  await wait('授权完成时只显示权限结果和可操作的完成按钮', `!${account} && !${scanPreview} && !${qr} &&
-    !${dialog}.innerText.includes('评论测试账号') && !${dialog}.innerText.includes('UID 801') && ${clickable(done)}`)
-  const retries = requests.slice(beforeAuthorization).filter(entry =>
-    entry.method === 'POST' && entry.path.endsWith('/netease/auth/qr'))
-  assert.equal(retries.length, 3, '只在主动重试时重新创建二维码')
-  retries.forEach(assertFullQrScopes)
-  await screenshot('authorization-granted')
-  await click(done)
-  await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false })
-  await wait('从扫码返回后歌单可操作', `location.hash === ${JSON.stringify(playlistPath)} && !!${play} && !${dialog}`)
+  const chooser = select('#platform-playlist-selection[open]')
+  await wait('普通扫码确认后自动关联账号', `!!${chooser}`)
+  await click(select('#platform-playlist-selection[open] [aria-label="关闭歌单选择"]'))
+  await send('Page.navigate', { url: `${origin}/?commentActions=1&fullscreenMotion=1${playlistPath}` })
+  await wait('登录后歌单可操作', `location.hash === ${JSON.stringify(playlistPath)} && !!${play} && !${dialog}`)
   await click(play)
-  await wait('已授权账号的歌曲评论入口可用', `!!${bottom} && !${bottom}.disabled`)
+  await wait('已登录账号的歌曲评论入口可用', `!!${bottom} && !${bottom}.disabled`)
   const rootReply = select('[aria-label="回复 歌曲评论作者"]')
   const rootBody = `${rootReply}.closest('article').querySelector('.comment-author')`
   const adjacentReply = select('[aria-label="回复 云边散步"]')
@@ -1118,7 +1014,7 @@ async function checkCommentActions(origin) {
   heldLikeState = lookup
   try {
     await click(bottom)
-    await wait('已授权时显示评论发布入口', `!!(${button('发表评论')}) && !${authLink} && !${panel}.innerText.includes('评论权限已开启')`)
+    await wait('登录后显示评论发布入口', `!!(${button('发表评论')}) && !${authLink}`)
     await wait('标题、排序、发布和关闭键位于同一个页头', `(() => {
       const header = ${commentsHeader}
       if (!header) return false
@@ -1276,7 +1172,7 @@ async function checkCommentActions(origin) {
     const { clearPlaybackGrant } = await import(session?.name ?? '/src/services/player/playback-session.ts')
     clearPlaybackGrant()
   })()`)
-  await wait('撤销授权后关弹窗并回到公开评论', `!${dialog} && !!${authLink} && !(${button('发表评论')})`)
+  await wait('退出登录后关弹窗并回到公开评论', `!${dialog} && !${authLink} && !(${button('发表评论')})`)
   assert.equal(writeCalls().length, 6)
   assert.ok(writeCalls().every(entry => entry.authorized))
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] })
@@ -1297,7 +1193,7 @@ async function checkCommentActions(origin) {
     return pill === window.commentSortPill && window.commentSortSlide && hot.getAttribute('aria-pressed') === 'true' &&
       Math.abs(pill.getBoundingClientRect().left - hot.getBoundingClientRect().left) <= 1
   })()`)
-  console.log('通过独立评论授权、操作悬停、键盘与触屏、楼中楼回复、点赞读回及撤销保护')
+  console.log('通过评论写入、操作悬停、键盘与触屏、楼中楼回复、点赞读回及退出保护')
 }
 
 try {
@@ -1391,7 +1287,7 @@ try {
       actionFixturesEnabled = true
       await checkOrdinaryQrPreview(origin)
       assert.deepEqual(errors, [])
-      console.log('通过扫码预览、确认后读取重试、已登录复用、主动换号和权限更新')
+      console.log('通过扫码预览、确认后读取重试和重开直接出码')
       break browserChecks
     }
     if (process.argv.includes('--authorization-only')) {
@@ -1465,8 +1361,8 @@ try {
     )
     const density = await commentDensity()
     assert.equal(density.rows, commentsPageSize, '首页完整渲染三十条主评论')
-    assert.ok(density.rowPadding.every(padding => padding >= 14), '主评论上下留白各至少 14px')
-    assert.ok(density.bodyLineHeight >= 22, '评论正文行高至少 22px')
+    assert.ok(density.rowPadding.every(padding => padding >= 10), '主评论上下留白各至少 10px')
+    assert.ok(density.bodyLineHeight >= 19, '评论正文行高至少 19px')
     assert.equal(await evaluate(`${panel}.innerText.includes('每页 30 条')`), false, '正文与页脚不重复显示分页说明')
     assert.ok(
       density.visible >= 7,
@@ -1638,7 +1534,7 @@ try {
     await assertDockToolAlignment()
     assert.equal(await evaluate(visible(nextSong)), false)
     const narrowDensity = await commentDensity()
-    assert.ok(narrowDensity.rowPadding.every(padding => padding >= 14), '窄窗保留主评论上下留白')
+    assert.ok(narrowDensity.rowPadding.every(padding => padding >= 10), '窄窗保留主评论上下留白')
     assert.ok(
       narrowDensity.visible >= 4,
       `720px 宽的全屏视图可完整看到至少四条短评，实测 ${JSON.stringify(narrowDensity)}`

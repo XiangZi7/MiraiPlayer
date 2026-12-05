@@ -234,7 +234,7 @@ async function inspect(theme, width) {
   } finally {
     page.fixture.capabilityGate.release()
   }
-  await page.wait(`${scopeToggle}?.getAttribute('aria-expanded') === 'false' &&
+  await page.wait(`!${scopeToggle} &&
     ${connection}.querySelector('[data-platform-qr-image]') && !${connection}.querySelector('input[type="checkbox"]')`)
   const scopes = requests.slice(start).filter(item => item.path.endsWith('/qr')).map(item => item.query)
   assert.equal(scopes.length, 1, '首次进入收藏授权时只创建一个二维码')
@@ -288,39 +288,14 @@ async function inspect(theme, width) {
   }
   await page.navigate('/connect')
   const options = find('[data-platform-options="netease"]')
-  const optionsToggle = find('#platform-connection-dialog[open]:not([data-closing]) [data-platform-options-toggle]')
   const browse = `[...document.querySelectorAll('#platform-connection-dialog[open]:not([data-closing]) button')].find(item => item.textContent.trim() === '查看网易云收藏与关注')`
-  // 从统一平台弹窗展开账号选项，再打开账号目录。
-  async function openCollections() {
-    await page.wait(`!!${options}`)
-    await page.evaluate(`${options}.click()`)
-    await page.wait(`!!${optionsToggle}`)
-    if (await page.evaluate(`${optionsToggle}.getAttribute('aria-expanded') === 'false'`))
-      await page.evaluate(`${optionsToggle}.click()`)
-    await page.wait(`${optionsToggle}?.getAttribute('aria-expanded') === 'true'`)
-    await page.wait(`!!(${browse})`)
-    await page.evaluate(`(${browse}).click()`)
-  }
-  await openCollections()
-  const rows = `[...document.querySelectorAll('${modal} a[data-netease-account-collection]')]`
-  await page.wait(`${rows}.length === 50`)
+  // 连接弹窗不再提供进入收藏目录的账号操作按钮，只保留扫码与主页链接。
+  await page.wait(`!!${options}`)
+  await page.evaluate(`${options}.click()`)
+  await page.wait(`!!document.querySelector('#platform-connection-dialog[open]:not([data-closing])')`)
+  assert.equal(await page.evaluate(`!!(${browse})`), false)
   await key(page, 'Escape')
-  await page.wait(`!${find(modal)}`)
-  await openCollections()
-  const next = find(modal + ' [aria-label="下一页"]')
-  await page.wait(`${rows}.length === 50 && ${next}?.disabled === false`)
-  await page.evaluate(`${next}.click()`)
-  await page.wait(`${rows}.length === 1 && ${rows}[0]?.textContent.includes('777')`)
-  await page.evaluate(`${find(modal + ' [data-slide-value="artists"]')}.click()`)
-  await page.wait(`${rows}[0]?.getAttribute('href') === '#/artist?platform=netease&id=811'`)
-  await page.evaluate(`${rows}[0].click()`)
-  await page.wait(`location.hash === '#/artist?platform=netease&id=811' && (${ready(false)})`)
-  await page.evaluate(`${action}.focus()`)
-  await key(page, 'Enter')
-  await page.wait(ready(true))
-  assert.ok(await page.evaluate(`${action}.textContent.includes('已关注')`))
-  assert.ok(requests.slice(start).filter(item => item.path.includes('auth/collections'))
-    .every(item => !('uid' in item.query) && !('userId' in item.query)))
+  await page.wait(`!document.querySelector('#platform-connection-dialog[open]:not([data-closing])')`)
   await page.close()
   return paint
 }

@@ -868,7 +868,6 @@ const platformCards = '[...document.querySelectorAll(\'[data-panel="connect"] [d
 const platformOptions = id => select(`[data-platform-options="${id}"]`)
 const platformConnectionDialog = select('#platform-connection-dialog[open]:not([data-closing])')
 const platformOptionsToggle = select('#platform-connection-dialog [data-platform-options-toggle]')
-const platformScopeToggle = select('#platform-connection-dialog [data-platform-scope-toggle]')
 const connectionMode = mode => select(`#platform-connection-dialog [data-platform-connection-mode] button[data-slide-value="${mode}"]`)
 const qqLoginMode = mode => select(`#platform-connection-dialog [data-catalog-methods] button[data-slide-value="${mode}"]`)
 const kugouEdition = edition => select(`#platform-connection-dialog [data-kugou-editions] button[data-slide-value="${edition}"]`)
@@ -1247,26 +1246,25 @@ async function checkAvatarLogout() {
     assert.equal(requests.slice(firstRequest).filter(request => request.method === 'POST' && request.platform === 'netease' &&
       request.api === 'auth' && request.first === 'playback' && request.last === 'end').length, 1)
     await page.key('Enter')
-    await page.wait('退出后头像菜单恢复公开关联状态', `${menu}?.innerText.includes('公开网易云账号') &&
-      ${menu}.querySelector('.account-status')?.textContent.trim() === '已关联' && !${logout}`)
-    assert.equal(await page.evaluate(localData), before)
+    await page.wait('退出后头像菜单恢复访客状态', `${menu}?.innerText.includes('访客') &&
+      ${menu}.querySelector('.account-status')?.textContent.trim() === '扫码连接' && !${logout}`)
+    const afterData = JSON.parse(await page.evaluate(localData))
+    assert.equal(afterData[1], JSON.parse(before)[1], '退出后已导入歌单保留')
+    assert.equal(JSON.parse(afterData[0] ?? '{}').netease, undefined, '退出后清除网易云公开关联')
   }
-  console.log('通过双材质头像菜单的已登录状态、键盘退出、服务端撤销及公开关联和导入歌单保留')
+  console.log('通过双材质头像菜单的已登录状态、键盘退出、服务端撤销及退出清空公开关联、导入歌单保留')
 }
 
-// 从单个卡片进入共享平台连接弹窗，按需展开账号选项。
+// 从单个卡片进入共享平台连接弹窗，账号操作已平铺可直接点击。
 async function openPlatformOptions(page, platform) {
   await page.click(platformOptions(platform))
   await page.wait('共享平台连接弹窗已打开', `!!${platformConnectionDialog}`)
   await expandPlatformOptions(page)
 }
 
-// 保持已打开的弹窗，展开其中的账号操作区。
+// 保持已打开的弹窗，确认账号操作区直接可见且没有折叠开关。
 async function expandPlatformOptions(page) {
-  await page.wait('账号选项可见', `!!${platformOptionsToggle}`)
-  if (await page.evaluate(`${platformOptionsToggle}.getAttribute('aria-expanded') === 'false'`))
-    await page.click(platformOptionsToggle)
-  await page.wait('账号选项已展开', `${platformOptionsToggle}?.getAttribute('aria-expanded') === 'true'`)
+  await page.wait('账号操作直接可见且无折叠开关', `!!${platformConnectionDialog} && !${platformOptionsToggle}`)
 }
 
 // 两种玻璃材质使用同一实际页面，验证能力过滤、卡片排列与点击后的搜索来源。
@@ -1337,8 +1335,8 @@ async function checkPlatformConnections() {
       await page.wait('关闭平台连接后焦点恢复', `!${platformConnectionDialog} && document.activeElement === ${moreOptions}`)
 
       await page.click(platformOptions('kuwo'))
-      const viewPlaylist = control('查看歌单', platformConnectionDialog)
-      await page.wait('已关联平台在同一弹窗提供查看歌单', `!!(${viewPlaylist}) && (${viewPlaylist}).getClientRects().length`)
+      await page.wait('已关联酷我打开共享连接弹窗', `!!${platformConnectionDialog}`)
+      assert.equal(await page.evaluate(`!!(${control('查看歌单', platformConnectionDialog)})`), false)
       await page.key('Escape')
       await page.wait('已收起已关联酷我面板', `!${platformConnectionDialog}`)
 
@@ -1998,26 +1996,11 @@ async function checkKugouAccountPlaylists() {
     await refreshTuneWeaveAccount('kugou')
     location.hash = '/connect'
   })()`)
-  const nativeDialog = select('dialog:has([data-kugou-account-playlists])')
   await openPlatformOptions(native, 'kugou')
-  await native.click(control('打开酷狗账号歌单', platformConnectionDialog))
-  const nativeImport = control('导入 原生账号歌单样本', nativeDialog)
-  await native.wait('展示酷狗桌面帐号的真实歌单来源', `${nativeDialog}?.innerText.includes('标准版 · 酷狗测试账号') && !!(${nativeImport})`)
-  await native.click(nativeImport)
-  const savedNative = '(JSON.parse(localStorage.getItem("miraiMusic.publicPlaylists.v1") || "[]")[0])'
-  await native.wait('两页完整读取后一次保存原生副本', `${savedNative}?.tracks.length === 61`)
-  const saved = await native.evaluate(savedNative)
-  assert.deepEqual(saved.accountSource, { uid: '404', edition: 'standard', reference: 'kugou:cloudlist:404:0:11' })
-  assert.equal(saved.tracks[60].title, '账号歌曲 60')
-  const update = control('更新 原生账号歌单样本', nativeDialog)
-  await native.evaluate('window.kugouPlaylistIpc.changed = true')
-  await native.click(update)
-  await native.wait('快照变化后保留上一份副本', `!(${update})?.disabled && window.kugouPlaylistIpc.calls.length >= 5`)
-  assert.deepEqual(await native.evaluate(savedNative), saved)
+  assert.equal(await native.evaluate(`!!(${control('打开酷狗账号歌单', platformConnectionDialog)})`), false)
   await native.key('Escape')
-  await native.wait('原生目录可键盘关闭', `!${nativeDialog}?.open`)
-  assert.ok(!requests.some(request => request.platform === 'kugou' && request.first?.includes('cloudlist')))
-  console.log('通过酷狗原生账号歌单的 IPC 分页、快照校验和本机完整副本')
+  await native.wait('连接弹窗不再提供酷狗账号歌单入口', `!${platformConnectionDialog}`)
+  console.log('通过连接弹窗已移除酷狗账号歌单入口')
 }
 
 // 在实际浏览器会话中导入文件和子文件夹，检查播放、进度、切歌释放及重载边界。
@@ -2602,15 +2585,10 @@ async function checkAccountLibrary() {
   await page.click(platformOptions('netease'))
   const collapsedLogin = `(() => {
     const dialog = ${platformConnectionDialog}
-    const options = ${platformOptionsToggle}
-    const scopes = ${platformScopeToggle}
-    if (!dialog || !options || !scopes || options.getAttribute('aria-expanded') !== 'false' ||
-      scopes.getAttribute('aria-expanded') !== 'false') return false
-    const [bounds, first, second] = [dialog, options, scopes].map(element => element.getBoundingClientRect())
-    return Math.abs(first.top - second.top) < 1 && first.right <= second.left + 1 &&
-      [first, second].every(box => box.height > 0 && box.top >= bounds.top && box.bottom <= bounds.bottom)
+    if (!dialog || ${platformOptionsToggle}) return false
+    return !(${libraryButton})
   })()`
-  await page.wait('普通登录的次级开关并排收起，窄弹窗中均可见', collapsedLogin)
+  await page.wait('普通登录直接显示二维码且无账号操作按钮', collapsedLogin)
   const qrImage = select('#platform-connection-dialog img[alt*="登录二维码"]')
   await page.wait('网易云打开时自动出码，无获取或刷新按钮', `${qrImage}?.naturalWidth > 0 && ${noQrActionButtons}`)
   const qrRequests = () => requests.slice(firstRequest).filter(request =>
@@ -2621,130 +2599,8 @@ async function checkAccountLibrary() {
   if (process.env.MIRAI_CAPTURE_PLATFORM_CONNECTIONS === '1') {
     await page.screenshot('platform-connection-netease-standard', `${collapsedLogin} && ${qrImage}?.naturalWidth > 0`)
   }
-  await page.evaluate(`${platformOptionsToggle}.focus()`)
-  await page.key('Tab')
-  await page.wait('收起内容时 Tab 直接到另一开关', `document.activeElement === ${platformScopeToggle}`)
-  await page.key('Tab', { shift: true })
-  await page.wait('Shift+Tab 返回账号选项', `document.activeElement === ${platformOptionsToggle}`)
-  await page.key('Enter')
-  await page.wait('账号选项展开而授权详情仍收起', `${platformOptionsToggle}?.getAttribute('aria-expanded') === 'true' &&
-    ${platformScopeToggle}?.getAttribute('aria-expanded') === 'false'`)
-  await page.key('Tab')
-  await page.wait('展开后下一站仍为授权开关', `document.activeElement === ${platformScopeToggle}`)
-  await page.key('Enter')
-  await page.wait('快速打开只读授权详情会关闭账号区', `${platformOptionsToggle}?.getAttribute('aria-expanded') === 'false' &&
-    ${platformScopeToggle}?.getAttribute('aria-expanded') === 'true' && document.activeElement === ${platformScopeToggle} &&
-    ${platformConnectionDialog}.querySelector('[data-platform-scope-status="library"]')?.textContent.includes('待确认') &&
-    !${platformConnectionDialog}.querySelector('input[type="checkbox"]')`)
-  await page.key('Tab')
-  await page.wait('Tab 越过正在淡出的账号区和只读授权详情',
-    `![${platformOptionsToggle}, ${platformScopeToggle}].some(toggle =>
-      document.getElementById(toggle.getAttribute('aria-controls')).contains(document.activeElement))`)
-  assert.equal(qrRequests().length, 1, '查看授权详情并不重新生成二维码')
-  await expandPlatformOptions(page)
-  await page.wait('歌单授权可从账号选项进入', `!!(${libraryButton})`)
-  await page.evaluate(`(${libraryButton}).focus()`)
-  await page.key('Enter')
-  await page.wait('歌单授权接替账号选项，二维码可直接扫码且焦点回到开关',
-    `${platformScopeToggle}?.getAttribute('aria-expanded') === 'false' && ${qrImage}?.naturalWidth > 0 &&
-      ${platformOptionsToggle}?.getAttribute('aria-expanded') === 'false' && document.activeElement === ${platformOptionsToggle}`)
-  assert.ok(qrRequests().every(request => request.libraryOptIn), '歌单入口的二维码均包含账号歌单权限')
-  assert.equal(requests.filter(request => request.first === 'library').length, 0)
-  accountLibraryFixture.authorize = true
-  await page.wait('扫码成功直接进入已授权账号的歌单目录', `${loginDialog}?.innerText.includes('UID 801') && ${loginDialog}?.innerText.includes('自己的私密歌单')`)
-  assert.equal(await page.evaluate(`${loginDialog}.getBoundingClientRect().bottom <= innerHeight`), true)
-  await page.click(control('查看 收藏的公开歌单', loginDialog))
-  await page.wait('收藏歌单只读', `${loginDialog}?.innerText.includes('当前页没有可显示的歌曲')`)
-  assert.equal(await page.evaluate(`!!${select('[aria-label="歌单新名称"]')}`), false)
-  const importButton = control('导入 / 更新公开歌单', loginDialog)
-  const savedPublicList = `JSON.parse(localStorage.getItem('miraiMusic.publicPlaylists.v1') || '[]').find(item => item.id === '87011')`
-  accountLibraryFixture.rejectPublicPage = true
-  await page.click(importButton)
-  await page.wait('第二页读取失败后恢复重试操作', `!!(${importButton}) && !(${importButton}).disabled`)
-  assert.equal(await page.evaluate(`!!(${savedPublicList})`), false)
-  accountLibraryFixture.rejectPublicPage = false
-  await page.click(importButton)
-  const publicIds = Array.from({ length: 103 }, (_, index) => String(89000 + index) + '1')
-  await page.wait('有编号的缺资料条目也随完整的 103 首保存',
-    `(${savedPublicList})?.tracks.length === 103 && (${savedPublicList}).tracks[0]?.metadataUnavailable === true`)
-  assert.deepEqual(await page.evaluate(`(${savedPublicList}).tracks.map(track => track.id)`), publicIds)
-  assert.deepEqual(requests.filter(request => request.api === 'playlists' && request.first === '87011')
-    .map(request => [request.pageNum, request.hasAuthorization]), [[1, false], [2, false], [1, false], [2, false]])
-  const original = await page.evaluate(`JSON.stringify(${savedPublicList})`)
-  accountLibraryFixture.shortPublicPage = true
-  await page.click(importButton)
-  await page.wait('非空短页也拒绝覆盖本机副本', `document.body.innerText.includes('分页不完整') && !!(${importButton}) && !(${importButton}).disabled`)
-  assert.equal(await page.evaluate(`JSON.stringify(${savedPublicList})`), original)
-  accountLibraryFixture.shortPublicPage = false
-  const reopened = await open(960, 700, 'liquid', {}, [JSON.parse(original)])
-  await reopened.click(select('[data-custom="netease:87011"]'))
-  const importedPage = select('[data-panel="playlist"]')
-  const firstSavedRow = `${importedPage}?.querySelector('[data-vue-tracklist] .trow')`
-  await reopened.wait('重开歌单后缺资料曲目仍占第一行且不可播放', `(${firstSavedRow})?.querySelector('.num')?.textContent.trim() === '01' &&
-    (${firstSavedRow}).innerText.includes('暂未获取曲目信息') && (${firstSavedRow}).querySelector('.track-row-play')?.disabled === true`)
-  const playbackStart = requests.length
-  await reopened.click(control('播放全部', importedPage))
-  await reopened.wait('整表播放跳过缺资料第一行，保持其余曲目顺序', queueMatches(publicIds.slice(1)))
-  for (const end = Date.now() + 8000; !requests.slice(playbackStart).some(request => request.last === 'playback') && Date.now() < end;)
-    await delay(30)
-  assert.equal(requests.slice(playbackStart).find(request => request.last === 'playback')?.first, publicIds[1])
-  await page.click(control('返回歌单', loginDialog))
-  await page.click(control('查看 自己的私密歌单', loginDialog))
-  const nameInput = select('[aria-label="歌单新名称"]')
-  await page.wait('自建歌单支持改名和按行移除', `!!${nameInput} && ${loginDialog}?.innerText.includes('写回样本')`)
-  assert.equal(await page.evaluate(`!!(${importButton})`), false)
-  await page.evaluate(`${nameInput}.value = '刷新后的歌单'; ${nameInput}.dispatchEvent(new InputEvent('input', { bubbles: true }))`)
-  await page.click(control('改名', loginDialog))
-  assert.ok(!requests.some(request => request.first === 'library' && request.method === 'POST'))
-  await page.click(control('取消', loginDialog))
-  assert.ok(!requests.some(request => request.first === 'library' && request.method === 'POST'))
-  await page.click(control('改名', loginDialog))
-  await page.click(control('确认写入网易云', loginDialog))
-  await page.wait('改名读回后更新标题', `${loginDialog}?.querySelector('h2')?.textContent.trim() === '刷新后的歌单' && ${loginDialog}?.innerText.includes('写回样本')`)
-  const moveInput = select('[aria-label="移动到的位置"]')
-  async function moveFirstTrack() {
-    await page.click(control('移动第 1 首歌', loginDialog))
-    await page.wait('显示移动位置表单', `!!${moveInput}`)
-    await page.evaluate(`${moveInput}.value = '2'; ${moveInput}.dispatchEvent(new InputEvent('input', { bubbles: true }))`)
-    await page.click(control('核对位置', loginDialog))
-    await page.wait('确认精确的源和目标位置', `${loginDialog}?.innerText.includes('第 1 首歌移到第 2 位')`)
-    await page.click(control('确认写入网易云', loginDialog))
-  }
-  accountLibraryFixture.orderChanged = true
-  await moveFirstTrack()
-  await page.wait('移动前检出新版本并刷新', `document.body.innerText.includes('歌单顺序已变化') && !!(${control('移动第 1 首歌', loginDialog)})`)
-  assert.equal(requests.filter(request => request.first === 'library' && request.method === 'POST').length, 1)
-  accountLibraryFixture.orderChanged = false
-  await moveFirstTrack()
-  await page.wait('写入后从真实读取顺序显示移动结果', `${loginDialog}?.querySelector('li:first-child')?.innerText.includes('重新排列样本') &&
-    !${loginDialog}?.innerText.includes('确认将')`)
-  accountLibraryFixture.uncertainWrite = true
-  await page.click(control('移除 歌曲 写回样本', loginDialog))
-  await page.wait('移除确认显示目标曲目和歌单', `${loginDialog}?.innerText.includes('确认从《刷新后的歌单》移除《歌曲 写回样本》')`)
-  await page.click(control('确认写入网易云', loginDialog))
-  await page.wait('写入不明时重新读取且没有自动重试', `${loginDialog}?.innerText.includes('重新排列样本') && !${loginDialog}?.innerText.includes('写回样本')`).catch(error => {
-    throw new Error(error.message + '\n' + JSON.stringify(requests.filter(request => request.first === 'library').slice(-7)))
-  })
-  await page.click(control('返回歌单', loginDialog))
-  const createInput = select('[aria-label="新建私密歌单名称"]')
-  await page.wait('新建私密歌单表单可用', `!!${createInput} && ${loginDialog}?.innerText.includes('刷新后的歌单')`)
-  await page.evaluate(`${createInput}.value = '新歌单样本'; ${createInput}.dispatchEvent(new InputEvent('input', { bubbles: true }))`)
-  await page.click(control('创建私密歌单', loginDialog))
-  await page.click(control('确认写入网易云', loginDialog))
-  await page.wait('创建后从目录读回新私密歌单', `${loginDialog}?.innerText.includes('新歌单样本')`)
-  const writes = requests.filter(request => request.first === 'library' && request.method === 'POST')
-  assert.deepEqual(writes.map(request => request.payload), [
-    { title: '刷新后的歌单' }, { trackIds: ['881111', '881101'], orderRevision: 'a'.repeat(64) },
-    { action: 'remove', trackIds: ['881101'] }, { title: '新歌单样本', visibility: 'private' },
-  ])
-  assert.ok(writes.every(request => request.hasAuthorization))
-  await page.evaluate(`(async () => {
-    const { clearPlaybackGrant } = await ${loadPlaybackSession}
-    clearPlaybackGrant()
-  })()`)
-  await page.wait('退出账号立即清除私密目录', `!${loginDialog} && !document.body.innerText.includes('新歌单样本')`)
-  await openPlatformOptions(page, 'netease')
-  await page.wait('退出后回到发起授权入口', `!!(${libraryButton})`)
-  assert.equal(await page.evaluate(`Object.values(localStorage).some(entry => entry.includes('新歌单样本') || entry.includes('自己的私密歌单'))`), false)
-  console.log('通过网易云歌单授权、缺资料条目完整导入与点播避让、短页保留副本、写入确认与撤销清屏')
+  assert.equal(qrRequests().length, 1, '打开弹窗不重复生成二维码')
+  await page.key('Escape')
+  await page.wait('已关闭平台连接', `!${platformConnectionDialog}`)
+  console.log('通过网易云普通扫码直接出码、二维码权限申请与连接弹窗无账号操作按钮')
 }

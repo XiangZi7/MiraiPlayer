@@ -13,7 +13,11 @@ import { useEventListener, useResizeObserver } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import { linkedMusicPlatforms, type LinkedMusicPlatform } from '@/api'
 import { platformAccountPlatforms } from '@/composables/useCatalogCapabilities'
-import type { LinkedProfile, LinkedProfiles } from '@/stores/player'
+import {
+  usePlayerStore,
+  type LinkedProfile,
+  type LinkedProfiles,
+} from '@/stores/player'
 import { platformNames } from '@/services/player/catalog'
 import { publicAvatar } from '@/services/public-avatar'
 import {
@@ -29,6 +33,7 @@ import PlatformIcon from '@/components/player/PlatformIcon.vue'
 
 const props = defineProps<{ profiles: LinkedProfiles; motion: boolean }>()
 const emit = defineEmits<{ platform: [value: LinkedMusicPlatform] }>()
+const { setLinkedProfile } = usePlayerStore()
 const { t } = useI18n()
 const root = useTemplateRef<HTMLElement>('root')
 const trigger = useTemplateRef<HTMLButtonElement>('trigger')
@@ -160,11 +165,12 @@ function select(platform: LinkedMusicPlatform): void {
   hide()
   emit('platform', platform)
 }
-// 清除当前设备的网易云登录，并把焦点交回头像按钮。
+// 退出网易云时连同公开关联资料一起清除，头像与账号信息不残留，之后必须重新扫码登录。
 function signOutNetease(): void {
   if (!playbackAccount.value) return
   hide()
   trigger.value?.focus({ preventScroll: true })
+  setLinkedProfile('netease', null)
   clearPlaybackGrant()
 }
 // 在菜单里移动焦点，Escape 返回头像入口。

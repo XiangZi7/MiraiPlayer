@@ -16,8 +16,6 @@ const props = defineProps<{
   profile: QrLoginProfile | null
   scanPreview?: QrScanPreview | null
   busy: boolean
-  commentsOutcome?: 'granted' | 'missing'
-  retryAvailable?: boolean
 }>()
 const emit = defineEmits<{
   profile: [input: string]
@@ -26,12 +24,8 @@ const platformLabel = computed(() =>
   props.platform ? platformNames[props.platform] : '音乐平台'
 )
 const compact = computed(() => props.platform === 'netease')
-// 扫码状态只显示已确认的当次进度，评论权限以服务端实际授权为准。
+// 扫码状态只显示已确认的当次进度。
 const message = computed(() => {
-  if (props.commentsOutcome === 'granted')
-    return '评论权限已生效，可以发表评论、回复和点赞。'
-  if (props.commentsOutcome === 'missing')
-    return '本次扫码未开通评论权限，请重新扫码并在网易云 App 内确认。'
   switch (props.status) {
     case 'idle':
     case 'creating':
@@ -77,17 +71,12 @@ const showQr = computed(
       :scan-preview="status === 'scanned' ? scanPreview : null"
       :failed="status === 'error' || status === 'expired'"
       :compact="compact"
-      :retry-available="retryAvailable"
     >
       <template
-        v-if="
-          compact && (status !== 'authorized' || commentsOutcome === 'granted')
-        "
+        v-if="compact"
         #title
       >
-        <h3 class="m-0 mb-1 text-sm font-semibold text-white/95">
-          {{ commentsOutcome === 'granted' ? '授权完成' : '扫码确认' }}
-        </h3>
+        <h3 class="m-0 mb-1 text-sm font-semibold text-white/95">扫码确认</h3>
       </template>
       <template #details>
         <p
@@ -110,7 +99,7 @@ const showQr = computed(
       {{ error }}
     </p>
     <BaseButton
-      v-if="status === 'authorized' && profile && !commentsOutcome"
+      v-if="status === 'authorized' && profile"
       class="mt-2 min-h-11 rounded-full bg-white px-5 text-[12px] font-extrabold text-[#121218]"
       :loading="busy"
       @click="emit('profile', profile.userId)"

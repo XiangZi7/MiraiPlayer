@@ -22,13 +22,13 @@ const emit = defineEmits<{ reply: [comment: MusicComment] }>()
 <template>
   <!-- 按真实回复关系嵌套列表，窄窗只叠加两级缩进。 -->
   <ul
-    class="grid min-w-0 list-none gap-4"
+    class="grid min-w-0 list-none gap-2.5"
     :class="
       depth === 0
-        ? 'py-2'
+        ? 'py-1.5'
         : depth <= 2
-          ? 'comment-nested mt-4 border-l pl-2.5 sm:pl-3.5'
-          : 'mt-4'
+          ? 'comment-nested mt-2.5 border-l pl-2.5 sm:pl-3.5'
+          : 'mt-2.5'
     "
     :aria-label="depth === 0 ? '回复列表' : '下级回复'"
   >
