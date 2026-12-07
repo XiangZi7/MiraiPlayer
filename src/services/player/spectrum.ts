@@ -48,6 +48,17 @@ export interface BannerSpectrumFrame {
   targets: Float32Array
 }
 
+// 舞台同步消费当前真实频带，节点只提供播放链的旁路信号。
+export interface StageSpectrumFrame {
+  levels: Float32Array
+  context?: AudioContext
+  source?: AudioNode
+}
+
+export type StageSpectrumListener = (
+  frame: StageSpectrumFrame | undefined
+) => void
+
 type CapturableAudio = HTMLAudioElement & { captureStream?: () => MediaStream }
 type SpectrumMode = 'static' | 'live' | 'simulated'
 
@@ -100,6 +111,8 @@ export function createSpectrum(
   let frame: number | undefined
   // 底栏与横幅都不显示时停用这条可视化时钟，音频照常播放。
   let hasVisibleOutput = canvas.clientWidth > 0 && canvas.clientHeight > 0
+  let stageListener: StageSpectrumListener | undefined
+  let stageLive = false
   let enabled = true
   let destroyed = false
   let analysisFailed = false
@@ -381,7 +394,9 @@ export function createSpectrum(
 
   // 在底栏保留原有细柱，并把相同的一帧频带复用给横幅。
   function paintBars(timestamp: number, resting: boolean): void {
-    if (!paint || destroyed || !hasVisibleOutput) return
+    if (!paint || destroyed) return
+    const paintMain = hasVisibleOutput && (enabled || resting)
+    if (!paintMain && (!stageListener || resting)) return
     if (resting) {
       if (dockReleaseFrame === undefined) fitCanvas(canvas, paint)
       paintColor(timestamp, true)
@@ -389,10 +404,13 @@ export function createSpectrum(
       paintDots(timestamp)
       return
     }
-    const size = fitCanvas(canvas, paint)
-    if (!size && !banner?.canvas.clientWidth) return
-    const width = size?.width || banner!.canvas.clientWidth
-    paint.fillStyle = paintColor(timestamp, false)
+    const size = paintMain ? fitCanvas(canvas, paint) : undefined
+    const width =
+      size?.width ||
+      (paintMain && banner?.canvas.clientWidth) ||
+      (stageListener ? 448 : 0)
+    if (!width) return
+    if (paintMain) paint.fillStyle = paintColor(timestamp, false)
     const { count } = spectrumLayout(width)
     const seed = playback?.seed ?? 0
     if (levels.length !== count || profileSeed !== seed) {
@@ -443,9 +461,19 @@ export function createSpectrum(
         if (dockHeights[band]! > 0) dockHasPeaks = true
       }
     }
-    if (size) paintDock(paint, size, 1)
-    paintBanner()
-    paintDots(timestamp)
+    if (stageListener && mode === 'live' && liveAnalyser) {
+      stageLive = true
+      stageListener({
+        levels,
+        context: liveAnalyser.context as AudioContext,
+        source: liveAnalyser,
+      })
+    }
+    if (paintMain) {
+      if (size) paintDock(paint, size, 1)
+      paintBanner()
+      paintDots(timestamp)
+    }
   }
 
   // 从中线向左右映射实频，并逐渐降低边缘高度，让频谱融入横幅背景。
@@ -582,6 +610,10 @@ export function createSpectrum(
     frame = undefined
     lastTimestamp = lastPaint = undefined
     levels.fill(0)
+    if (stageLive) {
+      stageLive = false
+      stageListener?.(undefined)
+    }
     setMode('static')
     if (
       !destroyed &&
@@ -610,11 +642,12 @@ export function createSpectrum(
   function draw(timestamp?: number): void {
     if (
       destroyed ||
-      !hasVisibleOutput ||
-      !enabled ||
+      (!(hasVisibleOutput && enabled) && !stageListener) ||
       reduced.matches ||
       !(playback?.playing ?? !audio.paused) ||
-      (!playback?.demo && (audio.paused || audio.ended || audio.readyState < 3))
+      (!playback?.demo &&
+        !pcmAnalyser &&
+        (audio.paused || audio.ended || audio.readyState < 3))
     ) {
       stop()
       return
@@ -633,7 +666,7 @@ export function createSpectrum(
   // 音频或可见画布状态改变时启动同一采样器，离屏时忽略后续媒体时钟更新。
   function update(): void {
     if (destroyed || !paint) return
-    if (!hasVisibleOutput) {
+    if (!(hasVisibleOutput && enabled) && !stageListener) {
       if (
         frame !== undefined ||
         dotsFadeFrame !== undefined ||
@@ -642,7 +675,7 @@ export function createSpectrum(
         stop()
       return
     }
-    if (!enabled || reduced.matches || !(playback?.playing ?? !audio.paused)) {
+    if (reduced.matches || !(playback?.playing ?? !audio.paused)) {
       stop()
       return
     }
@@ -727,6 +760,15 @@ export function createSpectrum(
       value.fftSize = fftSize
       value.smoothingTimeConstant = 0.64
     }
+    update()
+  }
+
+  // 舞台只在存在可见消费者时加入共享采样循环。
+  function setStageListener(listener?: StageSpectrumListener): void {
+    if (stageListener === listener) return
+    if (stageLive) stageListener?.(undefined)
+    stageLive = false
+    stageListener = listener
     update()
   }
 
@@ -820,6 +862,7 @@ export function createSpectrum(
     setArtwork,
     setPlayback,
     setPcmAnalyser,
+    setStageListener,
     setBannerCanvas,
     setDotsCanvas,
     setMotion(motion: boolean): void {

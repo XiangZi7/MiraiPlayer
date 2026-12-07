@@ -29,6 +29,8 @@ import {
 import {
   createSpectrum,
   type SpectrumPlayback,
+  type StageSpectrumFrame,
+  type StageSpectrumListener,
 } from '@/services/player/spectrum'
 
 export type CatalogAudioStatus = PlaybackStatus | 'loading' | 'error' | null
@@ -67,6 +69,19 @@ function mediaLoadFailed(error: unknown, element: HTMLAudioElement): boolean {
   )
 }
 
+// 系统暂停可能打断尚未兑现的 play()，保留可继续播放的音源和位置。
+function mediaPlayInterrupted(
+  error: unknown,
+  element: HTMLAudioElement
+): boolean {
+  return (
+    error instanceof DOMException &&
+    error.name === 'AbortError' &&
+    element.paused &&
+    !element.error
+  )
+}
+
 // 主窗口统一控制普通媒体与本机 PCM 时钟，上游签名地址只在当前曲目内存中保留。
 export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
   let destroyed = false
@@ -87,6 +102,7 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
   let spectrumMotion = true
   let spectrumArtwork: [string, string, boolean] | undefined
   let spectrumPlayback: SpectrumPlayback | undefined
+  const stageSpectrumListeners = new Set<StageSpectrumListener>()
   let outputDevice = ''
   let outputVersion = 0
   let outputQueue: Promise<unknown> = Promise.resolve()
@@ -452,13 +468,21 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
         equalizer.setSourceSupported(
           !nativeFallback && element.crossOrigin === 'anonymous'
         )
+        // 音频图可能同步回退并替换元素，只有仍在输出的元素能发布播放状态。
+        if (element !== audio || element.paused || !requestedPlaying) return
         events.playing(true)
         spectrum?.update()
       }
     })
     listen('pause', () => {
+      if (!loaded || !element.paused) return
       spectrum?.stop()
-      if (loaded && element.paused) events.playing(false)
+      // 自然结束仍要处理续播；等待输出路由的显式播放也保留本次意图。
+      if (!element.ended && !pending && requestedPlaying) {
+        requestedPlaying = false
+        equalizer.cancel()
+      }
+      events.playing(false)
     })
     listen('waiting', () => spectrum?.stop())
     listen('ended', () => {
@@ -532,6 +556,8 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     spectrum = canvas ? createSpectrum(canvas, audio) : undefined
     bindSpectrumViews()
     spectrum?.setMotion(spectrumMotion)
+    if (stageSpectrumListeners.size)
+      spectrum?.setStageListener(publishStageSpectrum)
     if (spectrumArtwork) spectrum?.setArtwork(...spectrumArtwork)
     if (spectrumPlayback) spectrum?.setPlayback(spectrumPlayback)
     if (preserveSource && saved.src) {
@@ -567,7 +593,13 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
       restored.wasPlaying = requestedPlaying
     }
     recovering = false
-    if (!restored.wasPlaying || !restored.key) return
+    if (!requestedPlaying || !restored.wasPlaying || !restored.key) {
+      // 旧元素的暂停事件可能还在队列里，替换后由当前元素接管已暂停状态。
+      requestedPlaying = false
+      events.loading?.(false)
+      events.playing(false)
+      return
+    }
     const current = audio
     void playElement(
       current,
@@ -577,15 +609,28 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
         element === audio &&
         version === recoveryVersion &&
         loaded === restored.key
-    ).catch(() => {
-      if (
-        !destroyed &&
-        current === audio &&
-        version === recoveryVersion &&
-        loaded === restored.key
-      )
-        fail('音频恢复失败，请重新播放或前往原平台。')
-    })
+    )
+      .catch(error => {
+        if (
+          !destroyed &&
+          current === audio &&
+          version === recoveryVersion &&
+          loaded === restored.key
+        ) {
+          if (mediaPlayInterrupted(error, current)) pause()
+          else fail('音频恢复失败，请重新播放或前往原平台。')
+        }
+      })
+      .finally(() => {
+        // 回退接管了旧请求的收尾，新播放或切歌时由各自的请求清理加载状态。
+        if (
+          !destroyed &&
+          current === audio &&
+          version === recoveryVersion &&
+          !pending
+        )
+          events.loading?.(false)
+      })
   }
 
   // 清理已加载或正在加载的音频，切歌后旧响应不能恢复音频图或媒体时钟。
@@ -650,14 +695,17 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     position = 0
   ): Promise<void> {
     if (destroyed || pending) return
+    const local = 'localId' in track
+    const key = local ? localAudioKey(track) : catalogKey(track)
+    const needsLoad = loaded !== key || !!audio.error
+    const resumeElement = !needsLoad && !pcm
+    // 已加载曲目的 EQ 检查可能同步换成原声元素。先完成替换，再登记这次播放请求。
+    if (resumeElement) void equalizer.prepare()
     requestedPlaying = true
     spectrum?.resume()
     const operation = new AbortController()
     const playVersion = version
     pending = operation
-    const local = 'localId' in track
-    const key = local ? localAudioKey(track) : catalogKey(track)
-    const needsLoad = loaded !== key || !!audio.error
     pendingLocalSeek = local && needsLoad
     const failedCache =
       loaded === key && audio.error ? cachedPlayback : undefined
@@ -682,7 +730,7 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
       typeof AbortSignal.timeout === 'function'
         ? equalizer.preparePcm(audio.volume)
         : undefined
-    if (!pcmGraph && !pcm) void equalizer.prepare()
+    if (!resumeElement && !pcmGraph && !pcm) void equalizer.prepare()
     // 每次取源、缓存查询或更换媒体后，核对当前操作是否仍拥有音频元素。
     const current = (element = audio) =>
       !destroyed &&
@@ -898,6 +946,10 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
       } else await playElement(audio, current)
     } catch (error) {
       if (!destroyed && !operation.signal.aborted && playVersion === version) {
+        if (mediaPlayInterrupted(error, audio)) {
+          pause()
+          return
+        }
         fail(
           error instanceof DOMException
             ? local
@@ -996,6 +1048,22 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     spectrum?.setPlayback(playback)
   }
 
+  // 舞台监听随媒体元素换源保留，并且只分发共享采样器产生的真实频带。
+  function publishStageSpectrum(frame: StageSpectrumFrame | undefined): void {
+    for (const listener of stageSpectrumListeners) listener(frame)
+  }
+
+  // 舞台退场、暂停或隐藏效果时撤销订阅，底栏和横幅保留各自的可见性门控。
+  function subscribeStageSpectrum(listener: StageSpectrumListener): () => void {
+    if (destroyed) return () => undefined
+    stageSpectrumListeners.add(listener)
+    spectrum?.setStageListener(publishStageSpectrum)
+    return () => {
+      stageSpectrumListeners.delete(listener)
+      if (!stageSpectrumListeners.size) spectrum?.setStageListener(undefined)
+    }
+  }
+
   // 音量和静音由主播放器统一控制，异常外部输入不污染媒体参数。
   function setVolume(volume: number): void {
     const next = Number.isFinite(volume) ? Math.max(0, Math.min(1, volume)) : 0
@@ -1017,6 +1085,7 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     removeAudioListeners()
     equalizer.destroy()
     spectrum?.destroy()
+    stageSpectrumListeners.clear()
     audio.remove()
   }
 
@@ -1033,6 +1102,7 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     setSpectrumMotion,
     setSpectrumArtwork,
     setSpectrumPlayback,
+    subscribeStageSpectrum,
     setVolume,
     destroy,
   }

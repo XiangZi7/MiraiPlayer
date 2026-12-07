@@ -47,18 +47,23 @@ defineProps<{ theme: string; moving: boolean }>()
 }
 /* 手书以深褐纸面、细纸纹和不闭合的墨圈衬托笔画。 */
 [data-scene='ink'] {
-  background:
-    repeating-linear-gradient(
-      4deg,
-      transparent 0 5px,
-      rgb(224 186 121 / 3%) 5px 6px
-    ),
-    linear-gradient(
-      115deg,
-      rgb(38 24 21 / 81%),
-      rgb(48 39 29 / 85%) 57%,
-      rgb(28 21 18 / 92%)
-    );
+  background: linear-gradient(
+    115deg,
+    rgb(38 24 21 / 81%),
+    rgb(48 39 29 / 85%) 57%,
+    rgb(28 21 18 / 92%)
+  );
+}
+[data-scene='ink']::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    4deg,
+    transparent 0 5px,
+    rgb(224 186 121 / 6%) 5px 6px
+  );
+  mask-image: radial-gradient(ellipse at center, transparent 35%, #000 90%);
 }
 [data-scene='ink'] .first,
 [data-scene='ink'] .second {
@@ -78,12 +83,13 @@ defineProps<{ theme: string; moving: boolean }>()
   opacity: 0.6;
 }
 [data-scene='ink'] .third {
-  inset: 0 0 0 52%;
+  inset: 0 0 0 78%;
   background: repeating-linear-gradient(
     90deg,
     transparent 0 59px,
     rgb(218 182 126 / 6%) 59px 60px
   );
+  mask-image: linear-gradient(90deg, transparent, #000);
 }
 /* 字幕舞台将柔蓝投影光束留在两侧，以暗角围出银幕。 */
 [data-scene='cinema'] {

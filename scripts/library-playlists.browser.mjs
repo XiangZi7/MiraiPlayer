@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { createServer } from 'vite'
 import { renderSVG } from 'uqr'
 
-// 可单独运行 --platform-connect-only、--account-availability-only、--catalog-accounts-only 或 --browser-local-only。
+// 可单独运行 --platform-connect-only、--public-share-only、--account-availability-only、--catalog-accounts-only 或 --browser-local-only。
 // MIRAI_TEST_BROWSER 可指定 Chromium 浏览器，MIRAI_TEST_OUTPUT_DIR 可指定截图目录。
 const platforms = { netease: '网易云音乐', kugou: '酷狗音乐', kuwo: '酷我音乐' }
 const publicMusicPlatforms = ['qq', 'bilibili', 'migu', 'soda']
@@ -1165,6 +1165,7 @@ try {
   else if (process.argv.includes('--podcast-only')) await checkPodcasts()
   else if (process.argv.includes('--radio-alignment-only')) await checkRadioAlignment()
   else if (process.argv.includes('--romanization-only')) await checkRomanization()
+  else if (process.argv.includes('--public-share-only')) await checkPublicShareImport()
   else if (process.argv.includes('--account-library-only')) await checkAccountLibrary()
   else if (process.argv.includes('--account-menu-only')) await checkAvatarLogout()
   else if (process.argv.includes('--download-only')) await checkDownloadQueue()
@@ -2518,60 +2519,97 @@ async function checkRadioAlignment() {
   console.log('通过歌曲电台双材质空态与选歌入口，以及分栏、单列与窄窗的节目单对齐')
 }
 
+// 复用独立浏览器和模拟网关验证公开分享入口、双材质弹窗及批次重试。
+async function checkPublicShareImport(existingPage) {
+  const page = existingPage ?? await open(440, 380, 'liquid', {})
+  if (!existingPage) await page.navigate('/connect')
+  const shareTrigger = select('[data-share-import-trigger]')
+  const shareDialog = select('#public-playlist-import[open]:not([data-closing])')
+  const shareInput = select('#public-playlist-link')
+  const shareSubmit = control('导入 / 更新歌单', shareDialog)
+  const closedShare = `${shareTrigger}?.getClientRects().length > 0 && !${shareDialog} && !${shareInput}?.getClientRects().length`
+  // 校验模态边界与固定操作栏，正文挤压时仍留在自己的滚动区内。
+  const shareLayout = `(() => {
+    const dialog = ${shareDialog}
+    const input = ${shareInput}
+    const submit = ${shareSubmit}
+    const scroll = dialog?.querySelector('.panel-scroll')
+    const actions = dialog?.querySelector('.panel-actions')
+    if (!dialog || !input || !submit || !scroll || !actions) return false
+    const panel = dialog.getBoundingClientRect()
+    const field = input.getBoundingClientRect()
+    const action = submit.getBoundingClientRect()
+    const body = scroll.getBoundingClientRect()
+    const footer = actions.getBoundingClientRect()
+    return scroll.contains(input) && actions.contains(submit) && input.form === submit.form &&
+      panel.left >= 0 && panel.top >= 0 && panel.right <= innerWidth + 1 && panel.bottom <= innerHeight + 1 &&
+      field.width > 0 && field.left >= panel.left && field.right <= panel.right + 1 &&
+      body.height > 0 && body.bottom <= footer.top + 1 && getComputedStyle(scroll).overflowY === 'auto' &&
+      action.width > 0 && action.top >= footer.top && action.bottom <= panel.bottom + 1 && action.right <= panel.right + 1
+  })()`
+  // 测试文字走实际表单绑定，触发器本身不展示常驻的文本框。
+  function enterShare(text) {
+    return `${shareInput}.value = ${JSON.stringify(text)}; ${shareInput}.dispatchEvent(new InputEvent('input', { bubbles: true }))`
+  }
+  const firstLink = 'https://www.kuwo.cn/playlist/87020'
+  const secondLink = 'https://music.163.com/playlist?id=87021'
+  const shareText = `「分享歌单」${firstLink}\n${secondLink}\n${secondLink}`
+  const savedShares = `JSON.parse(localStorage.getItem('miraiMusic.publicPlaylists.v1') || '[]').filter(item => /^8702[01]$/.test(item.id)).map(item => item.id)`
+  const frosted = await open(1120, 740, 'frosted', {})
+  await frosted.navigate('/connect')
+  await frosted.wait('毛玻璃页面只保留分享导入入口', closedShare)
+  await frosted.evaluate(`${shareTrigger}.focus()`)
+  await frosted.key('Enter')
+  await frosted.wait('键盘打开毛玻璃弹窗，输入区自动聚焦', `${shareLayout} && document.activeElement === ${shareInput}`)
+  assert.equal(await frosted.evaluate(`${shareSubmit}.disabled`), true)
+  const frostedMaterial = await frosted.evaluate(`getComputedStyle(${shareDialog}).backdropFilter`)
+  await frosted.evaluate(enterShare(shareText))
+  if (process.env.MIRAI_CAPTURE_PLATFORM_CONNECTIONS === '1') {
+    await frosted.screenshot('connect-share-frosted', shareLayout)
+  }
+  await frosted.key('Escape')
+  await frosted.wait('关闭弹窗后焦点恢复到入口', `${closedShare} && document.activeElement === ${shareTrigger}`)
+  await frosted.key('Enter')
+  await frosted.wait('重新打开保留未提交草稿', `${shareLayout} && ${shareInput}.value === ${JSON.stringify(shareText)}`)
+  await frosted.key('Escape')
+
+  await page.resize(440, 380)
+  await page.reduceMotion()
+  await page.wait('窄窗的分享入口可见，正文默认收起', closedShare)
+  await page.click(shareTrigger)
+  await page.wait('短窄窗中，液态玻璃面板和操作栏均在视口内', `${shareLayout} && document.activeElement === ${shareInput}`)
+  const liquidMaterial = await page.evaluate(`getComputedStyle(${shareDialog}).backdropFilter`)
+  assert.notEqual(liquidMaterial, frostedMaterial)
+  assert.notEqual(liquidMaterial, 'none')
+  assert.equal(await page.evaluate(`${shareDialog}.getAnimations().length`), 0)
+  await page.evaluate(enterShare(shareText))
+  await page.click(shareSubmit)
+  const retryShare = control('重试未完成项（1）', shareDialog)
+  await page.wait('失败项可重试，成功项已保存', `!!(${retryShare}) && (${savedShares}).join() === '87021'`)
+  assert.equal(await page.evaluate(`getComputedStyle(${retryShare}).fontSize + '/' + getComputedStyle(${retryShare}).lineHeight`), '13px/20px')
+  if (process.env.MIRAI_CAPTURE_PLATFORM_CONNECTIONS === '1') {
+    await page.screenshot('connect-share-narrow-liquid', shareLayout)
+  }
+  await page.click(retryShare)
+  await page.wait('重试成功后清空原输入并恢复导入次序', `(${shareInput}?.value ?? '') === '' && (${savedShares}).join() === '87020,87021'`)
+  assert.deepEqual(publicShareAttempts, [firstLink, secondLink, firstLink])
+  if (await page.evaluate(`!!${shareDialog}`)) await page.key('Escape')
+  await page.wait('恢复到只显示分享入口的平台页', closedShare)
+  console.log('通过分享导入双材质弹窗、短窄窗、键盘、减少动效和批次部分失败重试')
+}
+
 // 使用正常扫码授权入口和模拟网关，验证目录、写入确认、读回、撤销和旧服务。
 async function checkAccountLibrary() {
   const libraryButton = control('授权网易云账号歌单', platformConnectionDialog)
   const page = await open(760, 620, 'liquid', {})
   await page.navigate('/connect')
-  await page.wait('旧网关的内容导入页面可用', `!!${select('#public-playlist-link')}`)
+  await page.wait('旧网关的内容导入页面可用', `!!${select('[data-share-import-trigger]')}`)
   await page.click(platformOptions('netease'))
   await page.wait('旧网关统一平台连接弹窗已打开', `!!${platformConnectionDialog}`)
   assert.equal(await page.evaluate(`!!(${libraryButton})`), false)
   await page.key('Escape')
   await page.wait('已关闭平台连接', `!${platformConnectionDialog}`)
-  const shareInput = select('#public-playlist-link')
-  // 通过实际尺寸检查分享表单对齐，并锁定输入区、导入和重试的排版字号。
-  const shareLayout = (stacked) => `(() => {
-    const input = ${shareInput}
-    const submit = input?.form.querySelector('[type="submit"]')
-    if (!submit) return false
-    const field = input.getBoundingClientRect()
-    const action = submit.getBoundingClientRect()
-    const group = input.parentElement.getBoundingClientRect()
-    const readable = [input, submit].every(element => {
-      const style = getComputedStyle(element)
-      return style.fontSize === '13px' && style.lineHeight === '20px'
-    })
-    return readable && field.width > 0 && action.right <= group.right + 1 && (
-      ${stacked} ? action.top > field.bottom && Math.abs(field.width - group.width) <= 1
-        : action.left > field.right && Math.abs(action.top - field.top) <= 1
-    )
-  })()`
-  const firstLink = 'https://www.kuwo.cn/playlist/87020'
-  const secondLink = 'https://music.163.com/playlist?id=87021'
-  const shareText = `「分享歌单」${firstLink}\n${secondLink}\n${secondLink}`
-  const savedShares = `JSON.parse(localStorage.getItem('miraiMusic.publicPlaylists.v1') || '[]').filter(item => /^8702[01]$/.test(item.id)).map(item => item.id)`
-  if (process.env.MIRAI_CAPTURE_PLATFORM_CONNECTIONS === '1') {
-    const frosted = await open(1120, 740, 'frosted', {})
-    await frosted.navigate('/connect')
-    await frosted.wait('毛玻璃分享表单同排对齐', shareLayout(false))
-    await frosted.evaluate(`${shareInput}.value = ${JSON.stringify(shareText)}; ${shareInput}.dispatchEvent(new InputEvent('input', { bubbles: true })); ${shareInput}.scrollIntoView({ block: 'center', behavior: 'instant' })`)
-    await frosted.screenshot('connect-share-frosted', shareLayout(false))
-  }
-  await page.resize(440, 580)
-  await page.wait('窄窗的分享输入框铺满，导入按钮移至下一行', shareLayout(true))
-  await page.evaluate(`${shareInput}.value = ${JSON.stringify(shareText)}; ${shareInput}.dispatchEvent(new InputEvent('input', { bubbles: true }))`)
-  await page.click(control('导入 / 更新歌单'))
-  const retryShare = control('重试未完成项（1）')
-  await page.wait('失败项可重试，成功项已保存', `!!(${retryShare}) && (${savedShares}).join() === '87021'`)
-  assert.equal(await page.evaluate(`getComputedStyle(${retryShare}).fontSize + '/' + getComputedStyle(${retryShare}).lineHeight`), '13px/20px')
-  if (process.env.MIRAI_CAPTURE_PLATFORM_CONNECTIONS === '1') {
-    await page.evaluate(`(${retryShare}).scrollIntoView({ block: 'nearest', behavior: 'instant' })`)
-    await page.screenshot('connect-share-narrow-liquid', shareLayout(true))
-  }
-  await page.click(retryShare)
-  await page.wait('重试成功后清空原输入并恢复导入次序', `${shareInput}.value === '' && (${savedShares}).join() === '87020,87021'`)
-  assert.deepEqual(publicShareAttempts, [firstLink, secondLink, firstLink])
+  await checkPublicShareImport(page)
   await page.resize(760, 620)
   accountLibraryFixture = {
     playlists: [

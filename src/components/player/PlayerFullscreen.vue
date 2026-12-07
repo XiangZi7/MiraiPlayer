@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   computed,
+  defineAsyncComponent,
   reactive,
   toRefs,
   useId,
@@ -13,9 +14,15 @@ import {
   useResizeObserver,
   useEventListener,
   useLocalStorage,
+  useMediaQuery,
+  onClickOutside,
 } from '@vueuse/core'
-import { artworkColor } from '@/services/player/artwork-color'
+import {
+  artworkColor,
+  type ArtworkColor,
+} from '@/services/player/artwork-color'
 import { readOnlyCatalogLyrics } from '@/services/player/catalog-lyrics'
+import type { StageSpectrumListener } from '@/services/player/spectrum'
 import { defaultCover } from '@/constants/music'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import SlidingTabs from '@/components/ui/SlidingTabs.vue'
@@ -23,12 +30,18 @@ import PlayerPlayButton from '@/components/player/PlayerPlayButton.vue'
 import PlayerTrackMetadata from '@/components/player/PlayerTrackMetadata.vue'
 import PlayerOutputMenu from '@/components/player/PlayerOutputMenu.vue'
 import FullscreenScenery from '@/components/player/FullscreenScenery.vue'
+import FullscreenStageOptions from '@/components/player/FullscreenStageOptions.vue'
+import FullscreenVisualizer from '@/components/player/FullscreenVisualizer.vue'
 import { isQueueNavigationKey } from '@/components/player/QueueList.vue'
 import QueuePanelContent from '@/components/player/QueuePanelContent.vue'
 import LocalWeather from '@/components/player/LocalWeather.vue'
 import { usePlayer } from '@/composables/usePlayer'
+import { formatTime } from '@/utils/format'
 
-defineProps<{ trackCommentsAvailable: boolean; trackCommentsOpen: boolean }>()
+const props = defineProps<{
+  trackCommentsAvailable: boolean
+  trackCommentsOpen: boolean
+}>()
 const emit = defineEmits<{ 'track-comments': [event: MouseEvent] }>()
 const player = usePlayer()
 const previewLyrics = computed(() =>
@@ -50,6 +63,12 @@ const queueCount = computed(() => player.state.queue?.length ?? 0)
 let queueOpening: { trigger: HTMLButtonElement } | undefined
 const lyrics = useTemplateRef<HTMLElement>('lyrics')
 const fullscreen = useTemplateRef<HTMLElement>('fullscreen')
+const dock = useTemplateRef<HTMLElement>('dock')
+const stagePanel = useTemplateRef<HTMLElement>('stagePanel')
+const stagePanelId = useId()
+const FullscreenWaveform = defineAsyncComponent(
+  () => import('@/components/player/FullscreenWaveform.vue')
+)
 const themes = [
   { value: 'magazine', label: '时尚' },
   { value: 'ink', label: '手书' },
@@ -60,6 +79,10 @@ type LyricsTheme = (typeof themes)[number]['value']
 const savedTheme = useLocalStorage<string>(
   'miraiMusic.lyricTheme',
   themes[0].value
+)
+const savedSubtitleSize = useLocalStorage(
+  'miraiMusic.stageSubtitleSize',
+  'standard'
 )
 
 // 响应式状态
@@ -74,8 +97,283 @@ const state = reactive({
   theme:
     themes.find(option => option.value === savedTheme.value)?.value ??
     themes[0].value,
+  // 字幕舞台专用字号，随离散布局过渡一起提交。
+  subtitleSize: savedSubtitleSize.value === 'large' ? 'large' : 'standard',
 })
-const { showTranslation, showRomanization, reading, theme } = toRefs(state)
+const { showTranslation, showRomanization, reading, theme, subtitleSize } =
+  toRefs(state)
+const stageLayout = useLocalStorage('miraiMusic.stageLayout', 'auto')
+const stageEffect = useLocalStorage('miraiMusic.stageEffect', 'spectrum')
+const reduced = useMediaQuery('(prefers-reduced-motion: reduce)')
+const track = computed(() => player.tracks[player.state.idx])
+const stageUi = reactive({
+  // 当前在舞台玻璃根层展开的浮层。
+  panel: null as 'options' | 'track' | 'lyric' | null,
+  // 通过鼠标菜单或键盘打开操作的真实歌词行号。
+  lyricIndex: null as number | null,
+  // 浮层锚点相对舞台根层的水平位置。
+  panelLeft: 12,
+  // 浮层锚点相对舞台根层的垂直位置。
+  panelTop: 64,
+  // 整曲波形仅在用户打开后绘制。
+  showWaveform: false,
+  // 根层波形与底栏的对齐尺寸，避免嵌进底栏的玻璃取景层。
+  waveBounds: { left: 0, width: 0, bottom: 0 },
+})
+const { panel, panelLeft, panelTop, showWaveform, waveBounds } = toRefs(stageUi)
+let stagePanelTrigger: HTMLElement | null = null
+const stagePanelTitle = computed(() => {
+  if (stageUi.panel === 'track') return '曲目信息'
+  if (stageUi.panel === 'lyric') return '歌词操作'
+  return '舞台选项'
+})
+const selectedLyricRange = computed(() => {
+  if (stageUi.lyricIndex === null || player.state.stageLyricsStatus !== 'ready')
+    return null
+  // 校准变化会一起重新计算此行的实际媒体区间。
+  return player.controller()?.getStageLyricRange(stageUi.lyricIndex) ?? null
+})
+const pureStage = computed(
+  () =>
+    !state.reading &&
+    (stageLayout.value === 'pure' ||
+      (stageLayout.value !== 'lyrics' &&
+        player.state.stageLyricsStatus === 'instrumental'))
+)
+const showLyrics = computed(
+  () =>
+    !pureStage.value &&
+    (player.state.stageLyricsStatus === 'ready' ||
+      player.state.stageLyricsStatus === 'preview')
+)
+const visualEffect = computed(() =>
+  stageEffect.value === 'aurora' || stageEffect.value === 'butterchurn'
+    ? stageEffect.value
+    : 'spectrum'
+)
+const showVisualizer = computed(
+  () =>
+    stage.value &&
+    !!track.value &&
+    !state.reading &&
+    (pureStage.value ||
+      state.theme === 'magazine' ||
+      visualEffect.value !== 'spectrum')
+)
+const visualMoving = computed(
+  () =>
+    showVisualizer.value &&
+    playing.value &&
+    settings.value.motion &&
+    !reduced.value &&
+    !fsQ.value &&
+    !props.trackCommentsOpen
+)
+const waveSource = computed(() => {
+  const source = track.value?.localAudio
+  return source?.available &&
+    (source.status === null || source.status === 'full') &&
+    player.state.stageCanSeek
+    ? source
+    : null
+})
+const loopShortcutLabel = computed(() => {
+  const loop = player.state.stageLoop
+  if (!loop) return '设置 A 点'
+  return loop.end === null ? '设置 B 点' : '清除 A–B 循环'
+})
+const timelineMarks = computed(() => {
+  const duration = player.state.streamDuration
+  if (!duration || !Number.isFinite(duration)) return []
+  const loop = player.state.stageLoop
+  const marks = player.state.stageBookmarks.map(time => ({
+    key: `mark-${time}`,
+    time,
+    kind: 'bookmark',
+  }))
+  if (loop) marks.push({ key: 'start', time: loop.start, kind: 'loop' })
+  if (loop?.end != null)
+    marks.push({ key: 'end', time: loop.end, kind: 'loop' })
+  return marks
+    .filter(mark => mark.time <= duration)
+    .map(mark => ({ ...mark, position: `${(mark.time / duration) * 100}%` }))
+})
+const stageMessage = computed(() => {
+  if (pureStage.value)
+    return player.state.stageLyricsStatus === 'instrumental'
+      ? '纯音乐'
+      : '纯享模式'
+  switch (player.state.stageLyricsStatus) {
+    case 'loading':
+      return '正在加载歌词'
+    case 'instrumental':
+      return '纯音乐'
+    case 'empty':
+      return '暂无歌词'
+    case 'error':
+      return '歌词加载失败'
+    default:
+      return ''
+  }
+})
+
+// 在所属舞台的玻璃根层定位浮层，窄窗时保留四周边距和滚动空间。
+function positionStagePanel(): void {
+  const surface = fullscreen.value?.getBoundingClientRect()
+  const anchor = stagePanelTrigger?.getBoundingClientRect()
+  if (!surface || !anchor) return
+  const width = Math.min(346, surface.width - 24)
+  stageUi.panelLeft = Math.max(
+    12,
+    Math.min(anchor.right - surface.left - width, surface.width - width - 12)
+  )
+  stageUi.panelTop = Math.max(
+    12,
+    Math.min(anchor.bottom - surface.top + 8, surface.height - 180)
+  )
+}
+
+// 测量底栏后把波形浮层贴在它上方，窗口缩放不挤压歌词布局。
+function positionWaveform(): void {
+  const surface = fullscreen.value?.getBoundingClientRect()
+  const anchor = dock.value?.getBoundingClientRect()
+  if (!surface || !anchor || !anchor.width) return
+  stageUi.waveBounds = {
+    left: anchor.left - surface.left,
+    width: anchor.width,
+    bottom: surface.bottom - anchor.top + 8,
+  }
+}
+
+// 在同一个玻璃浮层中展开内容，重复点击关闭并恢复入口焦点。
+async function toggleStagePanel(
+  kind: 'options' | 'track',
+  event: MouseEvent
+): Promise<void> {
+  const trigger = event.currentTarget
+  if (!(trigger instanceof HTMLButtonElement)) return
+  if (stageUi.panel === kind && stagePanelTrigger === trigger) {
+    closeStagePanel(true)
+    return
+  }
+  if (fsQ.value) closeQueue()
+  stagePanelTrigger = trigger
+  stageUi.panel = kind
+  positionStagePanel()
+  await nextTick()
+  if (stageUi.panel === kind && stagePanelTrigger === trigger)
+    stagePanel.value?.focus({ preventScroll: true })
+}
+
+// Escape 和关闭按钮恢复触发器焦点，点击其他控件时保留新焦点。
+function closeStagePanel(restoreFocus = false): void {
+  if (!stageUi.panel) return
+  stageUi.panel = null
+  stageUi.lyricIndex = null
+  if (restoreFocus && stagePanelTrigger?.isConnected)
+    stagePanelTrigger.focus({ preventScroll: true })
+  stagePanelTrigger = null
+}
+
+// 退场期间让浮层退出键盘顺序，重新打开时立即恢复。
+function setStagePanelInert(element: Element, inert: boolean): void {
+  if (element instanceof HTMLElement) element.inert = inert
+}
+
+// 字幕等紧凑布局也能从舞台选项展开完整曲目字段。
+function showStageTrackDetails(): void {
+  stagePanel.value?.focus({ preventScroll: true })
+  stageUi.panel = 'track'
+}
+
+// 右键或 Shift+F10 只在具备可定位时间的歌词行上展开操作。
+async function openStageLyricMenu(
+  event: MouseEvent | KeyboardEvent
+): Promise<void> {
+  if (
+    event instanceof KeyboardEvent &&
+    !(event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))
+  )
+    return
+  const row =
+    event.target instanceof HTMLElement
+      ? event.target.closest<HTMLElement>('[data-lj]')
+      : null
+  const index = Number(row?.dataset.lj)
+  if (
+    !row ||
+    !Number.isInteger(index) ||
+    !player.controller()?.getStageLyricRange(index)
+  )
+    return
+  event.preventDefault()
+  if (fsQ.value) closeQueue()
+  stagePanelTrigger = row
+  stageUi.lyricIndex = index
+  stageUi.panel = 'lyric'
+  positionStagePanel()
+  await nextTick()
+  if (stageUi.panel === 'lyric' && stagePanelTrigger === row)
+    stagePanel.value?.focus({ preventScroll: true })
+}
+
+// 操作指定句子后收起歌词菜单，恢复浏览焦点。
+function applyLyricAction(loop: boolean): void {
+  const range = selectedLyricRange.value
+  if (!range) return
+  if (loop) player.controller()?.loopStageLyric(stageUi.lyricIndex ?? undefined)
+  else seekStage(range.start)
+  closeStagePanel(true)
+}
+
+// 订阅播放器的真实频带，舞台可视化停用时退出采样。
+function subscribeVisual(listener: StageSpectrumListener): () => void {
+  return (
+    player.controller()?.subscribeStageSpectrum(listener) ?? (() => undefined)
+  )
+}
+
+// 从波形或当前句时间定位到真实媒体时间。
+function seekStage(seconds: number): void {
+  player.controller()?.seekStage(seconds)
+}
+
+// 波形拖画选区后设为同一套 A–B 循环。
+function selectWaveRange(start: number, end: number): void {
+  player.controller()?.setStageLoopRange(start, end)
+}
+
+// 进度条旁按 A、B、清除的顺序操作实际播放区间。
+function setLoopShortcut(): void {
+  const loop = player.state.stageLoop
+  if (!loop) player.controller()?.setStageLoopPoint('start')
+  else if (loop.end === null) player.controller()?.setStageLoopPoint('end')
+  else player.controller()?.clearStageLoop()
+}
+
+// 退出舞台时回收浮层，恢复歌词布局后对齐当前句。
+watch(stage, visible => {
+  if (!visible) closeStagePanel()
+})
+watch(
+  () => player.state.idx,
+  () => {
+    if (stageUi.panel === 'lyric') closeStagePanel()
+  }
+)
+watch(
+  showLyrics,
+  visible => {
+    if (visible) alignLyrics()
+  },
+  { flush: 'post' }
+)
+useResizeObserver(fullscreen, positionStagePanel)
+useResizeObserver([fullscreen, dock], positionWaveform)
+watch([stage, showWaveform], positionWaveform, { flush: 'post' })
+onClickOutside(stagePanel, () => closeStagePanel(), {
+  ignore: ['[data-fs-option-trigger]'],
+})
 // 对话主题用当前曲目封面作为来信头像，切歌时同步替换。
 const chatCover = computed(() => {
   const cover = player.tracks[player.state.idx]?.cover
@@ -88,6 +386,8 @@ const chatCover = computed(() => {
 const art = reactive({
   /** 当前曲目的封面图是否加载失败（模板内封面图 error 时置位，切歌时复位）。 */
   failed: false,
+  // 当前曲目封面被成功提取的 RGB 颜色。
+  color: undefined as ArtworkColor | undefined,
 })
 // 无封面判定：封面为空、仍是默认占位图，或真实封面加载失败——此时舞台背景改用波普舞台插画。
 const noCover = computed(() => {
@@ -201,6 +501,16 @@ function toggleLyricsView(
   void applyLyricsView({ [kind]: !requested[kind] }, kind === 'reading')
 }
 
+// 字幕远距字号沿用歌词内容的淡出和淡入，连续操作以最终选择为准。
+function selectSubtitleSize(value: string): void {
+  if (
+    (value === 'standard' || value === 'large') &&
+    value !== requested.subtitleSize
+  ) {
+    void applyLyricsView({ subtitleSize: value }, false)
+  }
+}
+
 // 点击舞台胶囊切换主题，旧画面淡出后再提交排版和偏好。
 function selectLyricsTheme(value: string): void {
   const selected = themes.find(option => option.value === value)
@@ -266,7 +576,7 @@ useEventListener(
     if (
       event.key !== 'Escape' ||
       !stage.value ||
-      !fsQ.value ||
+      (!fsQ.value && !stageUi.panel) ||
       event.defaultPrevented ||
       event.isComposing ||
       event.keyCode === 229 ||
@@ -275,7 +585,8 @@ useEventListener(
       return
     event.preventDefault()
     event.stopPropagation()
-    closeQueue()
+    if (stageUi.panel) closeStagePanel(true)
+    else closeQueue()
   },
   { capture: true }
 )
@@ -308,6 +619,7 @@ watch(
     state.showRomanization,
     state.reading,
     state.theme,
+    state.subtitleSize,
   ],
   alignLyrics,
   {
@@ -323,21 +635,25 @@ watch(
   { immediate: true }
 )
 useResizeObserver(() => (stage.value ? lyrics.value : null), alignLyrics)
+watch(subtitleSize, value => {
+  savedSubtitleSize.value = value
+})
 // 本地手书字体加载后行宽可能改变，重新居中当前唱句。
 useEventListener(document.fonts, 'loadingdone', () => {
   if (state.theme === 'ink') alignLyrics()
 })
 
-// 在线封面复用频谱的取色缓存；切歌、退出或图片无 CORS 时不沿用上一首颜色。
+// 复用频谱的封面取色缓存，切歌、退出或图片无 CORS 时不沿用上一首颜色。
 watch(
   () => [player.state.idx, player.state.stage] as const,
   async ([index, visible], _previous, onCleanup) => {
     const surface = fullscreen.value
     if (!surface) return
+    art.color = undefined
     for (const key of ['--amb1', '--amb2', '--amb3'])
       surface.style.removeProperty(key)
     const track = player.tracks[index]
-    if (!visible || !track?.catalog) return
+    if (!visible || !track?.cover || track.cover === defaultCover) return
     let current = true
     onCleanup(() => {
       current = false
@@ -345,6 +661,7 @@ watch(
     const color = await artworkColor(track.cover, surface.ownerDocument)
     if (!current || !color || !player.state.stage || player.state.idx !== index)
       return
+    art.color = color
     const [r, g, b] = color
     const light = color.map(channel =>
       Math.round(channel + (255 - channel) * 0.3)
@@ -385,6 +702,8 @@ const dust = [
       'fs-paused': !playing && !audioLoading,
       'fs-calm': !settings.motion,
       'fs-nocover': noCover,
+      'fs-subtitles-large': subtitleSize === 'large',
+      'fs-pure': pureStage,
     }"
     class="fs absolute inset-0 z-[30] hidden flex-col overflow-hidden"
     data-fs
@@ -413,6 +732,15 @@ const dust = [
         settings.motion &&
         (playing || theme === 'ink' || theme === 'chat')
       "
+    />
+    <!-- 可视化挂在舞台根层，歌词和玻璃浮层位于上方。 -->
+    <FullscreenVisualizer
+      :active="showVisualizer"
+      :effect="visualEffect"
+      :moving="visualMoving"
+      :foreground="pureStage"
+      :subscribe="subscribeVisual"
+      :color="art.color"
     />
     <div
       class="fs-grain"
@@ -528,6 +856,17 @@ const dust = [
           :enabled="settings.weather && stage"
           :motion="settings.motion"
           variant="fullscreen"
+        />
+        <BaseButton
+          class="fs-tool grid size-[30px] flex-none place-items-center rounded-[9px]"
+          icon="audio-lines"
+          aria-label="舞台选项"
+          title="舞台选项"
+          aria-haspopup="dialog"
+          :aria-controls="stagePanelId"
+          :aria-expanded="panel === 'options'"
+          data-fs-option-trigger
+          @click="toggleStagePanel('options', $event)"
         />
         <BaseButton
           class="fs-topbtn grid h-[38px] w-[38px] flex-none place-items-center rounded-full text-white"
@@ -684,6 +1023,17 @@ const dust = [
                   d="M12 20.7C6.4 17 3 13.6 3 9.9 3 7.2 5 5 7.6 5c1.7 0 3.4 1 4.4 2.6C13 6 14.7 5 16.4 5 19 5 21 7.2 21 9.9c0 3.7-3.4 7.1-9 10.8z"
                 /></svg></BaseButton
             ><span>收藏到音乐库</span>
+            <BaseButton
+              class="fs-tool ml-1 min-h-[30px] rounded-full px-2.5 text-xs font-semibold"
+              aria-label="查看完整曲目信息"
+              aria-haspopup="dialog"
+              :aria-expanded="panel === 'track'"
+              :aria-controls="stagePanelId"
+              data-fs-option-trigger
+              :disabled="!track"
+              @click="toggleStagePanel('track', $event)"
+              >曲目信息</BaseButton
+            >
           </div>
         </div>
       </div>
@@ -695,17 +1045,60 @@ const dust = [
           title="回到当前播放的歌词"
           >回到当前</BaseButton
         >
-        <div
-          class="fs-lyrics mt-[16px] min-h-[0] flex-1 overflow-y-auto p-[4px_6px_4px_0]"
-          data-fs-lyrics
-          ref="lyrics"
-          role="region"
-          :aria-label="
-            previewLyrics
-              ? '试听歌词，无片段对齐时间，可使用方向键浏览'
-              : '同步歌词，可用上下方向键浏览，回车跳到选中句'
-          "
-        ></div>
+        <Transition
+          name="stage-content"
+          :css="settings.motion && !reduced"
+        >
+          <div
+            v-show="showLyrics"
+            class="fs-lyrics mt-[16px] min-h-[0] flex-1 overflow-y-auto p-[4px_6px_4px_0]"
+            data-fs-lyrics
+            ref="lyrics"
+            role="region"
+            :inert="!showLyrics"
+            :aria-label="
+              previewLyrics
+                ? '试听歌词，无片段对齐时间，可使用方向键浏览'
+                : '同步歌词，可用上下方向键浏览，回车跳句，Shift+F10 打开歌词操作'
+            "
+            @contextmenu="openStageLyricMenu"
+            @keydown="openStageLyricMenu"
+          ></div>
+        </Transition>
+        <span
+          v-if="showLyrics && previewLyrics"
+          class="absolute top-1 left-3 z-[3] text-xs text-white/65"
+          >试听 · 歌词仅供浏览</span
+        >
+        <Transition
+          name="stage-content"
+          :css="settings.motion && !reduced"
+        >
+          <div
+            v-if="!showLyrics && stageMessage"
+            class="fs-stage-message"
+          >
+            <span
+              class="stage-status"
+              role="status"
+            >
+              <span
+                v-if="
+                  player.state.stageLyricsStatus === 'loading' && !pureStage
+                "
+                class="stage-loader"
+                aria-hidden="true"
+              />
+              {{ stageMessage }}
+            </span>
+            <BaseButton
+              v-if="player.state.stageLyricsStatus === 'error' && !pureStage"
+              class="fs-tool mt-3 min-h-[30px] rounded-full px-3 text-xs"
+              @click="player.controller()?.retryStageLyrics()"
+              >重试歌词</BaseButton
+            >
+          </div>
+        </Transition>
         <BaseButton
           class="fs-lyrseek pointer-events-none absolute top-[50%] left-[12px] z-[6] flex cursor-pointer items-center gap-[9px] rounded-full p-[7px_12px_7px_11px] text-white opacity-[0]"
           data-lyrseek
@@ -727,6 +1120,7 @@ const dust = [
       ></div>
     </div>
     <div
+      ref="dock"
       class="fs-dock relative z-[3] m-[0_auto_20px] flex w-[min(880px,calc(100%_-_48px))] flex-none flex-col gap-[9px] rounded-[28px] p-[13px_20px_12px]"
       :inert="!stage"
     >
@@ -737,17 +1131,43 @@ const dust = [
           class="dock-time w-[38px] flex-none"
           data-cur
           >0:00</span
-        ><input
-          type="range"
-          data-seek
-          min="0"
-          max="1000"
-          value="0"
-          aria-label="播放进度"
-        /><span
+        >
+        <div class="relative flex min-w-0 flex-1 items-center">
+          <input
+            type="range"
+            data-seek
+            min="0"
+            max="1000"
+            value="0"
+            aria-label="播放进度"
+          />
+          <span
+            v-if="timelineMarks.length"
+            class="pointer-events-none absolute inset-x-0 top-0 h-1"
+            aria-hidden="true"
+          >
+            <i
+              v-for="mark in timelineMarks"
+              :key="mark.key"
+              class="stage-timeline-mark"
+              :data-mark="mark.kind"
+              :style="{ left: mark.position }"
+            />
+          </span>
+        </div>
+        <span
           class="dock-time rem w-[38px] flex-none"
           data-remain
           >-0:00</span
+        >
+        <BaseButton
+          class="fs-tool stage-loop-shortcut shrink-0 rounded-md px-1.5 font-mono"
+          :aria-label="loopShortcutLabel"
+          :title="loopShortcutLabel"
+          :aria-pressed="!!player.state.stageLoop"
+          :disabled="!player.state.stageCanSeek"
+          @click="setLoopShortcut"
+          >A–B</BaseButton
         >
       </div>
       <div class="fs-dock-main grid items-center gap-[10px]">
@@ -926,6 +1346,135 @@ const dust = [
         </div>
       </div>
     </div>
+    <Transition
+      name="stage-panel"
+      :css="settings.motion && !reduced"
+    >
+      <div
+        v-if="stage && showWaveform && waveSource && waveBounds.width"
+        class="fs-waveform-panel absolute z-[6] rounded-2xl px-3 py-2"
+        :style="{
+          left: `${waveBounds.left}px`,
+          width: `${waveBounds.width}px`,
+          bottom: `${waveBounds.bottom}px`,
+        }"
+      >
+        <FullscreenWaveform
+          :source="waveSource"
+          :duration="player.state.streamDuration || 0"
+          :current-time="player.state.t"
+          :range-start="player.state.stageLoop?.start ?? null"
+          :range-end="player.state.stageLoop?.end ?? null"
+          :motion="settings.motion && !reduced"
+          @seek="seekStage"
+          @select-range="selectWaveRange"
+        />
+      </div>
+    </Transition>
+    <Transition
+      name="stage-panel"
+      :css="settings.motion && !reduced"
+      @before-enter="setStagePanelInert($event, false)"
+      @before-leave="setStagePanelInert($event, true)"
+    >
+      <section
+        v-if="panel"
+        :id="stagePanelId"
+        ref="stagePanel"
+        role="dialog"
+        :aria-label="stagePanelTitle"
+        tabindex="-1"
+        class="fs-stage-panel absolute z-[15] flex flex-col rounded-[18px]"
+        :style="{
+          '--stage-panel-top': `${panelTop}px`,
+          left: `${panelLeft}px`,
+        }"
+      >
+        <header
+          class="flex shrink-0 items-center justify-between gap-2 px-4 pt-3 pb-2"
+        >
+          <h3 class="text-sm font-bold">{{ stagePanelTitle }}</h3>
+          <BaseButton
+            v-if="panel === 'options' && track"
+            class="fs-tool ml-auto min-h-8 rounded-full px-2.5 text-xs"
+            @click="showStageTrackDetails"
+            >曲目信息</BaseButton
+          >
+          <BaseButton
+            class="fs-tool grid size-8 flex-none place-items-center rounded-full"
+            icon="x"
+            aria-label="关闭浮层"
+            @click="closeStagePanel(true)"
+          />
+        </header>
+        <div class="panel-scroll min-h-0 overflow-y-auto px-4 pt-1 pb-4">
+          <Transition
+            name="stage-content"
+            mode="out-in"
+            :css="settings.motion && !reduced"
+          >
+            <FullscreenStageOptions
+              v-if="panel === 'options'"
+              v-model:layout="stageLayout"
+              v-model:effect="stageEffect"
+              :subtitle-size="subtitleSize"
+              :show-waveform="showWaveform"
+              :waveform-available="!!waveSource"
+              :subtitle-theme="theme === 'cinema'"
+              @waveform="showWaveform = $event"
+              @update:subtitle-size="selectSubtitleSize"
+            />
+            <div
+              v-else-if="panel === 'lyric' && selectedLyricRange"
+              class="grid gap-2"
+            >
+              <BaseButton
+                class="fs-tool min-h-8 rounded-lg px-3 text-left text-xs"
+                @click="applyLyricAction(false)"
+                >跳到这句 ·
+                {{ formatTime(selectedLyricRange.start) }}</BaseButton
+              >
+              <BaseButton
+                class="fs-tool min-h-8 rounded-lg px-3 text-left text-xs"
+                @click="applyLyricAction(true)"
+                >复读这一句</BaseButton
+              >
+            </div>
+            <div
+              v-else-if="panel === 'track' && track"
+              class="grid gap-2"
+            >
+              <h4
+                class="text-base leading-snug font-bold [overflow-wrap:anywhere] break-words"
+              >
+                {{ track.title }}
+              </h4>
+              <p class="text-sm break-words text-white/78">
+                {{ track.artist }}
+              </p>
+              <p
+                v-if="track.album && track.album !== '—'"
+                class="text-sm break-words text-white/70"
+              >
+                {{ track.album }}
+              </p>
+              <p
+                v-if="track.subtitle"
+                class="text-sm break-words text-white/70"
+              >
+                {{ track.subtitle }}
+              </p>
+              <p
+                v-if="player.state.streamDuration > 0 || track.dur > 0"
+                class="font-mono text-xs text-white/65"
+              >
+                {{ formatTime(player.state.streamDuration || track.dur) }}
+              </p>
+            </div>
+          </Transition>
+        </div>
+      </section>
+    </Transition>
     <section
       :id="queueId"
       ref="queuePanel"
@@ -1446,16 +1995,16 @@ const dust = [
   .fs[data-lyric-theme='chat']:not(.fs-calm)
     .fs-lyrics:not(.lyrics-unavailable)
     :deep(.fl-line.on) {
-    animation: bubble-arrive 340ms cubic-bezier(0.2, 0.8, 0.25, 1) both;
+    animation: bubble-arrive 240ms cubic-bezier(0.2, 0.8, 0.25, 1) both;
   }
 }
 @keyframes bubble-arrive {
   from {
     opacity: 0.68;
-    transform: translateY(7px) scale(0.96);
+    transform: translateY(5px) scale(0.985);
   }
   70% {
-    transform: translateY(-1px) scale(1.025);
+    transform: translateY(-1px) scale(1.008);
   }
   to {
     opacity: 1;
@@ -1635,6 +2184,224 @@ const dust = [
 .fs.fs-nocover .fs-halftone {
   --pop-halftone-color: rgb(160 195 255 / 20%);
   --pop-halftone-size: 13px;
+}
+
+/* 面板从舞台根层取景，始终保留双材质边缘及独立可滚动区。 */
+.fs-stage-panel {
+  top: var(--stage-panel-top);
+  width: min(346px, calc(100% - 24px));
+  max-height: min(540px, calc(100% - var(--stage-panel-top) - 12px));
+  overflow: hidden;
+}
+:is(.fs-stage-panel, .fs-waveform-panel) {
+  border: 1px solid rgb(255 255 255 / 18%);
+  background: rgb(17 20 30 / 90%);
+  backdrop-filter: blur(20px);
+  box-shadow: 0 16px 44px rgb(0 0 0 / 42%);
+}
+.liquid-win .fs-stage-panel,
+.liquid-win .fs-waveform-panel {
+  border-color: rgb(255 255 255 / 37%);
+  background:
+    linear-gradient(
+      148deg,
+      var(--amb2, rgb(132 169 235 / 23%)),
+      transparent 62%
+    ),
+    linear-gradient(155deg, rgb(30 41 57 / 86%), rgb(13 18 30 / 93%));
+  backdrop-filter: blur(14px) saturate(1.7);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 43%),
+    0 16px 44px rgb(0 0 0 / 38%);
+}
+.fs-stage-panel > header {
+  border-bottom: 1px solid rgb(255 255 255 / 12%);
+}
+.fs-stage-panel :focus-visible,
+.fs [data-fs-option-trigger]:focus-visible {
+  outline: 2px solid #b4d2ff;
+  outline-offset: 2px;
+}
+.stage-panel-enter-active,
+.stage-panel-leave-active {
+  transition:
+    opacity 180ms ease,
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform-origin: top right;
+}
+.stage-panel-enter-from,
+.stage-panel-leave-to {
+  transform: translateY(-5px) scale(0.985);
+  opacity: 0;
+}
+.stage-panel-leave-active,
+.stage-content-leave-active {
+  pointer-events: none;
+}
+.stage-content-enter-active,
+.stage-content-leave-active {
+  transition: opacity 160ms ease;
+}
+.stage-content-enter-from,
+.stage-content-leave-to {
+  opacity: 0;
+}
+.fs-stage-message {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.stage-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: rgb(255 255 255 / 75%);
+  font-size: 13px;
+  font-weight: 600;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.65);
+}
+.fs-pure .stage-status {
+  translate: 0 clamp(8px, 6vh, 48px);
+  padding: 5px 11px;
+  border: 1px solid rgb(255 255 255 / 14%);
+  border-radius: 999px;
+  background: rgb(13 23 40 / 60%);
+}
+.stage-loader {
+  width: 13px;
+  aspect-ratio: 1;
+  border: 2px solid rgb(255 255 255 / 22%);
+  border-top-color: rgb(255 255 255 / 82%);
+  border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .fs:not(.fs-calm) .stage-loader {
+    animation: stage-spinner 0.8s linear infinite;
+  }
+}
+@keyframes stage-spinner {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+/* 仅压暗标题和浅色封面的交界，保留原有跨封面排版及倒影。 */
+@media (min-width: 641px) {
+  .fs:is([data-lyric-theme='magazine'], [data-lyric-theme='chat'])
+    .fs-titleblock {
+    isolation: isolate;
+  }
+  .fs:is([data-lyric-theme='magazine'], [data-lyric-theme='chat'])
+    .fs-titleblock::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: 0 auto 0 -20px;
+    width: 116px;
+    pointer-events: none;
+    background: radial-gradient(
+      ellipse at 45% 49%,
+      rgb(6 14 28 / 65%),
+      transparent 73%
+    );
+  }
+}
+.fs-coverkb::after {
+  content: '';
+  position: absolute;
+  z-index: 3;
+  inset: 0 0 auto;
+  aspect-ratio: 1;
+  border-radius: 22px;
+  box-shadow: inset 0 0 0 1px rgb(229 239 255 / 16%);
+  pointer-events: none;
+}
+.liquid-win .fs-coverkb::after {
+  border-radius: 26px;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 53%),
+    inset 0 0 0 1px rgb(216 239 255 / 30%);
+}
+.fs-titleactions {
+  flex-wrap: wrap;
+}
+.stage-loop-shortcut {
+  min-height: 24px;
+  white-space: nowrap;
+}
+.stage-timeline-mark {
+  position: absolute;
+  width: 3px;
+  height: 4px;
+  border-radius: 2px;
+  background: #c5d7ff;
+  transform: translateX(-50%);
+}
+.stage-timeline-mark[data-mark='loop'] {
+  width: 2px;
+  background: #f0ce8d;
+}
+
+/* 字幕远距字号只调整字幕舞台，让两侧投影照旧、文字底部稳定。 */
+.fs[data-lyric-theme='cinema'] .fs-lyrcol::before {
+  content: '';
+  position: absolute;
+  inset: 8% -6%;
+  background: radial-gradient(
+    ellipse at 50% 50%,
+    rgb(2 5 12 / 65%) 10%,
+    transparent 75%
+  );
+  pointer-events: none;
+}
+.fs[data-lyric-theme='cinema'].fs-subtitles-large
+  .fs-lyrics:not(.lyrics-unavailable)
+  :deep(.fl-o) {
+  font-size: clamp(27px, 5.6vw, 84px);
+}
+.fs[data-lyric-theme='cinema'].fs-subtitles-large :deep(.fl-tr) {
+  font-size: clamp(13px, 2vw, 23px);
+}
+.fs :deep(.stage-chat-stamp) {
+  display: none;
+}
+.fs[data-lyric-theme='chat'] :deep(.fl-line.on .stage-chat-stamp) {
+  display: block;
+  width: fit-content;
+  margin-block-start: 6px;
+  color: rgb(255 255 255 / 78%);
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.fs[data-lyric-theme='ink'] :deep(.fl-line.stage-lyric-sung .fl-o::after) {
+  background: linear-gradient(
+    90deg,
+    rgb(243 204 150 / 78%),
+    rgb(212 167 115 / 22%) 74%,
+    transparent
+  );
+}
+@media (prefers-reduced-motion: no-preference) {
+  .fs[data-lyric-theme='ink']:not(.fs-calm)
+    :deep(.fl-line.stage-lyric-sung .fl-o::after) {
+    animation: stage-ink-finish 220ms ease-out both;
+  }
+}
+@keyframes stage-ink-finish {
+  from {
+    opacity: 0.4;
+    transform: scaleX(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: scaleX(1);
+  }
 }
 /* 时尚沿用玻璃材质的圆角、倒影和专辑色光晕，其余舞台保留封面贴纸。 */
 .fs[data-lyric-theme='magazine'] :is(.fs-pop-star, .fs-pop-plus) {

@@ -8,11 +8,13 @@ import {
   toRefs,
   watch,
 } from 'vue'
+import { Icon } from '@iconify/vue/offline'
 import type { MusicPlatform } from '@/api'
 import type { QrLoginScopes } from '@/api/auth'
 import { useRoute, useRouter } from 'vue-router'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseDialog from '@/components/ui/BaseDialog.vue'
+import { uiIcons } from '@/components/ui/icon-data'
 import PlayerTabs from '@/components/player/PlayerTabs.vue'
 import PlatformIcon from '@/components/player/PlatformIcon.vue'
 import PlatformConnectionDialog from '@/components/player/PlatformConnectionDialog.vue'
@@ -107,8 +109,18 @@ const state = reactive({
   scopeIntent: null as 'library' | 'collections' | null,
   // 原生酷狗账号目录按已登录版型独立打开。
   accountPlaylistsOpen: false,
+  // 公开歌单分享表单只在用户打开入口后展示。
+  shareImportOpen: false,
 })
-const { dialogOpen, dialogPlatform, dialogMode, selectionOpen } = toRefs(state)
+const { dialogOpen, dialogPlatform, dialogMode, selectionOpen, shareImportOpen } =
+  toRefs(state)
+// 同一批次只含一种来源，重试入口跟随该来源。
+const linkRetryCount = computed(() =>
+  retryTasks.value[0]?.kind === 'link' ? retryTasks.value.length : 0
+)
+const selectionRetryCount = computed(() =>
+  retryTasks.value[0]?.kind === 'selection' ? retryTasks.value.length : 0
+)
 useCatalogCapabilities('platforms', 'trackCatalog', ...neteaseQrFeatures)
 // 扫码一次申请网关已公布的权限，旧网关只申请其实际支持的功能。
 const requestedScopes = computed<QrLoginScopes>(() => {
@@ -407,6 +419,11 @@ watch(
     }
   }
 )
+
+// 关闭分享弹窗只停止未完成的链接任务，保留草稿、已保存歌单和重试队列。
+watch(shareImportOpen, visible => {
+  if (!visible && loading.value === 'link') cancelImport()
+})
 // 取消账号关联后收起选择弹窗，不删除已经导入的歌单。
 function unlinkProfile(): void {
   disconnect()
@@ -419,6 +436,7 @@ onDeactivated(() => {
   state.neteaseLibraryOpen = false
   state.neteaseCollectionsOpen = false
   state.accountPlaylistsOpen = false
+  state.shareImportOpen = false
 })
 </script>
 
@@ -468,7 +486,7 @@ onDeactivated(() => {
     <!-- 彩色平台卡统一为一个可点击入口。 -->
     <section
       class="platform-grid mt-4 grid gap-2.5"
-      aria-label="音乐平台"
+      aria-label="音乐平台与分享导入"
     >
       <article
         v-for="card in platformCards"
@@ -516,7 +534,41 @@ onDeactivated(() => {
           </span>
         </BaseButton>
       </article>
+      <!-- 分享导入作为同组入口，表单在独立玻璃弹窗内展开。 -->
+      <article class="platform-card share-entry">
+        <BaseButton
+          class="plat-btn platform-card-button"
+          icon="chevron-right"
+          aria-haspopup="dialog"
+          aria-controls="public-playlist-import"
+          :aria-expanded="shareImportOpen"
+          data-share-import-trigger
+          @click="shareImportOpen = true"
+        >
+          <span class="share-entry-icon grid size-[34px] shrink-0 place-items-center rounded-[10px]">
+            <Icon :icon="uiIcons.link" class="size-[17px]" aria-hidden="true" />
+          </span>
+          <span class="min-w-0 flex-1">
+            <strong class="block text-[13px] leading-5">从链接导入</strong>
+            <span class="mt-0.5 block text-[11px] leading-4 text-white/65">
+              {{ linkRetryCount ? `${linkRetryCount} 项未完成 · 可重试` : '公开歌单 · 无需登录' }}
+            </span>
+          </span>
+        </BaseButton>
+      </article>
     </section>
+
+    <!-- 账号批次在关闭选择窗口后仍可从平台对接页恢复。 -->
+    <Transition name="share-batch">
+      <div
+        v-if="!selectionOpen && (loading === 'selection' || (!loading && selectionRetryCount))"
+        class="mt-3 flex flex-wrap items-center gap-2.5 text-xs text-white/70"
+      >
+        <span v-if="loading === 'selection'" role="status">已处理 {{ importDone }} / {{ importTotal }} 项 · 当前歌单 {{ loaded }} 首</span>
+        <BaseButton v-if="loading === 'selection'" class="imp-pick share-action" @click="cancelImport">停止导入</BaseButton>
+        <BaseButton v-else class="imp-pick share-action" @click="importPlaylists('retry')">重试账号歌单（{{ selectionRetryCount }}）</BaseButton>
+      </div>
+    </Transition>
 
     <!-- 账号歌单选择区：原生弹窗提供全选、多选、分页和统一导入。 -->
     <BaseDialog
