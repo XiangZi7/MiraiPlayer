@@ -261,6 +261,11 @@ fn foreground_bounds(foreground: HWND, inset: f64, radius: f64) -> Option<Bounds
 
 /// 前景成功显示后才打开磨砂，原生失败时保持 CSS 材质。
 pub(super) fn show(foreground: HWND, inset: f64, radius: f64) -> bool {
+    // Windows 10 的 Accent Acrylic 底图按矩形合成，会露出托盘的四个圆角。
+    // 在这些系统由 WebView 的同一圆角外壳绘制玻璃、描边和阴影。
+    if windows_version::OsVersion::current().build < 22_000 {
+        return false;
+    }
     BACKDROP.with_borrow_mut(|slot| {
         if slot.is_none() {
             *slot = Backdrop::create();

@@ -207,8 +207,102 @@ async function screenshot(name) {
   await writeFile(resolve(screenshotDir, `tray-${name}.png`), Buffer.from(data, 'base64'))
 }
 
+// 在右侧滚动槽边界取实拍像素，覆盖高光短一截、形成竖直切边的回归。
+async function verifyLiquidHighlight() {
+  await wait('等待液态高光淡入', `${menu}.getAnimations({ subtree: true }).length === 0`)
+  const edge = await evaluate(`(() => {
+    const shell = ${menu}
+    const viewport = ${scroll}
+    const shellBounds = shell.getBoundingClientRect()
+    const scrollBounds = viewport.getBoundingClientRect()
+    return {
+      shellWidth: shell.clientWidth,
+      paintWidth: parseFloat(getComputedStyle(shell, '::before').width),
+      gutter: Math.round(scrollBounds.width - viewport.clientWidth),
+      x: Math.round(Math.min(scrollBounds.left + viewport.clientWidth, shellBounds.right - 9)),
+      y: Math.round(shellBounds.top + 22),
+    }
+  })()`)
+  assert.equal(edge.paintWidth, edge.shellWidth, '液态高光应绘制完整壳层宽度')
+  // 隐去文字和滚动滑块的像素，保留滚动槽宽度及键盘焦点，只测背后的材质。
+  const opacity = await evaluate(`(() => {
+    const viewport = ${scroll}
+    const previous = viewport.style.opacity
+    viewport.style.opacity = '0'
+    return previous
+  })()`)
+  let data
+  try {
+    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
+    const frame = await send('Page.captureScreenshot', { fromSurface: true })
+    data = frame.data
+  } finally {
+    await evaluate(`(${scroll}).style.opacity = ${JSON.stringify(opacity)}`)
+  }
+  const contrast = await evaluate(`(async () => {
+    const image = new Image()
+    image.src = 'data:image/png;base64,${data}'
+    await image.decode()
+    const canvas = Object.assign(document.createElement('canvas'), { width: image.width, height: image.height })
+    const ctx = canvas.getContext('2d')
+    ctx.drawImage(image, 0, 0)
+    const left = ctx.getImageData(${edge.x - 2}, ${edge.y}, 1, 1).data
+    const right = ctx.getImageData(${edge.x + 2}, ${edge.y}, 1, 1).data
+    return Math.max(...[0, 1, 2].map(channel => Math.abs(left[channel] - right[channel])))
+  })()`)
+  assert.ok(contrast <= 16, `液态高光在滚动槽边缘有明显断层（色差 ${contrast}，滚动槽 ${edge.gutter}px）`)
+}
+
+// 在白色桌面上采样四角，区分圆角外的柔和阴影和矩形底层露出的深色像素。
+async function verifyWhiteDesktopCorners(material) {
+  await wait('等待菜单入场结束', `${menu}.getAnimations().length === 0`)
+  const originalPaint = await evaluate(`(() => {
+    const style = document.documentElement.style
+    const backdrop = document.getElementById('tray-test-backdrop')
+    const previous = {
+      background: style.getPropertyValue('background'),
+      priority: style.getPropertyPriority('background'),
+      visibility: backdrop?.style.visibility ?? '',
+    }
+    style.setProperty('background', '#fff', 'important')
+    if (backdrop) backdrop.style.visibility = 'hidden'
+    return previous
+  })()`)
+  let data
+  try {
+    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
+    const frame = await send('Page.captureScreenshot', { fromSurface: true })
+    data = frame.data
+  } finally {
+    await evaluate(`(() => {
+      const previous = ${JSON.stringify(originalPaint)}
+      document.documentElement.style.setProperty('background', previous.background, previous.priority)
+      const backdrop = document.getElementById('tray-test-backdrop')
+      if (backdrop) backdrop.style.visibility = previous.visibility
+    })()`)
+  }
+  const contrasts = await evaluate(`(async () => {
+    const image = new Image()
+    image.src = 'data:image/png;base64,${data}'
+    await image.decode()
+    const canvas = Object.assign(document.createElement('canvas'), { width: image.width, height: image.height })
+    const ctx = canvas.getContext('2d')
+    ctx.drawImage(image, 0, 0)
+    const { left, top, right, bottom } = ${menu}.getBoundingClientRect()
+    const edges = [[left - 1, left + 1], [right, right - 2]]
+    // 比较左右边缘外侧与向内一像素的位置，避开可见圆弧。
+    return [top + 1, bottom - 2].flatMap(y => edges.map(([outer, inner]) => {
+      const outside = ctx.getImageData(outer, y, 1, 1).data
+      const inside = ctx.getImageData(inner, y, 1, 1).data
+      return Math.max(...[0, 1, 2].map(channel => Math.abs(outside[channel] - inside[channel])))
+    }))
+  })()`)
+  assert.ok(contrasts.every(delta => delta <= 20), `${material}的圆角有矩形露底，左上、右上、左下、右下的色差：${contrasts.join('、')}`)
+}
+
 const query = selector => `document.querySelector(${JSON.stringify(selector)})`
 const menu = query('.tray-menu')
+const scroll = query('.tray-menu-scroll')
 const toggle = query('.tray-toggle')
 const loadingIcon = query('.tray-play-loading')
 const previous = query('.tray-prev')
@@ -242,7 +336,9 @@ try {
   await resize(contentHeight)
   assert.equal(await evaluate(`${menu}.offsetWidth`), menuWidth)
   assert.equal(await evaluate(`${menu}.getBoundingClientRect().left`), inset)
-  assert.equal(await evaluate(`${menu}.scrollHeight <= ${menu}.clientHeight + 1`), true)
+  assert.equal(await evaluate(`${scroll}.scrollHeight <= ${scroll}.clientHeight + 1`), true)
+  assert.equal(await evaluate(`getComputedStyle(${menu}).scrollbarGutter`), 'auto')
+  assert.equal(await evaluate(`getComputedStyle(${scroll}).scrollbarGutter`), 'stable')
   assert.equal(await evaluate(`${menu}.dataset.material`), 'frosted')
   assert.equal(await evaluate(`${toggle}.disabled && ${previous}.disabled && ${next}.disabled && ${volume}.disabled`), true)
   assert.equal(await evaluate(`${query('.tray-track-title')}.textContent.trim()`), '暂无播放')
@@ -268,6 +364,7 @@ try {
   const frostedPaint = await evaluate(background)
   const frostedFallbackOpacity = await evaluate(glassOpacity)
   assert.equal(await evaluate(`${menu}.hasAttribute('data-native-backdrop')`), false)
+  await verifyWhiteDesktopCorners('毛玻璃')
 
   const track = {
     title: '今晚像是一场和现实无关的漫长梦境，直到清晨才醒来', artist: 'Sansssss 与另一位名字很长的歌手',
@@ -291,11 +388,13 @@ try {
   await wait('菜单随偏好切换材质', `${menu}.dataset.material === 'liquid'`)
   assert.notEqual(await evaluate(background), frostedPaint)
   const liquidNativeOpacity = await evaluate(glassOpacity)
+  await verifyLiquidHighlight()
   await screenshot('liquid')
   await key('ArrowDown')
   assert.equal(await evaluate(`${active} === ${action('mini')}`), true)
   await evaluate("trayTest.emit('tray-backdrop-changed', false)")
   await wait('雾化不可用时恢复底色并保留键盘焦点', `!(${nativeBackdrop}) && ${glassOpacity} > ${liquidNativeOpacity} && ${active} === ${action('mini')}`)
+  await verifyWhiteDesktopCorners('液态玻璃')
 
   await pointer(toggle, 'mousePressed')
   await pointer(toggle, 'mouseReleased')
@@ -365,10 +464,13 @@ try {
   await evaluate("trayTest.emit('tray-closed'); trayTest.emit('tray-opened', true)")
   await wait('快速收起后立即重新打开', `${active} === ${action('main')}`)
   await key('End')
-  assert.equal(await evaluate(`${active} === ${action('exit')} && ${menu}.scrollTop > 0 &&
-    ${action('exit')}.getBoundingClientRect().bottom <= ${menu}.getBoundingClientRect().bottom + 1`), true)
+  assert.equal(await evaluate(`${active} === ${action('exit')} && ${scroll}.scrollTop > 0 && ${menu}.scrollTop === 0 &&
+    ${action('exit')}.getBoundingClientRect().bottom <= ${scroll}.getBoundingClientRect().bottom + 1`), true)
   await key('Home')
   assert.equal(await evaluate(`${active} === ${action('main')}`), true)
+  await evaluate(`(${scroll}).scrollTop = 0`)
+  await verifyLiquidHighlight()
+  await screenshot('liquid-short')
 
   await evaluate("trayTest.emit('settings-snapshot', {settings:{glassStyle:'liquid', motion:false, trayMini:true}}); trayTest.emit('tray-opened', true)")
   await evaluate(`trayTest.emit('player-snapshot', ${JSON.stringify(loadingSnapshot)})`)
@@ -384,7 +486,7 @@ try {
   await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...outside })
   await wait('点击菜单外区域收起', `${dismissArgs}.length === 2`)
   assert.deepEqual(browserErrors, [])
-  console.log('托盘 Chromium 回归通过（模拟 Tauri IPC）：双材质雾化与降级，音频等待取消，切歌和音量，键盘、动效、失败与窄窗。')
+  console.log('托盘 Chromium 回归通过（模拟 Tauri IPC）：双材质雾化与降级、白底四角、右侧高光连续、音频等待取消、切歌和音量、键盘、动效、失败与窄窗。')
 } finally {
   if (browser?.pid && browser.exitCode === null) {
     await Promise.race([send('Browser.close', {}, null).catch(() => {}), delay(350)])
