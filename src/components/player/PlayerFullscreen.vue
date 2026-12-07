@@ -416,7 +416,7 @@ const dust = [
       'fs-calm': !settings.motion,
       'fs-nocover': noCover,
     }"
-    class="fs absolute inset-0 z-[30] hidden flex-col overflow-hidden"
+    class="fs absolute inset-0 z-30 hidden flex-col overflow-hidden"
     data-fs
     aria-label="全屏播放页"
   >
@@ -431,7 +431,7 @@ const dust = [
     >
       <i class="amb a1" /><i class="amb a2" /><i class="amb a3" />
     </div>
-    <div class="fs-shade absolute inset-0 z-[1]"></div>
+    <div class="fs-shade absolute inset-0 z-1"></div>
     <!-- 舞台波普半调点田：只铺右半幅氛围层，压在氛围光之下不进歌词与控件层。 -->
     <span
       class="fs-halftone pop-halftone"
@@ -465,15 +465,15 @@ const dust = [
       />
     </div>
     <div
-      class="fs-top relative z-[3] flex items-center justify-between p-[16px_20px_2px]"
+      class="fs-top relative z-3 flex items-center justify-between p-[16px_20px_2px]"
       data-tauri-drag-region
     >
       <div
-        class="fs-topleft flex min-w-[0] items-center gap-[12px]"
+        class="fs-topleft flex min-w-0 items-center gap-3"
         data-tauri-drag-region
       >
         <BaseButton
-          class="fs-topbtn grid h-[38px] w-[38px] flex-none place-items-center rounded-full text-white"
+          class="fs-topbtn grid h-9.5 w-9.5 flex-none place-items-center rounded-full text-white"
           data-stage-toggle
           aria-label="关闭全屏播放"
           ><svg
@@ -485,7 +485,7 @@ const dust = [
           >
             <path d="M6 9l6 6 6-6" /></svg></BaseButton
         ><span
-          class="fs-specmono overflow-hidden font-mono text-[10.5px] font-bold tracking-[.1em] text-ellipsis whitespace-nowrap opacity-[.6]"
+          class="fs-specmono overflow-hidden font-mono text-[10.5px] font-bold tracking-widest text-ellipsis whitespace-nowrap opacity-[.6]"
           data-fs-spec
           data-tauri-drag-region
         ></span>
@@ -496,7 +496,7 @@ const dust = [
         >正在播放 · NOW PLAYING</span
       >
       <div
-        class="fs-topright flex flex-none items-center gap-[8px]"
+        class="fs-topright flex flex-none items-center gap-2"
         data-tauri-drag-region
       >
         <!-- 译文与阅读操作收进顶栏，歌词列留给对话与定位。 -->
@@ -506,7 +506,7 @@ const dust = [
         >
           <BaseButton
             v-if="player.state.hasRomanization"
-            class="fs-tool inline-flex h-[30px] shrink-0 items-center rounded-[9px] px-2 text-xs font-semibold"
+            class="fs-tool inline-flex h-7.5 shrink-0 items-center rounded-[9px] px-2 text-xs font-semibold"
             :aria-pressed="showRomanization"
             aria-label="显示罗马音"
             :title="showRomanization ? '隐藏罗马音' : '显示罗马音'"
@@ -515,7 +515,7 @@ const dust = [
           >
         </Transition>
         <BaseButton
-          class="fs-tool grid size-[30px] flex-none place-items-center rounded-[9px]"
+          class="fs-tool grid size-7.5 flex-none place-items-center rounded-[9px]"
           :aria-pressed="showTranslation"
           aria-label="显示译文"
           :title="showTranslation ? '隐藏译文' : '显示译文'"
@@ -536,7 +536,7 @@ const dust = [
           </svg>
         </BaseButton>
         <BaseButton
-          class="fs-tool grid size-[30px] flex-none place-items-center rounded-[9px]"
+          class="fs-tool grid size-7.5 flex-none place-items-center rounded-[9px]"
           :aria-pressed="reading"
           aria-label="歌词阅读模式"
           :title="reading ? '返回封面与歌词' : '专注阅读歌词'"
@@ -561,7 +561,7 @@ const dust = [
           variant="fullscreen"
         />
         <BaseButton
-          class="fs-topbtn grid h-[38px] w-[38px] flex-none place-items-center rounded-full text-white"
+          class="fs-topbtn grid h-9.5 w-9.5 flex-none place-items-center rounded-full text-white"
           data-fsq-toggle
           :class="{ on: fsQ }"
           aria-label="播放队列"
@@ -589,7 +589,7 @@ const dust = [
       </div>
     </div>
     <div
-      class="fs-themebar relative z-[3] flex flex-none justify-center px-5 pt-[10px] max-sm:pt-[7px]"
+      class="fs-themebar relative z-3 flex flex-none justify-center px-5 pt-2.5 max-sm:pt-1.75"
     >
       <SlidingTabs
         class="set-seg fs-theme-seg flex flex-none"
@@ -603,18 +603,18 @@ const dust = [
       />
     </div>
     <div
-      class="fs-giant pointer-events-none absolute top-[9%] left-[-12px] z-[1] text-[clamp(96px,13.5vw,172px)] leading-[1] font-extrabold tracking-[-.02em] whitespace-nowrap text-transparent opacity-[.29]"
+      class="fs-giant pointer-events-none absolute top-[9%] -left-3 z-1 text-[clamp(96px,13.5vw,172px)] leading-none font-extrabold tracking-[-.02em] whitespace-nowrap text-transparent opacity-[.29]"
       data-fs-giant
       aria-hidden="true"
     ></div>
     <div
-      class="fs-side pointer-events-none absolute top-[50%] left-[16px] z-[3] text-[10px] font-extrabold tracking-[.34em] whitespace-nowrap opacity-[.5]"
+      class="fs-side pointer-events-none absolute top-[50%] left-4 z-3 text-[10px] font-extrabold tracking-[.34em] whitespace-nowrap opacity-[.5]"
       aria-hidden="true"
     >
       NOW PLAYING — MiraiPlayer
     </div>
     <div
-      class="fs-main relative z-[3] flex min-h-[0] flex-1 items-center p-[6px_46px_4px_58px]"
+      class="fs-main relative z-3 flex min-h-0 flex-1 items-center p-[6px_46px_4px_58px]"
     >
       <!-- 封面、倒影、曲目信息和收藏操作共用浮动层，内层继续负责入场与切歌。 -->
       <div
@@ -690,7 +690,7 @@ const dust = [
           </span>
         </div>
         <div
-          class="fs-titleblock pointer-events-none relative z-[4] ml-[-58px] max-w-[400px] min-w-[0]"
+          class="fs-titleblock pointer-events-none relative z-4 -ml-14.5 max-w-100 min-w-0"
         >
           <div
             class="fs-kicker overflow-hidden font-mono text-[10.5px] font-bold tracking-[.14em] text-ellipsis whitespace-nowrap opacity-[.62]"
@@ -704,10 +704,10 @@ const dust = [
             hidden
           ></small>
           <div
-            class="fs-titleactions pointer-events-auto mt-[14px] flex items-center gap-[6px]"
+            class="fs-titleactions pointer-events-auto mt-3.5 flex items-center gap-1.5"
           >
             <BaseButton
-              class="heart grid h-[36px] w-[36px] flex-none place-items-center rounded-full border-none bg-transparent text-inherit"
+              class="heart grid h-9 w-9 flex-none place-items-center rounded-full border-none bg-transparent text-inherit"
               data-like
               aria-label="收藏"
               ><svg
@@ -725,14 +725,14 @@ const dust = [
       </div>
       <div class="fs-lyrcol">
         <BaseButton
-          class="fs-lyrreturn fs-tool absolute top-1 right-2 z-[3] min-h-[30px] rounded-full px-[9px] text-[11px] font-semibold"
+          class="fs-lyrreturn fs-tool absolute top-1 right-2 z-3 min-h-7.5 rounded-full px-2.25 text-[11px] font-semibold"
           data-lyrreturn
           hidden
           title="回到当前播放的歌词"
           >回到当前</BaseButton
         >
         <div
-          class="fs-lyrics mt-[16px] min-h-[0] flex-1 overflow-y-auto p-[4px_6px_4px_0]"
+          class="fs-lyrics mt-4 min-h-0 flex-1 overflow-y-auto p-[4px_6px_4px_0]"
           data-fs-lyrics
           ref="lyrics"
           role="region"
@@ -743,34 +743,32 @@ const dust = [
           "
         ></div>
         <BaseButton
-          class="fs-lyrseek pointer-events-none absolute top-[50%] left-[12px] z-[6] flex cursor-pointer items-center gap-[9px] rounded-full p-[7px_12px_7px_11px] text-white opacity-[0]"
+          class="fs-lyrseek pointer-events-none absolute top-[50%] left-3 z-6 flex cursor-pointer items-center gap-2.25 rounded-full p-[7px_12px_7px_11px] text-white opacity-[0]"
           data-lyrseek
           aria-label="跳到定位的这句歌词"
           ><span
-            class="fs-lyrseek-t font-mono text-[12px] leading-[1] font-bold"
+            class="fs-lyrseek-t font-mono text-[12px] leading-none font-bold"
             data-lyrseek-t
             >0:00</span
           ><span
-            class="fs-lyrseek-go text-[11.5px] leading-[1] font-extrabold whitespace-nowrap opacity-[.85]"
+            class="fs-lyrseek-go text-[11.5px] leading-none font-extrabold whitespace-nowrap opacity-[.85]"
             >▶ 跳到这句</span
           ></BaseButton
         >
       </div>
       <div
-        class="fs-index pointer-events-none absolute right-[30px] bottom-[8px] z-[2] text-[64px] leading-[1] font-extrabold tracking-[-.02em] text-transparent opacity-[.24]"
+        class="fs-index pointer-events-none absolute right-7.5 bottom-2 z-2 text-[64px] leading-none font-extrabold tracking-[-.02em] text-transparent opacity-[.24]"
         data-fsnum
         aria-hidden="true"
       ></div>
     </div>
     <div
-      class="fs-dock relative z-[3] m-[0_auto_20px] flex w-[min(880px,calc(100%_-_48px))] flex-none flex-col gap-[9px] rounded-[28px] p-[13px_20px_12px]"
+      class="fs-dock relative z-3 m-[0_auto_20px] flex w-[min(880px,calc(100%-48px))] flex-none flex-col gap-2.25 rounded-[28px] p-[13px_20px_12px]"
       :inert="!stage"
     >
-      <div
-        class="fs-dock-top flex items-center gap-[12px] font-mono text-[11px]"
-      >
+      <div class="fs-dock-top flex items-center gap-3 font-mono text-[11px]">
         <span
-          class="dock-time w-[38px] flex-none"
+          class="dock-time w-9.5 flex-none"
           data-cur
           >0:00</span
         ><input
@@ -781,19 +779,19 @@ const dust = [
           value="0"
           aria-label="播放进度"
         /><span
-          class="dock-time rem w-[38px] flex-none"
+          class="dock-time rem w-9.5 flex-none"
           data-remain
           >-0:00</span
         >
       </div>
-      <div class="fs-dock-main grid items-center gap-[10px]">
-        <div class="dock-left flex min-w-0 items-center gap-[11px]">
+      <div class="fs-dock-main grid items-center gap-2.5">
+        <div class="dock-left flex min-w-0 items-center gap-2.75">
           <PlayerTrackMetadata
             fullscreen
             @cover-error="art.failedOriginal = trackCover"
           />
           <BaseButton
-            class="heart grid h-[36px] w-[36px] flex-none place-items-center rounded-full border-none bg-transparent text-inherit"
+            class="heart grid h-9 w-9 flex-none place-items-center rounded-full border-none bg-transparent text-inherit"
             data-like
             aria-label="收藏"
             ><svg
@@ -808,10 +806,10 @@ const dust = [
           ></BaseButton>
         </div>
         <div
-          class="fs-controls dock-controls m-0 flex flex-none items-center justify-center gap-[10px]"
+          class="fs-controls dock-controls m-0 flex flex-none items-center justify-center gap-2.5"
         >
           <BaseButton
-            class="ctl small grid h-[36px] w-[36px] flex-none place-items-center rounded-full border-none bg-transparent text-inherit"
+            class="ctl small grid h-9 w-9 flex-none place-items-center rounded-full border-none bg-transparent text-inherit"
             data-shuffle
             aria-label="随机播放"
             ><svg
@@ -825,7 +823,7 @@ const dust = [
               <path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5" /></svg
           ></BaseButton>
           <BaseButton
-            class="ctl grid h-[36px] w-[36px] flex-none place-items-center rounded-full border-none bg-transparent text-inherit"
+            class="ctl grid h-9 w-9 flex-none place-items-center rounded-full border-none bg-transparent text-inherit"
             data-prev
             aria-label="上一首"
             ><svg
@@ -835,10 +833,10 @@ const dust = [
               <path d="M7 5h2.5v14H7zM19 5v14L9.5 12z" /></svg
           ></BaseButton>
           <PlayerPlayButton
-            class="playbtn relative grid h-[48px] w-[48px] flex-none place-items-center rounded-full border-none"
+            class="playbtn relative grid h-12 w-12 flex-none place-items-center rounded-full border-none"
           />
           <BaseButton
-            class="ctl grid h-[36px] w-[36px] flex-none place-items-center rounded-full border-none bg-transparent text-inherit"
+            class="ctl grid h-9 w-9 flex-none place-items-center rounded-full border-none bg-transparent text-inherit"
             data-next
             aria-label="下一首"
             ><svg
@@ -848,7 +846,7 @@ const dust = [
               <path d="M14.5 5H17v14h-2.5zM5 5v14l9.5-7z" /></svg
           ></BaseButton>
           <BaseButton
-            class="ctl small grid h-[36px] w-[36px] flex-none place-items-center rounded-full border-none bg-transparent text-inherit"
+            class="ctl small grid h-9 w-9 flex-none place-items-center rounded-full border-none bg-transparent text-inherit"
             data-repeat
             aria-label="循环播放"
             ><svg
@@ -865,10 +863,8 @@ const dust = [
           ></BaseButton>
         </div>
 
-        <div class="dock-right flex min-w-0 items-center justify-end gap-[7px]">
-          <div
-            class="dock-next flex max-w-[134px] min-w-0 flex-1 flex-col gap-px"
-          >
+        <div class="dock-right flex min-w-0 items-center justify-end gap-1.75">
+          <div class="dock-next flex max-w-33.5 min-w-0 flex-1 flex-col gap-px">
             <span>下一首</span><b data-next-title></b>
           </div>
           <!-- 为有评论的曲目保留固定按钮位，切歌时其他工具不随之移动。 -->
@@ -905,7 +901,7 @@ const dust = [
             </BaseButton>
           </div>
           <BaseButton
-            class="ctl small grid h-[36px] w-[36px] flex-none place-items-center rounded-full border-none bg-transparent text-inherit"
+            class="ctl small grid h-9 w-9 flex-none place-items-center rounded-full border-none bg-transparent text-inherit"
             data-fsq-toggle
             :class="{ on: fsQ }"
             aria-haspopup="dialog"
@@ -930,9 +926,7 @@ const dust = [
                 stroke="none"
               /></svg></BaseButton
           ><PlayerOutputMenu above />
-          <div
-            class="fs-vol flex flex-none items-center gap-[8px] opacity-[.9]"
-          >
+          <div class="fs-vol flex flex-none items-center gap-2 opacity-[.9]">
             <BaseButton
               class="volbtn"
               data-volbtn
@@ -965,7 +959,7 @@ const dust = [
     <section
       :id="queueId"
       ref="queuePanel"
-      class="fs-queue absolute top-[66px] right-[16px] z-[4] flex max-h-[calc(100%_-_86px)] w-[302px] max-w-[calc(100%_-_32px)] flex-col rounded-[18px] p-[12px]"
+      class="fs-queue absolute top-16.5 right-4 z-4 flex max-h-[calc(100%-86px)] w-75.5 max-w-[calc(100%-32px)] flex-col rounded-[18px] p-3"
       aria-label="播放队列"
       role="dialog"
       tabindex="-1"
@@ -973,7 +967,7 @@ const dust = [
       @keydown.stop="queueContent?.browse($event)"
     >
       <div
-        class="fs-queue-head m-[2px_4px_10px] flex shrink-0 items-center gap-2 text-[12px] font-extrabold tracking-[.1em]"
+        class="fs-queue-head m-[2px_4px_10px] flex shrink-0 items-center gap-2 text-[12px] font-extrabold tracking-widest"
       >
         <span>播放队列 · QUEUE</span>
         <span
@@ -988,7 +982,7 @@ const dust = [
           {{ queueCount }} 首
         </span>
         <BaseButton
-          class="fs-topbtn grid h-[38px] w-[38px] flex-none place-items-center rounded-full text-white"
+          class="fs-topbtn grid h-9.5 w-9.5 flex-none place-items-center rounded-full text-white"
           data-fsq-toggle
           aria-label="关闭队列"
           @click="closeQueue"
