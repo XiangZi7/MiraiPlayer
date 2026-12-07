@@ -2,8 +2,6 @@ import { inject, type ComputedRef, type InjectionKey } from 'vue'
 import type { CatalogTrack, LinkedMusicPlatform, MusicPlatform } from '@/api'
 import type { SourcePlayer, SourceTrack } from '@/types/prototype'
 import type { PlayerPage, PlayerState, PlayerSettings } from '@/stores/player'
-import type { StageSpectrumListener } from '@/services/player/spectrum'
-import type { StageLyricRange } from '@/services/player/stage-practice'
 
 export interface PlayerController extends SourcePlayer {
   bind(): void
@@ -20,26 +18,6 @@ export interface PlayerController extends SourcePlayer {
   closeStage(): void
   /** 舞台布局变化后，只对齐当前唱句和可视歌词分组。 */
   alignStageLyrics(): void
-  /** 复用当前播放链提供舞台的真实音频分析帧。 */
-  subscribeStageSpectrum(listener: StageSpectrumListener): () => void
-  /** 定位当前媒体时间轴上的位置。 */
-  seekStage(seconds: number): void
-  /** 取得指定歌词行已校准的实际音频起止时间。 */
-  getStageLyricRange(index: number): StageLyricRange | null
-  /** 按曲目校准原文、译文和罗马音的统一时间轴。 */
-  setStageLyricOffset(offsetMs: number): void
-  /** 记录或移除当前曲目内按秒定位的时间书签。 */
-  addStageBookmark(): void
-  removeStageBookmark(seconds: number): void
-  /** 在当前媒体位置设置 A 点或 B 点。 */
-  setStageLoopPoint(point: 'start' | 'end'): void
-  /** 从整曲波形选择一个实际可播放的循环区间。 */
-  setStageLoopRange(start: number, end: number): void
-  /** 循环指定歌词行或当前同步句，重复操作取消循环。 */
-  loopStageLyric(index?: number): void
-  clearStageLoop(): void
-  /** 对当前曲目重新发起歌词请求。 */
-  retryStageLyrics(): void
   reloadPlayback(resume?: boolean): void
   setOutputDevice(device: string): Promise<boolean>
   playTracks(indices: number[], index: number): void

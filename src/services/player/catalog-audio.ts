@@ -29,8 +29,6 @@ import {
 import {
   createSpectrum,
   type SpectrumPlayback,
-  type StageSpectrumFrame,
-  type StageSpectrumListener,
 } from '@/services/player/spectrum'
 
 export type CatalogAudioStatus = PlaybackStatus | 'loading' | 'error' | null
@@ -102,7 +100,6 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
   let spectrumMotion = true
   let spectrumArtwork: [string, string, boolean] | undefined
   let spectrumPlayback: SpectrumPlayback | undefined
-  const stageSpectrumListeners = new Set<StageSpectrumListener>()
   let outputDevice = ''
   let outputVersion = 0
   let outputQueue: Promise<unknown> = Promise.resolve()
@@ -556,8 +553,6 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     spectrum = canvas ? createSpectrum(canvas, audio) : undefined
     bindSpectrumViews()
     spectrum?.setMotion(spectrumMotion)
-    if (stageSpectrumListeners.size)
-      spectrum?.setStageListener(publishStageSpectrum)
     if (spectrumArtwork) spectrum?.setArtwork(...spectrumArtwork)
     if (spectrumPlayback) spectrum?.setPlayback(spectrumPlayback)
     if (preserveSource && saved.src) {
@@ -1048,22 +1043,6 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     spectrum?.setPlayback(playback)
   }
 
-  // 舞台监听随媒体元素换源保留，并且只分发共享采样器产生的真实频带。
-  function publishStageSpectrum(frame: StageSpectrumFrame | undefined): void {
-    for (const listener of stageSpectrumListeners) listener(frame)
-  }
-
-  // 舞台退场、暂停或隐藏效果时撤销订阅，底栏和横幅保留各自的可见性门控。
-  function subscribeStageSpectrum(listener: StageSpectrumListener): () => void {
-    if (destroyed) return () => undefined
-    stageSpectrumListeners.add(listener)
-    spectrum?.setStageListener(publishStageSpectrum)
-    return () => {
-      stageSpectrumListeners.delete(listener)
-      if (!stageSpectrumListeners.size) spectrum?.setStageListener(undefined)
-    }
-  }
-
   // 音量和静音由主播放器统一控制，异常外部输入不污染媒体参数。
   function setVolume(volume: number): void {
     const next = Number.isFinite(volume) ? Math.max(0, Math.min(1, volume)) : 0
@@ -1085,7 +1064,6 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     removeAudioListeners()
     equalizer.destroy()
     spectrum?.destroy()
-    stageSpectrumListeners.clear()
     audio.remove()
   }
 
@@ -1102,7 +1080,6 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     setSpectrumMotion,
     setSpectrumArtwork,
     setSpectrumPlayback,
-    subscribeStageSpectrum,
     setVolume,
     destroy,
   }

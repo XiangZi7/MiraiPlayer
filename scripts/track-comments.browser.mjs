@@ -504,7 +504,8 @@ function metadataPair(container, field, value, label) {
     if (!icon.matches('svg[aria-hidden="true"]') || !data.matches('span')) return false
     const iconBox = icon.getBoundingClientRect()
     const dataBox = data.getBoundingClientRect()
-    return item.title === ${JSON.stringify(label)} && item.getAttribute('aria-label') === item.title &&
+    const tooltip = item.dataset.tooltip ?? item.dataset.nativeTooltip
+    return tooltip === ${JSON.stringify(label)} && item.getAttribute('aria-label') === tooltip && !item.title &&
       item.textContent.trim() === ${JSON.stringify(value)} &&
       iconBox.width > 0 && dataBox.width > 0 && dataBox.left >= iconBox.right - 0.5 &&
       dataBox.top < iconBox.bottom && iconBox.top < dataBox.bottom

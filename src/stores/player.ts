@@ -47,11 +47,6 @@ import { trackArtistNames } from '@/services/player/library'
 import type { AudioOutputState } from '@/services/player/audio-output'
 import { notify } from '@/services/notification'
 import { readSavedPlaylistCopies } from '@/services/player/saved-playlist-copies'
-import type {
-  StageLoop,
-  StageLyricRange,
-  StageLyricsStatus,
-} from '@/services/player/stage-practice'
 
 export interface Playlist {
   id?: string
@@ -333,18 +328,6 @@ export const usePlayerStore = defineStore('player', () => {
     npWideOpen: false,
     stage: false,
     /** 当前歌词是否有平台提供的罗马音。 */ hasRomanization: false,
-    /** 当前曲目的真实歌词读取或试听状态。 */
-    stageLyricsStatus: 'idle' as StageLyricsStatus,
-    /** 当前同步句对应的可播范围，已经应用歌词校准。 */
-    stageLyricRange: null as StageLyricRange | null,
-    /** 当前曲目歌词相对播放时间的延后毫秒数。 */
-    stageLyricOffset: 0,
-    /** 当前曲目已保存的实际音频时间点。 */
-    stageBookmarks: [] as number[],
-    /** 会话内的区间循环，切换曲目时清除。 */
-    stageLoop: null as StageLoop | null,
-    /** 是否已知当前音频实际时长并能定位。 */
-    stageCanSeek: false,
     /** 首次打开全屏时正在加载舞台组件，可再次点击或按 Escape 取消。 */ stageLoading: false,
     /** 当前页面和选中的歌单、专辑或歌手。 */ page: 'home' as PlayerPage,
     playlistIdx: 0,

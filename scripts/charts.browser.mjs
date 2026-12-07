@@ -336,7 +336,8 @@ async function checkFeatureLanguage(origin) {
 
   await evaluate('location.hash = "/podcasts"')
   const podcasts = '[data-panel="podcasts"].active'
-  const card = select(`${podcasts} button[title="${podcast.title}"]`)
+  const card = `[...document.querySelectorAll('${podcasts} button.podcast-row')].find(button =>
+    button.querySelector('strong')?.textContent.trim() === ${JSON.stringify(podcast.title)})`
   await wait('英文播客目录保留平台标题和作者', `${select(podcasts + ' h3')}?.textContent === 'NetEase Cloud Music Podcasts'
     && !!${card} && ${select(podcasts)}?.innerText.includes('播客作者')`)
   await click(card)

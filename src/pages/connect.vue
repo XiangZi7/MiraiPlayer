@@ -15,7 +15,7 @@ import { useRoute, useRouter } from 'vue-router'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseDialog from '@/components/ui/BaseDialog.vue'
 import { uiIcons } from '@/components/ui/icon-data'
-import PlayerTabs from '@/components/player/PlayerTabs.vue'
+import ContentImportHeader from '@/components/player/ContentImportHeader.vue'
 import PlatformIcon from '@/components/player/PlatformIcon.vue'
 import PlatformConnectionDialog from '@/components/player/PlatformConnectionDialog.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
@@ -112,8 +112,13 @@ const state = reactive({
   // 公开歌单分享表单只在用户打开入口后展示。
   shareImportOpen: false,
 })
-const { dialogOpen, dialogPlatform, dialogMode, selectionOpen, shareImportOpen } =
-  toRefs(state)
+const {
+  dialogOpen,
+  dialogPlatform,
+  dialogMode,
+  selectionOpen,
+  shareImportOpen,
+} = toRefs(state)
 // 同一批次只含一种来源，重试入口跟随该来源。
 const linkRetryCount = computed(() =>
   retryTasks.value[0]?.kind === 'link' ? retryTasks.value.length : 0
@@ -355,8 +360,7 @@ function reportScopeResult(): void {
 watch(loginProfile, profile => {
   if (!profile || !loginEnabled.value || loginStatus.value !== 'authorized')
     return
-  if (importer.loading.value !== 'profile')
-    void submitProfile(profile.userId)
+  if (importer.loading.value !== 'profile') void submitProfile(profile.userId)
 })
 watch(() => state.dialogPlatform, cancelProfileConnection)
 
@@ -445,21 +449,7 @@ onDeactivated(() => {
     class="page-panel hidden"
     data-panel="connect"
   >
-    <div class="pg-head">
-      <h3>平台对接</h3>
-    </div>
-    <!-- 内容来源导航。 -->
-    <PlayerTabs
-      class="pg-tabs mt-[16px] inline-flex max-w-full flex-wrap gap-[4px] rounded-full p-[4px]"
-      role="tablist"
-      aria-label="内容导入分类"
-      hook="data-src-tab"
-      :options="[
-        { label: '平台对接', value: 'connect' },
-        { label: '本地曲目', value: 'upload' },
-        { label: '下载管理', value: 'downloads' },
-      ]"
-    />
+    <ContentImportHeader title="平台对接" />
 
     <!-- 统计压成一行，给平台入口留出空间。 -->
     <dl
@@ -545,13 +535,23 @@ onDeactivated(() => {
           data-share-import-trigger
           @click="shareImportOpen = true"
         >
-          <span class="share-entry-icon grid size-[34px] shrink-0 place-items-center rounded-[10px]">
-            <Icon :icon="uiIcons.link" class="size-[17px]" aria-hidden="true" />
+          <span
+            class="share-entry-icon grid size-[34px] shrink-0 place-items-center rounded-[10px]"
+          >
+            <Icon
+              :icon="uiIcons.link"
+              class="size-[17px]"
+              aria-hidden="true"
+            />
           </span>
           <span class="min-w-0 flex-1">
             <strong class="block text-[13px] leading-5">从链接导入</strong>
             <span class="mt-0.5 block text-[11px] leading-4 text-white/65">
-              {{ linkRetryCount ? `${linkRetryCount} 项未完成 · 可重试` : '公开歌单 · 无需登录' }}
+              {{
+                linkRetryCount
+                  ? `${linkRetryCount} 项未完成 · 可重试`
+                  : '公开歌单 · 无需登录'
+              }}
             </span>
           </span>
         </BaseButton>
@@ -561,12 +561,30 @@ onDeactivated(() => {
     <!-- 账号批次在关闭选择窗口后仍可从平台对接页恢复。 -->
     <Transition name="share-batch">
       <div
-        v-if="!selectionOpen && (loading === 'selection' || (!loading && selectionRetryCount))"
+        v-if="
+          !selectionOpen &&
+          (loading === 'selection' || (!loading && selectionRetryCount))
+        "
         class="mt-3 flex flex-wrap items-center gap-2.5 text-xs text-white/70"
       >
-        <span v-if="loading === 'selection'" role="status">已处理 {{ importDone }} / {{ importTotal }} 项 · 当前歌单 {{ loaded }} 首</span>
-        <BaseButton v-if="loading === 'selection'" class="imp-pick share-action" @click="cancelImport">停止导入</BaseButton>
-        <BaseButton v-else class="imp-pick share-action" @click="importPlaylists('retry')">重试账号歌单（{{ selectionRetryCount }}）</BaseButton>
+        <span
+          v-if="loading === 'selection'"
+          role="status"
+          >已处理 {{ importDone }} / {{ importTotal }} 项 · 当前歌单
+          {{ loaded }} 首</span
+        >
+        <BaseButton
+          v-if="loading === 'selection'"
+          class="imp-pick share-action"
+          @click="cancelImport"
+          >停止导入</BaseButton
+        >
+        <BaseButton
+          v-else
+          class="imp-pick share-action"
+          @click="importPlaylists('retry')"
+          >重试账号歌单（{{ selectionRetryCount }}）</BaseButton
+        >
       </div>
     </Transition>
 
@@ -723,6 +741,12 @@ onDeactivated(() => {
           >停止</BaseButton
         >
         <BaseButton
+          v-else-if="selectionRetryCount && !loading"
+          class="imp-pick rounded-full px-[12px] py-[7px]"
+          @click="importPlaylists('retry')"
+          >重试未完成项（{{ selectionRetryCount }}）</BaseButton
+        >
+        <BaseButton
           class="banner-play ml-auto inline-flex h-9 min-w-32 shrink-0 items-center justify-center gap-1.5 rounded-full px-3.5 font-extrabold whitespace-nowrap"
           :disabled="!selected.length || !!loading"
           :loading="loading === 'selection'"
@@ -741,71 +765,97 @@ onDeactivated(() => {
       </footer>
     </BaseDialog>
 
-    <!-- 分享导入区：接受整段分享内容或多行链接，不需要先关联账号。 -->
-    <form
-      class="share-form mt-[22px] grid min-w-0 gap-2"
-      @submit.prevent="importPlaylists('link')"
+    <!-- 多行分享内容、批次进度和操作都在同一弹窗。 -->
+    <BaseDialog
+      id="public-playlist-import"
+      v-model="shareImportOpen"
+      labelled-by="public-playlist-import-title"
+      class="share-import-dialog"
     >
-      <label
-        for="public-playlist-link"
-        class="text-[13px] leading-5 font-extrabold"
-        >粘贴分享内容 · 无需登录</label
+      <form
+        class="share-import-form flex min-h-0 flex-col"
+        @submit.prevent="importPlaylists('link')"
       >
-      <div class="share-form-fields grid min-w-0 items-start gap-2.5">
-        <textarea
-          id="public-playlist-link"
-          v-model="link"
-          rows="3"
-          maxlength="32768"
-          class="share-import-input block min-h-20 w-full min-w-0 resize-y rounded-[11px] px-3 py-2.5 text-white"
-          placeholder="直接粘贴 App 复制的分享文字，或多行歌单链接（每批最多 50 个）"
-          aria-describedby="playlist-share-help"
-          :disabled="!!loading"
-        />
-        <!-- 分享导入区：公共按钮启动批量导入，过程中防止重复提交。 -->
-        <BaseButton
-          type="submit"
-          class="share-action share-import inline-flex min-h-[38px] max-w-full items-center justify-center gap-1.5 justify-self-end rounded-[11px] px-4 text-center font-bold"
-          :disabled="!!loading || !link.trim()"
-          :loading="loading === 'link'"
-          >{{
-            loading === 'link' ? '正在导入…' : '导入 / 更新歌单'
-          }}</BaseButton
+        <header
+          class="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 px-4 py-3 sm:px-5"
         >
-      </div>
-      <p
-        id="playlist-share-help"
-        class="m-0 text-xs leading-5 text-white/65"
-      >
-        支持网易云、酷狗和酷我的公开歌单链接，自动去重并更新已导入歌单。
-      </p>
-    </form>
-    <!-- 批次操作区：公共按钮停止任务或仅重试未完成项，不重复展示错误通知。 -->
-    <div
-      class="mt-3 flex min-w-0 flex-wrap items-center gap-2.5"
-      :aria-busy="loading === 'link' || loading === 'selection'"
-    >
-      <span
-        v-if="loading === 'link' || loading === 'selection'"
-        class="min-w-0 text-xs leading-5 text-white/65"
-        role="status"
-      >
-        已处理 {{ importDone }} / {{ importTotal }} 项 · 当前歌单
-        {{ loaded }} 首
-      </span>
-      <BaseButton
-        v-if="loading === 'link' || loading === 'selection'"
-        class="share-action imp-pick inline-flex min-h-[38px] max-w-full items-center justify-center rounded-full px-3 text-center font-semibold"
-        @click="cancelImport"
-        >停止导入</BaseButton
-      >
-      <BaseButton
-        v-if="retryTasks.length && !loading"
-        class="share-action imp-pick inline-flex min-h-[38px] max-w-full items-center justify-center rounded-full px-3 text-center font-semibold"
-        @click="importPlaylists('retry')"
-        >重试未完成项（{{ retryTasks.length }}）</BaseButton
-      >
-    </div>
+          <h2
+            id="public-playlist-import-title"
+            class="text-base font-bold"
+          >
+            导入公开歌单
+          </h2>
+          <BaseButton
+            icon="x"
+            class="share-action grid size-9 shrink-0 place-items-center rounded-[10px] bg-white/5 text-white/80 hover:bg-white/10"
+            aria-label="关闭分享导入"
+            @click="shareImportOpen = false"
+          />
+        </header>
+        <!-- 内容区负责滚动，底栏操作保持可达。 -->
+        <div
+          class="panel-scroll min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5"
+        >
+          <div class="grid min-w-0 gap-2">
+            <label
+              for="public-playlist-link"
+              class="text-[13px] leading-5 font-semibold"
+              >分享文字或歌单链接</label
+            >
+            <textarea
+              id="public-playlist-link"
+              v-model="link"
+              rows="4"
+              maxlength="32768"
+              autofocus
+              class="share-import-input block min-h-24 w-full min-w-0 resize-y rounded-[11px] px-3 py-2.5 text-white"
+              placeholder="粘贴从音乐 App 复制的分享内容"
+              aria-describedby="playlist-share-help"
+              :readonly="!!loading"
+            />
+            <p
+              id="playlist-share-help"
+              class="text-xs leading-5 text-white/65"
+            >
+              支持网易云音乐、酷狗音乐和酷我音乐。每批最多 50
+              个链接，已导入的歌单会更新。
+            </p>
+          </div>
+        </div>
+        <footer class="panel-actions flex flex-wrap items-center gap-2">
+          <span
+            v-if="loading === 'link'"
+            class="w-full min-w-0 text-xs leading-5 text-white/70"
+            role="status"
+          >
+            已处理 {{ importDone }} / {{ importTotal }} 项 · 当前歌单
+            {{ loaded }} 首
+          </span>
+          <BaseButton
+            v-if="loading === 'link'"
+            class="share-action imp-pick"
+            @click="cancelImport"
+            >停止导入</BaseButton
+          >
+          <BaseButton
+            v-else-if="linkRetryCount && !loading"
+            class="share-action imp-pick"
+            @click="importPlaylists('retry')"
+          >
+            重试未完成项（{{ linkRetryCount }}）
+          </BaseButton>
+          <BaseButton
+            type="submit"
+            class="share-action share-import ml-auto"
+            :disabled="!!loading || !link.trim()"
+            :loading="loading === 'link'"
+            >{{
+              loading === 'link' ? '正在导入…' : '导入 / 更新歌单'
+            }}</BaseButton
+          >
+        </footer>
+      </form>
+    </BaseDialog>
     <KugouAccountPlaylists
       v-if="kugouAccountPlaylistsAvailable"
       v-model="state.accountPlaylistsOpen"
@@ -845,10 +895,6 @@ onDeactivated(() => {
 </template>
 
 <style scoped>
-/* 页头标题与首页版块标题同规格。 */
-.pg-head h3 {
-  font-size: 17px;
-}
 /* 平台卡随内容宽度换列，侧栏和小窗口下始终保留可点按的控件。 */
 .platform-grid {
   grid-template-columns: repeat(
@@ -889,6 +935,26 @@ onDeactivated(() => {
     ),
     color-mix(in srgb, var(--platform-color) 91%, transparent);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 24%);
+}
+.platform-card.share-entry {
+  border-color: rgb(178 189 235 / 24%);
+  background:
+    linear-gradient(115deg, rgb(129 146 211 / 12%), transparent 72%),
+    rgb(255 255 255 / 3%);
+}
+.liquid-win .platform-card.share-entry {
+  border-color: rgb(197 209 255 / 34%);
+  background: linear-gradient(
+    150deg,
+    rgb(149 168 231 / 20%),
+    rgb(255 255 255 / 5%) 82%
+  );
+  box-shadow: inset 0 1px 0 rgb(226 233 255 / 21%);
+}
+.share-entry-icon {
+  border: 1px solid rgb(176 194 255 / 22%);
+  background: rgb(143 160 223 / 14%);
+  color: #d1dcff;
 }
 [data-plat-card='netease'] {
   --platform-color: var(--pop-pink);
@@ -962,14 +1028,28 @@ onDeactivated(() => {
   outline: 2px solid rgb(255 255 255 / 86%);
   outline-offset: 2px;
 }
-/* 分享导入跟随主区的实际宽度，窄窗优先留足输入空间。 */
-.share-form {
-  container: share-import / inline-size;
+/* 弹窗和输入区取所属窗口材质，只有内容区滚动。 */
+.share-import-dialog {
+  width: min(540px, calc(100% - 32px));
+  max-width: 540px;
+  overflow: hidden;
+  background: rgb(24 26 36 / 90%);
+  backdrop-filter: blur(20px);
 }
-@container share-import (min-width: 27rem) {
-  .share-form-fields {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
+.liquid-win .share-import-dialog {
+  border-color: rgb(206 215 247 / 34%);
+  background: linear-gradient(
+    155deg,
+    rgb(66 75 105 / 87%),
+    rgb(24 28 43 / 93%) 70%
+  );
+  backdrop-filter: blur(18px) saturate(1.65);
+  box-shadow:
+    inset 0 1px 0 rgb(229 235 255 / 33%),
+    0 24px 80px rgb(0 0 0 / 48%);
+}
+.share-import-form {
+  max-height: calc(100dvh - 34px);
 }
 .share-import-input,
 .share-action {
@@ -982,7 +1062,7 @@ onDeactivated(() => {
   color-scheme: dark;
   overflow-wrap: anywhere;
 }
-:global(.liquid-win) .share-import-input {
+.liquid-win .share-import-input {
   background: linear-gradient(
     160deg,
     rgb(255 255 255 / 13%),
@@ -994,8 +1074,21 @@ onDeactivated(() => {
 .share-import-input::placeholder {
   color: rgb(255 255 255 / 55%);
 }
-.share-import-input:disabled {
+.share-import-input:read-only {
   opacity: 0.65;
+}
+.share-action.imp-pick,
+.share-import {
+  display: inline-flex;
+  min-height: 38px;
+  max-width: 100%;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 13px;
+  border-radius: 10px;
+  text-align: center;
+  font-weight: 650;
 }
 .share-action.imp-pick:hover {
   border-color: rgb(255 255 255 / 56%);
@@ -1005,7 +1098,7 @@ onDeactivated(() => {
   background: #f6f6f8;
   color: #171719;
 }
-:global(.liquid-win) .share-import:not(:disabled) {
+.liquid-win .share-import:not(:disabled) {
   background: linear-gradient(165deg, #fff, #d9d9e3);
   box-shadow: inset 0 1px 0 #fff;
 }
@@ -1018,8 +1111,19 @@ onDeactivated(() => {
   color: rgb(255 255 255 / 55%);
 }
 @media (prefers-reduced-motion: no-preference) {
-  :global(body:not(.calm)) .platform-card-button {
+  body:not(.calm) .platform-card-button {
     transition: background-color 140ms ease;
+  }
+  body:not(.calm) .share-batch-enter-active,
+  body:not(.calm) .share-batch-leave-active {
+    transition:
+      opacity 160ms ease,
+      transform 180ms ease;
+  }
+  .share-batch-enter-from,
+  .share-batch-leave-to {
+    opacity: 0;
+    transform: translateY(-3px);
   }
 }
 .playlist-dialog {

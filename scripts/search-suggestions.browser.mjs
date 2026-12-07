@@ -451,7 +451,8 @@ try {
   await click(kindButton('专辑'))
   await wait('切换类型时重置页码', `document.querySelector('[aria-label="专辑搜索结果"]')?.innerText.includes('一张专辑')`)
   assert.ok(requests.some(item => item.platform === 'kuwo' && item.action === 'albums' && item.pageNum === 1))
-  await click(`document.querySelector('[aria-label="专辑搜索结果"] button[title="一张专辑"]')`)
+  await click(`[...document.querySelectorAll('[aria-label="专辑搜索结果"] button.playlist-hit')].find(button =>
+    button.querySelector('strong')?.textContent.trim() === '一张专辑')`)
   await wait('专辑使用平台和稳定编号进入详情', `location.hash.startsWith('#/album?') && location.hash.includes('platform=kuwo') &&
     location.hash.includes('id=201') && document.body.innerText.includes('一张专辑详情')`)
   await evaluate('location.hash = "/playlists"')

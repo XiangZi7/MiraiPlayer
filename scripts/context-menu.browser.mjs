@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
-// 真实浏览器与模拟平台；--saved-playlist-only 验证已存歌单，--local-playlist-routes 验证自建歌单历史。
+// 真实浏览器与模拟平台；--artist-avatar-only 验证歌手头像，--saved-playlist-only 验证已存歌单，--local-playlist-routes 验证自建歌单历史。
 const titles = ['测试歌曲壹', '测试歌曲贰', '测试歌曲叁', '测试歌曲肆']
 const mvFields = [{ mvid: 9001 }, { mvid: 0 }, {}, { mvId: '9001' }]
 const artistRefs = [{ id: '901', name: '测试歌手' }, { id: '902', name: '合作歌手' }]
@@ -179,6 +179,52 @@ const closeQueue = select('.fs-queue [aria-label*="关闭"]')
 const fullscreenQueue = select('.fs-queue')
 const fullscreenRows = '[...document.querySelectorAll(".fs-queue .qrow")]'
 const stageOpen = '!!' + select('[data-player].fs-open')
+
+// 歌手详情在主题和窗口尺寸切换后保留 132px 圆形头像，内外环均在滚动区可见范围内。
+async function checkArtistAvatar() {
+  for (const [glass, width, height] of [['frosted', 1080, 740], ['liquid', 510, 690]]) {
+    const preference = await send('Page.addScriptToEvaluateOnNewDocument', {
+      source: `localStorage.setItem('miraiMusic.preferences.v1', JSON.stringify({ version: 1,
+        settings: { glassStyle: ${JSON.stringify(glass)}, weather: false, autoUpdate: false } }))`,
+    })
+    await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
+    if (glass === 'frosted')
+      await send('Page.navigate', { url: origin + '/#/artist?platform=netease&id=902' })
+    else await send('Page.reload')
+    const rootClass = glass === 'liquid' ? '.liquid-win' : '.glass-win'
+    const avatar = select(rootClass + ' [data-panel="artist"] [data-ard-cover]')
+    await wait(`${glass} 歌手详情已加载头像和歌曲`, `!!${avatar}?.naturalWidth &&
+      ${select('[data-ard-name]')}?.textContent.trim() === '合作歌手' && !!${song(0)}`)
+    await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: preference.identifier })
+
+    const frame = await evaluate(`(() => {
+      const avatar = ${avatar}
+      const scroll = avatar.closest('.panel-scroll')
+      const imageBounds = avatar.getBoundingClientRect()
+      const viewport = scroll.getBoundingClientRect()
+      const style = getComputedStyle(avatar)
+      const outsideRing = style.outlineStyle === 'none' ? 0 :
+        Math.max(0, parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset))
+      return {
+        width: imageBounds.width, height: imageBounds.height, radius: style.borderTopLeftRadius,
+        outerRing: parseFloat(style.borderLeftWidth), innerRing: parseFloat(style.paddingLeft),
+        outerColor: style.borderLeftColor, innerColor: style.backgroundColor,
+        fits: imageBounds.left - outsideRing >= viewport.left &&
+          imageBounds.top - outsideRing >= viewport.top &&
+          imageBounds.right + outsideRing <= viewport.left + scroll.clientWidth &&
+          imageBounds.bottom + outsideRing <= viewport.top + scroll.clientHeight,
+      }
+    })()`)
+    assert.equal(frame.width, 132)
+    assert.equal(frame.height, 132)
+    assert.equal(frame.radius, '50%')
+    assert.ok(frame.fits, '头像描边不能超出滚动容器的可见区域')
+    assert.ok(frame.outerRing > 0 && frame.innerRing > 0 && frame.outerColor !== frame.innerColor,
+      '头像应绘制两层颜色不同的圆环')
+    await screenshot('artist-avatar-' + glass)
+  }
+  console.log('Chromium 歌手头像通过：毛玻璃宽窗和液态玻璃窄窗内完整显示 132px 双层圆环。')
+}
 
 // 每个队列入口拥有独立的工具栏、搜索值与列表。
 const queueControl = (panel, name) => panel + '.querySelector("[data-queue-' + name + ']")'
@@ -749,7 +795,7 @@ async function checkSavedPlaylist() {
   await openQueue()
   await wait('完整队列保留重复歌曲', positions([301, 302, 301, 303]))
   assert.equal(await evaluate(`!!${select('.main-queue [data-uni-export-queue]')}`), false)
-  assert.doesNotMatch(await evaluate(`Array.from(${queue}.querySelectorAll('button'), button => [button.title, button.getAttribute('aria-label')].join(' ')).join(' ')`), /Uni Playlist/i)
+  assert.doesNotMatch(await evaluate(`Array.from(${queue}.querySelectorAll('button'), button => [button.dataset.tooltip, button.dataset.nativeTooltip, button.getAttribute('aria-label')].join(' ')).join(' ')`), /Uni Playlist/i)
   await evaluate(`${row(1)}.focus()`)
   await key('ArrowDown')
   await wait('方向键选中第二次出现的歌曲', `document.activeElement === ${row(2)}`)
@@ -827,7 +873,10 @@ try {
     await send('Page.bringToFront')
     await send('Fetch.enable', { patterns: [{ urlPattern: '*/api/v1/*' }] })
     await send('Emulation.setDeviceMetricsOverride', { width: 1080, height: 740, deviceScaleFactor: 1, mobile: false })
-    if (process.argv.includes('--local-playlist-routes')) {
+    if (process.argv.includes('--artist-avatar-only')) {
+      await checkArtistAvatar()
+      assert.deepEqual(exceptions, [])
+    } else if (process.argv.includes('--local-playlist-routes')) {
       await checkLocalPlaylistRoutes()
       assert.deepEqual(exceptions, [])
     } else if (process.argv.includes('--saved-playlist-only')) {

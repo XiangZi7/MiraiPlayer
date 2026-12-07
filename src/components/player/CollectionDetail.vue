@@ -527,10 +527,12 @@ function fallbackCover(event: Event): void {
 .pl-info {
   max-width: 100%;
 }
+/* 双层圆边留在头像尺寸内，避免被详情滚动区裁切。 */
 .pl-head > .artist-cover {
+  padding: 3px;
+  border: 2px solid var(--pop-yellow);
   border-radius: 50%;
-  border: 3px solid #fff;
-  outline: 2.5px solid var(--pop-yellow);
+  background: #fff padding-box;
 }
 .collection-description {
   overflow-wrap: anywhere;

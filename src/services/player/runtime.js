@@ -38,17 +38,6 @@ import {
   favoriteTarget,
 } from '@/services/player/favorites'
 import { apiBaseUrl } from '@/utils/http'
-import {
-  isInstrumentalMarker,
-  isPersistableStageKey,
-  maxStageBookmarks,
-  minStageLoopSeconds,
-  normalizeStageOffset,
-  parseStageNotes,
-  stageMediaRange,
-  stageNotesKey,
-  writeStageNotes,
-} from '@/services/player/stage-practice'
 
 // 此文件直接迁自 ui/music-player-glass-vs-minimal.html 的脚本。
 // 页面、列表和状态由 Vue / Pinia 管理；保留播放时序、歌词跟随和原始动画协调。
@@ -176,24 +165,13 @@ export function mountSourcePlayer(root, options = {}) {
       : 'npOpen'
   }
   let catalogLyrics = null
-  let catalogLyricsStatus = TRACKS[state.idx]?.localAudio ? 'empty' : 'idle'
   let hasTimedLyrics = false
   let stageRequest
   let stageTrigger
   let lyricRequest
   let wordCue
   let wordFrame
-  let stageLoopTimer
-  let stageLoopFollowsLyric = false
-  let stageNotes = new Map()
-  try {
-    stageNotes = parseStageNotes(window.localStorage.getItem(stageNotesKey))
-  } catch {
-    // 浏览器拒绝读取存储时，仍可打开全屏并播放。
-  }
-  restoreStageTrackNotes()
   const audio = createCatalogAudio(root, {
-    // 播放媒体时钟是区间回跳、歌词和进度的唯一来源。
     time(time, duration) {
       const track = TRACKS[state.idx]
       if (track?.localAudio && duration > 0 && track.dur !== duration)
@@ -208,17 +186,8 @@ export function mountSourcePlayer(root, options = {}) {
         return
       }
       const durationChanged = state.streamDuration !== duration
-      state.streamDuration = duration
-      if (
-        durationChanged &&
-        duration > 0 &&
-        state.stageLoop &&
-        (state.stageLoop.start >= duration ||
-          (state.stageLoop.end ?? 0) > duration)
-      )
-        clearStageLoop()
-      if (state.playing && restartStageLoopAt(time)) return
       state.t = time
+      state.streamDuration = duration
       if (durationChanged) render()
       else renderClock()
     },
@@ -230,7 +199,6 @@ export function mountSourcePlayer(root, options = {}) {
       state.audioOutput.active = device
       state.settings.output = device
     },
-    // 播放或暂停后同步撤销、恢复本次区间的媒体时钟检查。
     playing(playing) {
       state.playing = playing
       if (
@@ -244,7 +212,6 @@ export function mountSourcePlayer(root, options = {}) {
         ]
       }
       render()
-      scheduleStageLoop()
     },
     status(status) {
       state.catalogStatus = status
@@ -294,287 +261,27 @@ export function mountSourcePlayer(root, options = {}) {
 
   // 播放范围未确认或是试听时，先以原平台整曲文本提供阅读。
   function lyricsReadOnly() {
-    return (
-      state.catalogStatus === 'preview' ||
-      readOnlyCatalogLyrics(
-        TRACKS[state.idx]?.catalog?.platform,
-        state.catalogStatus
-      )
+    return readOnlyCatalogLyrics(
+      TRACKS[state.idx]?.catalog?.platform,
+      state.catalogStatus
     )
   }
 
-  // 所有视图共用实际播放时钟；主动离开循环范围后恢复普通播放。
-  function seekTo(time, keepLoop = false, expectedTrack) {
+  // 所有播放视图以实际播放时钟为准，跨过本机交接时定位新的当前曲目。
+  function seekTo(time) {
     audio.position()
-    if (
-      !TRACKS[state.idx] ||
-      (expectedTrack !== undefined && state.idx !== expectedTrack)
-    )
-      return
+    if (!TRACKS[state.idx]) return
     radio.cancelAdvance()
     state.resumeTime = 0
     state.t = Math.max(0, Math.min(currentDuration(), time))
-    const loop = state.stageLoop
-    if (
-      !keepLoop &&
-      loop?.end != null &&
-      (state.t < loop.start || state.t >= loop.end)
-    )
-      clearStageLoop()
     if (isPlayableTrack(TRACKS[state.idx])) audio.seek(state.t)
     renderClock()
-    scheduleStageLoop()
-  }
-
-  // 媒体报告当前真实可播范围后才开放波形、循环和时间书签。
-  function stageCanSeek() {
-    const status = state.catalogStatus
-    return (
-      Number.isFinite(state.streamDuration) &&
-      state.streamDuration > 0 &&
-      (status === 'full' || status === 'preview' || status === 'unknown') &&
-      isPlayableTrack(TRACKS[state.idx])
-    )
-  }
-
-  // 全屏工具只对触发时的实际曲目定位，避免本机交接覆盖下一首的位置。
-  function seekStage(seconds) {
-    if (stageCanSeek() && Number.isFinite(seconds))
-      seekTo(seconds, false, state.idx)
-  }
-
-  // 用不可变的原始歌词和已选偏移得到统一歌词时钟。
-  function stageLyricTime(seconds) {
-    return seconds - state.stageLyricOffset / 1000
-  }
-
-  // 将歌词时间转换为用户操作时应定位的实际音频秒数。
-  function stageLyricPosition(seconds) {
-    return seconds + state.stageLyricOffset / 1000
-  }
-
-  // 将当前歌词状态和区间发布给 Vue 舞台，只在实际内容变化时触发刷新。
-  function syncStagePractice(index) {
-    state.stageCanSeek = stageCanSeek()
-    state.stageLyricsStatus =
-      catalogLyrics && lyricsReadOnly() ? 'preview' : catalogLyricsStatus
-    const range = getStageLyricRange(index)
-    const previous = state.stageLyricRange
-    if (previous?.start !== range?.start || previous?.end !== range?.end)
-      state.stageLyricRange = range
-  }
-
-  // 按指定歌词位置取得实际音频区间，供当前句、上下文菜单和键盘复读共用。
-  function getStageLyricRange(index) {
-    const line = catalogLyrics?.[index]
-    const next = catalogLyrics?.[index + 1]
-    return line && !lyricsReadOnly() && stageCanSeek()
-      ? stageMediaRange(
-          stageLyricPosition(line.t),
-          next ? stageLyricPosition(next.t) : state.streamDuration,
-          state.streamDuration
-        )
-      : null
-  }
-
-  // 当前播放器的稳定键与队列恢复一致，浏览器临时文件在本次会话内仍可使用时间书签。
-  function stageTrackKey() {
-    const track = TRACKS[state.idx]
-    return isPlayableTrack(track) ? playbackPreferenceKey(track) : undefined
-  }
-
-  // 初始化或切歌时恢复当前曲目的已存校准和书签。
-  function restoreStageTrackNotes() {
-    const notes = stageNotes.get(stageTrackKey())
-    state.stageLyricOffset = notes?.offset ?? 0
-    state.stageBookmarks = notes?.bookmarks ?? []
-  }
-
-  // 先完成持久化再更新界面，写入失败时保留上一次有效记录。
-  function saveStageTrackNotes(offset, bookmarks) {
-    const key = stageTrackKey()
-    if (!key) return false
-    const next = new Map(stageNotes)
-    if (offset || bookmarks.length) next.set(key, { offset, bookmarks })
-    else next.delete(key)
-    if (isPersistableStageKey(key)) {
-      try {
-        writeStageNotes(window.localStorage, next)
-      } catch {
-        notify('未能保存本机曲目记录，请检查存储空间后重试。', 'error')
-        return false
-      }
-    }
-    stageNotes = next
-    restoreStageTrackNotes()
-    return true
-  }
-
-  // 统一校准逐句、逐字和词句跳转；练唱区间随时间轴变化后可重新设定。
-  function setStageLyricOffset(offsetMs) {
-    if (!catalogLyrics || lyricsReadOnly() || !Number.isFinite(offsetMs)) return
-    const offset = normalizeStageOffset(offsetMs)
-    if (
-      offset === state.stageLyricOffset ||
-      !saveStageTrackNotes(offset, state.stageBookmarks)
-    )
-      return
-    if (stageLoopFollowsLyric) clearStageLoop()
-    const fl = root.querySelector('[data-fs-lyrics]')
-    if (fl) fl._lines = null
-    renderClock(true)
-  }
-
-  // 以当前真实媒体位置记录书签，同一时间点附近重复点击不会增加副本。
-  function addStageBookmark() {
-    const key = stageTrackKey()
-    const mediaTime = audio.position()
-    if (
-      !stageCanSeek() ||
-      stageTrackKey() !== key ||
-      !Number.isFinite(mediaTime)
-    )
-      return
-    const time =
-      Math.round(
-        Math.max(0, Math.min(86400, state.streamDuration, mediaTime)) * 100
-      ) / 100
-    if (state.stageBookmarks.some(point => Math.abs(point - time) < 0.1)) return
-    if (state.stageBookmarks.length >= maxStageBookmarks) {
-      notify('这首曲目已达到 32 个时间书签。')
-      return
-    }
-    saveStageTrackNotes(
-      state.stageLyricOffset,
-      [...state.stageBookmarks, time].sort((a, b) => a - b)
-    )
-  }
-
-  // 单独移除用户选中的时间书签，保留其他曲目和歌词校准。
-  function removeStageBookmark(seconds) {
-    if (!state.stageBookmarks.includes(seconds)) return
-    saveStageTrackNotes(
-      state.stageLyricOffset,
-      state.stageBookmarks.filter(time => time !== seconds)
-    )
-  }
-
-  // 在同一个实际媒体时钟达到 B 点后回到 A 点，播放时钟无需新建音频元素。
-  function restartStageLoopAt(seconds) {
-    const loop = state.stageLoop
-    if (
-      loop?.end == null ||
-      !Number.isFinite(seconds) ||
-      seconds < loop.end ||
-      !stageCanSeek()
-    )
-      return false
-    seekTo(loop.start, true, state.idx)
-    return true
-  }
-
-  // 计时器仅用于唤醒检查，实际触发以媒体位置为准，后台时仍有媒体事件兜底。
-  function scheduleStageLoop(position = state.t) {
-    if (stageLoopTimer !== undefined) {
-      clearTimeout(stageLoopTimer)
-      stageLoopTimer = undefined
-    }
-    const loop = state.stageLoop
-    if (!state.playing || loop?.end == null) return
-    const delay = Math.max(16, Math.min(250, (loop.end - position) * 1000))
-    const timer = setTimeout(() => {
-      if (stageLoopTimer !== timer) return
-      stageLoopTimer = undefined
-      if (state.stageLoop !== loop || !state.playing) return
-      const time = audio.position()
-      if (state.stageLoop !== loop || !state.playing) return
-      if (Number.isFinite(time) && restartStageLoopAt(time)) return
-      scheduleStageLoop(time)
-    }, delay)
-    stageLoopTimer = timer
-  }
-
-  // 启用已确认的区间，停止当前曲目的本机衔接预读并从区间内继续。
-  function enableStageLoop(start, end, followsLyric) {
-    const trackIndex = state.idx
-    const mediaTime = audio.position()
-    if (
-      trackIndex !== state.idx ||
-      !stageCanSeek() ||
-      !Number.isFinite(mediaTime)
-    )
-      return
-    const range = stageMediaRange(start, end, state.streamDuration)
-    if (!range || range.end - range.start + 0.0001 < minStageLoopSeconds) {
-      notify('循环区间至少需要 0.25 秒。')
-      return
-    }
-    state.stageLoop = range
-    stageLoopFollowsLyric = followsLyric
-    audio.setLocalTransitionTarget(undefined)
-    if (mediaTime < range.start || mediaTime >= range.end)
-      seekTo(range.start, true, trackIndex)
-    else scheduleStageLoop(mediaTime)
-  }
-
-  // A、B 按钮读取真实播放位置，不依赖上一次界面刷新后的进度文本。
-  function setStageLoopPoint(point) {
-    const trackIndex = state.idx
-    const position = audio.position()
-    if (
-      trackIndex !== state.idx ||
-      !stageCanSeek() ||
-      !Number.isFinite(position)
-    )
-      return
-    if (point === 'end') {
-      if (state.stageLoop)
-        enableStageLoop(state.stageLoop.start, position, false)
-      return
-    }
-    if (position > state.streamDuration - minStageLoopSeconds) {
-      notify('请将 A 点设在曲目结束前。')
-      return
-    }
-    clearStageLoop()
-    state.stageLoop = { start: position, end: null }
-  }
-
-  // 整曲波形的选区和 A、B 按钮使用同一实际循环规则。
-  function setStageLoopRange(start, end) {
-    enableStageLoop(start, end, false)
-  }
-
-  // 重复操作结束复读，未指定行时选用当前同步句，否则按用户点选的歌词行处理。
-  function loopStageLyric(index) {
-    const range =
-      index === undefined ? state.stageLyricRange : getStageLyricRange(index)
-    if (!range) return
-    if (
-      stageLoopFollowsLyric &&
-      state.stageLoop?.start === range.start &&
-      state.stageLoop.end === range.end
-    )
-      clearStageLoop()
-    else enableStageLoop(range.start, range.end, true)
-  }
-
-  // 解除区间时恢复现有队列；已排定的旧回跳检查同步取消。
-  function clearStageLoop(restoreTransition = true) {
-    state.stageLoop = null
-    stageLoopFollowsLyric = false
-    scheduleStageLoop()
-    if (restoreTransition)
-      audio.setLocalTransitionTarget(localTransitionTarget())
   }
 
   // 先读取当前曲目的持久歌词缓存，未命中时请求平台，切歌后忽略上一请求结果。
   async function loadCatalogLyrics(track) {
-    lyricRequest?.abort()
     const request = new AbortController()
     lyricRequest = request
-    catalogLyricsStatus = 'loading'
-    syncStagePractice(-1)
     try {
       const lines = await loadCachedCatalogLyrics(
         apiBaseUrl,
@@ -583,31 +290,19 @@ export function mountSourcePlayer(root, options = {}) {
         signal => getCatalogLyrics(track.platform, track.id, signal)
       )
       if (request.signal.aborted) return
-      if (isInstrumentalMarker(lines)) catalogLyricsStatus = 'instrumental'
-      else if (lines.length) {
-        catalogLyricsStatus = 'ready'
+      if (lines.length) {
         catalogLyrics = lines
         hasTimedLyrics = lines.some(
           line => line.words || line.trWords || line.romanizedWords
         )
         state.hasRomanization = lines.some(line => line.romanized)
-      } else catalogLyricsStatus = 'empty'
-      render()
-    } catch {
-      if (!request.signal.aborted) {
-        catalogLyricsStatus = 'error'
-        renderClock(true)
+        render()
       }
+    } catch {
+      // 歌词不可用时仍可正常听歌。
     } finally {
       if (lyricRequest === request) lyricRequest = undefined
     }
-  }
-
-  // 由歌词区的错误状态重新向该曲目请求歌词，合并反复点击。
-  function retryStageLyrics() {
-    const source = TRACKS[state.idx]?.catalog
-    if (source && !lyricRequest && catalogLyricsStatus === 'error')
-      void loadCatalogLyrics(source)
   }
   const { animateFsTrackChange, animateFsEntrance, cancelFsStageAnims } =
     createFullscreenMotion({
@@ -645,9 +340,8 @@ export function mountSourcePlayer(root, options = {}) {
   // 仅更新正在唱的句子，暂停和拖动时也用真实媒体位置重算填色。
   function paintLyricWords(time) {
     const smooth = state.settings.motion && !stageMotionPreference.matches
-    const lyricTime = stageLyricTime(time)
     for (const part of wordCue.parts) {
-      const elapsed = lyricTime - part.word.start
+      const elapsed = time - part.word.start
       const progress =
         smooth && part.word.duration > 0
           ? Math.max(0, Math.min(1, elapsed / part.word.duration))
@@ -657,12 +351,6 @@ export function mountSourcePlayer(root, options = {}) {
       part.percent = percent
       part.node.style.setProperty('--sung', percent + '%')
     }
-    if (wordCue.originalEnd !== undefined) {
-      wordCue.row?.classList.toggle(
-        'stage-lyric-sung',
-        smooth && lyricTime >= wordCue.originalEnd
-      )
-    }
   }
 
   // 全屏播放时跟随媒体时钟跨越句边界，离开全屏或暂停后停止逐帧更新。
@@ -671,12 +359,7 @@ export function mountSourcePlayer(root, options = {}) {
     if (!wordCue || !state.stage || !state.playing) return
     const time = audio.position()
     if (time === undefined) return
-    if (restartStageLoopAt(time)) return
-    const lyricTime = stageLyricTime(time)
-    if (
-      lyricTime + 0.001 >= wordCue.next ||
-      lyricTime + 0.001 < wordCue.start
-    ) {
+    if (time + 0.001 >= wordCue.next || time + 0.001 < wordCue.start) {
       state.t = time
       renderClock()
       return
@@ -688,8 +371,7 @@ export function mountSourcePlayer(root, options = {}) {
   // 所有全屏主题共享实际媒体位置和词段时钟，只更新当前唱句。
   function syncLyricWords(lines, index) {
     const viewport = state.stage && root.querySelector('[data-fs-lyrics]')
-    if (!viewport || !hasTimedLyrics || lyricsReadOnly()) {
-      wordCue?.row?.classList.remove('stage-lyric-sung')
+    if (!viewport || !hasTimedLyrics) {
       wordCue = undefined
     } else {
       const line = lines[index]
@@ -708,13 +390,9 @@ export function mountSourcePlayer(root, options = {}) {
           parts.push({ node, word: timings[wordIndex], percent: -1 })
         })
       }
-      const lastOriginal = line?.words?.[line.words.length - 1]
       wordCue = {
         row,
         parts,
-        originalEnd: lastOriginal
-          ? lastOriginal.start + lastOriginal.duration
-          : undefined,
         start: line?.t ?? -Infinity,
         next: lines[index + 1]?.t ?? Infinity,
       }
@@ -925,7 +603,6 @@ export function mountSourcePlayer(root, options = {}) {
       state.settings
     if (
       !TRACKS[state.idx]?.localAudio ||
-      state.stageLoop?.end != null ||
       state.shuffle ||
       state.repeat ||
       state.radioOn ||
@@ -1508,14 +1185,9 @@ export function mountSourcePlayer(root, options = {}) {
           const row = group.children[i - start]
           row.setAttribute(
             'aria-label',
-            reading
-              ? lines[i].o
-              : fmt(Math.max(0, stageLyricPosition(lines[i].t))) +
-                  ' ' +
-                  lines[i].o
+            reading ? lines[i].o : fmt(lines[i].t) + ' ' + lines[i].o
           )
           row.classList.toggle('d1', Math.abs(i - fl._activeLine) === 1)
-          setStageChatStamp(row, lines[i], !reading && i === fl._activeLine)
         }
       })
     }
@@ -1537,10 +1209,8 @@ export function mountSourcePlayer(root, options = {}) {
         if (!row) continue
         row.classList.toggle('on', i === index)
         row.classList.toggle('d1', Math.abs(i - index) === 1)
-        if (i !== index) row.classList.remove('stage-lyric-sung')
         row.setAttribute('aria-current', String(i === index))
         row.tabIndex = i === Math.max(0, index) ? 0 : -1
-        setStageChatStamp(row, lines[i], !reading && i === index)
       }
       fl._activeLine = index
     }
@@ -1566,23 +1236,6 @@ export function mountSourcePlayer(root, options = {}) {
     }
   }
 
-  // 对话舞台的时间嵌在已可跳转的当前气泡中，旧气泡不保留额外标记。
-  function setStageChatStamp(row, line, show) {
-    let stamp = row.querySelector('.stage-chat-stamp')
-    if (!show) {
-      stamp?.remove()
-      return
-    }
-    if (!stamp) {
-      stamp = document.createElement('span')
-      stamp.className = 'stage-chat-stamp'
-      stamp.setAttribute('aria-hidden', 'true')
-      row.appendChild(stamp)
-    }
-    const seconds = stageLyricPosition(line.t)
-    updateClockLabel(stamp, fmt(Math.max(0, seconds)))
-  }
-
   // 媒体时钟只驱动当前可见的进度条、唱句、频谱与桌面快照。
   function renderClock(refreshLyrics = false) {
     const duration = currentDuration()
@@ -1590,19 +1243,17 @@ export function mountSourcePlayer(root, options = {}) {
     const lines = fsLinesFor(state.idx)
     const current = TRACKS[state.idx]
     const reading = lyricsReadOnly()
-    const index = reading ? -1 : lyricIndexAt(lines, stageLyricTime(state.t))
-    state.capsuleLyric = current
-      ? catalogLyrics?.[index]?.o || current.title
-      : ''
-    syncStagePractice(index)
+    const index = reading ? -1 : lyricIndexAt(lines, state.t)
+    state.capsuleLyric = current ? lines[index]?.o || current.title : ''
     const key = state.idx + ':' + !!catalogLyrics + ':' + reading + ':' + index
-    audio.setSpectrumPlayback({
-      playing: state.playing,
-      time: state.t,
-      duration,
-      seed: state.idx,
-      demo: false,
-    })
+    if (!state.stage)
+      audio.setSpectrumPlayback({
+        playing: state.playing,
+        time: state.t,
+        duration,
+        seed: state.idx,
+        demo: false,
+      })
     players().forEach(p => {
       const surface = p.querySelector(state.stage ? '.fs-dock' : '.win-bottom')
       if (surface) {
@@ -1625,8 +1276,8 @@ export function mountSourcePlayer(root, options = {}) {
         if (state.stage)
           updateStageLyrics(
             p.querySelector('[data-fs-lyrics]'),
-            catalogLyrics || noLines,
-            catalogLyrics ? index : -1,
+            lines,
+            index,
             !state._lyrKey
           )
         else if (state[nowPlayingKey()])
@@ -1864,13 +1515,8 @@ export function mountSourcePlayer(root, options = {}) {
 
     renderClock(true)
   }
-  // 媒体结束事件也处理停在文件尾部的 B 点，再考虑队列是否续播。
+  // 曲目播完后按现有队列和循环规则决定重播、续播或暂停。
   function finishPlayback() {
-    if (state.stageLoop?.end != null && stageCanSeek()) {
-      seekTo(state.stageLoop.start, true, state.idx)
-      setPlaying(true)
-      return
-    }
     if (state.repeat === 2) {
       seekTo(0)
       setPlaying(true)
@@ -1905,11 +1551,7 @@ export function mountSourcePlayer(root, options = {}) {
     const local = track.localAudio
     if (!isPlayableTrack(track)) return
     if (source) {
-      if (
-        !lyricRequest &&
-        (catalogLyricsStatus === 'idle' || catalogLyricsStatus === 'error')
-      )
-        void loadCatalogLyrics(source)
+      if (!catalogLyrics && !lyricRequest) void loadCatalogLyrics(source)
       void audio.play(
         source,
         isLinkedMusicPlatform(source.platform)
@@ -1928,7 +1570,6 @@ export function mountSourcePlayer(root, options = {}) {
     if (!TRACKS[state.idx]?.catalog) return
     const shouldPlay = resume && (state.playing || state.audioLoading)
     state.resumeTime = state.resumeTime || audio.position() || state.t
-    clearStageLoop(false)
     audio.reset()
     state.streamDuration = 0
     state.playing = false
@@ -1940,10 +1581,8 @@ export function mountSourcePlayer(root, options = {}) {
   // 歌词区域改变尺寸时只重新定位当前句，不重绘首页、音频控件或整座舞台。
   function alignStageLyrics() {
     if (!state.stage) return
-    const lines = catalogLyrics || noLines
-    const index = lyricsReadOnly()
-      ? -1
-      : lyricIndexAt(lines, stageLyricTime(state.t))
+    const lines = fsLinesFor(state.idx)
+    const index = lyricsReadOnly() ? -1 : lyricIndexAt(lines, state.t)
     updateStageLyrics(
       root.querySelector('[data-fs-lyrics]'),
       lines,
@@ -1982,7 +1621,6 @@ export function mountSourcePlayer(root, options = {}) {
     })
     state.stage = false
     state.fsQ = false
-    clearStageLoop(false)
     render()
     if (!state.settings.motion || stageMotionPreference.matches) return
     players().forEach(function (p) {
@@ -2039,19 +1677,16 @@ export function mountSourcePlayer(root, options = {}) {
     lyricRequest?.abort()
     lyricRequest = undefined
     catalogLyrics = null
-    catalogLyricsStatus = TRACKS[i].catalog ? 'idle' : 'empty'
     hasTimedLyrics = false
     state.hasRomanization = false
     state.resumeTime = 0
-    clearStageLoop(false)
     state.idx = i
-    restoreStageTrackNotes()
     state.queuePosition =
       state.queue[position] === i ? position : state.queue.indexOf(i)
     state.t = continuous?.time ?? 0
     render()
     if (autoplay) setPlaying(true)
-    if (TRACKS[i].catalog && !lyricRequest && catalogLyricsStatus === 'idle')
+    if (TRACKS[i].catalog && !lyricRequest)
       void loadCatalogLyrics(TRACKS[i].catalog)
     if (i !== old && TRACKS[old]) {
       var d = dir || (i > old ? 1 : -1)
@@ -2254,12 +1889,10 @@ export function mountSourcePlayer(root, options = {}) {
       // 行按钮的点击与回车都用真实音频的媒体时钟定位。
       function seekLine(j) {
         if (lyricsReadOnly()) return
-        const line = catalogLyrics?.[j]
-        if (!line) return
+        var lines = fsLinesFor(state.idx)
+        if (!lines[j]) return
         resumeFollowing()
-        seekTo(
-          Math.min(currentDuration() - 0.3, stageLyricPosition(line.t) + 0.02)
-        )
+        seekTo(Math.min(currentDuration() - 0.3, lines[j].t + 0.02))
       }
       // 浏览时按可视区域中心选择定位句，供拖动与键盘共用。
       function centreLine() {
@@ -2283,7 +1916,7 @@ export function mountSourcePlayer(root, options = {}) {
       }
       // 手动滚动暂停跟随并显示回到当前入口；键盘焦点停留期间不抢读词位置。
       function browse() {
-        if (lyricsReadOnly() || !catalogLyrics) return
+        if (lyricsReadOnly()) return
         state._lyrHoldUntil = Date.now() + 3200
         if (returnButton) returnButton.hidden = false
         var j = centreLine()
@@ -2296,9 +1929,7 @@ export function mountSourcePlayer(root, options = {}) {
         if (chip && col) {
           var lines = fsLinesFor(state.idx)
           if (lines[j]) {
-            chip.querySelector('[data-lyrseek-t]').textContent = fmt(
-              Math.max(0, stageLyricPosition(lines[j].t))
-            )
+            chip.querySelector('[data-lyrseek-t]').textContent = fmt(lines[j].t)
             chip._j = j
             var colR = col.getBoundingClientRect(),
               lnR = lyricRow(fl, j).getBoundingClientRect()
@@ -2342,7 +1973,7 @@ export function mountSourcePlayer(root, options = {}) {
         if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
         event.preventDefault()
         event.stopPropagation()
-        const count = catalogLyrics?.length ?? 0
+        const count = fsLinesFor(state.idx).length
         const next =
           event.key === 'Home'
             ? 0
@@ -2897,7 +2528,7 @@ export function mountSourcePlayer(root, options = {}) {
       dur: currentDuration(),
     }
     const lines = lyricsReadOnly() ? [] : fsLinesFor(state.idx)
-    const lyricIndex = Math.max(0, lyricIndexAt(lines, stageLyricTime(state.t)))
+    const lyricIndex = Math.max(0, lyricIndexAt(lines, state.t))
     const lyricOffset = Math.max(0, lyricIndex - 1)
     return {
       track,
@@ -2964,7 +2595,6 @@ export function mountSourcePlayer(root, options = {}) {
     stageRequest?.abort()
     state.stageLoading = false
     lyricRequest?.abort()
-    clearStageLoop(false)
     radio.reset()
     audio.destroy()
     cleanups.forEach(cleanup => cleanup())
@@ -3052,11 +2682,6 @@ export function mountSourcePlayer(root, options = {}) {
     if (stageTrigger?.isConnected) stageTrigger.focus({ preventScroll: true })
     stageTrigger = undefined
   }
-
-  // 舞台视觉消费者在订阅释放后交还同一个现有音频分析服务。
-  function subscribeStageSpectrum(listener) {
-    return audio.subscribeStageSpectrum(listener)
-  }
   return {
     getSnapshot,
     dispatch,
@@ -3069,17 +2694,6 @@ export function mountSourcePlayer(root, options = {}) {
     reloadPlayback,
     setOutputDevice: audio.setOutputDevice,
     alignStageLyrics,
-    subscribeStageSpectrum,
-    seekStage,
-    getStageLyricRange,
-    setStageLyricOffset,
-    addStageBookmark,
-    removeStageBookmark,
-    setStageLoopPoint,
-    setStageLoopRange,
-    loopStageLyric,
-    clearStageLoop,
-    retryStageLyrics,
     openStage,
     closeStage,
     playTracks,

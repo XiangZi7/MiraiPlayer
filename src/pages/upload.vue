@@ -1,7 +1,16 @@
 <script setup lang="ts">
-import { computed, onActivated, reactive, toRefs } from 'vue'
+import {
+  computed,
+  onActivated,
+  reactive,
+  toRefs,
+  useTemplateRef,
+  watch,
+} from 'vue'
+import { Icon } from '@iconify/vue/offline'
 import BaseButton from '@/components/ui/BaseButton.vue'
-import PlayerTabs from '@/components/player/PlayerTabs.vue'
+import { uiIcons } from '@/components/ui/icon-data'
+import ContentImportHeader from '@/components/player/ContentImportHeader.vue'
 import TrackList from '@/components/player/TrackList.vue'
 import { usePlayer } from '@/composables/usePlayer'
 import { isNativeStorageSupported } from '@/services/storage'
@@ -16,19 +25,63 @@ const view = reactive({
   picking: null as 'files' | 'folder' | null,
   // 查询原生登记库时显示内容加载。
   reading: false,
+  // 默认收起手动登记，保留已输入的资料。
+  manualOpen: false,
+  // 仅筛选当前本机曲库，无需写入全局搜索。
+  query: '',
 })
+// 使用真实曲库位置，让统一列表继续处理播放、菜单和排序。
 const uploadedIndices = computed(() =>
   tracks.map((_, index) => index).filter(index => tracks[index]!.mine)
 )
+// 按当前原生文件或网页会话的可用状态统计可播放的曲目。
 const available = computed(
   () =>
     uploadedIndices.value.filter(index => tracks[index]?.localAudio?.available)
       .length
 )
-const { uploads, upAdded, upMsg } = toRefs(state)
+// 桌面端只统计已登记但当前无法访问的文件。
+const unavailable = computed(() =>
+  native
+    ? uploadedIndices.value.filter(index => {
+        const audio = tracks[index]?.localAudio
+        return audio && !audio.available
+      }).length
+    : 0
+)
+const { uploads, upMsg } = toRefs(state)
+// 只有尚未登记且持有文件的队列项可以加入曲库。
 const pendingFiles = computed(
   () => uploads.value.filter(item => !!item.file && !item.added).length
 )
+const librarySearch = useTemplateRef<HTMLInputElement>('librarySearch')
+const keyword = computed(() =>
+  view.query.normalize('NFKC').trim().toLowerCase()
+)
+// 与歌单内搜索一致，按歌名、歌手和专辑匹配，并保留曲目的原索引。
+const matchingIndices = computed(() => {
+  if (!keyword.value) return uploadedIndices.value
+  const words = keyword.value.split(/\s+/)
+  return uploadedIndices.value.filter(index => {
+    const track = tracks[index]!
+    const text = [track.title, track.artist, track.album]
+      .join(' ')
+      .normalize('NFKC')
+      .toLowerCase()
+    return words.every(word => text.includes(word))
+  })
+})
+
+// 新的搜索词应从匹配列表的第一页显示。
+watch(keyword, () => {
+  state.pg.up = 1
+})
+
+// 清空筛选时把键盘焦点交还给输入框。
+function clearLibrarySearch(): void {
+  view.query = ''
+  librarySearch.value?.focus({ preventScroll: true })
+}
 
 // 原生选择器只返回此次允许的文件资料，取消时保持原有曲库。
 async function chooseAudio(kind: 'files' | 'folder'): Promise<void> {
@@ -71,124 +124,81 @@ onActivated(() => refreshLocalFiles())
 </script>
 
 <template>
-  <!-- upload 页面：保留原稿内容区域与交互顺序。 -->
   <div
     class="page-panel import-files hidden"
     data-panel="upload"
+    :data-motion-off="!state.settings.motion ? '' : undefined"
   >
-    <div class="pg-head">
-      <h3>本地曲目</h3>
-      <p>
-        {{
-          native
-            ? '选择音频文件或文件夹，原文件留在原处，可从音乐库播放。'
-            : '选择或拖入音频文件，可在当前网页播放。重新载入后需要再次选择。'
-        }}
-      </p>
-    </div>
-    <!-- 页面分类与排序组件：复用公共标签条和原稿滑动胶囊。 -->
-    <PlayerTabs
-      class="pg-tabs mt-[16px] inline-flex max-w-[100%] flex-wrap gap-[4px] rounded-full p-[4px]"
-      role="tablist"
-      aria-label="内容导入分类"
-      hook="data-src-tab"
-      :options="[
-        { label: '平台对接', value: 'connect' },
-        { label: '本地曲目', value: 'upload' },
-        { label: '下载管理', value: 'downloads' },
-      ]"
-    />
-    <template v-if="native">
-      <div class="up-drop mt-4 rounded-[18px] px-5 py-7 text-center">
-        <b>选择本机音频</b>
-        <p class="mt-2 text-[13px] text-white/65">
-          支持 MP3、FLAC、AAC、M4A、WAV、OGG、OPUS，可一并读取子文件夹。
-        </p>
-        <div class="up-pickrow flex flex-wrap justify-center gap-2">
-          <BaseButton
-            class="banner-play min-h-[38px] rounded-full px-[18px] text-[13px] font-extrabold"
-            data-native-local-pick
-            :loading="view.picking === 'files'"
-            :disabled="!!view.picking"
-            @click="chooseAudio('files')"
-            >选择文件</BaseButton
-          >
-          <BaseButton
-            class="up-ghostbtn min-h-[38px] rounded-full px-[18px] text-[13px] font-extrabold"
-            :loading="view.picking === 'folder'"
-            :disabled="!!view.picking"
-            @click="chooseAudio('folder')"
-            >选择文件夹</BaseButton
-          >
-        </div>
-      </div>
-      <div class="mt-5 flex flex-wrap items-center justify-between gap-2">
-        <h4 class="import-section-title">
-          本机曲库 · {{ available }} 首可播放
-        </h4>
-        <BaseButton
-          class="up-ghostbtn min-h-8 rounded-full px-3 text-xs font-semibold"
-          :disabled="view.reading"
-          @click="refreshLocalFiles(true)"
-          >检查文件</BaseButton
-        >
-      </div>
-      <div
-        v-if="view.reading && !uploadedIndices.length"
-        class="grid min-h-36 place-items-center text-[13px]"
-        role="status"
-      >
-        正在读取本机曲库…
-      </div>
-      <TrackList
-        v-else
-        :indices="uploadedIndices"
-        list-key="up"
-        play-as-queue
-        empty-art="/images/pop-boombox.webp"
-        empty="选择音频以加入本机曲库。"
-      />
-    </template>
-    <template v-else>
-      <div
-        class="up-drop mt-[16px] rounded-[18px] p-[26px_18px] text-center"
-        data-drop
-      >
-        <!-- 波普贴纸：黄星压在上传框右上角。 -->
+    <ContentImportHeader title="本地曲目" />
+
+    <section
+      class="local-import-card mt-4 flex flex-wrap items-center justify-between gap-4 rounded-2xl p-4"
+      aria-labelledby="local-import-title"
+      :data-drop="native ? undefined : ''"
+    >
+      <div class="flex min-w-0 flex-[1_1_16rem] items-start gap-3">
         <span
-          class="up-drop-star pop-sticker"
-          style="--pop-sticker-angle: 10deg"
-          aria-hidden="true"
+          class="local-icon grid size-10 shrink-0 place-items-center rounded-xl"
         >
-          <svg viewBox="0 0 24 24">
-            <path
-              class="sticker-halo"
-              d="M12 1.8l3.1 6.6 7.2.8-5.3 4.9 1.4 7.1L12 17.7l-6.4 3.5 1.4-7.1-5.3-4.9 7.2-.8z"
-            />
-            <path
-              class="sticker-star"
-              d="M12 1.8l3.1 6.6 7.2.8-5.3 4.9 1.4 7.1L12 17.7l-6.4 3.5 1.4-7.1-5.3-4.9 7.2-.8z"
-            />
-          </svg>
+          <Icon
+            :icon="uiIcons.music"
+            class="size-5"
+            aria-hidden="true"
+          />
         </span>
-        <b>把音频文件或整个文件夹拖到这里</b>
-        <p>
-          可选择 MP3、FLAC、AAC、M4A、WAV、OGG、OPUS
-          及子文件夹，播放取决于浏览器支持的编码。
-        </p>
-        <div class="up-pickrow flex flex-wrap justify-center gap-[9px]">
-          <!-- 页面操作按钮：选择文件。 -->
-          <BaseButton
-            class="banner-play inline-flex min-h-[38px] items-center gap-[8px] rounded-full border-none p-[9px_18px] text-[13px] font-extrabold"
-            data-pick-files
-            >选择文件</BaseButton
-          ><!-- 页面操作按钮：选择文件夹。 -->
-          <BaseButton
-            class="up-ghostbtn min-h-[38px] rounded-full p-[9px_18px] text-[13px] font-extrabold"
-            data-pick-dir
-            >选择文件夹</BaseButton
+        <div class="min-w-0">
+          <h4
+            id="local-import-title"
+            class="text-sm leading-5 font-bold"
           >
+            添加本地音频
+          </h4>
+          <p class="mt-1 text-xs leading-[18px] text-white/75">
+            <template v-if="native">
+              可选择多个文件或整个文件夹，原文件留在原处。
+            </template>
+            <template v-else>
+              <span class="local-drop-idle"
+                >可以选择或拖入音频文件及文件夹。</span
+              >
+              <span class="local-drop-active">松开以添加到导入队列。</span>
+            </template>
+          </p>
+          <p class="mt-1 text-xs leading-[18px] text-white/65">
+            MP3、FLAC、AAC、M4A、WAV、OGG、OPUS
+            <span
+              v-if="!native"
+              class="block"
+              >网页重新载入后需重新选择。</span
+            >
+          </p>
         </div>
+      </div>
+      <div class="local-import-actions flex flex-wrap gap-2">
+        <BaseButton
+          icon="file-plus"
+          class="banner-play local-action"
+          :data-native-local-pick="native ? '' : undefined"
+          :data-pick-files="native ? undefined : ''"
+          :loading="view.picking === 'files'"
+          :disabled="!!view.picking"
+          @click="native && chooseAudio('files')"
+        >
+          选择文件
+        </BaseButton>
+        <BaseButton
+          icon="folder-open"
+          class="up-ghostbtn local-action"
+          :data-native-local-folder-pick="native ? '' : undefined"
+          :data-pick-dir="native ? undefined : ''"
+          :loading="view.picking === 'folder'"
+          :disabled="!!view.picking"
+          @click="native && chooseAudio('folder')"
+        >
+          选择文件夹
+        </BaseButton>
+      </div>
+      <template v-if="!native">
         <input
           type="file"
           data-file-input
@@ -202,156 +212,504 @@ onActivated(() => refreshLocalFiles())
           webkitdirectory
           hidden
         />
-      </div>
-      <div
-        class="lib-stats mt-[16px] grid grid-cols-[repeat(4,1fr)] gap-[10px]"
-      >
-        <div>
-          <b>{{ uploads.length }}</b><span>队列文件</span>
+      </template>
+    </section>
+
+    <section
+      v-if="!native && uploads.length"
+      class="mt-5"
+      aria-labelledby="local-queue-title"
+    >
+      <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h4
+            id="local-queue-title"
+            class="text-sm leading-5 font-bold"
+          >
+            导入队列
+          </h4>
+          <p class="text-xs leading-[18px] text-white/65">
+            {{
+              pendingFiles
+                ? `${pendingFiles} 个文件待加入`
+                : '所有文件已加入曲库'
+            }}
+          </p>
         </div>
-        <div>
-          <b>{{ available }}</b><span>本机音频</span>
-        </div>
-        <div>
-          <b>{{ pendingFiles }}</b
-          ><span>待加入曲库</span>
-        </div>
-        <div><b class="stat-text">本次会话</b><span>保留时长</span></div>
-      </div>
-      <div class="mt-5 flex flex-wrap items-center justify-between gap-2">
-        <h4 class="import-section-title">导入队列</h4>
         <BaseButton
-          v-if="uploads.length"
           icon="plus"
-          class="up-ghostbtn inline-flex min-h-8 items-center gap-1.5 rounded-full px-3 text-xs font-semibold"
+          class="up-ghostbtn local-action local-action--compact"
           :disabled="!pendingFiles"
           @click="controller()?.addUploadToLibrary()"
-          >全部加入</BaseButton
         >
+          全部加入
+        </BaseButton>
       </div>
-      <!-- 本地文件队列：展示真实文件名与大小，加入同一曲库。 -->
-      <div>
-        <div
+      <ul class="m-0 grid list-none gap-2 p-0">
+        <li
           v-for="(file, index) in uploads"
           :key="index"
-          class="file-row mb-[7px] flex items-center gap-[11px] rounded-[13px] border border-transparent p-[9px_11px]"
+          class="file-row flex items-center gap-3 rounded-[13px] border border-transparent px-3 py-2"
         >
-          <span class="fi">♪</span
-          ><span class="it"
-            ><b>{{ file.name }}</b
-            ><span
-              >{{ file.folder ? '文件夹「' + file.folder + '」 · ' : ''
-              }}{{ file.size }} · {{ file.ext || 'AUDIO' }}</span
-            ></span
-          ><!-- 页面操作按钮：复用公共按钮的点击、禁用与加载语义。 -->
-          <BaseButton
-            class="imp-pick min-h-[30px] flex-none rounded-full p-[6px_12px] text-[11.5px] font-extrabold"
-            :class="{ on: file.added }"
-            :disabled="file.added"
-            @click="controller()?.addUploadToLibrary(index)"
-            >{{ file.added ? '已加入' : '加入曲库' }}</BaseButton
+          <span class="fi">
+            <Icon
+              :icon="uiIcons.music"
+              class="size-4"
+              aria-hidden="true"
+            />
+          </span>
+          <div class="it">
+            <b :title="file.name">{{ file.name }}</b>
+            <span class="block truncate">
+              {{ file.folder ? `文件夹「${file.folder}」 · ` : ''
+              }}{{ file.size }} ·
+              {{ file.ext || '音频' }}
+            </span>
+          </div>
+          <span
+            v-if="file.added"
+            class="inline-flex shrink-0 items-center gap-1 text-xs leading-5 text-emerald-200"
           >
+            <Icon
+              :icon="uiIcons.check"
+              class="size-4"
+              aria-hidden="true"
+            />
+            已加入
+          </span>
+          <BaseButton
+            v-else
+            class="up-ghostbtn local-action local-action--compact shrink-0"
+            @click="controller()?.addUploadToLibrary(index)"
+          >
+            加入曲库
+          </BaseButton>
+        </li>
+      </ul>
+    </section>
+
+    <section
+      class="local-library mt-5"
+      aria-labelledby="local-library-title"
+    >
+      <div class="mb-2 flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <h4
+              id="local-library-title"
+              class="text-sm leading-5 font-bold"
+            >
+              本机曲库
+            </h4>
+            <p
+              v-if="uploadedIndices.length"
+              class="text-xs leading-[18px] text-white/70"
+            >
+              {{ uploadedIndices.length }} 首 · {{ available }} 首可播放
+            </p>
+          </div>
+          <p
+            v-if="unavailable"
+            class="mt-1 text-xs leading-[18px] text-white/75"
+          >
+            {{ unavailable }} 首文件不可用，可在曲目菜单中重新定位。
+          </p>
         </div>
-      </div>
-      <!-- 导入队列空态：复用收音机波普贴纸，配合文案说明登记入口。 -->
-      <div
-        v-if="!uploads.length"
-        class="flex min-h-35 flex-col items-center justify-center gap-3 px-4 py-4 text-center text-[12.5px] text-white/65"
-        data-empty-state
-      >
-        <img
-          class="pop-sticker pop-sticker--framed size-28 rounded-2xl object-cover"
-          style="--pop-sticker-angle: -3deg"
-          src="/images/pop-boombox.webp"
-          alt=""
-          loading="lazy"
-          decoding="async"
-        />
-        <p>选择音频文件后，可从队列加入本机曲库。</p>
-      </div>
-      <h4 class="import-section-title">手动登记曲目信息</h4>
-      <form
-        class="up-form grid items-end gap-2"
-        @submit.prevent
-      >
-        <label
-          >歌名 <span class="text-white/55">（必填）</span>
-          <input
-            type="text"
-            data-up-title
-            aria-required="true"
-          />
-        </label>
-        <label
-          >歌手<input
-            type="text"
-            data-up-artist
-        /></label>
-        <label
-          >专辑<input
-            type="text"
-            data-up-album
-        /></label>
-        <!-- 页面操作按钮：加入音乐库。 -->
         <BaseButton
-          type="submit"
-          class="up-add min-h-[38px] rounded-[11px] border-none bg-white px-4 font-bold whitespace-nowrap"
-          data-up-add
-          >登记曲目</BaseButton
+          v-if="native"
+          icon="refresh-cw"
+          class="up-ghostbtn local-action local-action--compact"
+          :loading="view.reading && !!uploadedIndices.length"
+          :disabled="view.reading"
+          @click="refreshLocalFiles(true)"
         >
-      </form>
-      <div
-        v-if="upMsg"
-        class="src-note mt-2"
-      >
-        {{ upMsg }}
+          检查文件
+        </BaseButton>
       </div>
-      <h4 class="import-section-title">
-        本机曲库 · <span>{{ upAdded }}</span> 首
-      </h4>
-      <!-- 歌曲列表组件：统一曲目选择、排序、分页及播放状态。 -->
+      <div
+        v-if="uploadedIndices.length"
+        class="local-library-search mb-2 flex max-w-sm items-center gap-2 rounded-[11px] px-3"
+        role="search"
+        aria-label="本机曲库搜索"
+      >
+        <Icon
+          :icon="uiIcons.search"
+          class="size-4 shrink-0 text-white/65"
+          aria-hidden="true"
+        />
+        <input
+          ref="librarySearch"
+          v-model="view.query"
+          data-local-library-search
+          class="min-h-9 min-w-0 flex-1 bg-transparent text-[13px] leading-5 placeholder:text-white/65"
+          type="search"
+          placeholder="搜索歌名、歌手或专辑"
+          aria-label="搜索本机曲库中的歌名、歌手或专辑"
+          autocomplete="off"
+        />
+        <BaseButton
+          v-if="view.query"
+          icon="x"
+          class="local-search-clear -mr-1.5 grid size-7 shrink-0 place-items-center rounded-full text-white/75 hover:bg-white/10 hover:text-white"
+          data-local-library-search-clear
+          aria-label="清空本机曲库搜索"
+          @click="clearLibrarySearch"
+        />
+      </div>
+      <div
+        v-if="view.reading && !uploadedIndices.length"
+        class="local-library-empty flex min-h-20 items-center justify-center gap-2 rounded-[13px] p-3 text-xs text-white/75"
+        role="status"
+      >
+        <Icon
+          :icon="uiIcons['loader-circle']"
+          class="local-loading-icon size-4 motion-safe:animate-spin"
+          aria-hidden="true"
+        />
+        正在读取本机曲库…
+      </div>
       <TrackList
-        :indices="uploadedIndices"
+        v-else-if="matchingIndices.length"
+        :indices="matchingIndices"
         list-key="up"
         play-as-queue
-        empty-art="/images/pop-radio.webp"
-        empty="暂无已登记曲目"
       />
-    </template>
+      <div
+        v-else-if="uploadedIndices.length"
+        class="local-library-empty local-library-no-results rounded-[13px] px-3 py-4"
+        data-empty-state
+        role="status"
+      >
+        <p class="text-[13px] leading-5 font-semibold">没有匹配的曲目</p>
+        <p class="text-xs leading-[18px] text-white/70">
+          换个关键词，或清空搜索查看全部曲目。
+        </p>
+      </div>
+      <div
+        v-else
+        class="local-library-empty flex items-center gap-3 rounded-[13px] p-3"
+        data-empty-state
+      >
+        <span
+          class="local-icon grid size-9 shrink-0 place-items-center rounded-[10px]"
+        >
+          <Icon
+            :icon="uiIcons.list"
+            class="size-4"
+            aria-hidden="true"
+          />
+        </span>
+        <div class="min-w-0">
+          <p class="text-[13px] leading-5 font-semibold">曲库还没有曲目</p>
+          <p class="text-xs leading-[18px] text-white/70">
+            {{
+              native
+                ? '在上方选择音频文件或文件夹，即可加入曲库。'
+                : '选择音频后，在导入队列点击「加入曲库」。'
+            }}
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <div
+      v-if="!native"
+      class="my-4 border-t border-white/10 pt-2"
+    >
+      <BaseButton
+        icon="pencil"
+        class="local-manual-toggle flex min-h-9 w-full items-center gap-2 rounded-lg px-2 text-left text-[13px] leading-5 font-semibold text-white/80"
+        data-local-manual-toggle
+        :aria-expanded="view.manualOpen"
+        aria-controls="local-manual-entry"
+        @click="view.manualOpen = !view.manualOpen"
+      >
+        <span class="grow">手动登记曲目信息</span>
+        <Icon
+          :icon="uiIcons['chevron-right']"
+          class="local-manual-chevron size-4 shrink-0"
+          aria-hidden="true"
+        />
+      </BaseButton>
+      <Transition
+        name="local-disclosure"
+        :css="state.settings.motion"
+      >
+        <div
+          v-show="view.manualOpen"
+          id="local-manual-entry"
+          class="px-2 pt-2"
+          :inert="!view.manualOpen"
+        >
+          <p class="mb-3 text-xs leading-[18px] text-white/70">
+            此处仅登记歌曲资料。要播放曲目，请通过上方入口添加音频文件。
+          </p>
+          <form
+            class="up-form grid items-end gap-2"
+            @submit.prevent
+          >
+            <label>
+              歌名 <span class="text-white/70">（必填）</span>
+              <input
+                type="text"
+                data-up-title
+                aria-required="true"
+              />
+            </label>
+            <label>
+              歌手
+              <input
+                type="text"
+                data-up-artist
+              />
+            </label>
+            <label>
+              专辑
+              <input
+                type="text"
+                data-up-album
+              />
+            </label>
+            <BaseButton
+              type="submit"
+              icon="plus"
+              class="up-add local-action rounded-[11px] border-none bg-white"
+              data-up-add
+            >
+              登记曲目
+            </BaseButton>
+          </form>
+          <p
+            class="src-note"
+            :class="{ 'mt-2': upMsg }"
+            role="status"
+          >
+            {{ upMsg }}
+          </p>
+        </div>
+      </Transition>
+    </div>
   </div>
 </template>
 
 <style scoped>
-/* 页头标题与首页版块标题同规格。 */
-.pg-head h3 {
-  font-size: 17px;
+.local-import-card {
+  border: 1px solid rgb(255 255 255 / 13%);
+  background:
+    radial-gradient(
+      ellipse at top left,
+      rgb(140 146 234 / 13%),
+      transparent 65%
+    ),
+    rgb(29 29 39 / 78%);
+  box-shadow: 0 8px 22px rgb(0 0 0 / 13%);
+  backdrop-filter: blur(16px);
+  transition: border-color 160ms ease;
 }
-/* 上传框作贴纸定位锚点，虚线框本体与拖拽状态不变。 */
-.up-drop {
-  position: relative;
+
+.liquid-win .local-import-card {
+  border-color: rgb(226 230 255 / 25%);
+  background:
+    radial-gradient(
+      ellipse at top left,
+      rgb(143 157 248 / 21%),
+      transparent 63%
+    ),
+    linear-gradient(155deg, rgb(77 81 113 / 42%), rgb(23 24 37 / 73%));
+  box-shadow:
+    inset 0 1px 0 rgb(248 249 255 / 14%),
+    0 8px 22px rgb(0 0 0 / 17%);
+  backdrop-filter: blur(20px) saturate(145%);
 }
-/* 星星贴纸：外圈白星作贴纸白边，内星黄底粗黑描边；倾斜与投影走共享 .pop-sticker。 */
-.up-drop-star {
-  position: absolute;
-  top: -13px;
-  right: 22px;
-  z-index: 1;
-  width: 36px;
-  height: 36px;
+
+.local-import-card.drag {
+  border-color: rgb(190 210 255 / 80%);
+  box-shadow:
+    inset 0 0 0 1px rgb(190 210 255 / 38%),
+    0 8px 22px rgb(0 0 0 / 17%);
 }
-.up-drop-star svg {
-  display: block;
-  width: 100%;
-  height: 100%;
+
+.local-drop-active,
+.local-import-card.drag .local-drop-idle {
+  display: none;
 }
-.up-drop-star .sticker-halo {
-  fill: #fff;
+
+.local-import-card.drag .local-drop-active {
+  display: inline;
 }
-.up-drop-star .sticker-star {
-  fill: var(--pop-yellow);
-  stroke: var(--pop-ink);
-  stroke-width: 1.4;
-  transform: scale(0.76);
-  transform-origin: center;
+
+.local-icon {
+  border: 1px solid rgb(218 224 255 / 15%);
+  background: rgb(177 187 255 / 12%);
+  color: #e1e7ff;
+}
+
+.liquid-win .local-icon {
+  border-color: rgb(218 224 255 / 28%);
+  background: linear-gradient(
+    160deg,
+    rgb(177 187 255 / 24%),
+    rgb(177 187 255 / 9%)
+  );
+  box-shadow: inset 0 1px 0 rgb(248 249 255 / 12%);
+}
+
+.local-action {
+  display: inline-flex;
+  min-height: 38px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 14px;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 20px;
+  white-space: nowrap;
+  transition:
+    filter 140ms ease,
+    transform 140ms ease;
+}
+
+.local-action:not(.up-add) {
+  border-radius: 999px;
+}
+
+.local-action--compact {
+  min-height: 34px;
+  padding: 5px 11px;
+  font-size: 12px;
+}
+
+.local-action:disabled {
+  cursor: default;
+  opacity: 0.65;
+}
+
+.local-action:enabled:hover {
+  filter: brightness(1.12);
+}
+
+.local-action:enabled:active {
+  transform: translateY(1px);
+}
+
+.local-action:focus-visible,
+.local-manual-toggle:focus-visible,
+.local-search-clear:focus-visible,
+.local-library-search:has(input:focus-visible) {
+  outline: 2px solid #dce4ff;
+  outline-offset: 2px;
+}
+
+.local-library-search {
+  border: 1px solid rgb(255 255 255 / 15%);
+  background: rgb(255 255 255 / 6%);
+}
+
+.liquid-win .local-library-search {
+  border-color: rgb(235 238 255 / 22%);
+  background: linear-gradient(
+    155deg,
+    rgb(219 227 255 / 14%),
+    rgb(219 227 255 / 5%)
+  );
+}
+
+.local-library-search input {
+  outline: none;
+}
+
+.local-library-search input::-webkit-search-cancel-button {
+  appearance: none;
+}
+
+.local-library-empty {
+  border: 1px solid rgb(255 255 255 / 9%);
+  background: rgb(255 255 255 / 4%);
+}
+
+.liquid-win .local-library-empty {
+  border-color: rgb(235 238 255 / 17%);
+  background: linear-gradient(
+    155deg,
+    rgb(219 227 255 / 11%),
+    rgb(219 227 255 / 4%)
+  );
+  box-shadow: inset 0 1px 0 rgb(248 249 255 / 8%);
+}
+
+.local-manual-toggle {
+  transition:
+    background-color 160ms ease,
+    color 160ms ease;
+}
+
+.local-manual-toggle:hover {
+  background: rgb(255 255 255 / 7%);
+  color: #fff;
+}
+
+.local-manual-chevron {
+  transition: transform 160ms ease;
+}
+
+.local-manual-toggle[aria-expanded='true'] .local-manual-chevron {
+  transform: rotate(90deg);
+}
+
+.local-disclosure-enter-active,
+.local-disclosure-leave-active {
+  transition:
+    opacity 180ms ease,
+    transform 180ms ease;
+}
+
+.local-disclosure-enter-from,
+.local-disclosure-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
+}
+
+[data-motion-off]
+  :is(
+    .local-import-card,
+    .local-action,
+    .local-manual-chevron,
+    .local-manual-toggle
+  ) {
+  transition: none;
+}
+
+[data-motion-off] .local-action:active {
+  transform: none;
+}
+
+[data-motion-off] .local-loading-icon {
+  animation: none;
+}
+
+@container (max-width: 480px) {
+  .local-import-actions {
+    width: 100%;
+  }
+
+  .local-import-actions .local-action {
+    flex: 1 0 auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .local-import-card,
+  .local-action,
+  .local-manual-chevron,
+  .local-manual-toggle,
+  .local-disclosure-enter-active,
+  .local-disclosure-leave-active {
+    transition: none;
+  }
+
+  .local-action:active {
+    transform: none;
+  }
 }
 </style>

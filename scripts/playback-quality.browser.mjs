@@ -281,6 +281,7 @@ async function setReducedMotion(reduce) {
 
 const select = query => `document.querySelector(${JSON.stringify(query)})`
 const trigger = select('.win-bottom button[aria-label*="播放音质"]')
+const triggerHint = `(${trigger}?.dataset.tooltip ?? ${trigger}?.dataset.nativeTooltip ?? '')`
 const panel = select('[role="menu"][aria-label*="播放音质"]:not([inert])')
 const option = level => `${panel}?.querySelector('[data-choice="${level}"]')`
 const audio = select('.native-player audio')
@@ -460,7 +461,7 @@ try {
     await click(closePlaylistPicker)
     await wait('扫码与歌单对话框均已关闭', `!${select('dialog[open]')}`)
     await playPlatform('netease')
-    await wait('网易云实际音质来自返回值', `${trigger}?.title.includes('标准')`)
+    await wait('网易云实际音质来自返回值', `${triggerHint}.includes('标准')`)
     const firstPlayback = requests.find(item => item.path.endsWith('/netease/tracks/301/playback'))
     assert.equal(firstPlayback.quality, 'hires')
     assert.equal(firstPlayback.authorization, 'Bearer ' + playbackToken)
@@ -509,7 +510,7 @@ try {
     await click(trigger)
     await click(option('higher'))
     await wait('192 kbps 的较高档位可以点播', `${playing} && ${audio}.src.includes('quality=higher') &&
-      ${trigger}.innerText.trim() === '较高' && ${trigger}.title.includes('192 kbps')`)
+      ${trigger}.innerText.trim() === '较高' && ${triggerHint}.includes('192 kbps')`)
     assert.ok(requests.some(item => item.path.endsWith('/playback') && item.quality === 'higher'))
 
     heldPlayback = Promise.withResolvers()
@@ -528,7 +529,7 @@ try {
     await wait('末项获得焦点', `document.activeElement?.dataset.choice === 'dolby'`)
     await press('Enter', 13)
     await wait('不可播响应不会保留旧音质', `${trigger}.textContent.includes('不可用') &&
-      !${trigger}.title.includes('标准') && ${audio}.paused &&
+      !${triggerHint}.includes('标准') && ${audio}.paused &&
       document.body.innerText.includes('当前曲目没有可用的播放地址')`)
     assert.ok(requests.some(item => item.path.endsWith('/playback') && item.quality === 'dolby'))
     await click(trigger)

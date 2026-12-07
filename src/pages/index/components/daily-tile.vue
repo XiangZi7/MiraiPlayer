@@ -217,7 +217,7 @@ function onPlay(): void {
             'daily-row-motion': playerState.settings.motion,
           }"
           :aria-current="isActive(song) ? 'true' : undefined"
-          :title="song.title + ' · ' + song.artist"
+          :data-tooltip="song.title + ' · ' + song.artist"
           @click="emit('playTrack', position)"
         >
           <span class="daily-row-cover">

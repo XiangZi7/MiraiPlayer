@@ -835,7 +835,8 @@ try {
       data.selectNodeContents(value)
       const iconBox = icon.getBoundingClientRect()
       const dataBox = data.getBoundingClientRect()
-      return marker.getAttribute('title') === 'IP 属地 江苏' &&
+      return (marker.dataset.tooltip ?? marker.dataset.nativeTooltip) === 'IP 属地 江苏' &&
+        !marker.title &&
         marker.getAttribute('aria-label') === 'IP 属地 江苏' &&
         marker.textContent.trim() === '江苏' &&
         iconBox.width > 0 && dataBox.width > 0 && dataBox.left >= iconBox.right - 1

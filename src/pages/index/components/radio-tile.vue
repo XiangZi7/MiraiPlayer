@@ -1,17 +1,44 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, toRefs, useId } from 'vue'
+import { useI18n } from 'vue-i18n'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import { usePlayer } from '@/composables/usePlayer'
 
 const { state, tracks, controller } = usePlayer()
-// 电台种子就是当前曲目，与电台页的种子口径一致。
-const seed = computed(() => tracks[state.idx])
-// 副文案区分播出中、待开启与尚无种子三种状态。
+const { t } = useI18n()
+const { radioOn, settings } = toRefs(state)
+const subtitleId = useId()
+
+// 电台接管队列并在实际播放时，首页波纹才进入播出效果。
+const onAir = computed(
+  () => state.radioOn && state.playing && !state.audioLoading
+)
+
+// 先展示音源状态，再展示正在补入的推荐节目。
+const stationStatus = computed(() => {
+  if (state.audioLoading) return t('radio.loadingPlayback')
+  if (state.playing) return t('radio.live')
+  if (state.catalogStatus === 'unavailable' || state.catalogStatus === 'error')
+    return t('radio.playbackUnavailable')
+  if (state.radioLoading) return t('radio.loadingUpcoming')
+  return t('radio.paused')
+})
+
+// 未开启时提示在线曲目入口。开启后锁定起始曲目，私人 FM 则显示节目类型。
 const subtitle = computed(() => {
-  const track = seed.value
-  if (state.radioOn && track) return '播出中 · 以《' + track.title + '》为种子'
-  if (track) return '以《' + track.title + '》为种子 · ' + track.artist
-  return '选一首歌开启电台'
+  if (!state.radioOn) {
+    const current = tracks[state.idx]
+    return current?.catalog
+      ? `${t('radio.ready')} · ${t('radio.stationTitle', { title: current.title })}`
+      : t('radio.needOnlineSong')
+  }
+
+  const seed = state.radioSeed === null ? undefined : tracks[state.radioSeed]
+  const station =
+    state.radioMode === 'private-fm'
+      ? t('radio.tags.privateFm')
+      : seed && t('radio.stationTitle', { title: seed.title })
+  return station ? `${stationStatus.value} · ${station}` : stationStatus.value
 })
 </script>
 
@@ -19,10 +46,11 @@ const subtitle = computed(() => {
   <BaseButton
     class="tile radio-tile"
     :class="{
-      'radio-live': state.radioOn,
-      'radio-anim': state.settings.motion,
+      'radio-live': onAir,
+      'radio-anim': settings.motion,
     }"
-    aria-label="打开歌曲电台"
+    :aria-label="t('radio.open')"
+    :aria-describedby="subtitleId"
     @click="controller()?.navigate('radio')"
   >
     <!-- 同心波纹：以中心唱片为圆心荡开，播出中且动效允许时缓慢呼吸。 -->
@@ -57,12 +85,13 @@ const subtitle = computed(() => {
         </svg>
       </span>
     </span>
+    <!-- 电台入口的副文案与按钮描述共用，长曲名省略时仍可读到完整状态。 -->
     <span class="radio-text">
-      <b>歌曲电台</b>
-      <span>{{ subtitle }}</span>
+      <b>{{ t('nav.radio') }}</b>
+      <span :id="subtitleId">{{ subtitle }}</span>
     </span>
     <span
-      v-if="state.radioOn"
+      v-if="radioOn"
       class="radio-onair"
       aria-hidden="true"
       ><i></i><i></i><i></i
@@ -171,7 +200,7 @@ const subtitle = computed(() => {
   margin-top: 2px;
   font-size: 12px;
   line-height: 1.45;
-  color: rgb(255 255 255 / 60%);
+  color: rgb(255 255 255 / 70%);
 }
 /* 播出中三柱律动与电台页 ON AIR 同一语言，动效关闭时保持静态三柱。 */
 .radio-onair {
@@ -194,6 +223,9 @@ const subtitle = computed(() => {
 }
 .radio-onair i:nth-child(3) {
   height: 6px;
+}
+.radio-tile:not(.radio-live) .radio-onair {
+  opacity: 0.55;
 }
 .radio-arrow {
   display: grid;

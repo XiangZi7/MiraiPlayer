@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { watch } from 'vue'
+import AppTooltip from '@/components/ui/AppTooltip.vue'
 import { applyInterfaceLanguage } from '@/i18n'
 import { usePlayerStore } from '@/stores/player'
 
@@ -13,4 +14,6 @@ watch(() => state.settings.language, applyInterfaceLanguage, {
 
 <template>
   <RouterView />
+  <!-- 每个播放器窗口只挂一份提示气泡，歌曲、按钮和弹窗共享。 -->
+  <AppTooltip :motion="state.settings.motion" />
 </template>

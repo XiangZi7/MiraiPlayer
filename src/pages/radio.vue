@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import {
   computed,
+  nextTick,
   onDeactivated,
   onUnmounted,
   reactive,
   toRefs,
+  useTemplateRef,
   watch,
 } from 'vue'
 import { useEventListener } from '@vueuse/core'
@@ -13,13 +15,13 @@ import { getNeteaseAccountMode } from '@/api/netease-home'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import TrackRow from '@/components/player/TrackRow.vue'
 import TrackTableHeader from '@/components/player/TrackTableHeader.vue'
-import EmptyState from '@/components/ui/EmptyState.vue'
 import { usePlayer } from '@/composables/usePlayer'
 import {
   accountRecommendationModes,
   useCatalogCapabilities,
 } from '@/composables/useCatalogCapabilities'
 import { artworkColor } from '@/services/player/artwork-color'
+import { isPlayableTrack } from '@/services/player/local-audio'
 import { notify } from '@/services/notification'
 import {
   playbackAccount,
@@ -36,20 +38,41 @@ const canPlayPrivateFm = computed(
 const fmButtonClass =
   'radio-ghost inline-flex min-h-9 max-w-full items-center justify-center gap-2 rounded-full px-3.5 text-xs leading-5 font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/80'
 const privateFmPlaying = computed(() => state.radioMode === 'private-fm')
-const track = computed(() => tracks[state.radioSeed ?? state.idx])
-// 电台片段在真实队列中的起始位置：当前曲之后一位，片段内本地行号加上它就是绝对队列位置。
-const segStart = computed(() => {
-  const queue = state.queue || []
-  return queue.indexOf(state.idx) + 1
-})
-const upcoming = computed(() => {
-  const queue = state.queue || []
-  return queue.slice(segStart.value, segStart.value + 12)
-})
-// 没有种子、队列或在途推荐时，把留白让给统一的选歌入口。
-const needsSeed = computed(
-  () => !track.value && !upcoming.value.length && !state.radioLoading
+const currentTrack = computed(() => tracks[state.idx])
+const canUseCurrent = computed(
+  () => !!currentTrack.value?.catalog && isPlayableTrack(currentTrack.value)
 )
+// 已开启的电台保留原始歌曲，尚未开启时用当前在线歌曲预览。
+const seed = computed(() => {
+  if (state.radioOn && state.radioSeed !== null) return tracks[state.radioSeed]
+  return canUseCurrent.value ? currentTrack.value : undefined
+})
+const track = computed(() =>
+  state.radioOn ? (currentTrack.value ?? seed.value) : seed.value
+)
+// 按真实播放位置截取后续节目，普通播放队列独立留在底栏。
+const segStart = computed(() => {
+  const queue = state.queue ?? []
+  const current = state.queuePosition
+  return (queue[current] === state.idx ? current : queue.indexOf(state.idx)) + 1
+})
+const upcomingCount = computed(() =>
+  state.radioOn ? Math.max(0, (state.queue?.length ?? 0) - segStart.value) : 0
+)
+const upcoming = computed(() =>
+  state.radioOn
+    ? (state.queue ?? []).slice(segStart.value, segStart.value + 12)
+    : []
+)
+const nextPosition = computed(() => {
+  if (!state.radioOn || !state.queue) return -1
+  return state.queue.findIndex(
+    (index, position) =>
+      position >= segStart.value && isPlayableTrack(tracks[index])
+  )
+})
+const needsSeed = computed(() => !track.value)
+const page = useTemplateRef<HTMLElement>('radioPage')
 
 // 电台队列拖拽状态：位置一律记绝对队列位置，与主队列面板共用同一套 moveQueue 重排。
 const drag = reactive({
@@ -128,11 +151,11 @@ function tag(
   index: number
 ): 'privateFm' | 'album' | 'artist' | 'similar' | undefined {
   if (privateFmPlaying.value) return 'privateFm'
-  const seed = track.value
-  if (!seed) return undefined
-  return seed.album !== '—' && tracks[index]!.album === seed.album
+  const original = seed.value
+  if (!original) return undefined
+  return original.album !== '—' && tracks[index]!.album === original.album
     ? 'album'
-    : tracks[index]!.artist === seed.artist
+    : tracks[index]!.artist === original.artist
       ? 'artist'
       : 'similar'
 }
@@ -141,48 +164,33 @@ function tagLabel(index: number): string {
   const source = tag(index)
   return source ? t(`radio.tags.${source}`) : ''
 }
-// 节目单构成统计：按相似标签逐行归类，供「关于这个电台」实时展示三种来源各占多少首。
-const tagStats = computed(() => {
-  const stats = { album: 0, artist: 0, similar: 0 }
-  for (const index of upcoming.value) {
-    const source = tag(index)
-    if (source === 'album') stats.album += 1
-    else if (source === 'artist') stats.artist += 1
-    else stats.similar += 1
-  }
-  return stats
-})
 // 根据种子来源说明平台推荐及本机候选的使用方式。
 const seedNote = computed(() => {
-  const seed = track.value
-  if (!seed) return ''
+  const original = seed.value
+  if (!original) return ''
   const note =
-    seed.catalog?.platform === 'netease'
+    original.catalog?.platform === 'netease'
       ? 'radio.neteaseSeedNote'
       : 'radio.localSeedNote'
-  return t(note, { title: seed.title })
+  return t(note)
 })
-// 节目单只在无在途请求时提示没有后续曲目。
-const listEmptyLabel = computed(() =>
-  t(track.value ? 'radio.emptyUpcoming' : 'radio.chooseSeed')
-)
-// 种子卡同步当前电台是否运行、等待或已无后续曲目。
-const statusText = computed(() => {
-  const seed = track.value
-  if (!seed) return ''
-  if (privateFmPlaying.value)
-    return t(
-      state.radioLoading ? 'radio.loadingPrivateFm' : 'radio.activePrivateFm'
-    )
-  if (state.radioLoading) return t('radio.loadingSimilar')
-  if (!state.radioOn) return t('radio.off')
-  return t(
-    upcoming.value.length
-      ? 'radio.activeWithTracks'
-      : 'radio.activeWithoutTracks'
-  )
+// 音源加载与节目推荐独立展示，电台开着也可以暂停播放。
+const phase = computed(() => {
+  if (!state.radioOn) return 'ready'
+  if (state.audioLoading) return 'loading'
+  if (state.playing) return 'playing'
+  if (state.catalogStatus === 'unavailable' || state.catalogStatus === 'error')
+    return 'unavailable'
+  return 'paused'
 })
-const { radioOn, radioLoading, playing } = toRefs(state)
+const phaseLabel = {
+  ready: 'radio.ready',
+  loading: 'radio.loadingPlayback',
+  playing: 'radio.onAir',
+  paused: 'radio.paused',
+  unavailable: 'radio.playbackUnavailable',
+} as const
+const { radioOn, radioLoading, playing, audioLoading } = toRefs(state)
 
 // 电台页展示状态：动效许可与舞台氛围色集中在此，模板只读这一组。
 const view = reactive({
@@ -205,6 +213,48 @@ watch([playbackRevision, canPlayPrivateFm], cancelPrivateFm, { flush: 'sync' })
 onDeactivated(cancelPrivateFm)
 onUnmounted(cancelPrivateFm)
 
+// 通过真实电台入口开始或结束，切换按钮保留焦点且取消较早的 FM 请求。
+function toggleStation(): void {
+  cancelPrivateFm()
+  if (state.radioOn || canUseCurrent.value) controller()?.toggleRadio()
+}
+
+// 用实际正在播的在线歌曲重开，保持共享播放状态与曲目位置。
+function useCurrentSong(): void {
+  if (!canUseCurrent.value) return
+  const focused =
+    document.activeElement ===
+    page.value?.querySelector('[data-radio-use-current]')
+  cancelPrivateFm()
+  controller()?.startRadio(state.idx)
+  if (focused)
+    void nextTick(() =>
+      page.value?.querySelector<HTMLElement>('[data-radio-playback]')?.focus()
+    )
+}
+
+// 正在点播时可以直接取消，正常播放与暂停用和底栏一致的控制入口。
+function toggleStationPlayback(): void {
+  controller()?.dispatch({
+    type: state.playing || state.audioLoading ? 'pause' : 'play',
+  })
+}
+
+// 精确播放节目在队列中的位置，保持电台和手动调整过的播放顺序。
+function playProgramme(position: number): void {
+  if (!state.radioOn || position < segStart.value) return
+  const focusedRow = page.value?.querySelector('.radio-row:focus-within')
+  cancelPrivateFm()
+  controller()?.selectQueuePosition(position)
+  if (focusedRow)
+    void nextTick(() => {
+      if (!focusedRow.isConnected && document.activeElement === document.body)
+        page.value
+          ?.querySelector<HTMLElement>('[data-radio-next]')
+          ?.focus({ preventScroll: true })
+    })
+}
+
 // 读取网易云私人 FM 首批节目，随后由电台的真实队列继续接续。
 async function playPrivateFm(): Promise<void> {
   if (!canPlayPrivateFm.value || fmRequest) return
@@ -221,11 +271,7 @@ async function playPrivateFm(): Promise<void> {
       state.queue !== queue
     )
       return
-    if (!controller()?.startPrivateFm(songs)) {
-      notify(t('radio.emptyPrivateFm'))
-      return
-    }
-    notify(t('radio.playingPrivateFm'))
+    if (!controller()?.startPrivateFm(songs)) notify(t('radio.emptyPrivateFm'))
   } catch {
     if (!request.signal.aborted) notify(t('radio.failedPrivateFm'), 'error')
   } finally {
@@ -266,66 +312,37 @@ watch(
 <template>
   <!-- radio 页面：电台控制台——左栏固定身份面板（唱片井、ON AIR 与开关），右栏节目单队列与电台信息。 -->
   <div
+    ref="radioPage"
     class="page-panel hidden"
     data-panel="radio"
   >
     <div
       class="radio-shell"
+      :class="{ 'radio-motion': view.animate }"
       :style="view.accent ? { '--radio-accent': view.accent } : undefined"
     >
-      <!-- 页头整行：左侧标题组，右侧状态位与左栏面板呼应（播出中指示点 / 未开启时种子歌名）。 -->
+      <!-- 页头保留独立的账号私人 FM 入口。 -->
       <div class="pg-head radio-head">
-        <div>
-          <h3>{{ t('nav.radio') }}</h3>
-          <p v-if="!needsSeed">
-            {{
+        <h3>{{ t('nav.radio') }}</h3>
+        <Transition
+          name="radio-status"
+          :css="view.animate"
+        >
+          <BaseButton
+            v-if="!needsSeed && canPlayPrivateFm"
+            icon="radio"
+            :class="fmButtonClass"
+            :loading="view.fmLoading"
+            @click="playPrivateFm"
+            >{{
               t(
                 privateFmPlaying
-                  ? 'radio.privateFmDescription'
-                  : 'radio.description'
+                  ? 'radio.refreshPrivateFm'
+                  : 'radio.playPrivateFm'
               )
-            }}
-          </p>
-        </div>
-        <div
-          v-if="!needsSeed"
-          class="flex max-w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-2"
-        >
-          <div
-            v-if="radioOn || track"
-            class="radio-head-note"
-            role="status"
+            }}</BaseButton
           >
-            <template v-if="radioOn">
-              <span
-                class="radio-live-dot"
-                :class="{ 'dot-live': playing && view.animate }"
-                aria-hidden="true"
-              />
-              <span>{{ t(playing ? 'radio.live' : 'radio.active') }}</span>
-            </template>
-            <span
-              v-else-if="track"
-              class="radio-head-seed truncate"
-              :title="track.title"
-            >
-              {{ t('radio.seedTitle', { title: track.title }) }}
-            </span>
-          </div>
-          <Transition
-            name="radio-status"
-            :css="view.animate"
-          >
-            <BaseButton
-              v-if="canPlayPrivateFm"
-              icon="radio"
-              :class="fmButtonClass"
-              :loading="view.fmLoading"
-              @click="playPrivateFm"
-              >{{ t('radio.playPrivateFm') }}</BaseButton
-            >
-          </Transition>
-        </div>
+        </Transition>
       </div>
       <Transition
         name="radio-hero"
@@ -375,24 +392,32 @@ watch(
                   <h4
                     class="m-0 text-xl leading-snug font-extrabold break-words"
                   >
-                    {{ t('radio.chooseSeed') }}
+                    {{ t('radio.needOnlineSong') }}
                   </h4>
                   <p
                     class="mt-2 mb-0 text-[13px] leading-relaxed text-white/75"
                   >
-                    {{ t('radio.noSeed') }}
+                    {{
+                      currentTrack?.localAudio
+                        ? t('radio.localSongHint', {
+                            title: currentTrack.title,
+                          })
+                        : t('radio.noSeed')
+                    }}
                   </p>
                   <div
                     class="radio-empty-actions mt-4 flex flex-wrap items-center justify-center gap-2.5"
                   >
                     <BaseButton
                       icon="search"
+                      data-radio-pick-search
                       class="smart-play inline-flex min-h-10 items-center gap-2 rounded-full border-none px-4 text-[13px] font-extrabold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/80"
                       @click="controller()?.navigate('search')"
                       >{{ t('radio.goToSearch') }}</BaseButton
                     >
                     <BaseButton
                       icon="list"
+                      data-radio-pick-library
                       class="radio-ghost inline-flex min-h-10 items-center gap-2 rounded-full px-4 text-[13px] font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/80"
                       @click="controller()?.navigate('library')"
                       >{{ t('radio.openLibrary') }}</BaseButton
@@ -431,24 +456,31 @@ watch(
                     t(
                       privateFmPlaying
                         ? 'radio.tags.privateFm'
-                        : 'radio.seedTag'
+                        : radioOn
+                          ? 'radio.nowPlaying'
+                          : 'radio.seedTag'
                     )
                   }}</span>
                   <span
-                    v-if="radioOn"
-                    class="onair pop-sticker onair-pop"
-                    :class="{
-                      'onair-live': playing,
-                      'onair-static': !view.animate,
-                    }"
+                    class="radio-phase"
+                    :class="{ 'pop-sticker radio-onair': phase === 'playing' }"
+                    data-radio-status
+                    :data-radio-phase="phase"
                     role="status"
                   >
                     <span
-                      class="onair-bars"
+                      v-if="phase === 'playing'"
+                      class="radio-onair-bars"
                       aria-hidden="true"
-                      ><i /><i /><i
-                    /></span>
-                    {{ t(playing ? 'radio.onAir' : 'radio.active') }}
+                    >
+                      <i /><i /><i />
+                    </span>
+                    <span
+                      v-else
+                      class="radio-status-dot"
+                      aria-hidden="true"
+                    />
+                    {{ t(phaseLabel[phase]) }}
                   </span>
                 </div>
                 <div class="radio-coverwrap">
@@ -458,7 +490,9 @@ watch(
                     aria-hidden="true"
                   >
                     <i /><i /><i /><i
-                      :class="{ 'ripple-live': playing && view.animate }"
+                      :class="{
+                        'ripple-live': radioOn && playing && view.animate,
+                      }"
                     />
                   </div>
                   <img
@@ -473,7 +507,7 @@ watch(
                       class="radio-cover"
                       :class="{
                         'disc-spin': view.animate,
-                        'disc-paused': !playing,
+                        'disc-paused': !radioOn || !playing,
                       }"
                       :src="track.cover"
                       alt=""
@@ -481,143 +515,260 @@ watch(
                   </div>
                 </div>
                 <div class="rseed-txt radio-stage-txt">
-                  <b>{{ t('radio.stationTitle', { title: track.title }) }}</b>
-                  <span>{{ track.artist }} · {{ track.album }}</span>
+                  <b
+                    data-radio-current
+                    :title="track.title"
+                    >{{ track.title }}</b
+                  >
+                  <span>{{
+                    [track.artist, track.album]
+                      .filter(value => value && value !== '—')
+                      .join(' · ')
+                  }}</span>
+                  <span
+                    v-if="
+                      radioOn && !privateFmPlaying && seed && seed !== track
+                    "
+                    class="radio-seed-label"
+                    data-radio-seed
+                  >
+                    {{ t('radio.seedTitle', { title: seed.title }) }}
+                  </span>
                 </div>
-                <BaseButton
-                  class="banner-play radio-toggle inline-flex min-h-[46px] w-full items-center justify-center gap-[8px] rounded-full border-none px-[30px] py-[12px] text-[14px] font-extrabold"
-                  data-radio-toggle
-                  :disabled="!track"
-                  :aria-pressed="radioOn"
-                  @click="controller()?.toggleRadio()"
-                  >{{ t(radioOn ? 'radio.stop' : 'radio.start') }}</BaseButton
+                <div
+                  class="radio-stage-actions flex flex-wrap items-center justify-center gap-2"
                 >
+                  <BaseButton
+                    v-if="radioOn"
+                    class="banner-play radio-toggle radio-action"
+                    :icon="
+                      audioLoading
+                        ? 'loader-circle'
+                        : playing
+                          ? 'pause'
+                          : 'play'
+                    "
+                    :class="{ 'radio-audio-wait': audioLoading }"
+                    data-radio-playback
+                    @click="toggleStationPlayback"
+                    >{{
+                      t(
+                        audioLoading
+                          ? 'radio.cancelPlayback'
+                          : playing
+                            ? 'radio.pausePlayback'
+                            : 'radio.resumePlayback'
+                      )
+                    }}</BaseButton
+                  >
+                  <BaseButton
+                    class="radio-toggle radio-action"
+                    :class="radioOn ? 'radio-ghost' : 'banner-play'"
+                    :icon="radioOn ? 'square' : 'radio'"
+                    data-radio-toggle
+                    @click="toggleStation"
+                    >{{
+                      t(radioOn ? 'radio.stop' : 'radio.startWithCurrent')
+                    }}</BaseButton
+                  >
+                  <BaseButton
+                    v-if="
+                      radioOn &&
+                      !privateFmPlaying &&
+                      canUseCurrent &&
+                      seed !== track
+                    "
+                    class="radio-reseed radio-ghost radio-action"
+                    icon="radio"
+                    data-radio-use-current
+                    @click="useCurrentSong"
+                    >{{ t('radio.changeSeed') }}</BaseButton
+                  >
+                </div>
+              </section>
+            </Transition>
+          </aside>
+          <!-- 右栏区分未开启的说明和真实节目单。 -->
+          <div
+            v-if="!needsSeed"
+            class="radio-main"
+          >
+            <Transition
+              name="radio-hero"
+              mode="out-in"
+              :css="view.animate"
+            >
+              <section
+                v-if="!radioOn"
+                key="ready"
+                class="radio-guide p-4"
+                aria-labelledby="radio-guide-title"
+              >
+                <h4
+                  id="radio-guide-title"
+                  class="text-sm font-extrabold"
+                >
+                  {{ t('radio.readyTitle') }}
+                </h4>
+                <p class="mt-1.5 text-[13px] leading-relaxed text-white/75">
+                  {{ t('radio.readyHint') }}
+                </p>
+                <p
+                  v-if="seedNote"
+                  class="mt-2 text-xs leading-relaxed text-white/65"
+                >
+                  {{ seedNote }}
+                </p>
+                <div class="mt-3 flex flex-wrap gap-2">
+                  <BaseButton
+                    icon="search"
+                    class="radio-ghost radio-action"
+                    data-radio-pick-search
+                    @click="controller()?.navigate('search')"
+                    >{{ t('radio.goToSearch') }}</BaseButton
+                  >
+                  <BaseButton
+                    icon="list"
+                    class="radio-ghost radio-action"
+                    data-radio-pick-library
+                    @click="controller()?.navigate('library')"
+                    >{{ t('radio.openLibrary') }}</BaseButton
+                  >
+                </div>
+              </section>
+              <div
+                v-else
+                key="schedule"
+                class="radio-list"
+                data-radio-list
+                role="region"
+                aria-labelledby="radio-programme-title"
+                :aria-busy="radioLoading"
+              >
+                <div
+                  data-radio-programme-header
+                  class="radio-programme-head flex flex-wrap items-center justify-between gap-2"
+                >
+                  <div
+                    class="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1"
+                  >
+                    <h4
+                      id="radio-programme-title"
+                      class="text-sm font-extrabold"
+                    >
+                      {{ t('radio.upcoming') }}
+                    </h4>
+                    <span
+                      v-if="upcomingCount"
+                      class="text-xs text-white/70"
+                      >{{
+                        t('radio.queuedCount', { count: upcomingCount })
+                      }}</span
+                    >
+                  </div>
+                  <BaseButton
+                    icon="skip-forward"
+                    class="radio-ghost radio-action"
+                    data-radio-next
+                    :aria-disabled="nextPosition < 0"
+                    @click="playProgramme(nextPosition)"
+                    >{{ t('radio.nextTrack') }}</BaseButton
+                  >
+                </div>
+                <TrackTableHeader v-if="upcoming.length" />
+                <!-- 节目表格：共用曲库行，保留推荐来源和按真实队列位置拖拽。 -->
+                <TrackRow
+                  v-for="(index, position) in upcoming"
+                  :key="`${index}-${upcoming.indexOf(index) === position ? 'first' : segStart + position}`"
+                  class="radio-row"
+                  :class="{
+                    dragging: drag.from === segStart + position,
+                    'drop-before':
+                      drag.over === segStart + position && !drag.after,
+                    'drop-after':
+                      drag.over === segStart + position && drag.after,
+                  }"
+                  :track="tracks[index]!"
+                  :number="position + 1"
+                  :active="false"
+                  draggable="true"
+                  @play="playProgramme(segStart + position)"
+                  @dragstart="startDrag($event, position)"
+                  @dragover="hoverDrag($event, position)"
+                  @dragleave="leaveDrag"
+                  @dragend="endDrag"
+                  @drop="dropDrag($event, position)"
+                >
+                  <template #after-artist>
+                    <span
+                      class="radio-track-tag"
+                      :class="tagTier(index)"
+                      >{{ tagLabel(index) }}</span
+                    >
+                  </template>
+                </TrackRow>
+                <!-- 节目单没有即时候选时，使用原有的空态尺寸展示相似歌曲加载。 -->
                 <Transition
                   name="radio-status"
                   mode="out-in"
                   :css="view.animate"
                 >
-                  <span
-                    :key="statusText"
-                    class="radio-status"
-                    data-radio-status
-                    >{{ statusText }}</span
+                  <div
+                    v-if="!upcoming.length && radioLoading"
+                    class="radio-list-empty flex items-center justify-center"
+                    role="status"
                   >
+                    <span
+                      class="size-5 rounded-full border-2 border-white/20 border-t-white/80"
+                      :class="{ 'animate-spin': view.animate }"
+                      aria-hidden="true"
+                    />
+                    <span>{{
+                      t(
+                        privateFmPlaying
+                          ? 'radio.loadingPrivateFm'
+                          : 'radio.loadingUpcoming'
+                      )
+                    }}</span>
+                  </div>
+                  <div
+                    v-else-if="!upcoming.length"
+                    class="radio-list-empty"
+                  >
+                    <p>
+                      {{
+                        t(
+                          privateFmPlaying
+                            ? 'radio.privateFmOrder'
+                            : 'radio.emptyUpcoming'
+                        )
+                      }}
+                    </p>
+                    <BaseButton
+                      v-if="privateFmPlaying"
+                      icon="skip-forward"
+                      class="radio-ghost radio-action"
+                      @click="controller()?.dispatch({ type: 'next' })"
+                      >{{ t('radio.nextTrack') }}</BaseButton
+                    >
+                    <BaseButton
+                      v-else
+                      icon="search"
+                      class="radio-ghost radio-action"
+                      data-radio-pick-search
+                      @click="controller()?.navigate('search')"
+                      >{{ t('radio.goToSearch') }}</BaseButton
+                    >
+                  </div>
                 </Transition>
-              </section>
+                <p
+                  v-if="upcomingCount > upcoming.length"
+                  class="mt-2 text-xs text-white/65"
+                >
+                  {{ t('radio.visibleQueue', { count: upcoming.length }) }}
+                </p>
+              </div>
             </Transition>
-          </aside>
-          <!-- 右栏：上半是带序号的节目单队列，下半是电台构成统计与种子来源。 -->
-          <div
-            v-if="!needsSeed"
-            class="radio-main"
-          >
-            <div
-              class="radio-list"
-              data-radio-list
-              role="region"
-              :aria-label="t('radio.upcoming')"
-            >
-              <TrackTableHeader v-if="upcoming.length" />
-              <!-- 节目表格：共用曲库行，保留推荐来源和按真实队列位置拖拽。 -->
-              <TrackRow
-                v-for="(index, position) in upcoming"
-                :key="index"
-                class="radio-row"
-                :class="{
-                  dragging: drag.from === segStart + position,
-                  'drop-before':
-                    drag.over === segStart + position && !drag.after,
-                  'drop-after': drag.over === segStart + position && drag.after,
-                }"
-                :track="tracks[index]!"
-                :number="position + 1"
-                :active="index === state.idx"
-                draggable="true"
-                @play="controller()?.selectTrack(index, true)"
-                @dragstart="startDrag($event, position)"
-                @dragover="hoverDrag($event, position)"
-                @dragleave="leaveDrag"
-                @dragend="endDrag"
-                @drop="dropDrag($event, position)"
-              >
-                <template #after-artist>
-                  <span
-                    class="radio-track-tag"
-                    :class="tagTier(index)"
-                    >{{ tagLabel(index) }}</span
-                  >
-                </template>
-              </TrackRow>
-              <!-- 节目单没有即时候选时，使用原有的空态尺寸展示相似歌曲加载。 -->
-              <Transition
-                name="radio-status"
-                mode="out-in"
-                :css="view.animate"
-              >
-                <div
-                  v-if="!upcoming.length && radioLoading"
-                  class="radio-list-empty flex items-center justify-center"
-                  :aria-label="t('radio.loadingUpcoming')"
-                  role="status"
-                >
-                  <span
-                    class="size-5 rounded-full border-2 border-white/20 border-t-white/80"
-                    :class="{ 'animate-spin': view.animate }"
-                    aria-hidden="true"
-                  />
-                </div>
-                <EmptyState
-                  v-else-if="!upcoming.length"
-                  class="radio-list-empty"
-                  icon="playlist"
-                  :label="listEmptyLabel"
-                />
-              </Transition>
-            </div>
-            <!-- 关于这个电台：三种来源的实时计数与种子来源说明，只在有种子时出现。 -->
-            <section
-              v-if="track && !privateFmPlaying"
-              class="radio-about"
-            >
-              <div class="radio-secttl">{{ t('radio.about') }}</div>
-              <div class="radio-stats">
-                <div
-                  class="radio-stat"
-                  data-radio-stat="album"
-                >
-                  <b>{{ tagStats.album }}</b><span>{{
-                    t('radio.tags.album')
-                  }}</span>
-                </div>
-                <div
-                  class="radio-stat"
-                  data-radio-stat="artist"
-                >
-                  <b>{{ tagStats.artist }}</b><span>{{
-                    t('radio.tags.artist')
-                  }}</span>
-                </div>
-                <div
-                  class="radio-stat"
-                  data-radio-stat="similar"
-                >
-                  <b>{{ tagStats.similar }}</b><span>{{
-                    t('radio.tags.similar')
-                  }}</span>
-                </div>
-              </div>
-              <!-- 种子来源：种子封面缩略打头，来源一眼可辨，文案随后。 -->
-              <div class="radio-seednote">
-                <img
-                  class="radio-seedthumb"
-                  :src="track.cover"
-                  alt=""
-                  aria-hidden="true"
-                />
-                <span>{{ seedNote }}</span>
-              </div>
-            </section>
           </div>
         </div>
       </Transition>
@@ -642,65 +793,18 @@ watch(
   gap: 8px 20px;
   padding-right: 46px;
 }
-.radio-head-note {
-  display: inline-flex;
-  min-width: 0;
-  max-width: 100%;
-  align-items: center;
-  gap: 7px;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  white-space: nowrap;
-}
-/* 播出指示点：取专辑色，播出且动效允许时缓慢呼吸；未开启时这里改显种子歌名小字。 */
-.radio-live-dot {
-  width: 8px;
-  height: 8px;
-  flex: none;
-  border-radius: 50%;
-  background: rgb(var(--radio-accent, 255, 255, 255));
-  box-shadow: 0 0 0 3px rgba(var(--radio-accent, 255, 255, 255), 0.18);
-}
-@media (prefers-reduced-motion: no-preference) {
-  .radio-live-dot.dot-live {
-    animation: radio-dot-pulse 1.6s ease-in-out infinite;
-  }
-}
-@keyframes radio-dot-pulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.4;
-  }
-}
-.radio-head-seed {
-  font-weight: 600;
-  opacity: 0.6;
-}
-
-/* 版块标题与首页同规格：15px 特粗、字距 -0.01em（对齐 .feat-head h5）。 */
-.radio-secttl {
-  margin: 0 2px 12px;
-  font-size: 15px;
-  font-weight: 800;
-  letter-spacing: -0.01em;
-}
-
 /* 分栏：左栏身份面板固定宽，右栏节目单与信息弹性占满剩余宽度。 */
 .radio-grid {
   display: flex;
   align-items: flex-start;
-  gap: 28px;
-  margin-top: 20px;
+  gap: 20px;
+  margin-top: 16px;
 }
 
 /* 尚未开始时居中显示选歌引导，宽高随内容区调整。 */
 .radio-grid-idle {
   justify-content: center;
-  margin-top: clamp(1.5rem, 8vh, 4rem);
+  margin-top: clamp(1rem, 4vh, 2.5rem);
 }
 .radio-grid-idle .radio-side {
   position: relative;
@@ -719,22 +823,44 @@ watch(
   border-radius: 24px;
   padding: 24px;
 }
-.glass-win .radio-side {
-  background: rgba(255, 255, 255, 0.045);
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.32);
+.glass-win .radio-grid:not(.radio-grid-idle) .radio-side {
+  border: 1px solid rgb(255 255 255 / 9%);
+  background: rgb(255 255 255 / 4.5%);
+  box-shadow: 0 18px 44px rgb(0 0 0 / 32%);
 }
-/* 液态配方与首页 tile 对齐：155deg 渐变、26% 边、24% 顶部内高光。 */
-.liquid-win .radio-side {
+.liquid-win .radio-grid:not(.radio-grid-idle) .radio-side {
+  border: 1px solid rgb(255 255 255 / 26%);
   background: linear-gradient(
     155deg,
-    rgba(255, 255, 255, 0.13),
-    rgba(255, 255, 255, 0.045)
+    rgb(255 255 255 / 13%),
+    rgb(255 255 255 / 4.5%)
   );
-  border: 1px solid rgba(255, 255, 255, 0.26);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 24%),
+    0 18px 44px rgb(0 0 0 / 32%);
+}
+.glass-win .radio-grid-idle .radio-side,
+.glass-win .radio-guide,
+.glass-win .radio-list {
+  background: rgb(31 32 45 / 66%);
+  border: 1px solid rgb(255 255 255 / 12%);
+  backdrop-filter: blur(16px);
+  box-shadow: 0 12px 24px rgb(0 0 0 / 20%);
+}
+/* 选歌说明与节目单保留独立的玻璃底，液态版补一层顶部高光。 */
+.liquid-win .radio-grid-idle .radio-side,
+.liquid-win .radio-guide,
+.liquid-win .radio-list {
+  background: linear-gradient(
+    155deg,
+    rgb(153 167 235 / 19%),
+    rgb(42 46 64 / 58%)
+  );
+  border: 1px solid rgb(255 255 255 / 25%);
+  backdrop-filter: blur(20px) saturate(145%);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.24),
-    0 18px 44px rgba(0, 0, 0, 0.32);
+    0 12px 24px rgb(0 0 0 / 20%);
 }
 
 /* 面板氛围：只取种子封面主色，以唱片井圆心（面板内 y≈200px）晕开一层柔和径向光，面板边缘保持干净。 */
@@ -742,7 +868,8 @@ watch(
   position: absolute;
   inset: 0;
   background: radial-gradient(
-    circle 360px at 50% 200px,
+    circle var(--radio-wash-radius, 360px) at
+      var(--radio-wash-center, 50% 200px),
     rgba(var(--radio-accent, 255, 255, 255), 0.15),
     rgba(var(--radio-accent, 255, 255, 255), 0.05) 48%,
     transparent 72%
@@ -751,9 +878,7 @@ watch(
 }
 /* 空态让柔光淡入页面，液态玻璃多留一点冷色底光。 */
 .radio-grid-idle .radio-side {
-  background: transparent;
-  border-color: transparent;
-  box-shadow: none;
+  max-width: 44rem;
 }
 .radio-grid-idle .radio-sidewash {
   background: radial-gradient(
@@ -810,6 +935,7 @@ watch(
   justify-content: center;
   gap: 8px;
   min-height: 24px;
+  flex-wrap: wrap;
   margin-bottom: 20px;
 }
 .radio-stage .rseed-tag {
@@ -827,8 +953,8 @@ watch(
 .radio-coverwrap {
   position: relative;
   flex: none;
-  width: 264px;
-  height: 264px;
+  width: var(--radio-disc-size, 264px);
+  height: var(--radio-disc-size, 264px);
 }
 .radio-well {
   position: absolute;
@@ -846,8 +972,8 @@ watch(
     0 24px 48px rgba(0, 0, 0, 0.48);
 }
 .radio-cover {
-  width: 232px;
-  height: 232px;
+  width: calc(100% * 232 / 264);
+  height: calc(100% * 232 / 264);
   border-radius: 50%;
   object-fit: cover;
   box-shadow:
@@ -857,8 +983,8 @@ watch(
 .radio-cover-glow {
   position: absolute;
   inset: 0;
-  width: 264px;
-  height: 264px;
+  width: 100%;
+  height: 100%;
   border-radius: 50%;
   object-fit: cover;
   filter: blur(30px) saturate(1.3);
@@ -940,13 +1066,15 @@ watch(
   margin-top: 22px;
 }
 .radio-stage-txt b {
-  display: block;
+  display: -webkit-box;
   overflow: hidden;
   font-size: 22px;
   font-weight: 800;
   letter-spacing: -0.01em;
   text-overflow: ellipsis;
-  white-space: nowrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
 }
 .radio-stage-txt span {
   display: block;
@@ -957,34 +1085,6 @@ watch(
   white-space: nowrap;
   opacity: 0.62;
 }
-.radio-toggle {
-  margin-top: 18px;
-}
-/* 开关胶囊反馈：悬停提亮、按下轻缩，120–180ms，只动 filter/transform。 */
-@media (prefers-reduced-motion: no-preference) {
-  .radio-toggle {
-    transition:
-      filter 150ms ease,
-      transform 150ms ease;
-  }
-}
-.radio-toggle:hover:not(:disabled) {
-  filter: brightness(1.07);
-}
-.radio-toggle:active:not(:disabled) {
-  transform: scale(0.98);
-}
-/* 状态文案与右栏小字同规格：12px、行高 1.6。 */
-.radio-status {
-  display: block;
-  max-width: 100%;
-  margin-top: 12px;
-  font-size: 12px;
-  line-height: 1.6;
-  text-align: center;
-  opacity: 0.55;
-}
-
 /* 空态默认居中堆叠，宽窗把插画、选歌说明和按钮放进同一水平阅读动线。 */
 .radio-empty {
   display: grid;
@@ -1025,64 +1125,6 @@ watch(
   }
 }
 
-/* ON AIR 指示：三柱律动，仅在播出中且动效允许时跳动。 */
-.onair {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 9px;
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  white-space: nowrap;
-}
-/* ON AIR 贴纸徽章：播出时换成波普黄平涂、深色字与贴纸白边，.pop-sticker 提供投影，这里把倾斜收至 -4°；律动柱走 currentColor 自动转深色。 */
-.onair.onair-pop {
-  --pop-sticker-angle: -4deg;
-  background: var(--pop-yellow);
-  border: 2px solid #fff;
-  color: var(--pop-ink);
-}
-.onair-bars {
-  display: inline-flex;
-  align-items: flex-end;
-  gap: 2.5px;
-  height: 11px;
-}
-.onair-bars i {
-  width: 3px;
-  height: 40%;
-  border-radius: 2px;
-  background: currentColor;
-}
-.onair-bars i:nth-child(2) {
-  height: 85%;
-  animation-delay: 0.25s;
-}
-.onair-bars i:nth-child(3) {
-  height: 60%;
-  animation-delay: 0.5s;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .onair-live .onair-bars i {
-    animation: radio-eq 0.9s ease-in-out infinite alternate;
-  }
-}
-.onair-static .onair-bars i {
-  animation: none;
-}
-@keyframes radio-eq {
-  from {
-    height: 25%;
-  }
-  to {
-    height: 100%;
-  }
-}
-
 /* 空态次级入口：底色压到近透明、只留描边，与实心主按钮拉开主次；配方仍随双材质走。 */
 .glass-win .radio-ghost {
   background: rgba(255, 255, 255, 0.03);
@@ -1101,8 +1143,7 @@ watch(
 }
 /* 空态双按钮反馈：与开关胶囊同一套悬停提亮、按下轻缩。 */
 @media (prefers-reduced-motion: no-preference) {
-  .radio-ghost,
-  .radio-empty .smart-play {
+  .radio-motion :is(.radio-ghost, .radio-action, .radio-empty .smart-play) {
     transition:
       filter 150ms ease,
       transform 150ms ease;
@@ -1112,8 +1153,7 @@ watch(
 .radio-empty .smart-play:hover {
   filter: brightness(1.14);
 }
-.radio-ghost:active,
-.radio-empty .smart-play:active {
+.radio-motion :is(.radio-action, .radio-empty .smart-play):active:enabled {
   transform: scale(0.98);
 }
 
@@ -1123,13 +1163,164 @@ watch(
   min-width: 0;
 }
 
-.radio-list :deep(.table-head) {
-  padding-block-start: 0;
+.radio-guide,
+.radio-list {
+  border-radius: 18px;
 }
 
-/* 右栏空态：图标块拉高到与左栏空面板相当，图标落在右栏竖向中线附近，不贴顶。 */
+.radio-programme-head {
+  min-height: 54px;
+  padding: 8px 12px;
+  border-bottom: 1px solid rgb(255 255 255 / 10%);
+}
+
+.radio-list :deep(.table-head),
+.radio-list > .radio-row {
+  margin-inline: 6px;
+}
+
 .radio-list-empty {
-  min-height: 326px;
+  display: flex;
+  min-height: 136px;
+  flex-wrap: wrap;
+  align-content: center;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 12px;
+  color: rgb(255 255 255 / 76%);
+  font-size: 13px;
+  text-align: center;
+}
+
+.radio-phase {
+  display: inline-flex;
+  min-height: 24px;
+  align-items: center;
+  gap: 6px;
+  border-radius: 999px;
+  padding: 3px 8px;
+  background: rgb(255 255 255 / 8%);
+  color: rgb(255 255 255 / 82%);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.radio-status-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+/* 播出时恢复原来的黄底贴纸，暂停和加载使用常规状态胶囊。 */
+.radio-phase.radio-onair {
+  --pop-sticker-angle: -4deg;
+  border: 2px solid #fff;
+  padding: 4px 9px;
+  background: var(--pop-yellow);
+  color: var(--pop-ink);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+
+.radio-onair-bars {
+  display: inline-flex;
+  flex: none;
+  align-items: flex-end;
+  gap: 2.5px;
+  height: 11px;
+}
+
+.radio-onair-bars i {
+  width: 3px;
+  height: 100%;
+  border-radius: 2px;
+  background: currentColor;
+  transform: scaleY(var(--radio-bar-height, 0.4));
+  transform-origin: bottom;
+}
+
+.radio-onair-bars i:nth-child(2) {
+  --radio-bar-height: 0.85;
+  --radio-bar-delay: 250ms;
+}
+
+.radio-onair-bars i:nth-child(3) {
+  --radio-bar-height: 0.6;
+  --radio-bar-delay: 500ms;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .radio-motion .radio-onair-bars i {
+    animation: radio-eq 900ms ease-in-out var(--radio-bar-delay, 0ms) infinite
+      alternate;
+  }
+}
+
+@keyframes radio-eq {
+  from {
+    transform: scaleY(var(--radio-bar-height, 0.4));
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+
+.radio-phase[data-radio-phase='loading'],
+.radio-phase[data-radio-phase='unavailable'] {
+  color: #f4d1b2;
+}
+
+.radio-stage-txt .radio-seed-label {
+  color: #c6ceec;
+  opacity: 0.9;
+}
+
+.radio-stage-actions {
+  width: 100%;
+  margin-top: 18px;
+}
+
+.radio-action {
+  display: inline-flex;
+  min-height: 34px;
+  max-width: 100%;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 999px;
+  padding: 6px 11px;
+  font-size: 12px;
+  font-weight: 750;
+  line-height: 20px;
+}
+
+.radio-stage-actions .radio-action {
+  min-height: 38px;
+  padding-inline: 13px;
+}
+
+.radio-action:focus-visible {
+  outline: 2px solid #dce4ff;
+  outline-offset: 2px;
+}
+
+.radio-action[aria-disabled='true'] {
+  opacity: 0.48;
+  cursor: default;
+}
+
+.radio-shell:not(.radio-motion) :deep(.base-button-spinner) {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .radio-motion .radio-audio-wait :deep(svg) {
+    animation: radio-disc-spin 0.9s linear infinite;
+  }
 }
 
 /* 序号为可拖位置，曲目和专辑文字沿用表格的点击行为。 */
@@ -1172,80 +1363,6 @@ watch(
   box-shadow: inset 0 -2px 0 rgba(255, 255, 255, 0.9);
 }
 
-/* 关于这个电台：与节目单之间一条发丝线分隔，三枚统计 tile 与首页 tile 同圆角同配方，数字与标签成组。 */
-.radio-about {
-  margin-top: 30px;
-  padding-top: 22px;
-  border-top: 1px solid rgba(255, 255, 255, 0.07);
-}
-.radio-stats {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-}
-.radio-stat {
-  padding: 16px 18px 14px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 20px;
-  background: rgba(255, 255, 255, 0.045);
-}
-/* 液态 tile 配方与首页对齐：155deg 渐变、26% 边、24% 顶部内高光。 */
-.liquid-win .radio-stat {
-  border-color: rgba(255, 255, 255, 0.26);
-  background: linear-gradient(
-    155deg,
-    rgba(255, 255, 255, 0.13),
-    rgba(255, 255, 255, 0.045)
-  );
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
-}
-/* 统计数字大号等宽，与标签上下成组，三枚 tile 等高对齐。 */
-.radio-stat b {
-  display: block;
-  font-size: 26px;
-  font-weight: 800;
-  line-height: 1.15;
-  font-variant-numeric: tabular-nums;
-}
-.radio-stat span {
-  display: block;
-  margin-top: 4px;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  opacity: 0.55;
-}
-/* 统计数字按来源染波普色：同专辑蓝、同歌手粉、相似推荐紫；标签仍走上面的灰。 */
-.radio-stat[data-radio-stat='album'] b {
-  color: var(--pop-blue);
-}
-.radio-stat[data-radio-stat='artist'] b {
-  color: var(--pop-pink);
-}
-.radio-stat[data-radio-stat='similar'] b {
-  color: var(--pop-violet);
-}
-/* 种子来源：18px 圆角封面缩略打头，文案随后，来源一眼可辨。 */
-.radio-seednote {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  margin: 14px 2px 0;
-  font-size: 12px;
-  line-height: 1.65;
-}
-.radio-seedthumb {
-  flex: none;
-  width: 18px;
-  height: 18px;
-  margin-top: 1px;
-  border-radius: 5px;
-  object-fit: cover;
-}
-.radio-seednote span {
-  opacity: 0.55;
-}
-
 /* 按电台实际可用宽度切到单列，给表头、封面与歌名保留足够空间。 */
 @container radio-layout (max-width: 760px) {
   .radio-grid {
@@ -1253,52 +1370,61 @@ watch(
     gap: 22px;
   }
   .radio-side {
-    position: static;
+    position: relative;
+    top: auto;
     width: 100%;
   }
   .radio-main {
     width: 100%;
   }
 }
-@media (max-width: 700px) {
-  /* 窄窗唱片井缩小，面板 wash 圆心同步移到小井中心。 */
-  .radio-sidewash {
-    background: radial-gradient(
-      circle 280px at 50% 168px,
-      rgba(var(--radio-accent, 255, 255, 255), 0.15),
-      rgba(var(--radio-accent, 255, 255, 255), 0.05) 48%,
-      transparent 72%
-    );
+@container radio-layout (max-width: 38rem) {
+  .radio-side {
+    --radio-wash-center: 64px 64px;
+    --radio-wash-radius: 220px;
+    padding: 14px;
   }
-  .radio-coverwrap,
-  .radio-cover-glow {
-    width: 200px;
-    height: 200px;
+
+  .radio-stage {
+    --radio-disc-size: clamp(68px, 20cqi, 100px);
+    display: grid;
+    grid-template-columns: var(--radio-disc-size) minmax(0, 1fr);
+    grid-template-areas: 'disc chips' 'disc track' 'actions actions';
+    gap: 5px 12px;
+    align-items: center;
+    text-align: start;
   }
-  .radio-cover {
-    width: 176px;
-    height: 176px;
+
+  .radio-coverwrap {
+    grid-area: disc;
   }
-  .radio-ripples i:nth-child(1) {
-    width: 254px;
-    height: 254px;
+
+  .radio-ripples {
+    transform: scale(0.5);
   }
-  .radio-ripples i:nth-child(2) {
-    width: 352px;
-    height: 352px;
+
+  .radio-chips {
+    grid-area: chips;
+    justify-content: flex-start;
+    margin: 0;
   }
-  .radio-ripples i:nth-child(3) {
-    width: 450px;
-    height: 450px;
+
+  .radio-stage-txt {
+    grid-area: track;
+    margin: 0;
   }
-  .radio-ripples i:nth-child(4) {
-    width: 548px;
-    height: 548px;
-  }
+
   .radio-stage-txt b {
-    font-size: 20px;
+    font-size: 17px;
+  }
+
+  .radio-stage-actions {
+    grid-area: actions;
+    justify-content: flex-start;
+    margin-top: 5px;
   }
 }
+
 @media (max-height: 35rem) {
   .radio-grid-idle {
     margin-top: 1.25rem;
