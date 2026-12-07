@@ -1378,9 +1378,6 @@ export function mountSourcePlayer(root, options = {}) {
       p.querySelectorAll('[data-radio-count]').forEach(function (el) {
         el.textContent = state.radioOn ? 'ON' : ''
       })
-      p.querySelectorAll('[data-cover]').forEach(function (el) {
-        if (el.getAttribute('src') !== tr.cover) el.src = tr.cover
-      })
       p.querySelectorAll('[data-title]').forEach(function (el) {
         el.textContent = tr.title
       })
@@ -1439,12 +1436,6 @@ export function mountSourcePlayer(root, options = {}) {
         el.setAttribute('aria-label', rl)
         el.setAttribute('title', rl + ' — 点击切换')
       })
-      var bg = p.querySelector('[data-bg]')
-      if (bg) bg.style.backgroundImage = 'url(' + tr.cover + ')'
-      var fsbg = p.querySelector('[data-fs-bg]')
-      if (fsbg) fsbg.style.backgroundImage = 'url(' + tr.cover + ')'
-      var glow = p.querySelector('[data-glow]')
-      if (glow) glow.style.backgroundImage = 'url(' + tr.cover + ')'
       p.querySelectorAll('[data-meta2]').forEach(function (el) {
         el.textContent = current
           ? 'TRACK ' +

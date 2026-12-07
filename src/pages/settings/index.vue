@@ -505,7 +505,7 @@ onUnmounted(() => {
   >
     <!-- 设置标题栏：按参考布局放置标题、分类前后导航和关闭入口。 -->
     <header
-      class="relative z-[5] flex h-[48px] shrink-0 items-center gap-[16px] border-b border-white/10 bg-white/[.025] pl-[18px]"
+      class="settings-chrome relative z-[5] flex h-[48px] shrink-0 items-center gap-[16px] border-b border-white/10 bg-white/[.025] pl-[18px]"
       data-tauri-drag-region
     >
       <span

@@ -1,15 +1,34 @@
 <script setup lang="ts">
-import { computed, useTemplateRef } from 'vue'
+import { computed, useTemplateRef, watchPostEffect } from 'vue'
 import { useNativeWindowFrame } from '@/composables/useNativeWindowFrame'
 import NotificationHost from '@/components/ui/NotificationHost.vue'
 import ContextMenuHost from '@/components/ui/ContextMenuHost.vue'
+import { defaultCover } from '@/constants/music'
+import {
+  blurredCoverSize,
+  coverThumbnail,
+} from '@/services/player/cover-thumbnail'
+import { watchLiquidGlass } from '@/services/player/liquid-glass'
 
 const props = defineProps<{ cover?: string; glassStyle?: string }>()
 const element = useTemplateRef<HTMLElement>('element')
+const glassRoot = useTemplateRef<HTMLElement>('glassRoot')
 const { needsCustomFrame, resizeHandles, startResize } = useNativeWindowFrame()
 const material = computed(() =>
   props.glassStyle === 'liquid' ? 'liquid-win' : 'glass-win'
 )
+// 窗口底色只取封面色块，使用适合模糊背景的缩略图。
+const backgroundImage = computed(() => {
+  const source = coverThumbnail(props.cover || defaultCover, blurredCoverSize)
+  return `url("${CSS.escape(source)}")`
+})
+
+// 主窗口和独立设置窗口分别跟随自己的材质，切换时释放此窗口的折射层。
+watchPostEffect(onCleanup => {
+  if (material.value !== 'liquid-win' || !glassRoot.value) return
+  const stop = watchLiquidGlass(glassRoot.value)
+  if (stop) onCleanup(stop)
+})
 
 // 主播放器需要把原稿动画控制器限定在此宿主内，设置窗口直接复用插槽。
 defineExpose({ element })
@@ -30,12 +49,13 @@ defineExpose({ element })
         :class="material"
       >
         <div
+          ref="glassRoot"
           class="win relative flex h-full flex-col overflow-hidden text-left text-white"
           data-player
         >
           <div
             class="win-bg absolute inset-[-50px] z-[0]"
-            :style="cover ? { backgroundImage: `url(${cover})` } : undefined"
+            :style="{ backgroundImage }"
             data-bg
           />
           <div class="win-veil absolute inset-0 z-[1]" />

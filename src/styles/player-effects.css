@@ -1498,6 +1498,27 @@ input[type='range']::-moz-range-thumb {
   border-bottom: 1px solid rgba(255, 255, 255, 0.3);
 }
 
+/* 标题栏通过底衬取景，天气胶囊可在上一层的折射结果上再次取景。 */
+.liquid-win :is(.win-chrome, .settings-chrome)[data-liquid-optics] {
+  background: transparent;
+  backdrop-filter: none;
+}
+
+.liquid-win :is(.win-chrome, .settings-chrome)[data-liquid-optics]::before {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  content: '';
+  pointer-events: none;
+  border-radius: inherit;
+  background: linear-gradient(
+    180deg,
+    rgb(255 255 255 / 16%),
+    rgb(255 255 255 / 4%)
+  );
+  backdrop-filter: var(--liquid-optics-filter) saturate(1.8);
+}
+
 .liquid-win .side-search {
   @apply rounded-full text-white;
   background: linear-gradient(
@@ -1662,6 +1683,10 @@ input[type='range']::-moz-range-thumb {
     inset 0 1.5px 1px rgba(255, 255, 255, 0.62),
     inset 0 -8px 16px rgba(255, 255, 255, 0.05),
     0 20px 40px rgba(0, 0, 0, 0.34);
+}
+
+.liquid-win .win-bottom[data-liquid-optics] {
+  backdrop-filter: var(--liquid-optics-filter) saturate(1.12) brightness(1.03);
 }
 
 .liquid-win .win-bottom::before {
@@ -2064,6 +2089,11 @@ input[type='range']::-moz-range-thumb {
     0 24px 48px rgba(0, 0, 0, 0.45);
 }
 
+.liquid-win .fs-queue[data-liquid-optics] {
+  background: linear-gradient(165deg, rgb(30 42 46 / 80%), rgb(14 20 22 / 87%));
+  backdrop-filter: blur(6px) var(--liquid-optics-filter) saturate(1.7);
+}
+
 .fs-queue-head .fs-topbtn {
   @apply h-[30px] w-[30px];
 }
@@ -2356,6 +2386,10 @@ input[type='range']::-moz-range-thumb {
     inset 0 1.5px 1px rgba(255, 255, 255, 0.68),
     inset 0 -8px 16px rgba(255, 255, 255, 0.08),
     0 24px 48px rgba(0, 0, 0, 0.34);
+}
+
+.liquid-win .fs-dock[data-liquid-optics] {
+  backdrop-filter: var(--liquid-optics-filter) saturate(1.9);
 }
 
 .dock-time.rem {
@@ -3236,6 +3270,10 @@ input[type='range']::-moz-range-thumb {
     rgba(255, 255, 255, 0.3),
     rgba(255, 255, 255, 0.1)
   );
+}
+
+.liquid-win :is(.weather-pill, .fs-weather)[data-liquid-optics] {
+  backdrop-filter: var(--liquid-optics-filter) saturate(1.25);
 }
 
 @media (max-width: 640px) {

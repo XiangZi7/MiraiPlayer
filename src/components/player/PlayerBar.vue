@@ -4,11 +4,13 @@ import PlayerQueueMenu from '@/components/player/PlayerQueueMenu.vue'
 import PlayerOutputMenu from '@/components/player/PlayerOutputMenu.vue'
 import PlayerPlayButton from '@/components/player/PlayerPlayButton.vue'
 import PlayerTrackMetadata from '@/components/player/PlayerTrackMetadata.vue'
+import CoverThumbnail from '@/components/player/CoverThumbnail.vue'
 import BaseChoiceMenu from '@/components/ui/BaseChoiceMenu.vue'
 import { computed, toRefs } from 'vue'
 import { usePlayer } from '@/composables/usePlayer'
 import { platformAccountPlatforms } from '@/composables/useCatalogCapabilities'
 import {
+  emptyTrack,
   isLinkedMusicPlatform,
   playbackQualityKeys,
   playbackQualityLabel,
@@ -230,8 +232,9 @@ function selectPlaybackQuality(value: string): void {
         :aria-busy="state.stageLoading || undefined"
         aria-label="打开全屏播放页"
         title="打开全屏播放"
-        ><img
-          decoding="async"
+        ><CoverThumbnail
+          :src="current?.cover || emptyTrack.cover"
+          :size="48"
           loading="lazy"
           data-cover
           alt="专辑封面"

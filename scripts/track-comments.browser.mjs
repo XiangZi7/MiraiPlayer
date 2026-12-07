@@ -10,6 +10,9 @@ import { createServer } from 'vite'
 // node scripts/track-comments.browser.mjs 可用 MIRAI_TRACK_COMMENTS_ORIGIN 指定打包预览。
 // --authorization-only 只运行扫码预览和评论写入夹具。
 // --ordinary-qr-only 验证普通扫码、确认后读取重试和重开直接出码。
+// --fullscreen-cover-only 验证全屏封面请求尺寸和切歌动画。
+const fullscreenCoverOnly = process.argv.includes('--fullscreen-cover-only')
+const stageCoverPrefix = 'https://p1.music.126.net/mirai-stage-cover-'
 const tracks = ['评论验证第一首', '评论验证第二首 · 一段明显更长、需要在全屏底栏截断的曲名'].map((title, index) => ({
   platform: 'netease',
   id: String(301 + index),
@@ -17,7 +20,7 @@ const tracks = ['评论验证第一首', '评论验证第二首 · 一段明显�
   artists: ['测试歌手'],
   album: '歌曲评论验证专辑',
   durationMs: 45_000,
-  coverUrl: null,
+  coverUrl: fullscreenCoverOnly ? `${stageCoverPrefix}${301 + index}.jpg` : null,
   sourceUrl: 'https://music.163.com/song?id=' + (301 + index),
   mvid: 9001,
   subtitle: index ? '用于验证切歌时底栏垂直位置稳定的副标题' : undefined,
@@ -26,7 +29,7 @@ const playlist = {
   platform: 'netease',
   id: '10002',
   title: '歌曲评论验证歌单',
-  coverUrl: null,
+  coverUrl: fullscreenCoverOnly ? '/images/music-placeholder.svg' : null,
   pageNum: 1,
   pageSize: 2,
   total: 2,
@@ -74,6 +77,8 @@ const fixtureAvatarImage = Buffer.from(`
     <circle cx="36" cy="28" r="11" fill="#c6deec"/>
     <path d="M15 59a21 21 0 0 1 42 0" fill="#c6deec"/>
   </svg>`).toString('base64')
+const coverRequests = []
+let rejectedStageCover = ''
 const glassStyle =
   process.env.MIRAI_TRACK_COMMENTS_GLASS_STYLE === 'liquid'
     ? 'liquid'
@@ -308,6 +313,25 @@ function audioResponse(headers) {
 
 // 所有 API 由本地调试管道返回，任何意外写请求也不离开本次浏览器。
 async function respond({ requestId, request }) {
+  if (request.url.startsWith(stageCoverPrefix)) {
+    coverRequests.push(request.url)
+    if (request.url === rejectedStageCover) {
+      await send('Fetch.failRequest', { requestId, errorReason: 'Failed' })
+      return
+    }
+    const size = Number(new URL(request.url).searchParams.get('param')?.split('y')[0]) || 4000
+    const cover = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}"><rect width="100%" height="100%" fill="#4a627d"/></svg>`
+    await send('Fetch.fulfillRequest', {
+      requestId,
+      responseCode: 200,
+      responseHeaders: [
+        { name: 'Content-Type', value: 'image/svg+xml' },
+        { name: 'Access-Control-Allow-Origin', value: '*' },
+      ],
+      body: Buffer.from(cover).toString('base64'),
+    })
+    return
+  }
   if (request.url === fixtureAvatarUrl || request.url === fixtureScanPreview.avatarUrl) {
     await send('Fetch.fulfillRequest', {
       requestId,
@@ -771,6 +795,20 @@ async function checkCommentScroll(scrollHeight) {
   await wait('评论可以滚回第一条', `${commentsScroll}.scrollTop === 0`)
 }
 
+// 对照实际解码尺寸、NetEase 的请求参数和倒影，模糊背板使用独立的较小档位。
+async function expectStageArtwork(id, size, fallback = false) {
+  const original = `${stageCoverPrefix}${id}.jpg`
+  const source = fallback ? original : `${original}?param=${size}y${size}`
+  await wait(`全屏 ${id} 封面与倒影加载 ${size}px，背景保持 240px`, `(() => {
+    const stage = document.querySelector('[data-fs]')
+    const images = stage?.querySelectorAll('.fs-coverkb > img.fs-cover[data-cover], .fs-reflect > img')
+    return images?.length === 2 && [...images].every(image =>
+      image.currentSrc === ${JSON.stringify(source)} && image.naturalWidth === ${size}
+    ) && stage.querySelector('[data-fs-bg]').style.backgroundImage.includes(${JSON.stringify(`${original}?param=240y240`)}) &&
+      !stage.classList.contains('fs-nocover')
+  })()`)
+}
+
 // 延迟新音源，检查加载期间浏览器渲染的封面大小和原有切歌方向。
 async function checkFullscreenTrackMotion(origin, firstSongPlay) {
   const artwork = select('[data-fs] .fs-coverwrap')
@@ -800,6 +838,7 @@ async function checkFullscreenTrackMotion(origin, firstSongPlay) {
   await wait('第一首开始真实媒体播放', playingTrack('301'))
   await click(select('.win-bottom [data-stage-toggle]'))
   await wait('全屏分层入场结束', `${visible(cover)} && !${cover}.getAnimations().length && !${dock}.getAnimations().length`)
+  if (fullscreenCoverOnly) await expectStageArtwork('301', 400)
   const positions = await dockControlPositions()
 
   const request = Promise.withResolvers()
@@ -813,7 +852,10 @@ async function checkFullscreenTrackMotion(origin, firstSongPlay) {
         (${ghosts}).some(ghost => ghost.matches('img:not(.fs-peek)') && ghost.getAnimations().some(animation => {
           const frames = animation.effect.getKeyframes()
           return frames[0].opacity === '1' && frames.at(-1).opacity === '0' && new DOMMatrix(frames.at(-1).transform).m41 < 0
-        }))`
+        }))${fullscreenCoverOnly ? ` &&
+          (${ghosts}).some(ghost => ghost.matches('img:not(.fs-peek)') && ghost.src.endsWith('301.jpg?param=400y400')) &&
+          (${ghosts}).some(ghost => ghost.matches('img.fs-peek') && ghost.src.endsWith('301.jpg?param=400y400')) &&
+          (${ghosts}).some(ghost => ghost.matches('.fs-bg') && ghost.style.backgroundImage.includes('301.jpg?param=240y240'))` : ''}`
     )
     await delay(420)
     assert.equal(await evaluate(`${play}.getAttribute('aria-busy')`), 'true')
@@ -856,6 +898,22 @@ async function checkFullscreenTrackMotion(origin, firstSongPlay) {
   await click(previous)
   await wait('减少动效时静态切歌', playingTrack('301'))
   assert.equal(await evaluate(`(${ghosts}).length + ${cover}.getAnimations().length`), 0)
+  if (fullscreenCoverOnly) {
+    await send('Emulation.setDeviceMetricsOverride', { width: 850, height: 690, deviceScaleFactor: 1, mobile: false })
+    await expectStageArtwork('301', 240)
+    await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 900, deviceScaleFactor: 2, mobile: false })
+    await expectStageArtwork('301', 640)
+    const rawRequests = coverRequests.filter(url => !new URL(url).searchParams.has('param'))
+    assert.ok(coverRequests.length, '浏览器已请求测试封面')
+    assert.deepEqual(rawRequests, [], '成功时舞台和播放器只请求尺寸图')
+
+    const secondCover = `${stageCoverPrefix}302.jpg`
+    rejectedStageCover = `${secondCover}?param=640y640`
+    await click(next)
+    await wait('缩略图失败时第二首仍能播放', playingTrack('302'))
+    await expectStageArtwork('302', 4000, true)
+    assert.ok(coverRequests.includes(rejectedStageCover) && coverRequests.includes(secondCover), '只在平台缩略图失败时请求原图')
+  }
   await screenshot('track-motion')
   await escape()
   await wait('关闭全屏并返回底栏', `!${visible(stage)} && ${visible(bottom)}`)
@@ -1265,6 +1323,7 @@ try {
         { urlPattern: `${emojiBase}*.png` },
         { urlPattern: fixtureAvatarUrl },
         { urlPattern: fixtureScanPreview.avatarUrl },
+        { urlPattern: `${stageCoverPrefix}*` },
       ],
     })
     await send('Emulation.setDeviceMetricsOverride', {
@@ -1296,10 +1355,16 @@ try {
       assert.deepEqual(errors, [])
       break browserChecks
     }
+    const firstSongPlay = select('[data-panel="playlist"] [data-vue-tracklist] .track-row-play')
+    if (fullscreenCoverOnly) {
+      await checkFullscreenTrackMotion(origin, firstSongPlay)
+      assert.deepEqual(errors, [])
+      console.log('通过全屏封面请求尺寸和切歌夹具')
+      break browserChecks
+    }
     await send('Page.navigate', {
       url: `${origin}/#/playlist?playlist=netease%3A${playlist.id}`,
     })
-    const firstSongPlay = select('[data-panel="playlist"] [data-vue-tracklist] .track-row-play')
     await wait(
       '导入歌单已显示歌曲',
       `${firstSongPlay}?.textContent.includes(${JSON.stringify(tracks[0].title)})`

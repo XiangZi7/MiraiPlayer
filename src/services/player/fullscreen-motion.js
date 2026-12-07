@@ -1,3 +1,9 @@
+import {
+  blurredCoverSize,
+  coverThumbnail,
+  fullscreenCoverPixels,
+} from '@/services/player/cover-thumbnail'
+
 // 为原稿全屏切歌注入宿主作用域和受控定时器，逐项保留动画参数与取消顺序。
 export function createFullscreenMotion({
   players,
@@ -240,7 +246,7 @@ export function createFullscreenMotion({
     })
   }
 
-  // 切歌后并行执行背景、巨字、封面、叠卡和歌词的原始分层过渡。
+  // 切歌时并行播放原有分层动画，旧背景和叠卡沿用舞台相应的封面尺寸。
   function animateFsTrackChange(dir, oldTr) {
     if (!state.stage || !oldTr) return
     if (document.body.classList.contains('calm')) return
@@ -281,7 +287,8 @@ export function createFullscreenMotion({
         var bgGhost = document.createElement('div')
         bgGhost.className = 'fs-bg fs-xghost'
         bgGhost.setAttribute('aria-hidden', 'true')
-        bgGhost.style.backgroundImage = 'url(' + oldTr.cover + ')'
+        var backgroundCover = coverThumbnail(oldTr.cover, blurredCoverSize)
+        bgGhost.style.backgroundImage = `url("${window.CSS.escape(backgroundCover)}")`
         bgGhost.style.transition = 'none'
         fsbg.parentNode.insertBefore(bgGhost, fsbg.nextSibling)
         track(
@@ -328,13 +335,20 @@ export function createFullscreenMotion({
       // 新旧封面在固定画框内交叠过渡，动画结束后新图回到原位。
       var wrap = fs.querySelector('.fs-main .fs-coverwrap')
       var cover = wrap ? wrap.querySelector('img.fs-cover[data-cover]') : null
-      if (wrap && cover) {
+      if (wrap && cover?.offsetWidth) {
+        var coverPixels = fullscreenCoverPixels(
+          cover.offsetWidth,
+          window.devicePixelRatio
+        )
         var kb = wrap.querySelector('.fs-coverkb')
         var ghost = document.createElement('img')
         ghost.className = 'fs-cover fs-xghost'
         ghost.setAttribute('aria-hidden', 'true')
         ghost.alt = ''
-        ghost.src = oldTr.cover
+        ghost.src =
+          cover.getAttribute('src') === oldTr.cover
+            ? oldTr.cover
+            : coverThumbnail(oldTr.cover, coverPixels)
         ghost.style.transition = 'none'
         ;(kb || wrap).appendChild(ghost)
         track(
@@ -396,7 +410,7 @@ export function createFullscreenMotion({
           peek.className = 'fs-cover fs-peek fs-xghost'
           peek.setAttribute('aria-hidden', 'true')
           peek.alt = ''
-          peek.src = nb.cover
+          peek.src = coverThumbnail(nb.cover, coverPixels)
           peek.style.transition = 'none'
           ;(kb || wrap).appendChild(peek)
           track(

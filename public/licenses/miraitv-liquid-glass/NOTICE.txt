@@ -1,0 +1,2 @@
+MiraiPlayer adapts the navigation lens from MiraiTV's MIT-licensed liquid glass module.
+Source: https://github.com/XiangZi7/MiraiTV/tree/3c66a99d426f162efba4c9b0bf1c35024e76aa54/app/lib/liquid-glass

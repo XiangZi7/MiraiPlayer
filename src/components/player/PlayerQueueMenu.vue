@@ -263,6 +263,10 @@ onBeforeUnmount(() => close())
     inset 0 1px 0 rgb(255 255 255 / 45%),
     0 24px 48px rgb(0 0 0 / 45%);
 }
+.liquid-win .main-queue[data-liquid-optics] {
+  background: linear-gradient(165deg, rgb(30 42 46 / 80%), rgb(14 20 22 / 87%));
+  backdrop-filter: blur(6px) var(--liquid-optics-filter) saturate(1.7);
+}
 .liquid-win .mq-close {
   border-color: rgb(255 255 255 / 45%);
   background: linear-gradient(

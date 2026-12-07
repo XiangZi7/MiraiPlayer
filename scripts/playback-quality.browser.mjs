@@ -372,16 +372,19 @@ async function checkMaterial(material, platform = 'netease', expectedOptions = d
   const rendered = await evaluate(`(() => {
     const panel = ${panel}
     const style = getComputedStyle(panel)
+    const filterId = style.backdropFilter.match(/#([^"' )]+)/)?.[1]
     return {
       material: panel.parentElement.parentElement.classList.contains('${material === 'liquid' ? 'liquid-win' : 'glass-win'}'),
       root: panel.parentElement.hasAttribute('data-player'),
       blur: style.backdropFilter,
+      refraction: !!(filterId && document.getElementById(filterId)?.querySelector('feDisplacementMap')),
       background: style.backgroundImage,
       width: panel.getBoundingClientRect().width,
     }
   })()`)
   assert.ok(rendered.root && rendered.material, '弹层必须从对应玻璃根取景')
-  assert.match(rendered.blur, material === 'liquid' ? /blur.*saturate/ : /^blur\([\d.]+px\)$/)
+  if (material === 'liquid') assert.ok(rendered.refraction || /blur.*saturate/.test(rendered.blur))
+  else assert.match(rendered.blur, /^blur\([\d.]+px\)$/)
   assert.equal(rendered.background.includes('gradient'), material === 'liquid')
   assert.ok(rendered.width <= 256, `音质菜单应保持紧凑，实际为 ${rendered.width}px`)
   const directory = process.env.MIRAI_PLAYBACK_QUALITY_SCREENSHOTS

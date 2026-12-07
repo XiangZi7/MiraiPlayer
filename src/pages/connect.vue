@@ -924,7 +924,7 @@ onDeactivated(() => {
     linear-gradient(110deg, rgb(13 10 27 / 25%), transparent 80%),
     var(--platform-color);
 }
-:global(.liquid-win) .platform-card {
+.liquid-win .platform-card {
   border-color: rgb(255 255 255 / 37%);
   background:
     linear-gradient(

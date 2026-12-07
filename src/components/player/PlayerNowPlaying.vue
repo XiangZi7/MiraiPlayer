@@ -3,15 +3,26 @@ import { computed } from 'vue'
 import { isTauri } from '@tauri-apps/api/core'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import CoverThumbnail from '@/components/player/CoverThumbnail.vue'
 import QueuePanelContent from '@/components/player/QueuePanelContent.vue'
 import PlayerOutputMenu from '@/components/player/PlayerOutputMenu.vue'
 import { useLocalAudioLocation } from '@/components/player/local-audio-location'
 import { usePlayer } from '@/composables/usePlayer'
+import { emptyTrack } from '@/constants/music'
 import { notify } from '@/services/notification'
+import {
+  blurredCoverSize,
+  coverThumbnail,
+} from '@/services/player/cover-thumbnail'
 
 const { state, tracks } = usePlayer()
 const source = computed(() => tracks[state.idx]?.catalog)
 const currentTrack = computed(() => tracks[state.idx])
+const cover = computed(() => currentTrack.value?.cover || emptyTrack.cover)
+// 侧栏封面的模糊光晕与窗口背景共用小图尺寸。
+const coverGlow = computed(
+  () => `url("${CSS.escape(coverThumbnail(cover.value, blurredCoverSize))}")`
+)
 const { location, canRelocate, relocate } = useLocalAudioLocation()
 const playbackLabel = computed(() => {
   if (state.catalogStatus === 'loading') return '正在获取音频…'
@@ -44,10 +55,12 @@ async function openSource(event: MouseEvent): Promise<void> {
     <div class="r-coverwrap relative w-full">
       <div
         class="r-glow absolute inset-[14%_8%_-6%] z-[-1] rounded-full opacity-[.55]"
+        :style="{ backgroundImage: coverGlow }"
         data-glow
       ></div>
-      <img
-        decoding="async"
+      <CoverThumbnail
+        :src="cover"
+        :size="262"
         loading="lazy"
         class="r-cover aspect-square w-full rounded-[20px] object-cover"
         data-cover

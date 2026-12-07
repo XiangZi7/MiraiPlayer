@@ -642,7 +642,7 @@ const searchLabel = computed(() =>
   background: rgb(255 255 255 / 12%);
   border-color: rgb(255 255 255 / 30%);
 }
-:global(.liquid-win) .mv-hit {
+.liquid-win .mv-hit {
   border-color: rgb(255 255 255 / 24%);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 14%);
 }

@@ -408,6 +408,9 @@ watch(() => props.options, alignMenu, { flush: 'post' })
     inset 0 1.5px 1px rgb(255 255 255 / 70%),
     0 16px 30px rgb(0 0 0 / 34%);
 }
+.liquid-win .choice-panel[data-liquid-optics] {
+  backdrop-filter: blur(6px) var(--liquid-optics-filter) saturate(1.25);
+}
 .glass-win .choice-trigger {
   background-color: rgb(255 255 255 / 9%);
   border-color: rgb(255 255 255 / 20%);

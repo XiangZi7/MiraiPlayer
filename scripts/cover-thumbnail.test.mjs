@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { coverThumbnail } from '../src/services/player/cover-thumbnail.ts'
+import {
+  blurredCoverSize,
+  coverThumbnail,
+  fullscreenCoverPixels,
+} from '../src/services/player/cover-thumbnail.ts'
 
 test('列表和高密度屏按显示尺寸选用平台支持的封面', () => {
   const netease = 'https://p2.music.126.net/abc/1.jpg'
@@ -23,4 +27,13 @@ test('本地图、未知来源、签名链接和已有裁切保持原样', () =>
     'https://img4.kuwo.cn/other/500/cover.jpg',
     'https://p2.music.126.net.example.org/cover.jpg',
   ]) assert.equal(coverThumbnail(source, 48), source)
+})
+
+test('全屏按画框宽度和屏幕像素比取图，高密度屏不会改用原图', () => {
+  const source = 'https://p1.music.126.net/abc/cover.jpg'
+  assert.equal(coverThumbnail(source, fullscreenCoverPixels(282, 1)), source + '?param=400y400')
+  assert.equal(coverThumbnail(source, fullscreenCoverPixels(282, 2)), source + '?param=640y640')
+  assert.equal(coverThumbnail(source, fullscreenCoverPixels(292, 3)), source + '?param=640y640')
+  assert.equal(coverThumbnail(source, fullscreenCoverPixels(66, 1)), source + '?param=120y120')
+  assert.equal(coverThumbnail(source, blurredCoverSize), source + '?param=240y240')
 })

@@ -10,11 +10,18 @@ import {
   onBeforeUnmount,
 } from 'vue'
 import {
+  useDevicePixelRatio,
+  useElementSize,
   useResizeObserver,
   useEventListener,
   useLocalStorage,
 } from '@vueuse/core'
 import { artworkColor } from '@/services/player/artwork-color'
+import {
+  blurredCoverSize,
+  coverThumbnail,
+  fullscreenCoverPixels,
+} from '@/services/player/cover-thumbnail'
 import { readOnlyCatalogLyrics } from '@/services/player/catalog-lyrics'
 import { defaultCover } from '@/constants/music'
 import BaseButton from '@/components/ui/BaseButton.vue'
@@ -50,6 +57,9 @@ const queueCount = computed(() => player.state.queue?.length ?? 0)
 let queueOpening: { trigger: HTMLButtonElement } | undefined
 const lyrics = useTemplateRef<HTMLElement>('lyrics')
 const fullscreen = useTemplateRef<HTMLElement>('fullscreen')
+const coverBox = useTemplateRef<HTMLElement>('coverBox')
+const { width: coverWidth } = useElementSize(coverBox)
+const { pixelRatio } = useDevicePixelRatio()
 const themes = [
   { value: 'magazine', label: '时尚' },
   { value: 'ink', label: '手书' },
@@ -76,34 +86,54 @@ const state = reactive({
     themes[0].value,
 })
 const { showTranslation, showRomanization, reading, theme } = toRefs(state)
-// 对话主题用当前曲目封面作为来信头像，切歌时同步替换。
+const trackCover = computed(
+  () => player.tracks[player.state.idx]?.cover || defaultCover
+)
+const backdropCover = computed(
+  () =>
+    `url("${CSS.escape(coverThumbnail(trackCover.value, blurredCoverSize))}")`
+)
+// 对话头像只需要小尺寸封面，和台前大图分别按实际用途请求。
 const chatCover = computed(() => {
   const cover = player.tracks[player.state.idx]?.cover
   return state.theme === 'chat' && cover
-    ? `url("${CSS.escape(cover)}")`
+    ? `url("${CSS.escape(coverThumbnail(cover, 64))}")`
     : 'none'
 })
 
-// 全屏封面兜底状态：只服务背景视觉判定，不参与播放与舞台逻辑。
+// 封面和倒影共享请求及回退状态，切歌期间保留原来的动画节点。
 const art = reactive({
-  /** 当前曲目的封面图是否加载失败（模板内封面图 error 时置位，切歌时复位）。 */
-  failed: false,
+  /** 加载失败的缩略图地址，同一个尺寸仅回退一次。 */
+  failedThumbnail: '',
+  /** 加载失败的原图地址，当前歌曲改用占位图和舞台插画。 */
+  failedOriginal: '',
 })
-// 无封面判定：封面为空、仍是默认占位图，或真实封面加载失败——此时舞台背景改用波普舞台插画。
-const noCover = computed(() => {
-  const cover = player.tracks[player.state.idx]?.cover
-  return !cover || cover === defaultCover || art.failed
-})
-// 切歌时复位失败标记，避免上一首的坏封面让新曲目误入兜底背景。
+const noCover = computed(
+  () =>
+    trackCover.value === defaultCover || art.failedOriginal === trackCover.value
+)
+// 每次切歌重新允许加载封面，曾经失败的链接可以再次尝试。
 watch(
   () => player.state.idx,
   () => {
-    art.failed = false
+    art.failedThumbnail = ''
+    art.failedOriginal = ''
   }
 )
-// 封面图加载失败时记录失败状态，背景随即切换到波普舞台插画。
-function markCoverFailed(): void {
-  art.failed = true
+// 使用未参与浮动动画的画框宽度，窄窗和字幕主题自动选取更小档位。
+const stageCover = computed(() => {
+  if (!coverWidth.value) return undefined
+  if (noCover.value) return defaultCover
+  const pixels = fullscreenCoverPixels(coverWidth.value, pixelRatio.value)
+  const thumbnail = coverThumbnail(trackCover.value, pixels)
+  return art.failedThumbnail === thumbnail ? trackCover.value : thumbnail
+})
+// 缩略图不可用时回退到原图。忽略上个尺寸或上一首歌留下的过期错误。
+function retryStageCover(event: Event): void {
+  const source = (event.currentTarget as HTMLImageElement).getAttribute('src')
+  if (!source || source !== stageCover.value || source === defaultCover) return
+  if (source === trackCover.value) art.failedOriginal = source
+  else art.failedThumbnail = source
 }
 
 let switchRun = 0
@@ -393,6 +423,7 @@ const dust = [
     <div
       class="fs-bg"
       data-fs-bg
+      :style="{ backgroundImage: backdropCover }"
     ></div>
     <div
       class="fs-amb"
@@ -591,14 +622,18 @@ const dust = [
         :class="{ 'fs-artwork-floating': stage && settings.motion && !reading }"
       >
         <div class="fs-coverwrap relative w-[min(328px,100%)]">
-          <div class="fs-coverkb relative">
+          <div
+            ref="coverBox"
+            class="fs-coverkb relative"
+          >
             <img
               decoding="async"
               loading="lazy"
               class="fs-cover"
               data-cover
+              :src="stageCover"
               alt="专辑封面"
-              @error="markCoverFailed"
+              @error="retryStageCover"
             />
             <div
               class="fs-reflect"
@@ -608,8 +643,9 @@ const dust = [
                 decoding="async"
                 loading="lazy"
                 data-cover
+                :src="stageCover"
                 alt=""
-                @error="markCoverFailed"
+                @error="retryStageCover"
               />
             </div>
           </div>
@@ -754,7 +790,7 @@ const dust = [
         <div class="dock-left flex min-w-0 items-center gap-[11px]">
           <PlayerTrackMetadata
             fullscreen
-            @cover-error="markCoverFailed"
+            @cover-error="art.failedOriginal = trackCover"
           />
           <BaseButton
             class="heart grid h-[36px] w-[36px] flex-none place-items-center rounded-full border-none bg-transparent text-inherit"

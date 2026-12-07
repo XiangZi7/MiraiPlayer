@@ -258,7 +258,12 @@ try {
     assert.equal(await evaluate(`JSON.parse(localStorage.getItem('miraiMusic.preferences.v1')).settings.output`), undefined)
     await click(bottomOutput)
     await wait('液态玻璃的菜单仍可用', `!!${menuItem('授权音频设备…')}`)
-    assert.match(await evaluate(`getComputedStyle(${activeMenu}).backdropFilter`), /saturate/)
+    assert.equal(await evaluate(`(() => {
+      const material = getComputedStyle(${activeMenu}).backdropFilter
+      const filterId = material.match(/#([^"' )]+)/)?.[1]
+      return /blur.*saturate/.test(material) ||
+        !!(filterId && document.getElementById(filterId)?.querySelector('feDisplacementMap'))
+    })()`), true)
     await click(menuItem('授权音频设备…'))
     await wait('取消系统授权不会改动已确认的选择', `${bottomOutput}.ariaLabel.includes('测试音箱') && ${bottomOutput}.getAttribute('aria-busy') !== 'true'`)
     await evaluate(`window.outputFixture.authorized = {kind:'audiooutput', deviceId:'device-authorized', label:'新授权的设备'}; null`)
