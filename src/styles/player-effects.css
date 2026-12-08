@@ -2229,7 +2229,9 @@ input[type='range']::-moz-range-thumb {
 }
 
 .fs-titleblock h4 {
-  @apply m-[12px_0_0] text-[clamp(44px,4.6vw,64px)] leading-[.99] font-extrabold tracking-[-.03em];
+  @apply m-[12px_0_0] text-[clamp(44px,4.6vw,64px)] font-extrabold tracking-[-.03em];
+  /* 为字体的上下伸笔画留出行内空间，避免被标题的行数限制裁切。 */
+  line-height: 1.3;
   text-shadow: 0 6px 30px rgba(0, 0, 0, 0.45);
 }
 
@@ -5266,18 +5268,15 @@ body.calm .win.fs-closing .fs {
 
 .fs-titleblock h4.t-mid {
   font-size: 52px;
-  line-height: 1.04;
 }
 
 .fs-titleblock h4.t-long {
   font-size: 44px;
-  line-height: 1.08;
   letter-spacing: -0.02em;
 }
 
 .fs-titleblock h4.t-xlong {
   font-size: 40px;
-  line-height: 1.1;
   letter-spacing: -0.015em;
 }
 
@@ -5288,7 +5287,6 @@ body.calm .win.fs-closing .fs {
   .fs-titleblock h4.t-long,
   .fs-titleblock h4.t-xlong {
     font-size: 38px;
-    line-height: 1.1;
   }
 }
 
@@ -5299,6 +5297,5 @@ body.calm .win.fs-closing .fs {
   .fs-titleblock h4.t-long,
   .fs-titleblock h4.t-xlong {
     font-size: 29px;
-    line-height: 1.12;
   }
 }

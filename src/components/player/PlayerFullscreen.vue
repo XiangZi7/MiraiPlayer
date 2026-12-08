@@ -1323,7 +1323,6 @@ const dust = [
 .fs[data-lyric-theme='cinema'] .fs-titleblock h4 {
   margin-top: 0;
   font-size: clamp(19px, 2vw, 26px);
-  line-height: 1.14;
   -webkit-line-clamp: 2;
 }
 .fs[data-lyric-theme='cinema'] .fs-titleblock p {
@@ -1363,7 +1362,6 @@ const dust = [
   }
   & .fs-titleblock h4 {
     font-size: 33px;
-    line-height: 1.1;
   }
   & .fs-main .fs-lyrcol {
     padding: 2px 2px 0;
