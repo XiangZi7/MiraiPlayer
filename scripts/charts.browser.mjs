@@ -12,11 +12,6 @@ const charts = { netease: ['3101', '3102'], kugou: ['8201'], kuwo: ['16'] }
 const paths = []
 const failures = []
 const pending = new Map()
-const podcast = {
-  id: '411', title: '公开播客样本', coverUrl: null, creator: '播客作者',
-  category: '平台分类', description: '保留平台播客介绍', programCount: 1, sourceUrl: 'https://example.test/podcast/411',
-}
-const publishedAt = Date.UTC(2024, 3, 18, 12)
 let failKuwo = false
 let legacy = false
 let slowPage
@@ -43,17 +38,8 @@ function song(platform, id, title) {
 function apiData(url) {
   const path = url.pathname.slice('/api/v1/'.length)
   if (path === 'platforms') return [200, Object.keys(charts)]
-  if (path === 'platforms/podcasts' || path === 'platforms/recent-history') return [200, ['netease']]
+  if (path === 'platforms/recent-history') return [200, ['netease']]
   const [platform, section, id, action] = path.split('/')
-  if (platform === 'netease' && section === 'podcasts') {
-    const pagination = { platform, pageNum: Number(url.searchParams.get('pageNum')),
-      pageSize: Number(url.searchParams.get('pageSize') ?? 20), hasMore: false }
-    if (!id) return [200, { ...pagination, items: [podcast] }]
-    if (id === podcast.id && action === 'programs') return [200, { ...pagination, podcast, total: 1, items: [{
-      id: '4111', title: '播客第一期', durationMs: 181000, publishedAt,
-      sourceUrl: 'https://example.test/program/4111', track: song(platform, '910001', '播客第一期'),
-    }] }]
-  }
   if (section !== 'charts') {
     if (section === 'playlists' && id === 'recommended') return [200, []]
     if (section === 'playlists' && /^\d+$/.test(id || '')) {
@@ -255,13 +241,13 @@ async function checkCharts(origin) {
   await wait('同一期翻页内容完成', `${rankText(chartPane)}.join(',') === '29,42'`)
   assert.ok(paths.some(item => item.path.endsWith('/kugou/charts/8201/tracks') && item.page === '2' && item.periodId === '882'))
   const chartReads = paths.filter(item => item.path.includes('/kugou/charts')).length
-  await click(select('[data-nav="radio"]'))
-  await wait('离开完整榜单', `!!${select('[data-panel="radio"].active')}`)
+  await click(select('[data-nav="connect"]'))
+  await wait('离开榜单进入内容导入', `!!${select('[data-panel="connect"].active')}`)
   await click(select('[data-nav-back]'))
   await wait('返回榜单保留第二页', `${rankText(chartPane)}.join(',') === '29,42'`)
   assert.equal(paths.filter(item => item.path.includes('/kugou/charts')).length, chartReads)
   await click(select('[data-nav-fwd]'))
-  await wait('标题栏前进到歌曲电台', `!!${select('[data-panel="radio"].active')}`)
+  await wait('标题栏前进到内容导入', `!!${select('[data-panel="connect"].active')}`)
   await evaluate('history.back()')
   await wait('浏览器后退与标题栏使用相同历史', `${rankText(chartPane)}.join(',') === '29,42'`)
   await click(periodTrigger)
@@ -315,7 +301,7 @@ async function checkCharts(origin) {
   legacy = false
 }
 
-// 加载真实英语偏好并走过四个页面，核对无障碍文本、日期与平台原文字段。
+// 加载真实英语偏好，核对榜单与最近播放的无障碍文案和平台原文字段。
 async function checkFeatureLanguage(origin) {
   await send('Page.navigate', { url: `${origin}/?style=liquid&lang=en#/charts/kugou/8201?period=881` })
   await wait('英文榜单保留平台原标题和期次', `document.documentElement?.lang === 'en'
@@ -328,34 +314,6 @@ async function checkFeatureLanguage(origin) {
   await evaluate('location.hash = "/charts/kugou/8201"')
   await wait('英文分页使用独立可访问名称', `!!${select(chartPane + ' [aria-label="Song pages"] [aria-label="Next page"]')}`)
 
-  await evaluate('location.hash = "/radio"')
-  const radio = '[data-panel="radio"].active'
-  await wait('英文歌曲电台提供空态选歌入口', `${select(radio + ' h3')}?.textContent === 'Song radio'
-    && ${select(radio)}?.innerText.includes('Search for a song')
-    && ${select(radio)}?.innerText.includes('Choose a song to start')`)
-
-  await evaluate('location.hash = "/podcasts"')
-  const podcasts = '[data-panel="podcasts"].active'
-  const card = `[...document.querySelectorAll('${podcasts} button.podcast-row')].find(button =>
-    button.querySelector('strong')?.textContent.trim() === ${JSON.stringify(podcast.title)})`
-  await wait('英文播客目录保留平台标题和作者', `${select(podcasts + ' h3')}?.textContent === 'NetEase Cloud Music Podcasts'
-    && !!${card} && ${select(podcasts)}?.innerText.includes('播客作者')`)
-  await click(card)
-  await wait('英文播客节目使用本地化日期和点播名称', `location.hash === '#/podcasts/411'
-    && ${select(podcasts + ' h3')}?.textContent === '公开播客样本'
-    && !!${select(podcasts + ' [aria-label="Play episode “播客第一期”"]')}
-    && ${select(podcasts)}?.innerText.includes('Back to podcasts')
-    && ${select(podcasts)}?.innerText.includes(new Intl.DateTimeFormat('en', { dateStyle: 'medium' }).format(${publishedAt}))`)
-
-  const podcastRequests = paths.filter(item => item.path.includes('/netease/podcasts')).length
-  await evaluate("location.hash = '/radio'")
-  await wait('离开已加载的节目', `!!${select(radio)}`)
-  await evaluate('history.back()')
-  await wait('返回详情恢复已浏览的节目', `!!${select(podcasts + ' [aria-label="Play episode “播客第一期”"]')}`)
-  await click(`[...document.querySelectorAll('${podcasts} button')].find(button => button.textContent.trim() === 'Back to podcasts')`)
-  await wait('目录与节目各自保留最近浏览的一页', `!!${card}`)
-  assert.equal(paths.filter(item => item.path.includes('/netease/podcasts')).length, podcastRequests)
-
   await evaluate('location.hash = "/recent"')
   const recent = '[data-panel="recent"].active'
   await wait('英文最近播放显示本机历史空态和操作', `${select(recent)}?.innerText.includes('No listening history yet.')
@@ -363,12 +321,8 @@ async function checkFeatureLanguage(origin) {
     && !!${select(recent + ' [aria-label="Sort history"]')}`)
   await evaluate('location.hash = "/charts/kugou/8201"')
   await wait('英文榜单恢复可点播的原页', `!!${select(chartPane + ' [data-chart-tracks] .track-row-play')}`)
-  await click(select(chartPane + ' [data-chart-tracks] .track-row-play'))
-  await click(select('[data-nav="radio"]'))
-  await wait('选曲后显示有名称的后续节目区域',
-    `${select(radio + ' [data-radio-list]')}?.getAttribute('aria-label') === 'Upcoming tracks'`)
   assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'))
-  console.log('英文功能页校验通过，覆盖榜单、歌曲电台、播客与最近播放。')
+  console.log('英文功能页校验通过，覆盖榜单与最近播放。')
 }
 
 try {

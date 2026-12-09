@@ -22,9 +22,8 @@ export interface PlayerController extends SourcePlayer {
   setOutputDevice(device: string): Promise<boolean>
   playTracks(indices: number[], index: number): void
   playOrderedTracks(indices: number[], position: number): void
-  startRadio(index?: number): void
   startPrivateFm(songs: CatalogTrack[]): boolean
-  toggleRadio(): void
+  stopPrivateFm(): void
   setQuery(query: string, songPlatform?: MusicPlatform | 'local'): void
   playSmart(): void
   smartList(day?: string): number[]

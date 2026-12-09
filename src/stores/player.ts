@@ -173,8 +173,6 @@ export type PlayerPage =
   | 'upload'
   | 'downloads'
   | 'hub'
-  | 'radio'
-  | 'podcasts'
 export type SortMode = 'def' | 'title' | 'artist' | 'dur'
 
 // 设置弹窗重置和播放器首次启动共用原稿默认值，每次返回独立对象。
@@ -324,7 +322,7 @@ export const usePlayerStore = defineStore('player', () => {
     lastVol: preferences.volume || 70,
     /** 全屏、队列和右侧栏展开状态。 */ fsQ: false,
     npOpen: preferences.panelOpen,
-    /** 平台对接和歌曲电台默认使用整行内容宽度。 */
+    /** 平台对接页默认使用整行内容宽度。 */
     npWideOpen: false,
     stage: false,
     /** 当前歌词是否有平台提供的罗马音。 */ hasRomanization: false,
@@ -368,11 +366,7 @@ export const usePlayerStore = defineStore('player', () => {
     /** 当前歌曲在队列中的出现位置，同一首可出现多次。 */ queuePosition: -1,
     /** 当前队列最近一次可撤销的移除，仅在本次会话保留。 */
     queueRemoval: null as QueueRemoval | null,
-    /** 电台是否拥有当前播放队列。 */ radioOn: false,
-    /** 区分歌曲相似电台和当前授权账号的私人 FM。 */ radioMode: null as
-      'song' | 'private-fm' | null,
-    /** 当前电台锁定的起始曲目索引。 */ radioSeed: null as number | null,
-    /** 当前网易云电台是否正在读取平台相似歌曲。 */ radioLoading: false,
+    /** 私人 FM 是否拥有当前播放队列。 */ radioOn: false,
     smartOpen: null as string | null,
     /** 原稿导航、编辑和渲染缓存；不另建一套播放状态。 */
     _lyrKey: '',
@@ -386,7 +380,7 @@ export const usePlayerStore = defineStore('player', () => {
     _lyrHoldUntil: 0,
   })
 
-  // 点播其他列表或重建电台会替换整个队列，立即丢弃上一队列的撤销记录。
+  // 点播其他列表或开启私人 FM 会替换整个队列，立即丢弃上一队列的撤销记录。
   watch(
     () => state.queue,
     () => {

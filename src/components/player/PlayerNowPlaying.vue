@@ -140,12 +140,7 @@ async function openSource(event: MouseEvent): Promise<void> {
         class="q-radio-chip rounded-full p-[3px_8px] text-[9.5px] font-extrabold tracking-[.06em] whitespace-nowrap text-white"
         data-radio-chip
         hidden
-        >电台续播中</span
-      ><BaseButton
-        class="q-radio-btn ml-auto flex-none rounded-full p-[4px_10px] text-[10.5px] font-extrabold whitespace-nowrap text-inherit"
-        data-radio-quick
-        type="button"
-        >开启电台</BaseButton
+        >私人 FM 续播中</span
       >
     </div>
     <QueuePanelContent />

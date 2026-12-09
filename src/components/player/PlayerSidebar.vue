@@ -9,7 +9,6 @@ import { usePlayer } from '@/composables/usePlayer'
 import { useI18n } from 'vue-i18n'
 import {
   contentImportPlatforms,
-  podcastPlatforms,
   refreshPlatformAccountPlatforms,
   useCatalogCapabilities,
 } from '@/composables/useCatalogCapabilities'
@@ -22,7 +21,7 @@ import {
 import { firstTrackIndices } from '@/services/player/library'
 const { state, tracks, controller } = usePlayer()
 const { t } = useI18n()
-useCatalogCapabilities('podcasts', 'platforms', 'trackCatalog')
+useCatalogCapabilities('platforms', 'trackCatalog')
 const { accounts, accountPlatforms } = useContentImportAccounts(
   toRef(state, 'linkedProfiles')
 )
@@ -214,25 +213,6 @@ const { page, customPl, playlistIdx, myLists, _renaming, _delPl, imported } =
         "
         >{{ accounts.size }}/{{ accountPlatforms.length }}</span
       >
-    </BaseButton>
-    <BaseButton
-      class="navitem flex min-h-[38px] w-full items-center gap-[10px] rounded-[11px] border-none bg-transparent p-[9px_10px] text-left text-[13.5px] font-bold text-inherit"
-      data-nav="radio"
-      icon="radio"
-    >
-      {{ t('nav.radio')
-      }}<span
-        class="count"
-        data-radio-count
-      ></span>
-    </BaseButton>
-    <BaseButton
-      v-if="podcastPlatforms.includes('netease')"
-      class="navitem flex min-h-[38px] w-full items-center gap-[10px] rounded-[11px] border-none bg-transparent p-[9px_10px] text-left text-[13.5px] font-bold text-inherit"
-      data-nav="podcasts"
-      icon="podcast"
-    >
-      {{ t('nav.podcasts') }}
     </BaseButton>
     <div
       class="side-label side-mini-label flex items-center justify-between p-[12px_10px_6px] pr-[6px] text-[10.5px] font-extrabold tracking-[.12em] opacity-[.55]"

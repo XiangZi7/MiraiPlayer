@@ -22,7 +22,6 @@ import {
   getTrackCatalogCapabilities,
   type TrackCatalogCapability,
 } from '@/api/catalog-capabilities'
-import { getPodcastPlatforms } from '@/api/podcasts'
 import {
   getAccountLibraryCapabilities,
   type AccountLibraryCapability,
@@ -51,7 +50,7 @@ const discovery = reactive({
   searchDiscovery: null as Partial<
     Record<MusicPlatform, SearchDiscoveryCapabilities>
   > | null,
-  // 已发布的网易云账号推荐入口，独立于公开的歌曲电台和搜索。
+  // 网易云账号已开放的心动模式和私人 FM。
   accountRecommendations: null as AccountRecommendationMode[] | null,
   // 已开放读取账号最近播放的平台，与账号是否已授权分开核对。
   recentHistory: null as MusicPlatform[] | null,
@@ -61,8 +60,6 @@ const discovery = reactive({
   > | null,
   // 只有后端确认账号网关及平台可用时才显示相应登录入口。
   accountAuth: null as MusicPlatform[] | null,
-  // 播客目录有独立的公开能力，不影响歌曲电台。
-  podcasts: null as MusicPlatform[] | null,
   // 仅服务明确公布时开放账号歌单管理和扫码授权。
   accountLibrary: null as AccountLibraryCapability[] | null,
   // 账号艺人关注与专辑收藏使用独立能力。
@@ -148,7 +145,6 @@ export const accountRecommendationModes = computed(
 export const recentHistoryPlatforms = computed(
   () => discovery.recentHistory ?? []
 )
-export const podcastPlatforms = computed(() => discovery.podcasts ?? [])
 export const accountLibraryCapability = computed(() =>
   discovery.accountLibrary?.find(
     item => item?.platform === 'netease' && item.playlistRead === true
@@ -230,8 +226,6 @@ function discoverFeature(
       discovery.recentHistory = supportedPlatforms(
         await getRecentHistoryPlatforms(signal)
       )
-    else if (feature === 'podcasts')
-      discovery.podcasts = supportedPlatforms(await getPodcastPlatforms(signal))
     else if (feature === 'accountAuth') {
       const capabilities = await getPlatformAccountCapabilities(signal)
       discovery.accountAuth = supportedPlatforms(capabilities?.platforms)

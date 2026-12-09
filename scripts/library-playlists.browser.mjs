@@ -9,7 +9,6 @@ import { renderSVG } from 'uqr'
 
 // 可单独运行 --tooltip-only、--platform-connect-only、--public-share-only、--account-availability-only、--catalog-accounts-only 或 --browser-local-only。
 // --content-import-ui-only 检查本地曲目与下载管理，MIRAI_CAPTURE_CONTENT_IMPORT=1 会保存页面截图。
-// --radio-alignment-only 检查歌曲电台流程与布局，MIRAI_CAPTURE_RADIO_LAYOUT=1 会保存截图。
 // MIRAI_TEST_BROWSER 可指定 Chromium 浏览器，MIRAI_TEST_OUTPUT_DIR 可指定截图目录。
 // MIRAI_TEST_ISOLATED=1 时在临时端口运行，避免开发服务器的热更新干扰验证。
 const platforms = { netease: '网易云音乐', kugou: '酷狗音乐', kuwo: '酷我音乐' }
@@ -35,8 +34,6 @@ const favoritePlaylistId = '71001'
 const favoriteTrackId = favoritePlaylistId + '1'
 const dailyPlaylistId = '71003'
 const similarTrackId = '710021'
-const radioPlaylistId = '86620'
-const radioTrackIds = [1, 2, 3].map(position => radioPlaylistId + position)
 const captureNeteaseHome = process.env.MIRAI_CAPTURE_NETEASE_HOME === '1'
 const outputDir = resolve(process.env.MIRAI_TEST_OUTPUT_DIR || '.tmp')
 // 只用于截图的二维码没有登录凭据，扫码只会得到固定测试文字。
@@ -58,11 +55,6 @@ const slowSearch = Promise.withResolvers()
 const delayedFm = Promise.withResolvers()
 let delayPrivateFm = false
 let allowRecentHistory = false
-let allowPodcasts = false
-const podcastCatalogCount = 84
-let podcastCatalogReportsTotal = false
-let failPodcastAppend = false
-let duplicatePodcastPage = 0
 let enablePublicMusicPlatforms = false
 let accountLibraryFixture
 const publicShareAttempts = []
@@ -113,8 +105,6 @@ async function mockPlatform(method, url, headers, postData, accountAuth) {
     return [200, { netease: ['heartbeat', 'private-fm'] }]
   if (platform === 'platforms' && api === 'recent-history')
     return allowRecentHistory ? [200, ['netease']] : [404, { detail: 'Not Found' }]
-  if (platform === 'platforms' && api === 'podcasts')
-    return allowPodcasts ? [200, ['netease']] : [404, { detail: 'Not Found' }]
   if (platform === 'platforms' && api === 'account-auth') return accountAuth
   if (platform === 'platforms' && api === 'account-library')
     return accountLibraryFixture ? [200, [{ platform: 'netease', playlistRead: true, playlistCreate: true,
@@ -161,31 +151,6 @@ async function mockPlatform(method, url, headers, postData, accountAuth) {
       if (accountLibraryFixture.uncertainWrite) return [502, { detail: { code: 'playlist_write_unconfirmed' } }]
     }
     return [200, { playlist: item, changed: true }]
-  }
-  if (platform === 'netease' && api === 'podcasts') {
-    const podcast = { id: '411', title: '公开播客样本', creator: '播客主播', category: '音乐',
-      programCount: 21, sourceUrl: 'https://music.163.com/djradio?id=411', description: '节目样本', coverUrl: null }
-    if (!first) {
-      const start = (pageNum - 1) * pageSize
-      if (failPodcastAppend && start > 0) {
-        failPodcastAppend = false
-        return [502, { detail: { code: 'upstream_error' } }]
-      }
-      const items = Array.from({ length: Math.max(0, Math.min(pageSize, podcastCatalogCount - start)) }, (_, index) => {
-        const position = start + index - (pageNum === duplicatePodcastPage ? pageSize : 0)
-        if (!position) return podcast
-        const id = String(411 + position)
-        return { ...podcast, id, title: `播客 ${position + 1}`, sourceUrl: `https://music.163.com/djradio?id=${id}` }
-      })
-      return [200, { platform, pageNum, pageSize, hasMore: start + pageSize < podcastCatalogCount, items,
-        ...(podcastCatalogReportsTotal ? { total: podcastCatalogCount } : {}) }]
-    }
-    const program = { id: pageNum === 1 ? '41101' : '41102', title: pageNum === 1 ? '播客第一期' : '下一页节目',
-      publishedAt: 1769000000000, durationMs: 127000, sourceUrl: 'https://music.163.com/program?id=41101',
-      track: playlist(platform, '91000', '节目音源').tracks[0] }
-    const items = pageNum === 1 ? [program] : Array.from({ length: pageSize }, (_, index) =>
-      ({ ...program, id: String(41102 + index), title: index ? `节目 ${index + 2}` : program.title }))
-    return [200, { platform, pageNum, pageSize, podcast, hasMore: pageNum === 1, total: podcast.programCount, items }]
   }
   if ((platform === 'netease' || platform === 'kugou') && api === 'auth' && first === 'qr' && method === 'POST') {
     if (last === 'cancel') return [204]
@@ -297,9 +262,6 @@ async function mockPlatform(method, url, headers, postData, accountAuth) {
     return [200, [related, related]]
   }
   if (api === 'tracks' && last === 'playback') {
-    if (platform === 'netease' && radioTrackIds.includes(first))
-      return [200, { status: 'full', url: `${origin}/mirai-test-local-audio/radio-${first}`,
-        quality: 'standard', bitrateKbps: 128, sourceUrl: 'https://music.163.com/song?id=' + first }]
     return [200, { status: 'unavailable', url: null, quality: null,
       sourceUrl: 'https://music.163.com/song?id=' + first }]
   }
@@ -728,8 +690,7 @@ async function open(width, height, theme, profiles, imports = [playlist('kuwo', 
   const call = (method, params) => send(method, params, sessionId)
   interceptors.set(sessionId, async ({ requestId, request }) => {
     try {
-      const radioStream = /\/api\/v1\/netease\/tracks\/(\d+)\/audio$/.exec(new URL(request.url).pathname)
-      if (request.url.includes('/mirai-test-local-audio/') || (radioStream && radioTrackIds.includes(radioStream[1]))) {
+      if (request.url.includes('/mirai-test-local-audio/')) {
         const flac = native.startsWith('local-replaygain') && request.url.endsWith('/' + 'a'.repeat(32))
         const first = request.url.split('/').at(-1)?.[0]
         const payload = flac ? (localAudioFlac ??= replayGainFlac())
@@ -922,7 +883,6 @@ const dailyPreview = select('.daily-tile .daily-rows .daily-row:not(.daily-skele
 const radar = select('.home-content .radar-tile')
 const heartbeatTile = select('.home-content .heartbeat-tile')
 const chartTile = select('.home-content .chart-tile')
-const radioTile = select('.home-content .radio-tile')
 const homeCardsAreUnique = `document.querySelectorAll('.home-content .radar-tile').length === 1 &&
   document.querySelectorAll('.home-content .heartbeat-tile').length === 1 &&
   !document.querySelector('[data-netease-shortcuts], [data-netease-radar]')`
@@ -957,10 +917,10 @@ const loginDialog = select('dialog[open]')
 // 核对宽窗主题卡片上下对齐，以及窄窗顺序和间距。
 function homeLayout(wide) {
   return `(() => {
-    const cards = [${dailyTile}, ${heartbeatTile}, ${chartTile}, ${radioTile}, ${radar}]
+    const cards = [${dailyTile}, ${chartTile}, ${heartbeatTile}, ${radar}]
     if (!cards.every(Boolean)) return false
     const boxes = cards.map(card => card.getBoundingClientRect())
-    const [daily, heart, chart, radio, radar] = boxes
+    const [daily, chart, heart, radar] = boxes
     if (!cards.every((_, index) => index === 0 ||
         (cards[index - 1].compareDocumentPosition(cards[index]) & Node.DOCUMENT_POSITION_FOLLOWING))) return false
     if (![heart, radar].every(card => card.height >= 189 && card.height <= 220)) return false
@@ -968,8 +928,8 @@ function homeLayout(wide) {
     const next = (previous, current) => equal(current.top, previous.bottom + 16) &&
       equal(current.left, previous.left) && equal(current.right, previous.right)
     const themeContent = [
-      [cards[1], heart, '.hb-text b', '.hb-action'],
-      [cards[4], radar, '.radar-text b', '.radar-action'],
+      [cards[2], heart, '.hb-text b', '.hb-action'],
+      [cards[3], radar, '.radar-text b', '.radar-action'],
     ].map(([card, bounds, heading, action]) => ({
       bounds,
       title: card.querySelector(heading)?.getBoundingClientRect(),
@@ -986,7 +946,7 @@ function homeLayout(wide) {
     return equal(daily.top, chart.top) && equal(daily.right + 16, chart.left) &&
       aligned(heart, radar) && aligned(heartContent.title, radarContent.title) &&
       aligned(heartContent.button, radarContent.button) &&
-      next(daily, heart) && next(chart, radio) && next(radio, radar)
+      next(daily, heart) && next(chart, radar)
   })()`
 }
 
@@ -998,20 +958,25 @@ const queueMatches = expected => `(async () => {
   return JSON.stringify(ids) === ${JSON.stringify(JSON.stringify(expected))}
 })()`
 
-// 确认两项已移除的功能不再进入侧栏，保留歌曲电台入口。
+// 核对侧栏与首页移除的入口，并检查旧地址通过通用路由回到首页。
 async function checkSidebar(view) {
-  await view.wait('新版侧栏已加载', `!!${select('.sidebar [data-nav="radio"]')}`)
-  assert.equal(await view.evaluate(`!!${select('.sidebar [data-nav="stats"], .sidebar [data-nav="mood"]')}`), false)
+  const activeHome = select('.sidebar [data-nav="home"].on')
+  const removed = select('[data-nav="radio"], [data-nav="podcasts"], [data-nav="stats"], [data-nav="mood"], .radio-tile, [data-radio-quick]')
+  await view.wait('首页和侧栏已加载', '!!' + activeHome)
+  assert.equal(await view.evaluate('!!' + removed), false)
+  for (const path of ['/stats', '/mood', '/radio', '/podcasts', '/podcasts/411']) {
+    await view.navigate(path)
+    await view.wait('已移除的旧地址返回首页 ' + path, `location.hash === '#/' && !!${activeHome} && !${removed}`)
+  }
+  assert.equal(requests.some(request => request.api === 'podcasts'), false)
 }
 
-// 用同一导入曲库验证随机重温和电台表头、空态、播放菜单以及真实队列排序。
+// 用同一导入曲库验证随机重温的表头、空态、播放菜单以及真实队列排序。
 async function checkSongTables() {
   const smart = '[data-panel="smart"] .smart-card'
   const smartToggle = select(smart + ' .smart-tog')
   const smartPlay = control('播放全部', select(smart))
   const smartRows = `[...document.querySelectorAll('${smart} [data-vue-tracklist] .trow')]`
-  const radio = '[data-panel="radio"] [data-radio-list]'
-  const radioRows = `[...document.querySelectorAll('${radio} .trow')]`
   const rowTitles = rows => `${rows}.map(row => row.querySelector('.track-row-play b').textContent.trim())`
   const tableHead = scope => `[...document.querySelectorAll('${scope} .table-head span')].map(cell => cell.textContent.trim()).filter(Boolean)`
   const expectedHead = ['#', '标题', '专辑', '时长']
@@ -1049,15 +1014,12 @@ async function checkSongTables() {
     await view.key('Enter')
     await view.wait('更多菜单打开时行底色保留', `${more}.getAttribute('aria-expanded') === 'true' &&
       ${fill} !== '${noFill}' && !!${menuNext}`)
+    assert.equal(await view.evaluate(`!!${select('.context-menu [data-action="radio"]')}`), false)
     await view.key('Escape')
     await view.wait('关闭更多菜单后焦点回到该行', `${more}.getAttribute('aria-expanded') === 'false' && document.activeElement === ${more}`)
   }
   const empty = await open(1140, 840, 'frosted', {}, [])
   await checkSidebar(empty)
-  for (const path of ['/stats', '/mood']) {
-    await empty.navigate(path)
-    await empty.wait('已移除的旧地址返回首页', `location.hash === '#/' && !!${select('.sidebar [data-nav="home"].on')}`)
-  }
   await empty.navigate('/recent')
   await empty.wait('最近播放保留空态', `${select('[data-panel="recent"].active [data-empty-state]')}?.textContent.includes('还没有播放记录')`)
   await empty.navigate('/smart')
@@ -1129,27 +1091,7 @@ async function checkSongTables() {
   await member.wait('随机重温标准菜单提供下一首播放', `${menuNext}?.textContent.trim() === '下一首播放'`)
   await member.click(menuNext)
   await member.wait('从随机重温菜单调整真实队列顺序', queueMatches([selectedIds[0], selectedIds[2], selectedIds[1], ...selectedIds.slice(3)]))
-
-  await member.navigate('/radio')
-  await member.click(select('[data-panel="radio"] [data-radio-toggle]'))
-  await member.wait('开启电台后节目单使用标准曲目行', `${radioRows}.length === 9`)
-  assert.deepEqual(await member.evaluate(tableHead(radio)), expectedHead)
-  assert.equal(await member.evaluate(`${radioRows}.every(row => row.closest('[draggable="true"]')?.textContent.includes('同专辑'))`), true)
-  const upcomingTitles = await member.evaluate(rowTitles(radioRows))
-  await member.evaluate(`(() => {
-    const [first, second] = ${radioRows}.map(row => row.closest('[draggable="true"]'))
-    const dataTransfer = new DataTransfer()
-    first.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer }))
-    const bounds = second.getBoundingClientRect()
-    const after = { bubbles: true, cancelable: true, dataTransfer, clientY: bounds.bottom - 1 }
-    second.dispatchEvent(new DragEvent('dragover', after))
-    second.dispatchEvent(new DragEvent('drop', after))
-  })()`)
-  await member.wait('拖拽改变电台真实节目顺序', `${rowTitles(radioRows)}[0] === ${JSON.stringify(upcomingTitles[1])} && ${rowTitles(radioRows)}[1] === ${JSON.stringify(upcomingTitles[0])}`)
-  await member.click(control(`《${upcomingTitles[0]}》的更多操作`, select(radio)))
-  await member.wait('电台节目也提供标准曲目菜单', `${menuNext}?.textContent.trim() === '下一首播放'`)
-  await member.key('Escape')
-  console.log('通过双材质歌曲整行悬停和焦点、侧栏、旧地址、最近播放、随机重温、歌曲电台与队列拖放回归')
+  console.log('通过双材质侧栏与旧地址回退、最近播放、随机重温、曲目菜单及键盘焦点回归')
 }
 
 
@@ -1186,8 +1128,6 @@ try {
   else if (process.argv.includes('--platform-connect-only')) await checkPlatformConnections()
   else if (process.argv.includes('--account-availability-only')) await checkAccountAvailability()
   else if (process.argv.includes('--catalog-accounts-only')) await checkCatalogAccountLogin()
-  else if (process.argv.includes('--podcast-only')) await checkPodcasts()
-  else if (process.argv.includes('--radio-alignment-only')) await checkRadioAlignment()
   else if (process.argv.includes('--romanization-only')) await checkRomanization()
   else if (process.argv.includes('--public-share-only')) await checkPublicShareImport()
   else if (process.argv.includes('--account-library-only')) await checkAccountLibrary()
@@ -1214,8 +1154,6 @@ try {
       await checkDownloadQueue()
       await checkLanguage()
       await checkTooltips()
-      await checkPodcasts()
-      await checkRadioAlignment()
       await checkRomanization()
       await checkPlatformConnections()
       await checkAccountAvailability()
@@ -1731,7 +1669,7 @@ async function checkLibraryPlaylists() {
   await guest.wait('网易云首页保留今日主打、推荐区及一组心动雷达',
     `${dailyTitle}?.textContent.trim() === '今日主打歌单' && ${dailyPreview} && ${recommendationRail} && ${homeCardsAreUnique}`)
   await guest.resize(1560, 930)
-  await guest.wait('毛玻璃宽窗心动和雷达上下对齐，榜单和电台依次排列', homeLayout(true))
+  await guest.wait('毛玻璃宽窗今日主打与榜单并排，心动和雷达对齐', homeLayout(true))
   await guest.wait('宽窗推荐区保持单排且能横向滚动', recommendationSingleRow)
   await guest.wait('推荐歌单处于起点，只能向右翻', recommendationAtStart)
   await guest.evaluate(`${recommendationNext}.focus()`)
@@ -1754,11 +1692,6 @@ async function checkLibraryPlaylists() {
   assert.ok(requests.some(request => request.platform === 'netease' && request.api === 'playlists' && request.first === 'recommended'))
   await guest.click(dailyDetail)
   await guest.wait('未登录仍可打开原有今日主打歌单', `location.hash === '#/daily' && !${loginDialog}`)
-  await guest.click(home)
-  await guest.wait('换位后歌曲电台仍保留键盘入口', `!!${radioTile}`)
-  await guest.evaluate(`${radioTile}.focus()`)
-  await guest.key('Enter')
-  await guest.wait('回车进入歌曲电台', `!!${select('[data-panel="radio"].active')}`)
   await guest.click(home)
   await guest.click(more)
   await guest.wait('进入音乐库歌单页', `location.hash.startsWith("#/playlists") && ${hasPlaylist('netease')}`)
@@ -1861,7 +1794,7 @@ async function checkLibraryPlaylists() {
   await member.wait('已核验网易云身份切换默认热门平台', hasPlaylist('netease'))
   await member.click(select('[data-nav="home"]'))
   await member.wait('首页同步网易云账号平台', homeCards + '.every(key => key.startsWith("netease:")) && ' + homeCards + `.length === ${popularIds.netease.length}`)
-  await member.wait('液态窄窗按今日主打、心动、榜单、电台及雷达顺序纵排', `(${homeLayout(false)}) && ${homeCardsAreUnique}`)
+  await member.wait('液态窄窗按今日主打、榜单、心动及雷达顺序纵排', `(${homeLayout(false)}) && ${homeCardsAreUnique}`)
   await member.wait('窄窗推荐区保持单排，页面没有横向溢出', recommendationSingleRow)
   await member.wait('窄窗推荐歌单从起点展示', recommendationAtStart)
   await member.click(recommendationNext)
@@ -1957,10 +1890,9 @@ async function checkLibraryPlaylists() {
   await heartbeat.evaluate(`${heartbeatTile}.focus()`)
   await heartbeat.key('Enter')
   await heartbeat.wait('网易云心动队列沿用平台顺序', queueMatches(['710051', '710041']))
-  await heartbeat.click(select('[data-nav="radio"]'))
   const privateFm = control('播放网易云私人 FM')
   const refreshPrivateFm = control('换一批私人 FM')
-  await heartbeat.wait('歌曲电台可进入已授权的私人 FM', '!!' + privateFm)
+  await heartbeat.wait('首页可进入已授权的私人 FM', '!!' + privateFm)
   await heartbeat.click(privateFm)
   await heartbeat.wait('网易云私人 FM 点播当批节目原序', queueMatches(['710071', '710061']))
   delayPrivateFm = true
@@ -2196,9 +2128,8 @@ async function checkBrowserLocalAudio() {
   await page.wait('路由往返保持本机曲库和当前会话播放', `!!(${second}) && ${media}?.currentTime > 0.15`)
   assert.equal(await page.evaluate(`!/blob:|local:browser-|网页第一首|网页子目录/.test(${saved})`), true)
   await page.navigate('/radio')
-  const localSeedEmpty = select('[data-panel="radio"].active [data-radio-empty]')
-  await page.wait('本机音频继续播放，电台提示改用在线歌曲开台',
-    `${localSeedEmpty}?.innerText.includes('在线歌曲') && !${select('[data-panel="radio"] [data-radio-toggle]')} && !${media}?.paused`)
+  await page.wait('旧地址回到首页，本机音频继续播放',
+    `location.hash === '#/' && !!${dailyTile} && !${media}?.paused`)
   await page.navigate('/upload')
   await page.click(invalid)
   await page.wait('损坏音频显示本机解码错误且清除旧音源', `document.body.textContent.includes('本机音频无法播放，请重新选择可解码的文件。') && !${media}`)
@@ -2550,113 +2481,6 @@ async function checkTooltips() {
   console.log('通过首页气泡悬停、键盘、快速切换、滚动隐藏、模态顶层、两种玻璃材质和长提示边界回归')
 }
 
-// 通过能力发现进入公开播客，按上游节目原序点播并保留目录返回路径。
-async function checkPodcasts() {
-  allowPodcasts = true
-  const podcastNav = select('[data-nav="podcasts"]')
-  const podcastCard = select('[data-panel="podcasts"] button[data-native-tooltip="公开播客样本"]')
-  const grid = select('[data-panel="podcasts"] .podcast-grid')
-  const footer = select('[data-panel="podcasts"] .podcast-pagination')
-  const summary = select('[data-panel="podcasts"] .podcast-page-summary')
-  const directoryPager = select('[aria-label="播客分页"]')
-  const programPager = select('[aria-label="节目分页"]')
-  const footerAtBottom = `(() => {
-    const pager = ${footer}
-    const main = pager?.closest('main')
-    if (!pager?.getClientRects().length || !main || pager.closest('.panel-actions')) return false
-    const bottom = main.getBoundingClientRect().bottom - parseFloat(getComputedStyle(main).paddingBottom)
-    return Math.abs(bottom - pager.getBoundingClientRect().bottom) <= 1
-  })()`
-  for (const glass of ['frosted', 'liquid']) {
-    podcastCatalogReportsTotal = true
-    const page = await open(960, 700, glass, {})
-    if (glass === 'liquid') await page.reduceMotion()
-    const firstRequest = requests.length
-    await page.wait('离线播客图标可见且沿用侧栏尺寸', `(() => {
-      const svg = ${podcastNav}?.querySelector('svg[aria-hidden="true"]')
-      return !!svg?.firstElementChild && svg.getBoundingClientRect().width === 17
-    })()`)
-    await page.click(podcastNav)
-    await page.wait('目录卡片按可视高度填满，分页位于内容底部', `(() => {
-      const cards = ${grid}
-      const bar = ${footer}
-      return ${footerAtBottom} && !!cards?.lastElementChild && cards.childElementCount > 4 &&
-        bar.getBoundingClientRect().top - cards.getBoundingClientRect().bottom < 96
-    })()`)
-    const firstPage = requests.slice(firstRequest).find(item => item.platform === 'netease' && item.api === 'podcasts' && !item.first)
-    const desktopSize = await page.evaluate(`${grid}.childElementCount`)
-    assert.equal(firstPage?.pageSize, desktopSize)
-    assert.equal(await page.evaluate(`${summary}.textContent.trim()`), `第 1 / ${Math.ceil(podcastCatalogCount / desktopSize)} 页`)
-    await page.click(control('第 2 页', directoryPager))
-    const secondTitle = `播客 ${desktopSize + 1}`
-    await page.wait('目录可直达第二页', `${grid}?.firstElementChild?.dataset.nativeTooltip === ${JSON.stringify(secondTitle)}`)
-    await page.resize(480, 570)
-    await page.wait('窄窗减少请求容量、保持原列表位置和单列卡片', `(() => {
-      const cards = ${grid}
-      if (!cards || !${summary} || cards.childElementCount >= ${desktopSize}) return false
-      return getComputedStyle(cards).gridTemplateColumns.split(' ').length === 1 &&
-        [...cards.children].some(card => card.dataset.nativeTooltip === ${JSON.stringify(secondTitle)})
-    })()`)
-    const narrowSize = await page.evaluate(`${grid}.childElementCount`)
-    const expectedPage = Math.floor(desktopSize / narrowSize) + 1
-    assert.ok(requests.slice(firstRequest).some(item => item.platform === 'netease' && item.api === 'podcasts' && !item.first &&
-      item.pageSize === narrowSize && item.pageNum === expectedPage))
-    await page.resize(1710, 940)
-    await page.wait('宽窗按四列多行请求，分页仍在内容底部', `(() => {
-      const cards = ${grid}
-      return ${footerAtBottom} && cards?.childElementCount > ${desktopSize} &&
-        getComputedStyle(cards).gridTemplateColumns.split(' ').length === 4 && cards.childElementCount % 4 === 0
-    })()`)
-    await page.resize(960, 700)
-    await page.wait('恢复窗口后回到先前浏览的页码', `${grid}?.childElementCount === ${desktopSize} && ${grid}?.firstElementChild?.dataset.nativeTooltip === ${JSON.stringify(secondTitle)}`)
-    await page.click(control('第 1 页', directoryPager))
-    await page.click(podcastCard)
-    await page.wait('节目详情按源播客编号打开', `location.hash === '#/podcasts/411' && document.body.innerText.includes('播客第一期')`)
-    await page.wait('节目按上游总条数显示确切总页数且分页位于主内容底部', `${footerAtBottom} && ${summary}?.textContent.trim() === '第 1 / 2 页'`)
-    await page.click(control('播放节目《播客第一期》'))
-    await page.wait('点播时交给原播放器，而非把节目编号当作音频', queueMatches(['910001']))
-    await page.click(control('第 2 页', programPager))
-    await page.wait('长节目页的分页在列表之后并随内容滚动', `(() => {
-      const pager = ${programPager}
-      const main = pager?.closest('main')
-      const rows = main?.querySelectorAll('article.podcast-row')
-      const last = rows?.[rows.length - 1]
-      return rows?.length > 10 && main.scrollHeight > main.clientHeight &&
-        pager.getBoundingClientRect().top > last.getBoundingClientRect().bottom &&
-        pager.getBoundingClientRect().top > main.getBoundingClientRect().bottom
-    })()`)
-    assert.ok(requests.some(item => item.api === 'podcasts' && item.first === '411' && item.pageNum === 2))
-    await page.evaluate(`${programPager}.scrollIntoView({ block: 'end', behavior: 'instant' })`)
-    await page.click(control('第 1 页', programPager))
-    await page.wait('滚动到下方的分页可以返回第一页', `document.body.innerText.includes('播客第一期')`)
-    await page.click(control('返回播客目录'))
-    await page.wait('返回公开播客目录', `location.hash === '#/podcasts' && !!${podcastCard}`)
-  }
-  podcastCatalogReportsTotal = false
-  failPodcastAppend = true
-  duplicatePodcastPage = 3
-  const streaming = await open(960, 700, 'frosted', {})
-  const firstRequest = requests.length
-  await streaming.click(podcastNav)
-  await streaming.wait('未提供总数时显示继续加载入口', `${grid}?.childElementCount > 4 && !!${footer} && !${directoryPager}`)
-  const firstSize = requests.slice(firstRequest).find(item => item.platform === 'netease' && item.api === 'podcasts' && !item.first)?.pageSize
-  assert.ok(firstSize > 4)
-  await streaming.evaluate(`${footer}.scrollIntoView({ block: 'end', behavior: 'instant' })`)
-  await streaming.wait('滚到列表末尾触发追加，失败保留已加载卡片', `${grid}?.childElementCount === ${firstSize} && !!${control('重试', footer)}`)
-  await streaming.click(control('重试', footer))
-  await streaming.wait('重试追加保留第一页，不重复播客', `(() => {
-    const cards = [...(${grid}?.children ?? [])]
-    return cards.length >= ${firstSize * 2} && cards[0].dataset.nativeTooltip === '公开播客样本' && new Set(cards.map(card => card.dataset.nativeTooltip)).size === cards.length
-  })()`)
-  assert.equal(requests.slice(firstRequest).filter(item => item.platform === 'netease' && item.api === 'podcasts' && !item.first && item.pageNum === 2).length, 2)
-  await streaming.evaluate(`${footer}.scrollIntoView({ block: 'end', behavior: 'instant' })`)
-  await streaming.wait('遇到整批重复时保持去重并自动读取下一批', `${grid}?.childElementCount === ${firstSize * 3} && ${grid}?.lastElementChild?.dataset.nativeTooltip === '播客 ${firstSize * 4}'`)
-  for (const pageNum of [3, 4]) {
-    assert.equal(requests.slice(firstRequest).filter(item => item.platform === 'netease' && item.api === 'podcasts' && !item.first && item.pageNum === pageNum).length, 1)
-  }
-  console.log('通过双材质播客按窗口填充、实际总页数和节目点播，以及未知总量的滚动追加、重试和重复页跳过')
-}
-
 // 经过普通播放和全屏入口验证原文、译文、罗马音的独立显示。
 async function checkRomanization() {
   const page = await open(970, 680, 'frosted', {}, [playlist('netease', '86510', '罗马音测试'), playlist('netease', '86511', '普通歌词测试')])
@@ -2684,164 +2508,6 @@ async function checkRomanization() {
   await page.click(trigger)
   await page.wait('切换曲目立即收起旧罗马音入口', `!(${romanButton}) && !${stage}?.innerText.includes('romanized sample')`)
   console.log('通过原文、译文与罗马音独立渲染、键盘切换和减少动态效果')
-}
-
-// 核对双材质的选歌、实播、切歌、停台与节目单布局。
-async function checkRadioAlignment() {
-  const list = playlist('netease', radioPlaylistId, '歌曲电台样本')
-  const baseTrack = { ...list.tracks[0], title: '初夏来信', album: '晚风电台',
-    coverUrl: `${origin}/images/pop-radio.webp` }
-  const nextTitle = '穿过海边的长街，在路灯熄灭之前听完这封深夜来信'
-  list.tracks = [
-    baseTrack,
-    { ...baseTrack, id: radioTrackIds[1], title: nextTitle, subtitle: '示例曲目的副标题', coverUrl: `${origin}/images/pop-hero-pinkwave.webp` },
-    { ...baseTrack, id: radioTrackIds[2], title: '星星落下前', album: '又一场梦', coverUrl: `${origin}/images/pop-hero-tealtwin.webp` },
-  ]
-  list.total = list.tracks.length
-  const radioPage = select('[data-panel="radio"].active')
-  // 电台页在缓存中存在时只检查当前可见实例。
-  const radio = element => `${radioPage}?.querySelector(${JSON.stringify(element)})`
-  const grid = radio('.radio-grid')
-  const empty = radio('[data-radio-empty]')
-  const search = radio('[data-radio-pick-search]')
-  const library = radio('[data-radio-pick-library]')
-  const status = radio('[data-radio-status]')
-  const toggle = radio('[data-radio-toggle]')
-  const current = radio('[data-radio-current]')
-  const seed = radio('[data-radio-seed]')
-  const playback = radio('[data-radio-playback]')
-  const next = radio('[data-radio-next]')
-  const useCurrent = radio('[data-radio-use-current]')
-  const programs = radio('[data-radio-list]')
-  const phase = value => `${status}?.dataset.radioPhase === ${JSON.stringify(value)}`
-  const audio = select('audio[src]')
-  const homepageSubtitle = select('.home-content .radio-tile .radio-text > span')
-  const playing = id => `${audio}?.src.includes(${JSON.stringify(id)}) && !${audio}.paused && ${audio}.currentTime > 0.1`
-  const captures = process.env.MIRAI_CAPTURE_RADIO_LAYOUT === '1'
-  const emptyLayout = shortWindow => `(() => {
-    const card = ${empty}
-    if (!card || ${grid}?.querySelector('[data-radio-list]')) return false
-    const image = card.querySelector('img')
-    const copy = card.querySelector('h4').getBoundingClientRect()
-    const art = image.getBoundingClientRect()
-    const pane = card.getBoundingClientRect()
-    const shell = card.closest('.radio-shell').getBoundingClientRect()
-    const buttons = [${search}, ${library}]
-    return image.naturalWidth > 0 && Math.abs((pane.left + pane.right - shell.left - shell.right) / 2) < 2 &&
-      (${shortWindow} ? copy.right < art.left : art.right < copy.left) &&
-      buttons.every(button => {
-        if (!button) return false
-        const bounds = button.getBoundingClientRect()
-        const hit = document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2)
-        return bounds.height > 0 && bounds.left >= pane.left - 1 && bounds.right <= pane.right + 1 && button.contains(hit)
-      })
-  })()`
-  const row = radio('[data-radio-list] .trow')
-  const aligned = `(() => {
-    const grid = ${grid}
-    const row = ${row}
-    const head = grid?.querySelector('.table-head')
-    if (!head?.getClientRects().length || !row) return false
-    const text = element => {
-      const range = document.createRange()
-      range.selectNodeContents(element)
-      return range.getBoundingClientRect()
-    }
-    const [position, title, album, duration] = head.children
-    const together = (first, second) => Math.abs(first - second) <= 1
-    const firstField = text(row.querySelector('.num'))
-    const programTop = grid.querySelector('.radio-main').getBoundingClientRect().top
-    const sideTop = grid.querySelector('.radio-side').getBoundingClientRect().top
-    const stacked = getComputedStyle(grid).flexDirection === 'column'
-    return grid.querySelector('.radio-main').textContent.includes('后续节目') &&
-      (stacked || together(programTop, sideTop)) && head.getBoundingClientRect().top > programTop &&
-      together(text(position).left, firstField.left) &&
-      together(text(title).left, text(row.querySelector('.track-row-play b')).left) &&
-      together(text(album).left, text(row.querySelector('.alb')).left) &&
-      together(text(duration).right, text(row.querySelector('.dur')).right)
-  })()`
-  const material = []
-  for (const glass of ['frosted', 'liquid']) {
-    const page = await open(1260, 800, glass, {}, [list])
-    if (glass === 'liquid') await page.reduceMotion()
-    await page.wait('首页电台说明当前可以从在线歌曲开始 ' + glass, `${homepageSubtitle}?.textContent.includes('先选一首在线歌曲')`)
-    await page.navigate('/radio')
-    await page.wait('无种子时居中显示一张选歌卡 ' + glass, emptyLayout(false))
-    if (captures) await page.screenshot('radio-empty-' + glass, emptyLayout(false))
-    await page.resize(620, 480)
-    await page.evaluate(`${search}.scrollIntoView({ block: 'nearest', behavior: 'instant' })`)
-    await page.wait('矮窄窗口优先显示选歌说明，滚动后两个入口均可操作 ' + glass, emptyLayout(true))
-    if (captures) await page.screenshot('radio-empty-narrow-' + glass, emptyLayout(true))
-    await page.evaluate(`${search}.focus()`)
-    await page.key('Enter')
-    await page.wait('键盘可从空态打开搜索 ' + glass, "location.hash.startsWith('#/search')")
-    await page.resize(1260, 800)
-    await page.navigate('/radio')
-    await page.click(library)
-    await page.wait('第二入口打开音乐库 ' + glass, "location.hash.startsWith('#/library')")
-    await page.click(control(`播放《${baseTrack.title}》`))
-    await page.wait('浏览器实际播放可作为种子的曲目 ' + glass, playing(radioTrackIds[0]))
-    await page.navigate('/radio')
-    await page.wait('普通队列播放时显示待开台状态，不显示电台节目单 ' + glass,
-      `(${phase('ready')}) && !!(${toggle}) && !(${programs}) && !(${next})`)
-    await page.evaluate(`${toggle}.focus()`)
-    await page.key('Enter')
-    await page.wait('键盘开台后显示当前曲与栏目，表头列名与内容对齐 ' + glass,
-      `${aligned} && (${phase('playing')}) && ${current}?.textContent.includes(${JSON.stringify(baseTrack.title)})`)
-    material.push(await page.evaluate(`getComputedStyle(${radio('.radio-side')}).borderTopColor`))
-    if (captures) await page.screenshot('radio-alignment-' + glass, aligned)
-
-    await page.click(playback)
-    await page.wait('暂停留在原来的电台和歌曲 ' + glass,
-      `(${phase('paused')}) && !!(${programs}) && ${audio}?.paused && ${current}?.textContent.includes(${JSON.stringify(baseTrack.title)})`)
-    await page.evaluate(`${playback}.focus()`)
-    await page.key('Enter')
-    await page.wait('键盘继续真实播放 ' + glass, `(${phase('playing')}) && ${playing(radioTrackIds[0])}`)
-    await page.click(next)
-    await page.wait('下一首更新当前曲而保留原始种子 ' + glass,
-      `${playing(radioTrackIds[1])} && ${current}?.textContent.includes(${JSON.stringify(nextTitle)}) &&
-      ${seed}?.textContent.includes(${JSON.stringify(baseTrack.title)}) && !!(${useCurrent})`)
-    await page.navigate('/')
-    await page.wait('首页电台沿用开台时的歌曲 ' + glass,
-      `${homepageSubtitle}?.textContent.includes(${JSON.stringify(baseTrack.title)}) && !!${select('.home-content .radio-tile.radio-live')}`)
-    await page.navigate('/radio')
-
-    await page.resize(1000, 720)
-    await page.wait('改为单列后表头仍对齐 ' + glass, aligned + ` && ${grid}.querySelector('.radio-main').getBoundingClientRect().top > ${grid}.querySelector('.radio-side').getBoundingClientRect().bottom`)
-    await page.resize(620, 720)
-    await page.wait('窄窗省略表头与专辑，操作列完整可见 ' + glass, `(() => {
-      const grid = ${grid}
-      const row = ${row}
-      const more = row?.parentElement.querySelector('.context-trigger')
-      return row && !grid.querySelector('.table-head').getClientRects().length && !row.querySelector('.alb').getClientRects().length &&
-        more.getClientRects().length && more.getBoundingClientRect().right <= grid.getBoundingClientRect().right + 1
-    })()`)
-
-    await page.reduceMotion()
-    await page.wait('减少动态效果后电台保持静态 ' + glass, `${radioPage}.getAnimations({ subtree: true }).length === 0`)
-    await page.evaluate(`document.querySelector('main.main').scrollTop = 0`)
-    await page.wait('窄窗起始位置可以操作播放与停止 ' + glass, `(() => {
-      const scroller = document.querySelector('main.main').getBoundingClientRect()
-      return [${playback}, ${toggle}].every(button => {
-        if (!button) return false
-        const bounds = button.getBoundingClientRect()
-        const hit = document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2)
-        return bounds.top >= scroller.top && bounds.bottom <= scroller.bottom && button.contains(hit)
-      })
-    })()`)
-    if (captures) await page.screenshot('radio-playing-narrow-' + glass, phase('playing'))
-    await page.resize(460, 540)
-    await page.evaluate(`${useCurrent}.focus()`)
-    await page.key('Enter')
-    await page.wait('用当前歌曲换台后原始种子重置 ' + glass,
-      `(${phase('playing')}) && ${current}?.textContent.includes(${JSON.stringify(nextTitle)}) && !(${useCurrent}) &&
-       document.activeElement === ${playback}`)
-    await page.click(toggle)
-    await page.wait('停止电台后继续保留当前歌曲，节目单退出 ' + glass,
-      `(${phase('ready')}) && ${playing(radioTrackIds[1])} && !(${programs}) && !(${next})`)
-  }
-  assert.notEqual(...material)
-  console.log('通过歌曲电台双材质与矮窄窗、键盘开台、真实音频播放与暂停、切歌换台和停止电台')
 }
 
 // 复用独立浏览器和模拟网关验证公开分享入口、双材质弹窗及批次重试。

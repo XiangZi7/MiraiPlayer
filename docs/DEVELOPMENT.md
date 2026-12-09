@@ -86,7 +86,7 @@ Windows 托盘右键优先打开播放器自己的菜单，窗口创建或展示
 
 ## 运行和验证
 
-`node --test scripts/song-radio.test.mjs scripts/track-mv-lookup.test.mjs` 验证电台取消、队尾续播和 MV 关联查询。`node scripts/search-suggestions.browser.mjs` 和 `node scripts/mv.browser.mjs` 使用独立浏览器配置与模拟服务，验证平台声明、旧服务、焦点和键盘操作。
+`node --test scripts/song-radio.test.mjs scripts/track-mv-lookup.test.mjs` 验证网易云私人 FM 取消、队尾续播和 MV 关联查询。`node scripts/search-suggestions.browser.mjs` 和 `node scripts/mv.browser.mjs` 使用独立浏览器配置与模拟服务，验证平台声明、旧服务、焦点和键盘操作。
 
 桌面包使用 `pnpm release:build`，版本一致性可单独运行 `pnpm check:release`。[跨平台打包说明](RELEASING.md)
 
@@ -131,9 +131,9 @@ pnpm tauri build --debug --no-bundle
 
 睡眠定时应用后计时，到期暂停当前曲目并取消待播。浏览器回归使用 `node scripts/sleep-timer.browser.mjs`。本机 WAV 解码、拖动和恢复使用 `node scripts/library-playlists.browser.mjs --local-only`，原生文件选择和媒体票据由 IPC 夹具提供。带 ReplayGain 和峰值标签的 FLAC 音量标准化使用 `--replay-gain-only` 验证实际响度。下载队列回归使用 `node --test scripts/download-queue.test.mjs`。断点续传等续验内容记录在路线图。[功能路线图](ROADMAP.md)
 
-`node scripts/library-playlists.browser.mjs --radio-alignment-only` 检查表头与左侧卡片顶边、列名与内容的对齐，覆盖两种玻璃材质和窄窗。`--podcast-only` 同时检查离线图标和节目播放。按钮可直接传入 `icon="search"`，名称来自本地图标表。
+`node scripts/library-playlists.browser.mjs --song-tables-only` 检查两种玻璃材质下歌曲电台及播客入口的移除、旧地址回退、曲目表头和菜单焦点。按钮可直接传入 `icon="search"`，名称来自本地图标表。
 
-`node scripts/charts.browser.mjs --language-only` 验证榜单、电台、播客、最近播放以及共享控件的英文界面。`node scripts/track-comments.browser.mjs --with-actions` 覆盖评论独立授权、提交回执、主评论与楼中楼回复和点赞读回。账号授权可用 `--ordinary-qr-only` 或 `--authorization-only` 单独检查。写操作全部由浏览器夹具提供响应。
+`node scripts/charts.browser.mjs --language-only` 验证榜单、最近播放以及共享控件的英文界面。`node scripts/track-comments.browser.mjs --with-actions` 覆盖评论独立授权、提交回执、主评论与楼中楼回复和点赞读回。账号授权可用 `--ordinary-qr-only` 或 `--authorization-only` 单独检查。写操作全部由浏览器夹具提供响应。
 
 `node --test scripts/home-feed.test.mjs scripts/playlist-import.test.mjs` 检查首页请求复用、账号切换、旧请求取消，以及只返回部分公开曲目资料时的歌单导入。测试使用模拟服务。
 

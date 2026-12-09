@@ -421,11 +421,11 @@ watch(
       player.value?.reloadPlayback()
   }
 )
-// 登录切换或撤销后立即释放属于上一身份的音源。
+// 登录切换或撤销后，立即停止上一身份的私人 FM 并释放音源。
 watch(
   playbackRevision,
   () => {
-    if (state.radioMode === 'private-fm') player.value?.toggleRadio()
+    if (state.radioOn) player.value?.stopPrivateFm()
     if (tracks[state.idx]?.catalog?.platform === 'netease')
       player.value?.reloadPlayback(false)
   },

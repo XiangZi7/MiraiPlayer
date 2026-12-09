@@ -99,17 +99,6 @@ export const router = createRouter({
           meta: { playerPage: 'playlist' },
         },
         {
-          path: 'radio',
-          component: () => import('@/pages/radio.vue'),
-          meta: { playerPage: 'radio' },
-        },
-        {
-          path: 'podcasts/:podcastId([1-9][0-9]{0,19})?',
-          name: 'podcasts',
-          component: () => import('@/pages/podcasts.vue'),
-          meta: { playerPage: 'podcasts' },
-        },
-        {
           path: 'connect',
           component: () => import('@/pages/connect.vue'),
           meta: { playerPage: 'connect' },

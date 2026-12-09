@@ -4,249 +4,210 @@ import { setImmediate } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { build } from 'vite'
 
-// 在内存中加载实际电台服务，只替换外部曲库请求及曲目索引适配层。
-async function loadRadio() {
+// 在内存中加载实际的私人 FM 服务，隔离与播放偏好相关的其他依赖。
+async function loadPrivateFm() {
   const directory = fileURLToPath(new URL('../src/', import.meta.url))
-  const entry = fileURLToPath(new URL('../src/services/player/song-radio.ts', import.meta.url))
+  const entry = fileURLToPath(
+    new URL('../src/services/player/private-fm.ts', import.meta.url)
+  )
   const [bundle] = await build({
     configFile: false,
     logLevel: 'silent',
     resolve: { alias: { '@': directory } },
-    plugins: [{
-      name: 'controlled-radio-api',
-      load(id) {
-        const path = id.replaceAll('\\', '/')
-        if (path.endsWith('/src/api/index.ts'))
-          return 'export const getSimilarTracks = (...args) => globalThis.testRadioRequest(...args)'
-        if (path.endsWith('/src/services/player/preferences.ts'))
-          return 'export const catalogPlaybackKey = item => item.platform + ":" + item.id'
+    plugins: [
+      {
+        name: 'private-fm-test-playback-key',
+        load(id) {
+          const path = id.replaceAll('\\', '/')
+          if (path.endsWith('/src/services/player/preferences.ts'))
+            return 'export const catalogPlaybackKey = item => item.platform + ":" + item.id'
+        },
       },
-    }],
+    ],
     build: { lib: { entry, formats: ['es'] }, write: false },
   })
   const { code } = bundle.output.find(item => item.type === 'chunk' && item.isEntry)
   return import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'))
 }
 
-const { createSongRadio } = await loadRadio()
+const { createPrivateFm } = await loadPrivateFm()
 
-// 构造目录的原始 API 曲目，种子与其他曲目可以来自不同平台。
-function track(id, platform = 'netease', album = '共用专辑') {
+// 构造平台原始曲目，用于验证来源、顺序和去重。
+function track(id, platform = 'netease') {
   return {
     id,
     platform,
     title: platform + '曲目' + id,
     artists: ['测试歌手'],
-    album,
     sourceUrl: 'https://source.example/music',
   }
 }
 
 // 用可控制响应顺序的网络与实际可变队列模拟播放器入口，逐次记录播放。
-function setup(t, inputs) {
-  const queueState = { idx: 0, queue: [0], queueRemoval: null, radioOn: false, radioSeed: null, radioLoading: false }
+function setup() {
+  const state = { idx: 0, queue: [0], queueRemoval: null, radioOn: false }
+  const tracks = [{ catalog: track('99') }]
   const requests = []
   const selections = []
-  const registered = []
-  let finishes = 0
-
-  const tracks = inputs.map(sourceTrack)
-  globalThis.testRadioRequest = (id, signal) => {
-    const request = Promise.withResolvers()
-    requests.push({ id, signal, resolve: request.resolve, reject: request.reject })
-    return request.promise
-  }
-  t.after(() => { delete globalThis.testRadioRequest })
-
-  // 转换曲库索引所需的小部分字段，其余交给真实应用的注册服务。
-  function sourceTrack(item) {
-    return { ...item, artist: item.artists.join(' / '), catalog: item }
-  }
-
-  const radio = createSongRadio({
-    state: queueState,
-    tracks,
-    registerCatalogTracks(items) {
-      registered.push(...items.map(item => item.id))
-      return items.map(item => {
-        const index = tracks.findIndex(current => current.id === item.id && current.platform === item.platform)
-        if (index >= 0) return index
-        return tracks.push(sourceTrack(item)) - 1
-      })
-    },
-    selectTrack(index) {
-      radio.cancelAdvance()
-      queueState.idx = index
-      selections.push(index)
-    },
-    resume() {
-      selections.push(queueState.idx)
-    },
-    finishWithoutNext() {
-      finishes++
-    },
-    refresh() {},
-  })
-
-  return {
-    radio,
-    state: queueState,
-    requests,
-    selections,
-    registered,
-    get finishes() { return finishes },
-    queueIds: () => queueState.queue.map(index => tracks[index].id),
-  }
-}
-
-test('即时播放种子和本机候选，在线结果去重后按上游顺序补在当前歌曲后', async t => {
-  const radio = setup(t, [track('1'), track('2'), track('3'), track('4')])
-  radio.radio.start()
-  assert.deepEqual(radio.selections, [0])
-  assert.deepEqual(radio.queueIds(), ['1', '2', '3', '4'])
-  assert.equal(radio.state.radioLoading, true)
-  assert.deepEqual(radio.requests.map(request => request.id), ['1'])
-
-  radio.state.idx = 1
-  radio.requests[0].resolve([
-    track('1'), track('6'), track('3'), track('6'),
-    track('9', 'kugou'), { ...track('7'), artists: null }, track('2'), track('5'),
-  ])
-  await setImmediate()
-  assert.deepEqual(radio.queueIds(), ['1', '2', '6', '3', '5', '4'])
-  assert.deepEqual(radio.registered, ['6', '3', '2', '5'])
-  assert.equal(radio.state.idx, 1)
-  assert.equal(radio.state.radioLoading, false)
-})
-
-test('私人 FM 队尾只合并同账号新节目，暂停或停止时保留最后的操作', async t => {
-  const setupPlayer = setup(t, [track('1')])
-  const requests = []
   const finished = []
+  let finishes = 0
   const source = {
     load(signal) {
       const response = Promise.withResolvers()
       requests.push({ ...response, signal })
       return response.promise
     },
-    finish(failed) { finished.push(failed) },
+    finish(failed) {
+      finished.push(failed)
+    },
   }
-  assert.equal(setupPlayer.radio.startPrivateFm([track('3'), track('2'), track('3')], source), true)
-  assert.equal(setupPlayer.state.radioMode, 'private-fm')
-  assert.deepEqual(setupPlayer.queueIds(), ['3', '2'])
-  setupPlayer.radio.advanceAtTail(false)
-  assert.equal(setupPlayer.state.idx > 0, true)
-  setupPlayer.radio.advanceAtTail(true)
-  setupPlayer.radio.advanceAtTail(false)
+  const radio = createPrivateFm({
+    state,
+    tracks,
+    registerCatalogTracks(items) {
+      return items.map(item => {
+        const index = tracks.findIndex(
+          ({ catalog }) => catalog.id === item.id && catalog.platform === item.platform
+        )
+        return index >= 0 ? index : tracks.push({ catalog: item }) - 1
+      })
+    },
+    selectTrack(index) {
+      radio.cancelAdvance()
+      state.idx = index
+      selections.push(tracks[index].catalog.id)
+    },
+    finishWithoutNext() {
+      finishes++
+    },
+    refresh() {},
+  })
+  return {
+    radio,
+    source,
+    state,
+    tracks,
+    requests,
+    selections,
+    finished,
+    get finishes() {
+      return finishes
+    },
+    queueIds: () => state.queue.map(index => tracks[index].catalog.id),
+  }
+}
+
+test('私人 FM 队尾只合并同账号新节目，暂停或停止时保留最后的操作', async () => {
+  const player = setup()
+  const { radio, source, state, requests, selections, finished } = player
+  assert.equal(radio.start([track('3'), track('2'), track('3')], source), true)
+  assert.equal(state.radioOn, true)
+  assert.deepEqual(player.queueIds(), ['3', '2'])
+
+  radio.advanceAtTail(false)
+  radio.advanceAtTail(true)
+  radio.advanceAtTail(false)
   assert.equal(requests.length, 1)
-  setupPlayer.radio.cancelAdvance()
-  const lastSelected = setupPlayer.state.idx
+  radio.cancelAdvance()
   requests[0].resolve([track('2'), track('4'), track('5'), track('9', 'kuwo')])
   await setImmediate()
-  assert.equal(setupPlayer.state.idx, lastSelected)
-  assert.deepEqual(setupPlayer.queueIds(), ['3', '2', '4', '5'])
-  setupPlayer.radio.advanceAtTail(false)
-  setupPlayer.radio.advanceAtTail(false)
-  setupPlayer.radio.advanceAtTail(true)
+  assert.deepEqual(selections, ['3', '2'])
+  assert.deepEqual(player.queueIds(), ['3', '2', '4', '5'])
+
+  radio.advanceAtTail(false)
+  radio.advanceAtTail(false)
+  radio.advanceAtTail(true)
   assert.equal(requests.length, 2)
-  setupPlayer.radio.stop()
+  radio.stop()
   assert.equal(requests[1].signal.aborted, true)
   requests[1].resolve([track('6')])
   await setImmediate()
-  assert.equal(setupPlayer.state.radioMode, null)
-  assert.deepEqual(setupPlayer.queueIds(), ['5'])
+  assert.equal(state.radioOn, false)
+  assert.deepEqual(player.queueIds(), ['5'])
   assert.deepEqual(finished, [])
 })
 
-test('队尾连续点击下一首与媒体结束合并为一次晋位', async t => {
-  const radio = setup(t, [track('1')])
-  radio.radio.start()
-  radio.radio.advanceAtTail(false)
-  radio.radio.advanceAtTail(false)
-  radio.radio.advanceAtTail(true)
-  assert.deepEqual(radio.selections, [0])
+test('队尾连续点击下一首与媒体结束合并为一次推进', async () => {
+  const player = setup()
+  const { radio, source, requests, selections } = player
+  radio.start([track('1')], source)
+  radio.advanceAtTail(false)
+  radio.advanceAtTail(false)
+  radio.advanceAtTail(true)
+  assert.equal(requests.length, 1)
+  assert.deepEqual(selections, ['1'])
 
-  radio.requests[0].resolve([track('2'), track('3')])
+  requests[0].resolve([track('2'), track('3')])
   await setImmediate()
-  assert.deepEqual(radio.queueIds(), ['1', '2', '3'])
-  assert.deepEqual(radio.selections, [0, 1])
-  assert.equal(radio.finishes, 0)
+  assert.deepEqual(player.queueIds(), ['1', '2', '3'])
+  assert.deepEqual(selections, ['1', '2'])
+  assert.equal(player.finishes, 0)
 })
 
-test('快速换种子、停止、替换队列均无法用迟到的旧推荐修改曲库或队列', async t => {
-  const radio = setup(t, [track('1'), track('2')])
-  radio.radio.start()
-  radio.radio.start(1)
-  assert.equal(radio.requests[0].signal.aborted, true)
-  assert.equal(radio.state.radioSeed, 1)
-  radio.requests[0].resolve([track('81')])
+test('重开私人 FM 或换队列后忽略旧节目批次', async () => {
+  const player = setup()
+  const { radio, source, state, requests, tracks } = player
+  radio.start([track('1')], source)
+  radio.advanceAtTail(true)
+  radio.start([track('2')], source)
+  assert.equal(requests[0].signal.aborted, true)
+  requests[0].resolve([track('81')])
   await setImmediate()
-  assert.deepEqual(radio.queueIds(), ['2', '1'])
-  assert.deepEqual(radio.registered, [])
+  assert.deepEqual(player.queueIds(), ['2'])
 
-  radio.radio.stop()
-  assert.equal(radio.requests[1].signal.aborted, true)
-  radio.requests[1].resolve([track('82')])
+  radio.advanceAtTail(true)
+  state.queue = [0]
+  requests[1].resolve([track('82')])
   await setImmediate()
-  assert.deepEqual(radio.queueIds(), ['2'])
-  assert.equal(radio.state.radioLoading, false)
-
-  radio.radio.start(0)
-  radio.state.queue = [1]
-  radio.requests[2].resolve([track('83')])
-  await setImmediate()
-  assert.deepEqual(radio.queueIds(), ['2'])
-  assert.deepEqual(radio.registered, [])
-  assert.equal(radio.state.radioOn, false)
-  assert.equal(radio.state.radioLoading, false)
+  assert.deepEqual(player.queueIds(), ['99'])
+  assert.deepEqual(tracks.map(({ catalog }) => catalog.id), ['99', '1', '2'])
+  assert.equal(state.radioOn, false)
 })
 
-test('手动编辑优先，远端列表按顺序追加且不恢复移除的曲目', async t => {
-  const radio = setup(t, [track('1'), track('2'), track('3'), track('4')])
-  radio.radio.start()
-  radio.state.queue.splice(1, 3, 3, 1)
-  radio.radio.editedQueue(2, true)
-  radio.requests[0].resolve([track('3'), track('5'), track('2'), track('6')])
+test('手动编辑优先，追加新节目时跳过已移除的曲目', async () => {
+  const player = setup()
+  const { radio, source, state, requests } = player
+  radio.start([track('1'), track('2'), track('3'), track('4')], source)
+  const [, second, third, fourth] = state.queue
+  state.queue.splice(1, 3, fourth, second)
+  radio.editedQueue(third, true)
+  radio.advanceAtTail(false)
+  radio.advanceAtTail(false)
+  radio.advanceAtTail(true)
+  requests[0].resolve([track('3'), track('5'), track('2'), track('6')])
   await setImmediate()
-  assert.deepEqual(radio.queueIds(), ['1', '4', '2', '5', '6'])
-  assert.deepEqual(radio.registered, ['5', '2', '6'])
+  assert.deepEqual(player.queueIds(), ['1', '4', '2', '5', '6'])
 })
 
-test('平台失败时继续现有曲库，单曲空结果自然结束，其他平台沿用本机逻辑', async t => {
-  const withFallback = setup(t, [track('1'), track('2')])
-  withFallback.radio.start()
-  withFallback.requests[0].reject(new Error('接口不可用'))
-  await setImmediate()
-  assert.deepEqual(withFallback.queueIds(), ['1', '2'])
-  assert.equal(withFallback.state.radioOn, true)
-  assert.equal(withFallback.state.radioLoading, false)
-
-  const empty = setup(t, [track('10')])
-  empty.radio.start()
+test('区分私人 FM 播完和请求失败，只在自然播完时重置进度', async () => {
+  const empty = setup()
+  empty.radio.start([track('1')], empty.source)
   empty.radio.advanceAtTail(true)
   empty.requests[0].resolve([])
   await setImmediate()
-  assert.deepEqual(empty.queueIds(), ['10'])
+  assert.deepEqual(empty.queueIds(), ['1'])
   assert.equal(empty.state.radioOn, false)
-  assert.equal(empty.state.radioLoading, false)
   assert.equal(empty.finishes, 1)
-  assert.deepEqual(empty.selections, [0])
+  assert.deepEqual(empty.finished, [false])
 
-  const local = setup(t, [track('20', 'kuwo'), track('21', 'kuwo')])
-  local.radio.start()
-  assert.deepEqual(local.queueIds(), ['20', '21'])
-  assert.deepEqual(local.requests, [])
-  assert.equal(local.state.radioLoading, false)
+  const failed = setup()
+  failed.radio.start([track('1')], failed.source)
+  failed.radio.advanceAtTail(false)
+  failed.requests[0].reject(new Error('接口不可用'))
+  await setImmediate()
+  assert.deepEqual(failed.queueIds(), ['1'])
+  assert.equal(failed.state.radioOn, false)
+  assert.equal(failed.finishes, 0)
+  assert.deepEqual(failed.finished, [true])
 })
 
-test('在等候在线结果时暂停或选歌只保留新节目，不自动跳到下一首', async t => {
-  const radio = setup(t, [track('1')])
-  radio.radio.start()
-  radio.radio.advanceAtTail(true)
-  radio.radio.cancelAdvance()
-  radio.requests[0].resolve([track('2')])
-  await setImmediate()
-  assert.deepEqual(radio.queueIds(), ['1', '2'])
-  assert.deepEqual(radio.selections, [0])
-  assert.equal(radio.finishes, 0)
+test('首批没有有效节目时保留当前播放队列', () => {
+  const player = setup()
+  const { radio, source, state, selections } = player
+  radio.start([track('1')], source)
+  const invalid = [track('3', 'kugou'), { ...track('2'), artists: null }]
+  assert.equal(radio.start(invalid, source), false)
+  assert.equal(state.radioOn, true)
+  assert.deepEqual(player.queueIds(), ['1'])
+  assert.deepEqual(selections, ['1'])
 })

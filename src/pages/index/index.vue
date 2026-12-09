@@ -8,7 +8,6 @@ import DailyPlaylist from '@/pages/index/components/daily-playlist.vue'
 import DailyTile from '@/pages/index/components/daily-tile.vue'
 import ChartTile from '@/pages/index/components/chart-tile.vue'
 import ArtistTile from '@/pages/index/components/artist-tile.vue'
-import RadioTile from '@/pages/index/components/radio-tile.vue'
 import ListeningShelves from '@/pages/index/components/listening-shelves.vue'
 import RecommendedAlbums from '@/pages/index/components/recommended-albums.vue'
 import HeartbeatTile from '@/pages/index/components/heartbeat-tile.vue'
@@ -29,15 +28,12 @@ import {
   type CatalogTrack,
   type MusicPlatform,
 } from '@/api'
-import {
-  catalogKey,
-  platformNames,
-  toSourceTrack,
-} from '@/services/player/catalog'
+import { platformNames, toSourceTrack } from '@/services/player/catalog'
 import {
   playbackAccount,
   playbackRevision,
 } from '@/services/player/playback-session'
+import { preferenceTrackKey } from '@/services/player/preferences'
 import {
   loadPublicPlaylists,
   neteaseRecommendationDate,
@@ -263,10 +259,10 @@ const sourceLabel = computed(() => {
     ? platformNames[profile.value.platform] + ' · 本机选曲'
     : '公开歌单精选'
 })
-const currentTrack = computed(() => tracks[state.idx]?.catalog)
-// 当前曲目的目录键，供主打 tile 标出正在播放的那一首。
+const currentTrack = computed(() => tracks[state.idx])
+// 用在线目录或本机文件的稳定标识高亮首页正在播放的曲目。
 const currentKey = computed(() =>
-  currentTrack.value ? catalogKey(currentTrack.value) : ''
+  currentTrack.value ? preferenceTrackKey(currentTrack.value) : ''
 )
 // 顶部问候按本地时段切换，凌晨时段单独致意。
 const greeting = computed(() => {
@@ -341,7 +337,7 @@ function focusDailyView(element: Element): void {
           account.failed ||
           (!playbackAccount && discovery.incomplete && !dailySongs.length)
         "
-        :current="currentTrack"
+        :current="currentTrack?.catalog"
         @play="playDaily"
         @retry="playbackAccount ? account.retry++ : discovery.retry++"
       />
@@ -361,9 +357,9 @@ function focusDailyView(element: Element): void {
           @play="playDaily()"
           @open="controller()?.navigate('daily')"
         />
-        <!-- 宽窗心动和雷达共用一行，窄窗跟随卡片的阅读顺序。 -->
+        <!-- 宽窗主打与榜单、心动与雷达分别并排，窄窗按阅读顺序堆叠。 -->
         <div class="home-featured">
-          <!-- 今日主打与心动模式依次进入键盘导航。 -->
+          <!-- 今日主打提供日推点播和已授权账号的私人 FM。 -->
           <DailyTile
             :songs="dailySongs"
             :source-label="sourceLabel"
@@ -375,18 +371,16 @@ function focusDailyView(element: Element): void {
             @play-track="playDaily"
             @open="controller()?.navigate('daily')"
           />
+          <!-- 榜单卡与今日主打同高，保留平台榜单预览和跳转。 -->
+          <ChartTile
+            :platform="popularPlatform"
+            :chart="chart.data?.chart"
+            :phase="chartPhase"
+            @retry="chart.retry++"
+            @play="playPublic"
+          />
+          <!-- 心动和雷达依次提供各自的推荐队列入口。 -->
           <HeartbeatTile :seeds="dailyPicks" />
-          <div class="home-featured-browse">
-            <!-- 榜单和歌曲电台作为一组与今日主打对齐。 -->
-            <ChartTile
-              :platform="popularPlatform"
-              :chart="chart.data?.chart"
-              :phase="chartPhase"
-              @retry="chart.retry++"
-              @play="playPublic"
-            />
-            <RadioTile />
-          </div>
           <RadarTile :seeds="dailyPicks" />
         </div>
         <!-- 发现歌单和歌手选听在两列下方使用整行宽度。 -->
@@ -447,13 +441,10 @@ function focusDailyView(element: Element): void {
           <div class="home-pick-list">
             <TrackRow
               v-for="(song, position) in dailySongs.slice(0, 8)"
-              :key="catalogKey(song.catalog!) + '-' + position"
+              :key="preferenceTrackKey(song) + '-' + position"
               :track="song"
               :number="position + 1"
-              :active="
-                !!currentTrack &&
-                catalogKey(currentTrack) === catalogKey(song.catalog!)
-              "
+              :active="preferenceTrackKey(song) === currentKey"
               :title="song.title + ' · ' + song.artist"
               @play="playDaily(position)"
             />
@@ -498,7 +489,6 @@ function focusDailyView(element: Element): void {
 }
 /* 窄窗将两列依次堆叠，键盘顺序跟随画面顺序。 */
 .home-featured,
-.home-featured-browse,
 .home-discovery {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -514,20 +504,19 @@ function focusDailyView(element: Element): void {
 @container (min-width: 800px) {
   .home-featured {
     grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
-    grid-template-areas: 'daily browse' 'heartbeat radar';
+    grid-template-areas: 'daily chart' 'heartbeat radar';
   }
   .home-featured > .daily-tile {
     grid-area: daily;
+  }
+  .home-featured > .chart-tile {
+    grid-area: chart;
   }
   .home-featured > .heartbeat-tile {
     grid-area: heartbeat;
   }
   .home-featured > .radar-tile {
     grid-area: radar;
-  }
-  .home-featured-browse {
-    grid-area: browse;
-    grid-template-rows: minmax(min-content, 1fr) auto;
   }
 }
 /* tile 统一语言：20px 圆角、发丝边、顶部内高光与暗玻璃底，液态下换渐变并加强高光。 */

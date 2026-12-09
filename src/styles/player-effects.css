@@ -4793,15 +4793,6 @@ kbd {
   @apply hidden;
 }
 
-.q-radio-btn {
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  background: rgba(255, 255, 255, 0.08);
-}
-
-.q-radio-btn:hover {
-  background: rgba(255, 255, 255, 0.16);
-}
-
 .qdrag svg {
   @apply h-[11px] w-[11px];
 }
@@ -4834,43 +4825,7 @@ kbd {
   @apply mr-auto ml-[8px];
 }
 
-/* ---------- this round : radio seed card + smart playlists ---------- */
-
-.glass-win .radio-seed {
-  background: rgba(255, 255, 255, 0.055);
-  border-color: rgba(255, 255, 255, 0.1);
-}
-
-.liquid-win .radio-seed {
-  background: linear-gradient(
-    165deg,
-    rgba(255, 255, 255, 0.15),
-    rgba(255, 255, 255, 0.04)
-  );
-  border-color: rgba(255, 255, 255, 0.26);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38);
-}
-
-.radio-seed img {
-  @apply h-[56px] w-[56px] flex-none rounded-[12px] object-cover;
-}
-
-.radio-seed .rseed-txt {
-  @apply min-w-[0];
-}
-
-.radio-seed .rseed-txt b {
-  @apply block overflow-hidden text-[16px] text-ellipsis whitespace-nowrap;
-}
-
-.radio-seed .rseed-txt span {
-  @apply text-[12px] opacity-[.62];
-}
-
-.radio-seed .rseed-tag {
-  @apply ml-auto flex-none rounded-full p-[5px_9px] text-[10px] font-extrabold tracking-[.08em] opacity-[.85];
-  border: 1px solid rgba(255, 255, 255, 0.3);
-}
+/* ---------- smart playlists ---------- */
 
 .glass-win .smart-card {
   background: rgba(255, 255, 255, 0.055);

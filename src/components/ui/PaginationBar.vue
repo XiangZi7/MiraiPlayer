@@ -18,8 +18,6 @@ const props = withDefaults(
       | '个 MV'
       | '条评论'
       | '条回复'
-      | '部播客'
-      | '条节目'
     mode?: 'numbered' | 'cursor' | 'load-more'
     hasNext?: boolean
     continues?: boolean
@@ -41,8 +39,6 @@ const unitNames = {
   '个 MV': 'videos',
   条评论: 'comments',
   条回复: 'replies',
-  部播客: 'podcasts',
-  条节目: 'episodes',
 } as const
 // 优先使用实际可访问的页码数量，普通列表继续从条数和每页容量计算。
 const pages = computed(

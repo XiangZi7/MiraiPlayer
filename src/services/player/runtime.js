@@ -6,7 +6,7 @@ import {
   loadCachedCatalogLyrics,
   readOnlyCatalogLyrics,
 } from '@/services/player/catalog-lyrics'
-import { createSongRadio } from '@/services/player/song-radio'
+import { createPrivateFm } from '@/services/player/private-fm'
 import { metaSeed } from '@/utils/stable-seed'
 import {
   createLyricWindow,
@@ -158,11 +158,9 @@ export function mountSourcePlayer(root, options = {}) {
   function toggleFavorite() {
     return options.toggleFavorite(state.idx)
   }
-  // 平台页和电台页各自沿用宽内容模式，其余页面保持常规面板设置。
+  // 平台对接页独立记录侧栏开关，其余页面共用常规侧栏设置。
   function nowPlayingKey() {
-    return state.page === 'connect' || state.page === 'radio'
-      ? 'npWideOpen'
-      : 'npOpen'
+    return state.page === 'connect' ? 'npWideOpen' : 'npOpen'
   }
   let catalogLyrics = null
   let hasTimedLyrics = false
@@ -230,19 +228,17 @@ export function mountSourcePlayer(root, options = {}) {
     handoff: handoffLocalTrack,
     ended: finishPlayback,
   })
-  const radio = createSongRadio({
+  const radio = createPrivateFm({
     state,
     tracks: TRACKS,
     registerCatalogTracks: options.registerCatalogTracks,
     selectTrack,
-    // 开启电台时若种子已经是当前曲，直接沿用音源和当前进度。
-    resume: () => setPlaying(true),
     // 播完且没有下一首时恢复原有的停止与进度状态。
     finishWithoutNext: () => {
       setPlaying(false)
       seekTo(0)
     },
-    // 电台候选变化后同步所有视图里的真实队列。
+    // 私人 FM 节目变化后同步所有视图里的真实队列。
     refresh: () => {
       buildLists()
       render()
@@ -667,15 +663,9 @@ export function mountSourcePlayer(root, options = {}) {
     const list = smartList()
     if (list.length) playTracks(list, list[0])
   }
-  // 电台页开始时以当前歌曲为种子，停止时继续播放当前歌曲。
-  function toggleRadio() {
-    if (state.radioOn) radio.stop()
-    else radio.start()
-  }
-
-  // 保持私人 FM 的平台节目续播，账号撤销由主布局结束当前电台。
+  // 开启私人 FM 并按当前账号的权限继续读取节目。
   function startPrivateFm(songs) {
-    return radio.startPrivateFm(songs, {
+    return radio.start(songs, {
       load: signal => getNeteaseAccountMode('private-fm', signal),
       finish: failed =>
         notify(
@@ -707,7 +697,7 @@ export function mountSourcePlayer(root, options = {}) {
     buildLists()
     render()
   }
-  // 按真实队列位置移动歌曲，远端电台结果保留用户手动排列。
+  // 按真实队列位置移动歌曲，同时更新正在播放的队列位置。
   function moveQueue(from, to) {
     audio.position()
     var q = state.queue
@@ -722,7 +712,6 @@ export function mountSourcePlayer(root, options = {}) {
       const afterRemoval = current - Number(from < current)
       state.queuePosition = afterRemoval + Number(to <= afterRemoval)
     }
-    radio.editedQueue()
     buildLists()
     render()
   }
@@ -1315,13 +1304,9 @@ export function mountSourcePlayer(root, options = {}) {
       ).forEach(function (el) {
         el.disabled = !current
       })
-      p.querySelectorAll('[data-seek],[data-radio-quick]').forEach(
-        function (el) {
-          el.disabled = el.hasAttribute('data-radio-quick')
-            ? !current?.catalog
-            : !isPlayableTrack(current)
-        }
-      )
+      p.querySelectorAll('[data-seek]').forEach(function (el) {
+        el.disabled = !isPlayableTrack(current)
+      })
       p.querySelectorAll('[data-prev],[data-next]').forEach(function (el) {
         el.disabled = !current && !state.queue?.length
       })
@@ -1371,12 +1356,6 @@ export function mountSourcePlayer(root, options = {}) {
       })
       p.querySelectorAll('[data-radio-chip]').forEach(function (el) {
         el.hidden = !state.radioOn
-      })
-      p.querySelectorAll('[data-radio-quick]').forEach(function (el) {
-        el.textContent = state.radioOn ? '电台中 · 查看' : '开启电台'
-      })
-      p.querySelectorAll('[data-radio-count]').forEach(function (el) {
-        el.textContent = state.radioOn ? 'ON' : ''
       })
       p.querySelectorAll('[data-title]').forEach(function (el) {
         el.textContent = tr.title
@@ -1684,7 +1663,7 @@ export function mountSourcePlayer(root, options = {}) {
       animateFsTrackChange(d, TRACKS[old])
     }
   }
-  // 搜索和导入列表显式建立队列，并作废旧电台和相似歌曲请求。
+  // 搜索和导入列表显式建立队列，并作废私人 FM 的续播请求。
   function playTracks(indices, index) {
     if (!isPlayableTrack(TRACKS[index]) || !indices.includes(index)) return
     radio.reset()
@@ -1748,6 +1727,7 @@ export function mountSourcePlayer(root, options = {}) {
     )
   }
 
+  // 为已挂载的播放器界面绑定键盘、播放与导航控件。
   function bindPlayer(p) {
     p.querySelectorAll('[data-play]').forEach(function (el) {
       listenElement(el, 'click', function () {
@@ -2082,13 +2062,6 @@ export function mountSourcePlayer(root, options = {}) {
           render()
           handleUtil(state._util)
         }
-      })
-    })
-    // 底栏队列气泡由 Vue 独立管理；这里不再通过底栏入口打开全屏。
-    p.querySelectorAll('[data-radio-quick]').forEach(function (rb) {
-      listenElement(rb, 'click', function () {
-        if (!state.radioOn) radio.start()
-        setPage('radio')
       })
     })
     p.querySelectorAll('[data-tag]').forEach(function (tg) {
@@ -2580,7 +2553,7 @@ export function mountSourcePlayer(root, options = {}) {
         seekTo(action.value)
     }
   }
-  // Vue 页面退出时释放宿主资源并作废电台相似歌曲的异步结果。
+  // Vue 页面退出时释放宿主资源并作废私人 FM 的续播请求。
   function destroy() {
     destroyed = true
     stageRequest?.abort()
@@ -2689,9 +2662,8 @@ export function mountSourcePlayer(root, options = {}) {
     closeStage,
     playTracks,
     playOrderedTracks,
-    startRadio: radio.start,
     startPrivateFm,
-    toggleRadio,
+    stopPrivateFm: radio.stop,
     setQuery,
     playSmart,
     smartList,

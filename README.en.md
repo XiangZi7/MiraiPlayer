@@ -38,8 +38,8 @@ MiraiPlayer is a desktop player for online catalogs and local music, with synchr
 | --- | --- |
 | 🎵 [Online catalogs](docs/platforms.md) | Search NetEase Cloud Music, Kugou, and Kuwo. Look up tracks from QQ Music, Bilibili Audio, Migu, and Soda Music when enabled by the music service. Sources determine what can be played |
 | 📂 [Content import and library](docs/platforms.md) | Import public playlist links in batches, choose playlists from authorized accounts, and build playlists from local music |
-| 💬 [Discovery and comments](docs/playback.md#阅读和回复评论) | Browse daily recommendations, charts, podcasts, and MVs. Expand NetEase comment threads, and post, reply, or like with permission where supported |
-| 🎧 [Playback and sound](docs/playback.md) | Search and reorder the playback queue, start song radio, use the 10-band equalizer, and set a sleep timer. Compatible local WAV tracks support gapless transitions or crossfade |
+| 💬 [Discovery and comments](docs/playback.md#阅读和回复评论) | Browse daily recommendations, charts, and MVs. Expand NetEase comment threads, and post, reply, or like with permission where supported |
+| 🎧 [Playback and sound](docs/playback.md) | Search and reorder the playback queue, use the 10-band equalizer, and set a sleep timer. Compatible local WAV tracks support gapless transitions or crossfade |
 | 🎤 [Synchronized lyrics](docs/lyrics.md) | Follow word-by-word lyrics, translations, and romanization where available across four fullscreen layouts (Fashion, Handwritten, Subtitles, and Dialogue) |
 | 🎨 [Appearance](docs/appearance.md) | Switch between frosted glass and Liquid Glass with album-based colors and a live audio visualizer |
 | 🖥️ [Desktop windows](docs/desktop.md) | Open desktop lyrics, the desktop island, the mini player, and the media card. Windows supports system media controls and global shortcuts |

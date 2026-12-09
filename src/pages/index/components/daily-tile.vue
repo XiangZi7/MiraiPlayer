@@ -1,14 +1,32 @@
 <script setup lang="ts">
-import { computed, reactive, watch } from 'vue'
+import {
+  computed,
+  onDeactivated,
+  onScopeDispose,
+  reactive,
+  toRefs,
+  watch,
+} from 'vue'
 import type { CSSProperties } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { getNeteaseAccountMode } from '@/api/netease-home'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import TrackPlaybackBars from '@/components/player/TrackPlaybackBars.vue'
 import CoverThumbnail from '@/components/player/CoverThumbnail.vue'
+import {
+  accountRecommendationModes,
+  useCatalogCapabilities,
+} from '@/composables/useCatalogCapabilities'
 import { usePlayer } from '@/composables/usePlayer'
 import { defaultCover } from '@/constants/music'
+import { notify } from '@/services/notification'
 import { catalogKey } from '@/services/player/catalog'
 import { artworkColor } from '@/services/player/artwork-color'
+import {
+  playbackAccount,
+  playbackRevision,
+} from '@/services/player/playback-session'
 import { formatTime } from '@/utils/format'
 import { useDailyMix } from '@/pages/index/use-daily-mix'
 import type { SourceTrack } from '@/types/prototype'
@@ -27,13 +45,83 @@ const emit = defineEmits<{
   open: []
   playTrack: [position: number]
 }>()
-const { state: playerState } = usePlayer()
+const { state: playerState, controller } = usePlayer()
+const { t } = useI18n()
+useCatalogCapabilities('accountRecommendations')
 const state = reactive({
   // 已加载失败的封面地址，大封面与迷你行统一回退通用封面。
   failedCovers: [] as string[],
   // 第一首封面的主色，驱动 tile 背景的色wash渐变。
   accent: '',
+  // 私人 FM 正在读取首批或刷新节目，等待反馈显示在触发按钮内。
+  fmLoading: false,
 })
+const { fmLoading } = toRefs(state)
+const firstFmBatchLoading = computed(
+  () => state.fmLoading && !playerState.radioOn
+)
+const homeVisible = computed(
+  () => playerState.page === 'home' && !playerState.stage
+)
+const canPlayPrivateFm = computed(
+  () =>
+    !!playbackAccount.value &&
+    accountRecommendationModes.value.includes('private-fm')
+)
+let fmRequest: AbortController | undefined
+
+// 取消尚未提交的节目请求并复位按钮，避免旧结果覆盖后续点播。
+function cancelPrivateFm(): void {
+  fmRequest?.abort()
+  fmRequest = undefined
+  state.fmLoading = false
+}
+
+// 页面、授权或当前播放改变后，丢弃原来等待的私人 FM 节目。
+watch(
+  [
+    playbackRevision,
+    canPlayPrivateFm,
+    homeVisible,
+    () => playerState.queue,
+    () => playerState.idx,
+  ],
+  cancelPrivateFm,
+  { flush: 'sync' }
+)
+onDeactivated(cancelPrivateFm)
+onScopeDispose(cancelPrivateFm)
+
+// 读取当前授权账号的节目，以平台原序启动或刷新私人 FM 队列。
+async function playPrivateFm(): Promise<void> {
+  if (!canPlayPrivateFm.value || !homeVisible.value || fmRequest) return
+  const request = new AbortController()
+  fmRequest = request
+  state.fmLoading = true
+  try {
+    const songs = await getNeteaseAccountMode('private-fm', request.signal)
+    if (request.signal.aborted) return
+    if (!controller()?.startPrivateFm(songs)) notify(t('privateFm.empty'))
+  } catch {
+    if (!request.signal.aborted) notify(t('privateFm.failed'), 'error')
+  } finally {
+    if (fmRequest === request) {
+      fmRequest = undefined
+      state.fmLoading = false
+    }
+  }
+}
+
+// 主按钮启动私人 FM，已启动时结束续播并取消还在等待的刷新。
+function togglePrivateFm(): void {
+  if (playerState.radioOn) {
+    cancelPrivateFm()
+    controller()?.stopPrivateFm()
+  } else {
+    void playPrivateFm()
+  }
+}
+
 const { duration, playing, pending, actionLabel, playFeatured } = useDailyMix(
   () => props.songs,
   () => props.loading
@@ -74,8 +162,7 @@ function isActive(song: SourceTrack): boolean {
 
 // 主打卡片仅在首页露出时为第一首封面取色，全屏覆盖和路由切走时暂停取样。
 watch(
-  () =>
-    playerState.page === 'home' && !playerState.stage ? cover.value : undefined,
+  () => (homeVisible.value ? cover.value : undefined),
   async (source, _, onCleanup) => {
     if (!source) return
     let current = true
@@ -197,6 +284,48 @@ function onPlay(): void {
           </div>
         </div>
       </div>
+      <!-- 账号推荐操作沿用次级按钮，只有平台声明且设备已授权时可见。 -->
+      <Transition
+        name="daily-fm"
+        :css="playerState.settings.motion"
+      >
+        <div
+          v-if="canPlayPrivateFm"
+          class="daily-actions daily-fm-actions"
+          :class="{ 'daily-fm-static': !playerState.settings.motion }"
+        >
+          <BaseButton
+            :icon="
+              firstFmBatchLoading
+                ? 'loader-circle'
+                : playerState.radioOn
+                  ? 'square'
+                  : 'radio'
+            "
+            class="daily-ghost"
+            :aria-busy="firstFmBatchLoading || undefined"
+            :aria-disabled="firstFmBatchLoading || undefined"
+            @click="togglePrivateFm"
+          >
+            {{ t(playerState.radioOn ? 'privateFm.stop' : 'privateFm.play') }}
+          </BaseButton>
+          <Transition
+            name="daily-fm"
+            :css="playerState.settings.motion"
+          >
+            <BaseButton
+              v-if="playerState.radioOn"
+              :icon="fmLoading ? 'loader-circle' : 'refresh-cw'"
+              class="daily-ghost"
+              :aria-busy="fmLoading || undefined"
+              :aria-disabled="fmLoading || undefined"
+              @click="playPrivateFm"
+            >
+              {{ t('privateFm.refresh') }}
+            </BaseButton>
+          </Transition>
+        </div>
+      </Transition>
       <!-- 前六首迷你行：两列三行，点行按位起播整份日推，与顶部条主按钮共用同一队列顺序。 -->
       <div
         v-if="preview.length"
@@ -391,6 +520,23 @@ function onPlay(): void {
   gap: 8px;
   margin-top: 16px;
 }
+.daily-fm-actions {
+  flex-wrap: wrap;
+}
+.daily-fm-actions .daily-ghost {
+  max-width: 100%;
+  gap: 6px;
+}
+.daily-fm-actions .daily-ghost[aria-busy='true'] {
+  cursor: wait;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .daily-fm-actions:not(.daily-fm-static)
+    .daily-ghost[aria-busy='true']
+    :deep(svg) {
+    animation: var(--animate-spin);
+  }
+}
 /* 主按钮沿用全局 .banner-play 的双材质底色，只在本 tile 内定尺寸。 */
 .daily-play {
   display: inline-flex;
@@ -450,9 +596,31 @@ function onPlay(): void {
   outline: 2px solid white;
   outline-offset: 4px;
 }
+.daily-fm-static .daily-ghost {
+  transition: none;
+}
+.daily-fm-static .daily-ghost:active {
+  transform: none;
+}
+.daily-fm-enter-active,
+.daily-fm-leave-active {
+  transition: opacity 180ms ease;
+}
+.daily-fm-enter-from,
+.daily-fm-leave-to {
+  opacity: 0;
+}
+.daily-fm-leave-active {
+  pointer-events: none;
+}
 @media (prefers-reduced-motion: reduce) {
-  .daily-ghost {
+  .daily-ghost,
+  .daily-fm-enter-active,
+  .daily-fm-leave-active {
     transition: none;
+  }
+  .daily-fm-actions .daily-ghost:active {
+    transform: none;
   }
 }
 /* 迷你行：两列三行贴 tile 底部，行间以发丝线分隔，hover 浅底并在封面上淡入播放钮。 */

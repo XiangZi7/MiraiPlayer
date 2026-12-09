@@ -18,7 +18,6 @@ import pause from '@iconify-icons/lucide/pause'
 import pencil from '@iconify-icons/lucide/pencil'
 import play from '@iconify-icons/lucide/play'
 import plus from '@iconify-icons/lucide/plus'
-import podcast from '@iconify-icons/lucide/podcast'
 import radio from '@iconify-icons/lucide/radio'
 import refreshCw from '@iconify-icons/lucide/refresh-cw'
 import reply from '@iconify-icons/lucide/reply'
@@ -53,7 +52,6 @@ export const uiIcons = {
   pencil,
   play,
   plus,
-  podcast,
   radio,
   'refresh-cw': refreshCw,
   reply,

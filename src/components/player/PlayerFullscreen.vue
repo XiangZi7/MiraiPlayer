@@ -974,7 +974,7 @@ const dust = [
           class="q-radio-chip rounded-full p-[3px_8px] text-[9.5px] font-extrabold tracking-[.06em] whitespace-nowrap text-white"
           data-radio-chip
           hidden
-          >电台续播中</span
+          >私人 FM 续播中</span
         >
         <span
           class="ml-auto shrink-0 font-mono text-[10.5px] font-bold tracking-[.02em] whitespace-nowrap text-white/55"

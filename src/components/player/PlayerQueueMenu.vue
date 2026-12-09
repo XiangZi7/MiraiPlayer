@@ -192,7 +192,7 @@ onBeforeUnmount(() => close())
             <span
               v-if="radioOn"
               class="q-radio-chip rounded-full px-2 py-[3px] text-[9.5px] font-extrabold"
-              >电台续播中</span
+              >私人 FM 续播中</span
             >
             <span
               class="ml-auto font-mono text-[10.5px] font-bold tracking-[.02em] whitespace-nowrap text-white/55"

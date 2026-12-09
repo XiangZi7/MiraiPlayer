@@ -646,8 +646,8 @@ try {
   await wait('MV 搜索结果', "!!document.querySelector('.mv-hit')")
   const mvSearchCount = () => requests.filter(path => path.includes('/search/mvs?')).length
   const initialSearches = mvSearchCount()
-  await evaluate("location.hash = '/radio'")
-  await wait('切到电台', "!!document.querySelector('[data-panel=radio].active')")
+  await evaluate("location.hash = '/connect'")
+  await wait('切到内容导入', "!!document.querySelector('[data-panel=connect].active')")
   await evaluate("history.back()")
   await wait('返回时恢复同一关键词和 MV 分类', "!!document.querySelector('[data-panel=search].active .mv-hit')")
   assert.equal(mvSearchCount(), initialSearches, '返回搜索不重复请求这页结果')
