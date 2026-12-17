@@ -1,10 +1,13 @@
 // 从前向后洗牌。全局随机已开启时，歌单入口只抽取首曲，其余位置由播放器安排。
-export function shuffledOrder<T>(items: readonly T[], pickFirstOnly = false): T[] {
+export function shuffledOrder<T>(
+  items: readonly T[],
+  pickFirstOnly = false
+): T[] {
   const order = [...items]
-  const limit = pickFirstOnly ? Math.min(order.length - 1, 1) : order.length - 1
-  for (let i = 0; i < limit; i++) {
+  for (let i = 0; i < order.length - 1; i++) {
     const j = i + Math.floor(Math.random() * (order.length - i))
     ;[order[i], order[j]] = [order[j]!, order[i]!]
+    if (pickFirstOnly) break
   }
   return order
 }
@@ -33,6 +36,12 @@ export function createShuffleOrder(
     const position = peek()
     if (position !== undefined || !wrap) return position
     upcoming = shuffledOrder(entries.filter(entry => playable(entry.index)))
+    if (removed) removed.upcomingIndex = upcoming.length
+    // 只有当前项可播时直接重放，不给关闭循环后的下一轮留下重复项。
+    if (upcoming.length === 1 && upcoming[0] === current) {
+      upcoming.length = 0
+      return entries.indexOf(current)
+    }
     if (upcoming.length > 1 && upcoming[0] === current)
       upcoming.push(upcoming.shift()!)
     return peek()
@@ -75,7 +84,8 @@ export function createShuffleOrder(
   function remove(position: number): void {
     const entry = entries.splice(position, 1)[0]!
     const upcomingIndex = upcoming.indexOf(entry)
-    if (upcomingIndex >= 0) upcoming.splice(upcomingIndex, 1)
+    // 跨轮回退后，同一位置可能同时出现在前进历史与新一轮中。
+    if (upcomingIndex >= 0) upcoming = upcoming.filter(item => item !== entry)
     removed = { entry, upcomingIndex }
   }
 

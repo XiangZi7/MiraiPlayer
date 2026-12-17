@@ -299,9 +299,17 @@ export function useAppTooltip(
     else if (!hidePending.value) startHide()
   }
 
-  // 键盘焦点显示提示；鼠标按下产生的普通按钮焦点不抢占点击反馈。
+  // 键盘焦点显示提示，关闭菜单交还焦点时避免立即弹出气泡遮挡相邻行。
   function focusIn(event: FocusEvent): void {
     const element = findAnchor(event.target)
+    if (
+      element?.matches('[aria-haspopup="menu"]') &&
+      event.relatedTarget instanceof Element &&
+      event.relatedTarget.closest('.context-menu')
+    ) {
+      hide()
+      return
+    }
     if (
       element &&
       event.target instanceof Element &&

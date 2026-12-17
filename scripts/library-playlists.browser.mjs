@@ -1018,6 +1018,54 @@ async function checkSongTables() {
     await view.key('Escape')
     await view.wait('关闭更多菜单后焦点回到该行', `${more}.getAttribute('aria-expanded') === 'false' && document.activeElement === ${more}`)
   }
+  // 取源夹具不提供音频，只模拟 Pinia 播放信号，检查真实封面、声波与列宽。
+  async function checkPlaybackSignal(view, theme, narrow, reduced) {
+    const current = `${smartRows}.find(element => element.classList.contains('on'))`
+    await view.wait('当前行有三根声波', `${current}?.querySelectorAll('.bars i').length === 3`)
+    await view.hover(`${smartRows}[1].querySelector('.dur')`)
+    await view.evaluate(`(async () => {
+      const { usePlayerStore } = await import('/src/stores/player.ts')
+      const { state } = usePlayerStore()
+      const row = ${current}
+      window.signalProbe = { state, playing: state.playing, cover: row.querySelector('.tt > img'),
+        height: row.offsetHeight, right: row.querySelector('.dur').getBoundingClientRect().right }
+      state.playing = true
+      document.querySelector('.win').classList.add('playing')
+    })()`)
+    try {
+      await delay(240)
+      const result = await view.evaluate(`(() => {
+        const row = ${current}
+        const signal = row.querySelector('.bars')
+        const probe = window.signalProbe
+        const bar = signal.getBoundingClientRect()
+        const cover = probe.cover.getBoundingClientRect()
+        const head = document.querySelector('${smart} .table-head span:last-child')
+        const surface = getComputedStyle(row.parentElement)
+        const hover = getComputedStyle(${smartRows}[1].parentElement)
+        return {
+          keepsCover: probe.cover === row.querySelector('.tt > img') && cover.width === 36,
+          stable: probe.height === row.offsetHeight && probe.right === row.querySelector('.dur').getBoundingClientRect().right,
+          aligned: !head.offsetWidth || Math.abs(head.getBoundingClientRect().right - probe.right) < 1,
+          signalWidth: bar.width, numberHidden: getComputedStyle(row.querySelector('.num')).opacity === '0',
+          inCover: bar.x >= cover.x && bar.right <= cover.right,
+          animated: getComputedStyle(signal.firstElementChild).animationName !== 'none',
+          distinct: surface.backgroundColor !== hover.backgroundColor && surface.boxShadow !== 'none',
+          gradient: surface.backgroundImage !== 'none',
+        }
+      })()`)
+      assert.deepEqual(result, { keepsCover: true, stable: true, aligned: true, signalWidth: 14, numberHidden: true,
+        inCover: narrow, animated: !reduced, distinct: true, gradient: theme === 'liquid' })
+      if (process.env.MIRAI_CAPTURE_SIGNALS === '1')
+        await view.screenshot('signal-' + theme + (narrow ? '-narrow' : ''), `!!${current}`)
+    } finally {
+      await view.evaluate(`window.signalProbe.state.playing = window.signalProbe.playing
+        document.querySelector('.win').classList.toggle('playing', window.signalProbe.playing)
+        delete window.signalProbe`)
+    }
+    await view.wait('暂停时声波静止且封面可见', `getComputedStyle(${current}.querySelector('.bars i')).animationName === 'none' &&
+      !!${current}.querySelector('.tt > img')?.offsetWidth`)
+  }
   const empty = await open(1140, 840, 'frosted', {}, [])
   await checkSidebar(empty)
   await empty.navigate('/recent')
@@ -1040,6 +1088,11 @@ async function checkSongTables() {
   await frosted.click(smartToggle)
   await frosted.wait('毛玻璃窄窗显示标准曲目行', `${smartRows}.length === 8`)
   await checkRowSurface(frosted)
+  await frosted.click(smartPlay)
+  await frosted.wait('窄窗点播结束', `document.querySelector('.win-bottom [data-play]').getAttribute('aria-busy') === 'false'`)
+  await checkPlaybackSignal(frosted, 'frosted', true, false)
+  await frosted.resize(1040, 760)
+  await checkPlaybackSignal(frosted, 'frosted', false, false)
   const member = await open(900, 720, 'liquid', {}, [library])
   await checkSidebar(member)
   await member.reduceMotion()
@@ -1055,38 +1108,7 @@ async function checkSongTables() {
   await member.click(smartPlay)
   await member.wait('播放全部沿用随机重温顺序', queueMatches(selectedIds))
   await member.wait('夹具点播请求已结束', `document.querySelector('.win-bottom [data-play]').getAttribute('aria-busy') === 'false'`)
-  // 点播接口夹具不返回音源，直接驱动同一 Pinia 播放状态检查封面和时长列的 DOM。
-  assert.deepEqual(await member.evaluate(`(async () => {
-    const { usePlayerStore } = await import('/src/stores/player.ts')
-    const { state } = usePlayerStore()
-    const playingBefore = state.playing
-    try {
-      state.playing = true
-      await new Promise(requestAnimationFrame)
-      const row = ${smartRows}.find(element => element.classList.contains('on'))
-      const playing = row.querySelector('.tt > .row-eq')
-      const reducedMotion = playing && getComputedStyle(playing.firstElementChild).animationName === 'none'
-      const playingWidth = playing?.getBoundingClientRect().width
-      const playingHeight = row.getBoundingClientRect().height
-      const right = row.querySelector('.dur').getBoundingClientRect().right
-      const headerRight = document.querySelector('${smart} .table-head span:last-child').getBoundingClientRect().right
-      state.playing = false
-      await new Promise(requestAnimationFrame)
-      const pausedCover = row.querySelector('.tt > img')
-      return {
-        coverIndicator: playing?.querySelectorAll('i').length,
-        reducedMotion,
-        pausedCover: !!pausedCover,
-        coverWidthStable: playingWidth === pausedCover?.getBoundingClientRect().width,
-        rowHeightStable: playingHeight === row.getBoundingClientRect().height,
-        rightIndicator: ${smartRows}.some(element => element.querySelector('.bars')),
-        columnsAligned: Math.abs(right - headerRight) < 1,
-        durationStable: Math.abs(right - row.querySelector('.dur').getBoundingClientRect().right) < 1,
-        activeSurface: getComputedStyle(row.parentElement).backgroundColor !== 'rgba(0, 0, 0, 0)',
-      }
-    } finally { state.playing = playingBefore }
-  })()`), { coverIndicator: 5, reducedMotion: true, pausedCover: true, coverWidthStable: true, rowHeightStable: true,
-    rightIndicator: false, columnsAligned: true, durationStable: true, activeSurface: true })
+  await checkPlaybackSignal(member, 'liquid', false, true)
   await member.click(control(`《${selectedTitles[2]}》的更多操作`, select(smart)))
   await member.wait('随机重温标准菜单提供下一首播放', `${menuNext}?.textContent.trim() === '下一首播放'`)
   await member.click(menuNext)
@@ -1136,6 +1158,7 @@ try {
   else if (process.argv.includes('--download-only')) await checkDownloadQueue()
   else if (process.argv.includes('--library-playlists-only')) await checkLibraryPlaylists()
   else if (process.argv.includes('--language-only')) await checkLanguage()
+  else if (process.argv.includes('--playback-modes-only')) await checkPlaybackModes()
   else if (process.argv.includes('--browser-local-only')) await checkBrowserLocalAudio()
   else if (process.argv.includes('--local-only')) await checkLocalAudio()
   else if (process.argv.includes('--local-transition-only')) await checkLocalTransition()
@@ -1147,6 +1170,7 @@ try {
       await checkLibraryPlaylists()
       await checkKugouAccountPlaylists()
       await checkBrowserLocalAudio()
+      await checkPlaybackModes()
       await checkLocalAudio()
       await checkLocalTransition()
       await checkReplayGain()
@@ -1893,8 +1917,11 @@ async function checkLibraryPlaylists() {
   const privateFm = control('播放网易云私人 FM')
   const refreshPrivateFm = control('换一批私人 FM')
   await heartbeat.wait('首页可进入已授权的私人 FM', '!!' + privateFm)
+  const shuffle = select('.win-bottom [data-shuffle]')
+  await heartbeat.click(shuffle)
   await heartbeat.click(privateFm)
   await heartbeat.wait('网易云私人 FM 点播当批节目原序', queueMatches(['710071', '710061']))
+  await heartbeat.wait('FM 按节目顺序播放，暂时停用随机', `${shuffle}.disabled && ${shuffle}.getAttribute('aria-pressed') === 'false'`)
   delayPrivateFm = true
   await heartbeat.click(refreshPrivateFm)
   for (const end = Date.now() + 8000; requests.filter(request => request.mode === 'private-fm').length < 2 && Date.now() < end;)
@@ -1905,6 +1932,7 @@ async function checkLibraryPlaylists() {
   })()`)
   delayedFm.resolve()
   await heartbeat.wait('撤销会话后取消旧节目并撤下私人入口', `!(${privateFm}) && !(${refreshPrivateFm})`)
+  await heartbeat.wait('退出 FM 自动恢复原随机偏好', `!${shuffle}.disabled && ${shuffle}.getAttribute('aria-pressed') === 'true'`)
   assert.equal(await heartbeat.evaluate(queueMatches(['710071'])), true)
   assert.equal(requests.filter(request => request.mode === 'private-fm').length, 2)
   assert.ok(requests.filter(request => request.mode === 'heartbeat' || request.mode === 'private-fm')
@@ -2061,6 +2089,67 @@ async function checkContentImportUi() {
   await web.click(control('查看本地曲目', downloadEmpty))
   await web.wait('网页下载空态提供可用的本地播放入口', `!!${localEmpty} && !!${importCard}`)
   console.log('通过本地曲目和下载管理双玻璃材质、窄窗操作、空态、键盘切换和减少动效')
+}
+
+// 在隔离曲库中让真实 WAV 自然结束，验证循环和随机续播不会依赖队列的物理尾部。
+async function checkPlaybackModes() {
+  const page = await open(1120, 840, 'frosted', {}, [])
+  const media = select('audio[src]')
+  const shuffle = select('.win-bottom [data-shuffle]')
+  const repeat = select('.win-bottom [data-repeat]')
+  const rows = '[...document.querySelectorAll(\'[data-panel="upload"] .trow\')]'
+  const wav = Buffer.from(localAudioWav)
+  wav.fill(0, 44)
+  await page.navigate('/upload')
+  await page.wait('可以选择本地文件', `!!${select('[data-file-input]')}`)
+  await page.evaluate(`(() => {
+    const input = document.querySelector('[data-file-input]')
+    const selection = new DataTransfer()
+    const bytes = Uint8Array.from(atob('${wav.toString('base64')}'), c => c.charCodeAt(0))
+    for (const label of ['A', 'B', 'C', 'D'])
+      selection.items.add(new File([bytes], label + '.wav', { type: 'audio/wav' }))
+    input.files = selection.files
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+  })()`)
+  await page.click(control('全部加入', select('[data-panel="upload"]')))
+  await page.wait('四首曲目全部入库', `${rows}.length === 4`)
+  await page.click(rows + '[0].querySelector(".track-row-play")')
+  // 每步都要求选中位置、媒体时钟和真实播放状态一致。
+  async function playing(position) {
+    await page.wait('正在播放队列位置 ' + position, `${rows}[${position}].matches('.on') &&
+      !!document.querySelector('.win.playing') && ${media}?.currentTime > 0.05 && ${media}.currentTime < 5 && !${media}.paused`)
+  }
+  // 跳到末尾附近，由浏览器自己触发 ended 和后续新媒体请求。
+  async function finish() {
+    await page.evaluate(`${media}.currentTime = ${media}.duration - 0.14`)
+  }
+  await playing(0)
+  await page.evaluate('window.originalRandom = Math.random; Math.random = () => 0.99')
+  await page.click(shuffle)
+  await page.evaluate('Math.random = window.originalRandom')
+  await page.wait('播放时序号位声波律动', `getComputedStyle(${rows}[0].querySelector('.bars i')).animationName !== 'none'`)
+  if (process.env.MIRAI_CAPTURE_SIGNALS === '1')
+    await page.screenshot('playing-wav', `!!document.querySelector('.win.playing')`)
+  for (const position of [3, 1, 2]) {
+    await finish()
+    await playing(position)
+  }
+  await finish()
+  await page.wait('本轮耗尽才停下', `${media}.paused && ${media}.currentTime < 0.1 && !document.querySelector('.win.playing')`)
+  await page.click(repeat)
+  await page.click(select('.win-bottom [data-play]'))
+  await playing(2)
+  await finish()
+  await page.wait('循环全部开启新一轮，不紧接着重复上一项', `!${rows}[2].matches('.on') && !${media}.paused && ${media}.currentTime > 0`)
+  const current = await page.evaluate(`${rows}.findIndex(row => row.matches('.on'))`)
+  await page.click(repeat)
+  await finish()
+  await playing(current)
+  await page.click(select('.win-bottom [data-play]'))
+  await page.reload()
+  await page.wait('临时歌曲释放后仍保留播放方式', `${shuffle}?.getAttribute('aria-pressed') === 'true' &&
+    ${repeat}?.classList.contains('one') && !${media}`)
+  console.log('通过 WAV 随机自然续播、轮末暂停、整表循环、单曲循环及空队列重载')
 }
 
 // 在实际浏览器会话中导入文件和子文件夹，检查播放、进度、切歌释放及重载边界。
@@ -2500,6 +2589,13 @@ async function checkRomanization() {
   await page.reduceMotion()
   await page.click(translate)
   await page.wait('隐藏译文后罗马音和原文仍可读', `${translation}?.getClientRects().length === 0 && ${roman}?.innerText.includes('romanized sample')`)
+  const reading = control('歌词阅读模式', stage)
+  await page.click(reading)
+  await page.reload()
+  await page.click(trigger)
+  await page.wait('重载恢复阅读、罗马音和译文开关，不自动播放', `(${reading})?.getAttribute('aria-pressed') === 'true' &&
+    ${roman}?.getClientRects().length > 0 && ${translation}?.getClientRects().length === 0 && !document.querySelector('.win.playing')`)
+  await page.click(reading)
   await page.evaluate(`(${romanButton}).focus()`)
   await page.key('Enter')
   await page.wait('键盘可关闭罗马音', `(${romanButton})?.getAttribute('aria-pressed') === 'false' && ${roman}?.getClientRects().length === 0`)

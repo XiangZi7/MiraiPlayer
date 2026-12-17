@@ -147,7 +147,7 @@ function stopLyricsSwitch(commit = false): void {
   switchAnimations.forEach(animation => animation.cancel())
   switchAnimations = []
   if (commit && player.state.stage) Object.assign(state, requested)
-  else requested = { ...state }
+  else requested = { ...state, ...player.state.lyricView }
 }
 
 // 阅读、译文和主题共用一次可打断的淡入淡出，最后一次操作生效。
@@ -156,10 +156,6 @@ async function applyLyricsView(
   affectsLayout: boolean
 ): Promise<void> {
   Object.assign(requested, patch)
-  // 先记住最后一次选择，过渡期间退出也不会丢失用户意图。
-  const { showTranslation, showRomanization, reading } = requested
-  if (!patch.theme)
-    player.state.lyricView = { showTranslation, showRomanization, reading }
   const run = ++switchRun
   const scene =
     affectsLayout ||
@@ -228,11 +224,13 @@ async function applyLyricsView(
   }
 }
 
-// 阅读、译文和罗马音都可以独立开关，连续切换以后一次为准。
+// 立即记住最后一次选择，过渡期间退出也不会丢失阅读、译文或罗马音偏好。
 function toggleLyricsView(
   kind: 'reading' | 'showTranslation' | 'showRomanization'
 ): void {
-  void applyLyricsView({ [kind]: !requested[kind] }, kind === 'reading')
+  const enabled = !requested[kind]
+  player.state.lyricView[kind] = enabled
+  void applyLyricsView({ [kind]: enabled }, kind === 'reading')
 }
 
 // 点击舞台胶囊切换主题，旧画面淡出后再提交排版和偏好。

@@ -1366,15 +1366,12 @@ export function mountSourcePlayer(root, options = {}) {
         }
       }
       p.querySelectorAll('[data-next-title]').forEach(function (el) {
-        if (current && state.repeat === 2) {
-          el.textContent = tr.title + ' · ' + tr.artist
-        } else {
-          var nti = queueNextTi()
-          el.textContent =
-            nti == null
-              ? shuffleOrder && state.repeat === 1 ? '新一轮随机播放' : '队列结束'
-              : TRACKS[nti].title + ' · ' + TRACKS[nti].artist
-        }
+        const next = TRACKS[queueNextTi()]
+        el.textContent = next
+          ? next.title + ' · ' + next.artist
+          : shuffleOrder && state.repeat === 1
+            ? '新一轮随机播放'
+            : '队列结束'
       })
       p.querySelectorAll('[data-radio-chip]').forEach(function (el) {
         el.hidden = !state.radioOn
@@ -1427,7 +1424,9 @@ export function mountSourcePlayer(root, options = {}) {
         el.setAttribute('aria-pressed', String(!!shuffleOrder))
         el.title = state.radioOn
           ? '私人 FM 按平台顺序播放'
-          : state.shuffle ? '随机播放已开启，点击关闭' : '随机播放已关闭，点击开启'
+          : state.shuffle
+            ? '随机播放已开启，点击关闭'
+            : '随机播放已关闭，点击开启'
       })
       p.querySelectorAll('[data-repeat]').forEach(function (el) {
         el.classList.toggle('on', state.repeat > 0)
@@ -1546,7 +1545,8 @@ export function mountSourcePlayer(root, options = {}) {
     }
     const track = TRACKS[state.idx]
     if (!track) {
-      if (v && state.queue?.length) selectQueuePosition(shuffleOrder?.peek() ?? 0)
+      if (v && state.queue?.length)
+        selectQueuePosition(shuffleOrder?.peek() ?? 0)
       return
     }
     const source = track.catalog

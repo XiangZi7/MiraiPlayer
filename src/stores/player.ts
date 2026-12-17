@@ -320,7 +320,8 @@ export const usePlayerStore = defineStore('player', () => {
       favorites.pending,
     /** 是否按随机顺序播放普通队列。 */ shuffle: controls.shuffle,
     /** 循环方式，0 关闭，1 全部，2 单曲。 */ repeat: controls.repeat,
-    /** 全屏歌词上次使用的阅读、译文和罗马音开关。 */ lyricView: controls.lyricView,
+    /** 全屏歌词上次使用的阅读、译文和罗马音开关。 */ lyricView:
+      controls.lyricView,
     /** 音量及静音前音量。 */ vol: preferences.volume,
     muted: preferences.muted,
     lastVol: preferences.volume || 70,
@@ -391,7 +392,10 @@ export const usePlayerStore = defineStore('player', () => {
     () => {
       const saved = writePlayerControls(state)
       if (!saved && !controlsSaveFailed)
-        notify('播放方式与显示偏好未能保存，请检查本机存储空间或权限。', 'error')
+        notify(
+          '播放方式与显示偏好未能保存，请检查本机存储空间或权限。',
+          'error'
+        )
       controlsSaveFailed = !saved
     },
     { deep: true, flush: 'sync' }
@@ -992,7 +996,10 @@ export const usePlayerStore = defineStore('player', () => {
         .filter((track): track is SourceTrack => !!track?.localAudio),
     })
     if (!saved && !preferencesSaveFailed)
-      notify('队列、进度或设置未能保存，数据可能过大或本机存储不可用。', 'error')
+      notify(
+        '队列、进度或设置未能保存，数据可能过大或本机存储不可用。',
+        'error'
+      )
     preferencesSaveFailed = !saved
     return saved
   }

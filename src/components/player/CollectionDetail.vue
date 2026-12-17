@@ -518,7 +518,7 @@ function fallbackCover(event: Event): void {
 }
 .pl-head-dots {
   position: absolute;
-  inset: -6px -10px;
+  inset: -6px 0;
   --pop-halftone-color: rgb(255 255 255 / 9%);
 }
 .pl-head > :not(.pl-head-dots) {
@@ -535,9 +535,11 @@ function fallbackCover(event: Event): void {
   background: rgb(255 255 255 / 8%) padding-box;
   box-shadow: 0 10px 26px rgb(0 0 0 / 25%);
 }
-:global(.liquid-win) .artist-cover {
+:global(.liquid-win .pl-head > .artist-cover) {
   border-color: rgb(224 251 255 / 48%);
-  box-shadow: inset 0 1px rgb(255 255 255 / 60%), 0 12px 28px rgb(0 0 0 / 22%);
+  box-shadow:
+    inset 0 1px rgb(255 255 255 / 60%),
+    0 12px 28px rgb(0 0 0 / 22%);
 }
 .pl-info .collection-description {
   max-width: 66ch;

@@ -44,9 +44,9 @@ export function useLocalAudioLocation() {
         state.catalogStatus === 'error'
       )
         state.catalogStatus = null
-      savePreferences()
+      const saved = savePreferences()
       controller()?.refresh()
-      notify('已重新定位本机音频。')
+      if (saved) notify('已重新定位本机音频。')
     } catch (error) {
       notify(
         error instanceof Error ? error.message : '无法重新定位本机音频。',

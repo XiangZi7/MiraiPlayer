@@ -141,7 +141,16 @@ async function pointer(selector, button = 'left') {
     })()`)
     if (!point) await delay(30)
   }
-  assert.ok(point, '控件未能稳定接收点击 ' + selector)
+  if (!point) {
+    const hit = await evaluate(`(() => {
+      const rect = (${selector})?.getBoundingClientRect()
+      if (!rect) return '未挂载'
+      const target = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+      return [rect.toJSON(), target?.outerHTML.slice(0, 250), document.activeElement?.outerHTML.slice(0, 160)]
+    })()`)
+    await screenshot('pointer-blocked')
+    assert.fail('控件未能稳定接收点击 ' + selector + ' ' + JSON.stringify(hit))
+  }
   await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
   for (const type of ['mousePressed', 'mouseReleased'])
     await send('Input.dispatchMouseEvent', { type, ...point, button, clickCount: 1 })
@@ -209,6 +218,7 @@ async function checkArtistAvatar() {
         width: imageBounds.width, height: imageBounds.height, radius: style.borderTopLeftRadius,
         outerRing: parseFloat(style.borderLeftWidth), innerRing: parseFloat(style.paddingLeft),
         outerColor: style.borderLeftColor, innerColor: style.backgroundColor,
+        overflow: scroll.scrollWidth - scroll.clientWidth,
         fits: imageBounds.left - outsideRing >= viewport.left &&
           imageBounds.top - outsideRing >= viewport.top &&
           imageBounds.right + outsideRing <= viewport.left + scroll.clientWidth &&
@@ -218,6 +228,7 @@ async function checkArtistAvatar() {
     assert.equal(frame.width, 132)
     assert.equal(frame.height, 132)
     assert.equal(frame.radius, '50%')
+    assert.equal(frame.overflow, 0, '歌手页不能出现额外的横向滚动条')
     assert.ok(frame.fits, '头像描边不能超出滚动容器的可见区域')
     assert.ok(frame.outerRing > 0 && frame.innerRing > 0 && frame.outerColor !== frame.innerColor,
       '头像应绘制两层颜色不同的圆环')
@@ -820,6 +831,14 @@ async function checkSavedPlaylist() {
   await evaluate('Math.random = window.testPlaylistRandom')
   await openQueue()
   await wait('随机下一首允许抽到同一歌曲的另一次出现', current(0))
+  await pointer(select('.win-bottom [data-prev]'))
+  await openQueue()
+  await wait('随机上一首返回实际播放的重复位置', current(2))
+  await pointer(row(3) + '.querySelector("[data-queue-more]")')
+  await pointer(action('play-next'))
+  await pointer(select('.win-bottom [data-next]'))
+  await openQueue()
+  await wait('指定下一首覆盖随机历史中的前进位置', current(3))
   await pointer(shuffle)
   await openQueue()
   await pointer(row(2))
@@ -827,11 +846,18 @@ async function checkSavedPlaylist() {
   await wait('当前项可下移且仍受移除保护', `${action('move-down')}?.matches(':enabled') && ${action('remove')}?.disabled`)
   await pointer(action('move-down'))
   await wait('移动后保持当前播放的那次出现', `${positions([301, 302, 303, 301])} && ${current(3)}`)
+  await pointer(shuffle)
+  const repeat = select('.win-bottom [data-repeat]')
+  await pointer(repeat)
+  await key('Enter')
+  await wait('键盘切到单曲循环', `${repeat}.classList.contains('one')`)
   const beforeReload = playbackCount
   await send('Page.reload')
   await wait('重载后可打开本地歌单', `${select('[data-pl-name]')}?.textContent === ${JSON.stringify(playlistDoc.name)}`, 30000)
   await openQueue()
   await wait('重启保留队列顺序、重复项与当前项', `${positions([301, 302, 303, 301])} && ${current(3)}`)
+  assert.equal(await evaluate(`${shuffle}.getAttribute('aria-pressed') === 'true' &&
+    ${repeat}.getAttribute('aria-label') === '单曲循环' && ${repeat}.classList.contains('one')`), true)
   assert.equal(playbackCount, beforeReload)
   assert.equal(await evaluate(`localStorage.getItem(${JSON.stringify(savedKey)})`), oldValue)
   console.log('Chromium 旧歌单通过：无交换入口，旧地址仍有效，重复项可用键盘按位置播放并在重载后保留。')

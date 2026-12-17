@@ -375,7 +375,10 @@ function onPlay(): void {
             <b>{{ song.title }}</b>
             <span>{{ song.artist }}</span>
           </span>
-          <TrackPlaybackBars v-if="isActive(song)" active />
+          <TrackPlaybackBars
+            v-if="isActive(song)"
+            active
+          />
           <span
             v-else
             class="daily-row-dur"

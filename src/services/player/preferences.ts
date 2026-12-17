@@ -32,8 +32,11 @@ interface PlayerControls {
   repeat: number
   sorts: Record<string, SortMode>
   lyricView: {
+    /** 显示平台提供的译文。 */
     showTranslation: boolean
+    /** 显示有罗马音的歌词轨道。 */
     showRomanization: boolean
+    /** 全屏时使用居中阅读布局。 */
     reading: boolean
   }
 }
@@ -44,7 +47,11 @@ export function readPlayerControls(): PlayerControls {
     shuffle: false,
     repeat: 0,
     sorts: {},
-    lyricView: { showTranslation: true, showRomanization: false, reading: false },
+    lyricView: {
+      showTranslation: true,
+      showRomanization: false,
+      reading: false,
+    },
   }
   try {
     const text = localStorage.getItem(controlsKey)
@@ -53,7 +60,16 @@ export function readPlayerControls(): PlayerControls {
     result.shuffle = saved.shuffle === true
     if (saved.repeat === 1 || saved.repeat === 2) result.repeat = saved.repeat
     const sorts = object(saved.sorts)
-    for (const key of ['lib', 'pl', 'liked', 'recent', 'ad', 'ard', 'daily', 'discovery']) {
+    for (const key of [
+      'lib',
+      'pl',
+      'liked',
+      'recent',
+      'ad',
+      'ard',
+      'daily',
+      'discovery',
+    ]) {
       const mode = sorts[key]
       if (mode === 'title' || mode === 'artist' || mode === 'dur')
         result.sorts[key] = mode
@@ -69,9 +85,17 @@ export function readPlayerControls(): PlayerControls {
 }
 
 // 只写显式的轻量字段，避免将播放器运行时对象或未应用的设置带入缓存。
-export function writePlayerControls({ shuffle, repeat, sorts, lyricView }: PlayerControls): boolean {
+export function writePlayerControls({
+  shuffle,
+  repeat,
+  sorts,
+  lyricView,
+}: PlayerControls): boolean {
   try {
-    localStorage.setItem(controlsKey, JSON.stringify({ shuffle, repeat, sorts, lyricView }))
+    localStorage.setItem(
+      controlsKey,
+      JSON.stringify({ shuffle, repeat, sorts, lyricView })
+    )
     return true
   } catch {
     return false

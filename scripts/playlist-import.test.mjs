@@ -95,7 +95,8 @@ async function loadPlayerStore() {
   return import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'))
 }
 
-test('重启保留占位标记，当前曲和重复队列定位跳过这些位置', async (t) => {
+// 为每个重启测试提供独立内存存储，结束时归还原有全局对象。
+function useMemoryStorage(t) {
   const memory = new Map()
   const globals = {
     location: new URL('http://127.0.0.1:1420'),
@@ -106,6 +107,11 @@ test('重启保留占位标记，当前曲和重复队列定位跳过这些位�
     t.after(() => { if (previous) Object.defineProperty(globalThis, key, previous); else delete globalThis[key] })
     Object.defineProperty(globalThis, key, { value, configurable: true })
   }
+  return memory
+}
+
+test('重启保留占位标记，当前曲和重复队列定位跳过这些位置', async (t) => {
+  const memory = useMemoryStorage(t)
   const { usePlayerStore } = await loadPlayerStore()
   const pages = new Map()
   addPlaylistPages(pages, 4)
@@ -136,4 +142,37 @@ test('重启保留占位标记，当前曲和重复队列定位跳过这些位�
   assert.equal(second.tracks[second.state.idx].catalog.id, '4')
   assert.equal(second.state.queuePosition, 2, '重复曲目定位到过滤后的原有队列位置')
   assert.equal(second.state.resumeTime, 19)
+})
+
+test('播放方式脱离曲目记忆即时保存，非法字段独立回退且无需重写曲库', async t => {
+  const memory = useMemoryStorage(t)
+  const { usePlayerStore } = await loadPlayerStore()
+  const key = 'miraiMusic.playerControls.v1'
+  const prefs = 'miraiMusic.preferences.v1'
+  const previous = JSON.stringify({ version: 1, settings: { rememberPlayback: false }, volume: 26 })
+  memory.set(prefs, previous)
+  const first = usePlayerStore(createPinia())
+  assert.equal(first.state.shuffle, false)
+  assert.equal(first.state.repeat, 0)
+  first.state.sorts.ard = 'dur'
+  first.state.sorts.lib = 'artist'
+  first.state.lyricView.showTranslation = false
+  for (const repeat of [1, 2, 0, 1]) {
+    first.state.shuffle = !first.state.shuffle
+    first.state.repeat = repeat
+    const { state } = usePlayerStore(createPinia())
+    assert.equal(state.shuffle, first.state.shuffle)
+    assert.equal(state.repeat, repeat)
+    assert.equal(state.settings.rememberPlayback, false)
+    assert.equal(state.playing, false)
+    assert.equal(state.lyricView.showTranslation, false)
+    assert.deepEqual(state.sorts, { ard: 'dur', lib: 'artist' })
+    assert.equal(memory.get(prefs), previous)
+  }
+  memory.set(key, JSON.stringify({ shuffle: 'true', repeat: 3, lyricView: { reading: 1 }, sorts: { lib: 'title', ard: 'x', unknown: 'dur' } }))
+  const { state } = usePlayerStore(createPinia())
+  assert.deepEqual([state.shuffle, state.repeat, state.lyricView.reading, state.vol], [false, 0, false, 26])
+  assert.deepEqual(state.sorts, { lib: 'title' })
+  memory.set(key, '{')
+  assert.equal(usePlayerStore(createPinia()).state.repeat, 0)
 })

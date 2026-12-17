@@ -6,12 +6,7 @@ import type { SourceTrack } from '@/types/prototype'
 
 type PlaybackState = Pick<
   PlayerState,
-  | 'playing'
-  | 'catalogStatus'
-  | 't'
-  | 'streamDuration'
-  | 'queue'
-  | 'radioOn'
+  'playing' | 'catalogStatus' | 't' | 'streamDuration' | 'queue' | 'radioOn'
 >
 
 interface SystemPlayback {

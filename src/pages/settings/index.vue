@@ -385,7 +385,7 @@ async function applySettings(): Promise<boolean> {
         playerState.sleepDeadline =
           sleepDeadlineFor(action.settings.sleep) ?? null
       saveIslandPreferences()
-      savePreferences()
+      if (!savePreferences()) return false
       updater.applyPreferences(action.settings)
     }
     const appliedOutput = state.baseline.output

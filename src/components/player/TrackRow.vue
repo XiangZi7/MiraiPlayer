@@ -135,15 +135,23 @@ function openMenu(event: MouseEvent | KeyboardEvent): void {
           alt=""
           loading="lazy"
         />
-        <Transition name="track-signal" :css="state.settings.motion">
-          <TrackPlaybackBars v-if="active" active />
+        <Transition
+          name="track-signal"
+          :css="state.settings.motion"
+        >
+          <TrackPlaybackBars
+            v-if="active"
+            active
+          />
         </Transition>
         <span class="min-w-0">
           <BaseButton
             class="track-row-play block w-fit max-w-full border-0 bg-transparent p-0 text-left text-inherit"
             :disabled="!playable"
             :aria-current="active ? 'true' : undefined"
-            :aria-description="active ? (state.playing ? '正在播放' : '当前曲目') : undefined"
+            :aria-description="
+              active ? (state.playing ? '正在播放' : '当前曲目') : undefined
+            "
             :aria-label="`播放《${track.title}》`"
             @click.stop="play"
           >
