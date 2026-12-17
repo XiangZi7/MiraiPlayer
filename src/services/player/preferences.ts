@@ -1,5 +1,6 @@
 import type { CatalogSource, SourceTrack } from '@/types/prototype'
 import type { CatalogRef } from '@/api'
+import type { SortMode } from '@/stores/player'
 import { defaultCover } from '@/constants/music'
 import { isBrowserAudioKey, localAudioKey } from '@/services/player/local-audio'
 import {
@@ -24,6 +25,58 @@ export interface PlayerPreferences<T extends Record<string, SettingValue>> {
 export const preferencesKey = 'miraiMusic.preferences.v1'
 export const maxSavedTracks = 3000
 const maxPreferenceLength = 4 * 1024 * 1024
+const controlsKey = 'miraiMusic.playerControls.v1'
+
+interface PlayerControls {
+  shuffle: boolean
+  repeat: number
+  sorts: Record<string, SortMode>
+  lyricView: {
+    showTranslation: boolean
+    showRomanization: boolean
+    reading: boolean
+  }
+}
+
+// 播放方式和阅读偏好与大队列分开存放，即使不恢复歌曲或曲库快照超限也可读取。
+export function readPlayerControls(): PlayerControls {
+  const result: PlayerControls = {
+    shuffle: false,
+    repeat: 0,
+    sorts: {},
+    lyricView: { showTranslation: true, showRomanization: false, reading: false },
+  }
+  try {
+    const text = localStorage.getItem(controlsKey)
+    if (!text || text.length > 4096) return result
+    const saved = object(JSON.parse(text))
+    result.shuffle = saved.shuffle === true
+    if (saved.repeat === 1 || saved.repeat === 2) result.repeat = saved.repeat
+    const sorts = object(saved.sorts)
+    for (const key of ['lib', 'pl', 'liked', 'recent', 'ad', 'ard', 'daily', 'discovery']) {
+      const mode = sorts[key]
+      if (mode === 'title' || mode === 'artist' || mode === 'dur')
+        result.sorts[key] = mode
+    }
+    const lyrics = object(saved.lyricView)
+    result.lyricView.showTranslation = lyrics.showTranslation !== false
+    result.lyricView.showRomanization = lyrics.showRomanization === true
+    result.lyricView.reading = lyrics.reading === true
+  } catch {
+    // 缺少存储权限或记录损坏时继续使用默认方式。
+  }
+  return result
+}
+
+// 只写显式的轻量字段，避免将播放器运行时对象或未应用的设置带入缓存。
+export function writePlayerControls({ shuffle, repeat, sorts, lyricView }: PlayerControls): boolean {
+  try {
+    localStorage.setItem(controlsKey, JSON.stringify({ shuffle, repeat, sorts, lyricView }))
+    return true
+  } catch {
+    return false
+  }
+}
 
 // 整理搜索历史，过滤无效值并保留最近使用的十二个不同关键词。
 export function recentSearches(value: unknown): string[] {

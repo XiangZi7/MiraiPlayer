@@ -482,7 +482,7 @@ function fallbackCover(event: Event): void {
             key="tracks"
           >
             <div
-              class="sortbar m-[12px_2px_2px] flex flex-wrap items-center gap-[9px]"
+              class="sortbar m-[18px_2px_4px] flex flex-wrap items-center gap-[10px]"
             >
               <span
                 class="sort-lab text-[11px] font-extrabold tracking-[.08em] opacity-[.65]"
@@ -527,14 +527,22 @@ function fallbackCover(event: Event): void {
 .pl-info {
   max-width: 100%;
 }
-/* 双层圆边留在头像尺寸内，避免被详情滚动区裁切。 */
+/* 半透明轮廓留在头像尺寸内，浅色封面边缘也保留一圈暗底。 */
 .pl-head > .artist-cover {
   padding: 3px;
-  border: 2px solid var(--pop-yellow);
+  border: 1px solid rgb(255 255 255 / 28%);
   border-radius: 50%;
-  background: #fff padding-box;
+  background: rgb(255 255 255 / 8%) padding-box;
+  box-shadow: 0 10px 26px rgb(0 0 0 / 25%);
 }
-.collection-description {
+:global(.liquid-win) .artist-cover {
+  border-color: rgb(224 251 255 / 48%);
+  box-shadow: inset 0 1px rgb(255 255 255 / 60%), 0 12px 28px rgb(0 0 0 / 22%);
+}
+.pl-info .collection-description {
+  max-width: 66ch;
+  margin-top: 10px;
+  line-height: 1.75;
   overflow-wrap: anywhere;
   white-space: pre-line;
 }

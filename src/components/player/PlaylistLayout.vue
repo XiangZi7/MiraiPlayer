@@ -221,7 +221,7 @@ watch(
             class="pl-shuffle grid h-[38px] w-[38px] flex-none place-items-center rounded-full p-0"
             :disabled="!playable"
             aria-label="随机播放"
-            title="随机播放"
+            title="随机播放此歌单，保留全局播放方式"
             @click="emit('shuffle')"
           >
             <svg

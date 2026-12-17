@@ -61,10 +61,7 @@ watch(
     detail.count = 0
     detail.error = ''
     detail.loading = true
-    if (changed) {
-      state.sorts.discovery = 'def'
-      state.pg.discovery = 1
-    }
+    if (changed) state.pg.discovery = 1
     await nextTick()
     if (request.signal.aborted) return
     if (changed)

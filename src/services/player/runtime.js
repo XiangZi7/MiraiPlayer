@@ -7,6 +7,7 @@ import {
   readOnlyCatalogLyrics,
 } from '@/services/player/catalog-lyrics'
 import { createPrivateFm } from '@/services/player/private-fm'
+import { createShuffleOrder } from '@/services/player/shuffle'
 import { metaSeed } from '@/utils/stable-seed'
 import {
   createLyricWindow,
@@ -633,12 +634,30 @@ export function mountSourcePlayer(root, options = {}) {
     selectTrack(target.index, false, 1, target.position, { time, duration })
     return true
   }
-  // 原稿交互：保留 queueNextTi 对应的界面行为与调用规则。
+  let shuffleOrder
+  // 队列替换或重新开启随机时才重新洗牌，私人 FM 保留平台的节目顺序。
+  function syncShuffleOrder() {
+    if (!state.shuffle || state.radioOn) {
+      shuffleOrder = undefined
+      return
+    }
+    const position = qpos()
+    if (shuffleOrder?.queue !== state.queue)
+      shuffleOrder = createShuffleOrder(state.queue, position, index =>
+        isPlayableTrack(TRACKS[index])
+      )
+    else shuffleOrder.select(position)
+  }
+  // 全屏预告只查看本轮下一项，不在重绘时改变抽选结果。
   function queueNextTi() {
     ensureQueue()
     var q = state.queue,
       p = qpos()
     if (state.repeat === 2) return state.idx
+    if (shuffleOrder) {
+      const next = shuffleOrder.peek()
+      return next === undefined ? null : q[next]
+    }
     if (p < q.length - 1) return q[p + 1]
     if (state.repeat === 1 || state.radioOn) return q[0] ?? null
     return null
@@ -691,6 +710,7 @@ export function mountSourcePlayer(root, options = {}) {
     if (cur > -1) q.splice(cur, 1)
     if (cur > -1 && cur < p) p--
     q.splice(p + 1, 0, ti)
+    shuffleOrder?.move(cur, p + 1, true)
     state.queuePosition = p
     radio.editedQueue(ti)
     if (state.queueRemoval?.index === ti) state.queueRemoval = null
@@ -707,6 +727,7 @@ export function mountSourcePlayer(root, options = {}) {
     if (to > from) to--
     to = Math.max(0, Math.min(q.length, to))
     q.splice(to, 0, it)
+    shuffleOrder?.move(from, to)
     if (current === from) state.queuePosition = to
     else if (current >= 0) {
       const afterRemoval = current - Number(from < current)
@@ -728,6 +749,7 @@ export function mountSourcePlayer(root, options = {}) {
       next: queue[position + 1],
     }
     queue.splice(position, 1)
+    shuffleOrder?.remove(position)
     state.queuePosition = current - Number(position < current)
     radio.editedQueue(index, true)
     render()
@@ -753,6 +775,7 @@ export function mountSourcePlayer(root, options = {}) {
       else if (previous >= 0) position = previous + 1
     }
     queue.splice(position, 0, removal.index)
+    shuffleOrder?.restore(position)
     state.queuePosition = current + Number(current >= 0 && position <= current)
     radio.editedQueue(removal.index)
     render()
@@ -1280,6 +1303,7 @@ export function mountSourcePlayer(root, options = {}) {
 
   // 同步曲目、歌词、队列、横幅与桌面表面，保持原稿行为。
   function render() {
+    syncShuffleOrder()
     audio.setLocalTransitionTarget(localTransitionTarget())
     audio.setEqualizer({
       enabled: state.settings.eqEnabled,
@@ -1344,13 +1368,11 @@ export function mountSourcePlayer(root, options = {}) {
       p.querySelectorAll('[data-next-title]').forEach(function (el) {
         if (current && state.repeat === 2) {
           el.textContent = tr.title + ' · ' + tr.artist
-        } else if (current && state.shuffle) {
-          el.textContent = '随机播放'
         } else {
           var nti = queueNextTi()
           el.textContent =
             nti == null
-              ? '队列结束'
+              ? shuffleOrder && state.repeat === 1 ? '新一轮随机播放' : '队列结束'
               : TRACKS[nti].title + ' · ' + TRACKS[nti].artist
         }
       })
@@ -1400,8 +1422,12 @@ export function mountSourcePlayer(root, options = {}) {
         el.title = el.getAttribute('aria-label') + ' · ' + favoriteHint(tr)
       })
       p.querySelectorAll('[data-shuffle]').forEach(function (el) {
-        el.classList.toggle('on', state.shuffle)
-        el.setAttribute('aria-pressed', state.shuffle ? 'true' : 'false')
+        el.disabled = state.radioOn
+        el.classList.toggle('on', !!shuffleOrder)
+        el.setAttribute('aria-pressed', String(!!shuffleOrder))
+        el.title = state.radioOn
+          ? '私人 FM 按平台顺序播放'
+          : state.shuffle ? '随机播放已开启，点击关闭' : '随机播放已关闭，点击开启'
       })
       p.querySelectorAll('[data-repeat]').forEach(function (el) {
         el.classList.toggle('on', state.repeat > 0)
@@ -1497,7 +1523,13 @@ export function mountSourcePlayer(root, options = {}) {
       radio.advanceAtTail(true)
       return
     }
-    if (qpos() < state.queue.length - 1 || state.repeat === 1) {
+    if (shuffleOrder) {
+      const position = shuffleOrder.next(state.repeat === 1)
+      if (position !== undefined) {
+        selectQueuePosition(position, 1)
+        return
+      }
+    } else if (qpos() < state.queue.length - 1 || state.repeat === 1) {
       nextTrack()
       return
     }
@@ -1514,7 +1546,7 @@ export function mountSourcePlayer(root, options = {}) {
     }
     const track = TRACKS[state.idx]
     if (!track) {
-      if (v && state.queue?.length) selectQueuePosition(0)
+      if (v && state.queue?.length) selectQueuePosition(shuffleOrder?.peek() ?? 0)
       return
     }
     const source = track.catalog
@@ -1690,16 +1722,13 @@ export function mountSourcePlayer(root, options = {}) {
     ensureQueue()
     var q = state.queue,
       p = qpos()
-    if (p === -1) {
-      selectQueuePosition(0, 1)
+    if (shuffleOrder) {
+      const position = shuffleOrder.next(true)
+      if (position !== undefined) selectQueuePosition(position, 1)
       return
     }
-    if (state.shuffle) {
-      if (q.length > 1) {
-        const choice = Math.floor(Math.random() * (q.length - 1))
-        const n = choice + Number(choice >= p)
-        selectQueuePosition(n, 1)
-      } else if (state.radioOn) radio.advanceAtTail(false)
+    if (p === -1) {
+      selectQueuePosition(0, 1)
       return
     }
     if (p > -1 && p < q.length - 1) {
@@ -1716,6 +1745,12 @@ export function mountSourcePlayer(root, options = {}) {
   function prevTrack() {
     if (state.t > 3) {
       seekTo(0)
+      return
+    }
+    if (shuffleOrder) {
+      const position = shuffleOrder.previous()
+      if (position !== undefined) selectQueuePosition(position, -1)
+      else seekTo(0)
       return
     }
     ensureQueue()

@@ -375,10 +375,7 @@ function onPlay(): void {
             <b>{{ song.title }}</b>
             <span>{{ song.artist }}</span>
           </span>
-          <TrackPlaybackBars
-            v-if="isActive(song)"
-            :active="playerState.playing"
-          />
+          <TrackPlaybackBars v-if="isActive(song)" active />
           <span
             v-else
             class="daily-row-dur"
@@ -674,13 +671,7 @@ function onPlay(): void {
 .daily-row:focus-visible .daily-row-play {
   opacity: 1;
 }
-.daily-row.on {
-  background: rgb(255 255 255 / 9%);
-}
 .daily-row.on .daily-row-text b {
-  color: #fff;
-}
-.daily-row.on :deep(.bars) {
   color: #fff;
 }
 .daily-row-text {

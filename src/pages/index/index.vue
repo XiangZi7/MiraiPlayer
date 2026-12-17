@@ -280,14 +280,6 @@ const dateline = computed(() => {
   const date = now.value
   return `${date.getMonth() + 1}月${date.getDate()}日 · 星期${'日一二三四五六'[date.getDay()]} · 今日推荐已为你备好`
 })
-// 同一份日推返回时沿用排序，切换身份或进入新一期才恢复平台顺序。
-watch(
-  [playlistDate, () => profile.value?.platform, () => profile.value?.userId],
-  () => {
-    state.sorts.daily = 'def'
-  },
-  { immediate: true, flush: 'sync' }
-)
 
 // 点播时才把公开曲目登记到播放队列，浏览首页不会创建或导入个人歌单。
 function playPublic(songs: CatalogTrack[], position = 0): void {
@@ -551,6 +543,8 @@ function focusDailyView(element: Element): void {
 }
 .home-pick-list :deep(.trow) {
   grid-template-columns: minmax(0, 1fr) 40px;
+  --track-signal-x: 18px;
+  --track-signal-bg: rgb(10 12 24 / 68%);
 }
 .home-pick-list :deep(.num),
 .home-pick-list :deep(.alb) {

@@ -74,12 +74,12 @@ const savedTheme = useLocalStorage<string>(
 
 // 响应式状态
 const state = reactive({
-  // 原文与译文是否同时显示，仅影响当前全屏页的阅读方式。
-  showTranslation: true,
+  // 恢复上次选择的译文显示方式。
+  showTranslation: player.state.lyricView.showTranslation,
   // 罗马音单独显示，避免覆盖平台提供的译文。
-  showRomanization: false,
+  showRomanization: player.state.lyricView.showRomanization,
   // 阅读模式将歌词放到舞台中央，不改变播放或全局布局设置。
-  reading: false,
+  reading: player.state.lyricView.reading,
   // 全屏歌词的样式，跨会话保留。
   theme:
     themes.find(option => option.value === savedTheme.value)?.value ??
@@ -156,6 +156,10 @@ async function applyLyricsView(
   affectsLayout: boolean
 ): Promise<void> {
   Object.assign(requested, patch)
+  // 先记住最后一次选择，过渡期间退出也不会丢失用户意图。
+  const { showTranslation, showRomanization, reading } = requested
+  if (!patch.theme)
+    player.state.lyricView = { showTranslation, showRomanization, reading }
   const run = ++switchRun
   const scene =
     affectsLayout ||

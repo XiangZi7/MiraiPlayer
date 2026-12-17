@@ -7,6 +7,7 @@ import EmptyState from '@/components/ui/EmptyState.vue'
 import PaginationBar from '@/components/ui/PaginationBar.vue'
 import { usePlayer } from '@/composables/usePlayer'
 import { sortTrackIndices } from '@/services/player/library'
+import { shuffledOrder } from '@/services/player/shuffle'
 import { isPlayableTrack } from '@/services/player/local-audio'
 import { catalogPlaybackKey } from '@/services/player/preferences'
 import type { SourceTrack } from '@/types/prototype'
@@ -122,11 +123,10 @@ function playFirst(): void {
 }
 // 随机播放只打乱能播放的曲目，资料暂缺的行继续留在原歌单中。
 function playShuffled(): void {
-  const order = sorted.value.filter(index => isPlayableTrack(rows.value[index]))
-  for (let i = order.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1))
-    ;[order[i], order[j]] = [order[j]!, order[i]!]
-  }
+  const order = shuffledOrder(
+    sorted.value.filter(index => isPlayableTrack(rows.value[index])),
+    state.shuffle
+  )
   const first = order[0]
   if (first === undefined) return
   if (props.sourceTracks) emit('playSource', first, order)

@@ -13,7 +13,9 @@ import {
   catalogPlaybackKey,
   playbackPreferenceKey,
   preferenceTrackKey,
+  readPlayerControls,
   readPlayerPreferences,
+  writePlayerControls,
   writePlayerPreferences,
 } from '@/services/player/preferences'
 import type {
@@ -238,6 +240,7 @@ export function createDefaultSettings() {
 export const usePlayerStore = defineStore('player', () => {
   const tracks = reactive<SourceTrack[]>([])
   const preferences = readPlayerPreferences(createDefaultSettings())
+  const controls = readPlayerControls()
   preferences.settings.quality = normalizePlaybackQuality(
     'netease',
     preferences.settings.quality
@@ -315,8 +318,9 @@ export const usePlayerStore = defineStore('player', () => {
     /** 当前平台账号及本机曲目实际显示的红心。 */ liked: favorites.liked,
     /** 正在向平台账号写回的歌曲，以平台与曲目 ID 标识。 */ pendingFavorites:
       favorites.pending,
-    /** 播放顺序模式。 */ shuffle: false,
-    repeat: 0,
+    /** 是否按随机顺序播放普通队列。 */ shuffle: controls.shuffle,
+    /** 循环方式，0 关闭，1 全部，2 单曲。 */ repeat: controls.repeat,
+    /** 全屏歌词上次使用的阅读、译文和罗马音开关。 */ lyricView: controls.lyricView,
     /** 音量及静音前音量。 */ vol: preferences.volume,
     muted: preferences.muted,
     lastVol: preferences.volume || 70,
@@ -361,7 +365,7 @@ export const usePlayerStore = defineStore('player', () => {
     /** 下载暂停状态和原稿流程反馈。 */ dlPaused: {} as Record<number, boolean>,
     upMsg: '',
     /** 各列表的分页及排序。 */ pg: {} as Record<string, number>,
-    sorts: {} as Record<string, SortMode>,
+    /** 各列表独立记住上次选择的排序。 */ sorts: controls.sorts,
     /** 按实际播放顺序排列的曲库索引。 */ queue: null as number[] | null,
     /** 当前歌曲在队列中的出现位置，同一首可出现多次。 */ queuePosition: -1,
     /** 当前队列最近一次可撤销的移除，仅在本次会话保留。 */
@@ -379,6 +383,19 @@ export const usePlayerStore = defineStore('player', () => {
     _plSeq: 0,
     _lyrHoldUntil: 0,
   })
+
+  // 离散操作即时保存，避免快速切换后从托盘退出时丢失最后一次选择。
+  let controlsSaveFailed = false
+  watch(
+    () => [state.shuffle, state.repeat, state.sorts, state.lyricView],
+    () => {
+      const saved = writePlayerControls(state)
+      if (!saved && !controlsSaveFailed)
+        notify('播放方式与显示偏好未能保存，请检查本机存储空间或权限。', 'error')
+      controlsSaveFailed = !saved
+    },
+    { deep: true, flush: 'sync' }
+  )
 
   // 点播其他列表或开启私人 FM 会替换整个队列，立即丢弃上一队列的撤销记录。
   watch(
@@ -924,7 +941,8 @@ export const usePlayerStore = defineStore('player', () => {
     .map(key => restoredIndices.get(key))
     .filter((index): index is number => index != null)
 
-  // 只在主窗口或用户明确应用时保存，设置窗口的未应用草稿不会覆盖缓存。
+  let preferencesSaveFailed = false
+  // 只在主窗口或用户明确应用时保存，连续失败仅提示一次，不覆盖上次成功的快照。
   function savePreferences(): boolean {
     const current = tracks[state.idx]
     const used = [
@@ -944,7 +962,7 @@ export const usePlayerStore = defineStore('player', () => {
     const queue = (state.queue || []).map(index =>
       tracks[index]?.catalog?.metadataUnavailable ? '' : keyFor(index)
     )
-    return writePlayerPreferences({
+    const saved = writePlayerPreferences({
       settings: { ...state.settings },
       volume: state.vol,
       muted: state.muted,
@@ -973,6 +991,10 @@ export const usePlayerStore = defineStore('player', () => {
         .map(index => tracks[index])
         .filter((track): track is SourceTrack => !!track?.localAudio),
     })
+    if (!saved && !preferencesSaveFailed)
+      notify('队列、进度或设置未能保存，数据可能过大或本机存储不可用。', 'error')
+    preferencesSaveFailed = !saved
+    return saved
   }
   return {
     state,

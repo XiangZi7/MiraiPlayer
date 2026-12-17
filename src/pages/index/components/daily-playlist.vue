@@ -8,6 +8,7 @@ import { usePlayer } from '@/composables/usePlayer'
 import { defaultCover } from '@/constants/music'
 import { catalogKey } from '@/services/player/catalog'
 import { sortTrackIndices } from '@/services/player/library'
+import { shuffledOrder } from '@/services/player/shuffle'
 import type { SourceTrack } from '@/types/prototype'
 
 const props = defineProps<{
@@ -45,13 +46,9 @@ const order = computed(() =>
   )
 )
 
-// 随机播放每日推荐：打乱当前排序后从打乱后的第一首开始，整表仍按打乱顺序入队。
+// 每日推荐与普通歌单共用首曲抽选和临时打乱规则。
 function playShuffledDaily(): void {
-  const shuffled = [...order.value]
-  for (let i = shuffled.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1))
-    ;[shuffled[i], shuffled[j]] = [shuffled[j]!, shuffled[i]!]
-  }
+  const shuffled = shuffledOrder(order.value, state.shuffle)
   if (shuffled.length) emit('play', 0, shuffled)
 }
 </script>

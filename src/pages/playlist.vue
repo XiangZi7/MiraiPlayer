@@ -11,6 +11,7 @@ import { catalogPageFreshnessMs } from '@/constants/music'
 import { formatTime } from '@/utils/format'
 import { currentKugouIdentity } from '@/services/player/kugou-account-playlists'
 import { isPlayableTrack } from '@/services/player/local-audio'
+import { shuffledOrder } from '@/services/player/shuffle'
 import { usePlayerStore } from '@/stores/player'
 
 const { state, tracks, controller } = usePlayer()
@@ -128,13 +129,11 @@ function playAll(indices: number[], searching: boolean): void {
 
 // 随机播放导入歌单时只将实际可播放的曲目打乱入队。
 function playShuffled(): void {
-  const order =
-    imported.value?.filter(index => isPlayableTrack(tracks[index])) ?? []
+  const order = shuffledOrder(
+    imported.value?.filter(index => isPlayableTrack(tracks[index])) ?? [],
+    state.shuffle
+  )
   if (!order.length) return
-  for (let i = order.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1))
-    ;[order[i], order[j]] = [order[j]!, order[i]!]
-  }
   if (state.customPl?.localCopy) controller()?.playOrderedTracks(order, 0)
   else controller()?.playTracks(order, order[0]!)
 }

@@ -12,7 +12,6 @@ type PlaybackState = Pick<
   | 'streamDuration'
   | 'queue'
   | 'radioOn'
-  | 'shuffle'
 >
 
 interface SystemPlayback {
@@ -100,7 +99,7 @@ export function createSystemMediaSession() {
         coverUrl: /^https?:\/\//i.test(track.cover) ? track.cover : null,
       },
       playing: state.playing,
-      canNext: hasOtherTracks || (state.radioOn && !state.shuffle),
+      canNext: hasOtherTracks || state.radioOn,
       canPrevious: hasOtherTracks || position > 3,
       duration,
       position,

@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseContextMenu from '@/components/ui/BaseContextMenu.vue'
 import CoverThumbnail from '@/components/player/CoverThumbnail.vue'
+import TrackPlaybackBars from '@/components/player/TrackPlaybackBars.vue'
 import { useTrackContext } from '@/components/player/track-context'
 import { usePlayer } from '@/composables/usePlayer'
 import { collectionRoute, trackArtistNames } from '@/services/player/library'
@@ -127,26 +128,22 @@ function openMenu(event: MouseEvent | KeyboardEvent): void {
     >
       <span class="num">{{ String(number).padStart(2, '0') }}</span>
       <span class="tt">
-        <!-- 正在播放的行：封面位换绿色均衡器条，与效果图一致；暂停时仍显示封面。 -->
-        <span
-          v-if="active && state.playing"
-          class="row-eq"
-          :class="{ 'row-eq-static': !state.settings.motion }"
-          aria-hidden="true"
-          ><i /><i /><i /><i /><i
-        /></span>
+        <!-- 始终保留封面，紧凑布局隐藏序号时将标记移到封面中央。 -->
         <CoverThumbnail
-          v-else
           :size="40"
           :src="track.cover"
           alt=""
           loading="lazy"
         />
+        <Transition name="track-signal" :css="state.settings.motion">
+          <TrackPlaybackBars v-if="active" active />
+        </Transition>
         <span class="min-w-0">
           <BaseButton
             class="track-row-play block w-fit max-w-full border-0 bg-transparent p-0 text-left text-inherit"
             :disabled="!playable"
             :aria-current="active ? 'true' : undefined"
+            :aria-description="active ? (state.playing ? '正在播放' : '当前曲目') : undefined"
             :aria-label="`播放《${track.title}》`"
             @click.stop="play"
           >
@@ -267,60 +264,5 @@ function openMenu(event: MouseEvent | KeyboardEvent): void {
 .track-row-link:focus-visible {
   outline: 2px solid currentColor;
   outline-offset: -2px;
-}
-
-/* 播放行均衡器：五根绿色竖条在封面位跳动，只动 transform；关动效时静止定格。 */
-.row-eq {
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  gap: 3px;
-  padding-bottom: 8px;
-}
-.row-eq i {
-  width: 4px;
-  border-radius: 2px;
-  background: #3ddc84;
-}
-.row-eq i:nth-child(1) {
-  height: 45%;
-}
-.row-eq i:nth-child(2) {
-  height: 80%;
-}
-.row-eq i:nth-child(3) {
-  height: 60%;
-}
-.row-eq i:nth-child(4) {
-  height: 95%;
-}
-.row-eq i:nth-child(5) {
-  height: 55%;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .row-eq:not(.row-eq-static) i {
-    animation: row-eq-bounce 0.9s ease-in-out infinite alternate;
-    transform-origin: bottom;
-  }
-  .row-eq i:nth-child(2) {
-    animation-delay: 0.15s;
-  }
-  .row-eq i:nth-child(3) {
-    animation-delay: 0.3s;
-  }
-  .row-eq i:nth-child(4) {
-    animation-delay: 0.45s;
-  }
-  .row-eq i:nth-child(5) {
-    animation-delay: 0.6s;
-  }
-}
-@keyframes row-eq-bounce {
-  from {
-    transform: scaleY(0.45);
-  }
-  to {
-    transform: scaleY(1);
-  }
 }
 </style>
