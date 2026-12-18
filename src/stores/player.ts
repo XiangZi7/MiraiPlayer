@@ -665,15 +665,16 @@ export const usePlayerStore = defineStore('player', () => {
       .map(catalogKey)
   }
 
-  // 读取公开歌单页时补齐旧缓存的真实位置，并同步已导入歌单的现有视图。
+  // 记录各主页的跨页顺序，仅在查看已关联主页时自动补齐本机歌单的来源和位置。
   function syncPublicPlaylistPage(page: PublicUserPlaylists): void {
     const owner = page.platform + ':' + page.userId
     const positions = profilePages.get(owner) ?? new Map<string, number>()
     profilePages.set(owner, positions)
-    const summaries = new Map(page.playlists.map(item => [item.id, item]))
     page.playlists.forEach((item, index) =>
       positions.set(item.id, (page.pageNum - 1) * page.pageSize + index)
     )
+    if (state.linkedProfiles[page.platform]?.userId !== page.userId) return
+    const summaries = new Map(page.playlists.map(item => [item.id, item]))
     const next = savedPlaylists.value.map(item => {
       const index = positions.get(item.id)
       if (item.platform !== page.platform || index === undefined) return item

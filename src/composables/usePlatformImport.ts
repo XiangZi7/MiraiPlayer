@@ -13,6 +13,8 @@ import {
   fetchLinkedPlaylist,
   fetchPublicPlaylist,
 } from '@/services/player/catalog'
+import { canLinkNeteaseProfile } from '@/services/player/playback-session'
+import { tuneWeaveAccounts } from '@/services/player/tuneweave-session'
 import { usePlayerStore } from '@/stores/player'
 
 // 从指定平台的公开主页分享文本或用户直接提供的 UID 中提取数字标识。
@@ -96,7 +98,7 @@ export function usePlatformImport() {
   const state = reactive({
     // 当前展示歌单的平台。
     active: null as LinkedMusicPlatform | null,
-    // 当前用户的公开歌单页。
+    // 当前浏览的公开主页，可能来自其他用户，独立于登录账号。
     page: null as PublicUserPlaylists | null,
     // 已勾选的歌单 ID，跨分页保留选择。
     selected: [] as string[],
@@ -145,16 +147,34 @@ export function usePlatformImport() {
     )
   }
 
-  // 仅在真实读取成功后提交关联，取消或过期请求不能更新新的弹窗。
+  // 手动输入主页只允许首次关联或更新本人资料，其他 UID 仅供本次选歌。
+  function canLinkProfile(
+    platform: PublicProfilePlatform,
+    uid: string
+  ): boolean {
+    const saved = player.state.linkedProfiles[platform]
+    if (saved && saved.userId !== uid) return false
+    if (platform === 'netease') return canLinkNeteaseProfile(uid)
+    return !tuneWeaveAccounts.kuwo || tuneWeaveAccounts.kuwo.userId === uid
+  }
+
+  // 只有正在查看已关联的主页时，选择弹窗才能提供解除关联操作。
+  const linkedPageProfile = computed(() => {
+    const page = state.page
+    if (!page || !canLinkProfile(page.platform, page.userId)) return
+    return player.state.linkedProfiles[page.platform]
+  })
+
+  // 读取公开歌单，分页只更新浏览内容。仅扫码确认的身份可替换已有公开关联。
   async function loadProfile(
     platform: PublicProfilePlatform,
     uid: string,
     pageNum: number,
-    notifyErrors = true,
-    verifiedDisplayName?: string | null,
-    verifiedAvatarUrl?: string | null
+    mode: 'connect' | 'browse',
+    verified?: QrLoginProfile
   ): Promise<boolean> {
     if (state.loading) return false
+    const linkRequested = mode === 'connect' && canLinkProfile(platform, uid)
     const request = new AbortController()
     pending = request
     state.loading = 'profile'
@@ -174,17 +194,19 @@ export function usePlatformImport() {
         !Array.isArray(result.playlists)
       )
         throw new Error('平台返回的资料不匹配，请重试。')
-      const saved = player.state.linkedProfiles[platform]
-      player.setLinkedProfile(platform, {
-        userId: result.userId,
-        displayName: verifiedDisplayName || result.displayName,
-        // 优先使用本次返回的头像，无头像时仅沿用同一 UID 的有效缓存。
-        avatarUrl:
-          publicAvatar(verifiedAvatarUrl) ??
-          publicAvatar(result.avatarUrl) ??
-          (saved?.userId === uid ? publicAvatar(saved.avatarUrl) : null),
-        syncedAt: Date.now(),
-      })
+      // 请求期间可能恢复登录或退出，临时浏览的主页不能因身份变化被写入。
+      if (verified || (linkRequested && canLinkProfile(platform, uid))) {
+        const saved = player.state.linkedProfiles[platform]
+        player.setLinkedProfile(platform, {
+          userId: result.userId,
+          displayName: verified?.displayName || result.displayName,
+          avatarUrl:
+            publicAvatar(verified?.avatarUrl) ??
+            publicAvatar(result.avatarUrl) ??
+            (saved?.userId === uid ? publicAvatar(saved.avatarUrl) : null),
+          syncedAt: Date.now(),
+        })
+      }
       try {
         player.syncPublicPlaylistPage(result)
       } catch {
@@ -192,12 +214,13 @@ export function usePlatformImport() {
       }
       state.active = platform
       state.page = result
+      if (mode === 'connect') state.selected = []
       return true
     } catch (error) {
       if (!request.signal.aborted && pending === request) {
         state.profileError =
           error instanceof Error ? error.message : '读取公开歌单失败。'
-        if (notifyErrors) notify(state.profileError, 'error')
+        if (mode === 'browse') notify(state.profileError, 'error')
       }
       return false
     } finally {
@@ -217,16 +240,14 @@ export function usePlatformImport() {
     state.profileError = ''
     if (platform !== 'kugou') {
       const saved = player.state.linkedProfiles[platform]
-      if (saved) void loadProfile(platform, saved.userId, 1)
+      if (saved) void loadProfile(platform, saved.userId, 1, 'browse')
     }
   }
 
   // 弹窗提交指定平台的个人主页，错误保留在弹窗内供用户纠正。
   async function connectProfile(
     platform: LinkedMusicPlatform,
-    input: string,
-    verifiedDisplayName?: string | null,
-    verifiedAvatarUrl?: string | null
+    input: string
   ): Promise<boolean> {
     if (state.loading) return false
     state.profileError = ''
@@ -240,16 +261,7 @@ export function usePlatformImport() {
         '请输入该平台的个人主页链接或数字 UID，不能使用歌手或歌单链接。'
       return false
     }
-    const connected = await loadProfile(
-      platform,
-      uid,
-      1,
-      false,
-      verifiedDisplayName,
-      verifiedAvatarUrl
-    )
-    if (connected) state.selected = []
-    return connected
+    return loadProfile(platform, uid, 1, 'connect')
   }
 
   // 扫码已由服务端验证。酷狗只关联公开身份，不保留 token 或擅自读取账户歌单。
@@ -266,12 +278,7 @@ export function usePlatformImport() {
       return false
     if (platform === 'netease')
       // 资料与头像在公开歌单读取成功后一次提交，存储失败时不产生部分关联。
-      return connectProfile(
-        platform,
-        profile.userId,
-        profile.displayName,
-        profile.avatarUrl
-      )
+      return loadProfile(platform, profile.userId, 1, 'connect', profile)
     try {
       player.setLinkedProfile(platform, {
         userId: profile.userId,
@@ -303,20 +310,17 @@ export function usePlatformImport() {
     state.profileError = ''
   }
 
-  // 翻页或刷新时按已确认的 UID 加载。
+  // 刷新和翻页始终沿用当前歌单来源，避免跳回自己的主页。
   function changePage(pageNum: number): void {
-    const platform = state.active
-    if (!platform || platform === 'kugou') return
-    const saved = player.state.linkedProfiles[platform]
-    if (saved) void loadProfile(platform, saved.userId, pageNum)
+    const page = state.page
+    if (page) void loadProfile(page.platform, page.userId, pageNum, 'browse')
   }
 
-  // 解除公开资料关联并清空本次歌单选择。
+  // 仅解除当前主页对应的公开关联，浏览他人的歌单时保留自己的账号。
   function disconnect(): void {
-    const platform = state.active
-    if (!platform || state.loading) return
+    if (!state.page || !linkedPageProfile.value || state.loading) return
     try {
-      player.setLinkedProfile(platform, null)
+      player.setLinkedProfile(state.page.platform, null)
       state.page = null
       state.selected = []
     } catch {
@@ -494,6 +498,7 @@ export function usePlatformImport() {
   return {
     ...toRefs(state),
     linkedProfiles,
+    linkedPageProfile,
     imported,
     importedCount,
     latestSync,

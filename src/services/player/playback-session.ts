@@ -37,6 +37,13 @@ let nextForegroundCheck = Infinity
 let vaultWrites = Promise.resolve()
 let linkedUser: () => string | undefined = () => undefined
 
+// 手动读取主页时保护已登录身份。设备授权尚未核验时，只能刷新已有的同一 UID。
+export function canLinkNeteaseProfile(userId: string): boolean {
+  const account = playbackAccount.value
+  if (account) return account.userId === userId
+  return !rememberPlayback || initialized || linkedUser() === userId
+}
+
 // 撤销只作用于原设备授权，服务暂时离线时本机仍可解除关联。
 function revoke(token: string): void {
   if (token)

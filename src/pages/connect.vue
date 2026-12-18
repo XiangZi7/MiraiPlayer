@@ -67,6 +67,7 @@ const neteaseQrFeatures = [
 const {
   active,
   page,
+  linkedPageProfile,
   selected,
   link,
   loading,
@@ -225,11 +226,15 @@ const platformCards = computed(() =>
     return { id, linked, account, opensDialog, caption, action }
   })
 )
-const activeProfile = computed(() =>
-  importer.active.value
-    ? importer.linkedProfiles.value[importer.active.value]
-    : undefined
-)
+// 导入时显示当前主页的昵称，缺少昵称时用来源 UID 区分不同用户。
+const playlistSourceName = computed(() => {
+  if (!page.value) return '公开歌单'
+  return (
+    linkedPageProfile.value?.displayName ||
+    page.value.displayName ||
+    `UID ${page.value.userId}`
+  )
+})
 const dialogInitialValue = computed(() => {
   const platform = state.dialogPlatform
   return platform === 'netease' || platform === 'kuwo'
@@ -610,7 +615,7 @@ onDeactivated(() => {
             id="playlist-selection-help"
             class="mt-[5px] mb-0 text-[12px] leading-[1.5] text-white/55"
           >
-            {{ activeProfile?.displayName || '公开歌单' }} ·
+            {{ playlistSourceName }} ·
             可全选本页或勾选部分，已导入的歌单可更新。
           </p>
         </div>
@@ -625,20 +630,23 @@ onDeactivated(() => {
       <div
         class="flex shrink-0 flex-wrap items-center gap-[8px] border-b border-white/7 px-[20px] py-[10px]"
       >
-        <!-- 歌单选择工具栏：统一字号的刷新、账号切换与取消关联入口。 -->
+        <!-- 歌单选择工具栏：刷新当前来源，跨页保留选择。 -->
         <BaseButton
           class="imp-pick rounded-full px-[11px] py-[6px] text-[12px]"
           :disabled="!!loading"
           @click="changePage(1)"
           >刷新歌单</BaseButton
         >
+        <!-- 更换公开主页无需重新扫码登录。 -->
         <BaseButton
           class="imp-pick rounded-full px-[11px] py-[6px] text-[12px]"
           :disabled="!!loading"
-          @click="active && openConnectionDialog(active)"
-          >更换账号</BaseButton
+          @click="active && openConnectionDialog(active, 'profile')"
+          >更换主页</BaseButton
         >
+        <!-- 临时浏览他人歌单时隐藏本机账号的解绑操作。 -->
         <BaseButton
+          v-if="linkedPageProfile"
           class="imp-pick rounded-full px-[11px] py-[6px] text-[12px]"
           :disabled="!!loading"
           @click="unlinkProfile"

@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { createServer } from 'vite'
 import { renderSVG } from 'uqr'
 
-// 可单独运行 --tooltip-only、--platform-connect-only、--public-share-only、--account-availability-only、--catalog-accounts-only 或 --browser-local-only。
+// 可单独运行 --tooltip-only、--platform-connect-only、--profile-import-only、--public-share-only、--account-availability-only、--catalog-accounts-only 或 --browser-local-only。
 // --content-import-ui-only 检查本地曲目与下载管理，MIRAI_CAPTURE_CONTENT_IMPORT=1 会保存页面截图。
 // MIRAI_TEST_BROWSER 可指定 Chromium 浏览器，MIRAI_TEST_OUTPUT_DIR 可指定截图目录。
 // MIRAI_TEST_ISOLATED=1 时在临时端口运行，避免开发服务器的热更新干扰验证。
@@ -167,6 +167,15 @@ async function mockPlatform(method, url, headers, postData, accountAuth) {
   }
   if (platform === 'netease' && api === 'auth' && first === 'playback' && last === 'end' && method === 'POST')
     return [204]
+  if (platform === 'netease' && api === 'auth' && first === 'playback' && last === 'restore')
+    return [200, { platform, status: 'authorized', profile: { userId: '801', displayName: '我的账号', avatarUrl: null },
+      playback: { token: 'P'.repeat(43), remembered: true, expiresAt: new Date(Date.now() + 120000).toISOString() } }]
+  if (platform === 'netease' && api === 'users' && last === 'playlists' && ['801', '802'].includes(first)) {
+    const displayName = first === '801' ? '我的账号' : '分享者'
+    const id = first + pageNum
+    return [200, { platform, userId: first, displayName, pageNum, pageSize, hasMore: pageNum === 1,
+      playlists: [{ id, title: displayName + '的歌单 ' + pageNum, trackCount: 1, coverUrl: null }] }]
+  }
   if (platform === 'netease' && api === 'auth' && first === 'history' && last === 'recent') {
     if (!hasAuthorization) return [401, { detail: { code: 'login_required' } }]
     const items = ['71010', '71009'].map((id, index) => ({
@@ -543,6 +552,28 @@ function installLocalTransitionProbe() {
   }
 }
 
+// 暂缓模拟 Windows 凭据读取，让公开主页先返回，再完成原有账号的启动恢复。
+function installPlaybackIpc() {
+  const read = Promise.withResolvers()
+  window.isTauri = true
+  Object.defineProperty(navigator, 'userAgent', { value: 'Windows' })
+  window.playbackIpc = { resume: read.resolve, writes: 0 }
+  window.__TAURI_INTERNALS__ = {
+    metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
+    transformCallback() { return 1 },
+    async invoke(command, args) {
+      if (command === 'plugin:event|listen') return args.handler
+      if (command === 'read_playback_credential') {
+        await read.promise
+        return { userId: '801', token: 'P'.repeat(43) }
+      }
+      if (command === 'write_playback_credential') window.playbackIpc.writes++
+      return null
+    },
+  }
+  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} }
+}
+
 // 模拟已启动的原生酷狗服务，仅对测试账号和指定云歌单提供有快照的真实 IPC 形状。
 function installKugouPlaylistIpc() {
   const reference = 'kugou:cloudlist:404:0:11'
@@ -750,7 +781,8 @@ async function open(width, height, theme, profiles, imports = [playlist('kuwo', 
       ? `\n(${installLocalAudioIpc})('flac');\n(${installReplayGainProbe})()`
       : native === 'local-transition' ? `\n(${installLocalAudioIpc})('wav', true);\n(${installLocalTransitionProbe})()`
         : native === 'catalog-accounts' ? `\n(${installCatalogAccountIpc})(${JSON.stringify(testQrCode)})`
-          : native ? '\n(' + (native === 'local' ? installLocalAudioIpc : installKugouPlaylistIpc).toString() + ')()' : ''),
+          : native === 'playback' ? `\n(${installPlaybackIpc})()`
+            : native ? '\n(' + (native === 'local' ? installLocalAudioIpc : installKugouPlaylistIpc).toString() + ')()' : ''),
   })
   // 同一会话切换到指定应用路由，保留当前曲库与播放队列。
   function navigate(path) {
@@ -1148,6 +1180,7 @@ try {
 
   if (process.argv.includes('--tooltip-only')) await checkTooltips()
   else if (process.argv.includes('--platform-connect-only')) await checkPlatformConnections()
+  else if (process.argv.includes('--profile-import-only')) await checkProfileImport()
   else if (process.argv.includes('--account-availability-only')) await checkAccountAvailability()
   else if (process.argv.includes('--catalog-accounts-only')) await checkCatalogAccountLogin()
   else if (process.argv.includes('--romanization-only')) await checkRomanization()
@@ -1180,6 +1213,7 @@ try {
       await checkTooltips()
       await checkRomanization()
       await checkPlatformConnections()
+      await checkProfileImport()
       await checkAccountAvailability()
       await checkAccountLibrary()
       await checkAvatarLogout()
@@ -1197,6 +1231,93 @@ try {
     if (browser.exitCode === null) browser.kill()
   }
   await server?.close()
+}
+
+// 覆盖已有公开关联、仅有播放授权和启动恢复中的他人主页跨页导入。
+async function checkProfileImport() {
+  const linked = { userId: '801', displayName: '我的账号', avatarUrl: 'https://img.example.test/avatar.png', syncedAt: 1 }
+  const profiles = "localStorage.getItem('miraiMusic.publicPlatformProfiles.v1')"
+  const lists = "JSON.parse(localStorage.getItem('miraiMusic.publicPlaylists.v1'))"
+  const picker = select('#platform-playlist-selection[open]:not([data-closing])')
+  const input = select('#platform-connection-dialog input[type="text"]')
+  const first = select('input[aria-label="选择更新 分享者的歌单 1"]')
+  const second = select('input[aria-label="选择导入 分享者的歌单 2"]')
+
+  // 从平台卡切到公开主页，通过回车提交链接或数字 UID。
+  async function readProfile(page, value) {
+    await page.click(platformOptions('netease'))
+    await page.click(connectionMode('profile'))
+    await page.wait('可以填写主页', `!!${input}`)
+    await page.evaluate(`{ const input = ${input}; input.focus(); input.value = ${JSON.stringify(value)}
+      input.dispatchEvent(new Event('input', { bubbles: true })) }`)
+    await page.key('Enter')
+    await page.wait('打开公开歌单选择', `!!${picker}`)
+  }
+
+  for (const scenario of ['linked', 'signed-in', 'restoring']) {
+    const glass = scenario === 'linked' ? 'frosted' : 'liquid'
+    const restoring = scenario === 'restoring'
+    const saved = { ...playlist('netease', '8021', '已导入的同一歌单'), profilePosition: { userId: '801', index: 8 } }
+    const page = await open(660, 560, glass, scenario === 'linked' ? { netease: linked } : {}, [saved], restoring ? 'playback' : '')
+    if (glass === 'liquid') await page.reduceMotion()
+    await page.navigate('/connect')
+    await page.wait('平台对接已加载', `!!${platformOptions('netease')}`)
+    if (!restoring) await page.evaluate(`(async () => {
+      const { acceptPlaybackGrant } = await ${loadPlaybackSession}
+      await acceptPlaybackGrant({ userId: '801', displayName: '我的账号', avatarUrl: null }, {
+        token: 'P'.repeat(43), expiresAt: new Date(Date.now() + 120000).toISOString(), isVip: true, vipLevel: 3,
+      })
+    })()`)
+    const before = await page.evaluate(profiles)
+    const start = requests.length
+    await readProfile(page, 'https://music.163.com/#/user/home?id=802')
+    assert.equal(await page.evaluate(profiles), before, '读取其他主页不能替换原有公开关联')
+    assert.deepEqual(await page.evaluate(`${lists}[0].profilePosition`), saved.profilePosition, '仅浏览不改变原歌单的来源')
+    if (restoring) {
+      await page.evaluate('window.playbackIpc.resume()')
+      await page.wait('原账号恢复成功', `${platformOptions('netease')}.innerText.includes('已登录 · 我的账号')`)
+      assert.equal(await page.evaluate('window.playbackIpc.writes'), 0)
+    }
+    assert.match(await page.evaluate(`${picker}.querySelector('header').innerText`), /分享者/)
+    assert.equal(await page.evaluate(`!!(${control('取消关联', picker)})`), false)
+    await page.click(first)
+    await page.click(control('下一页', picker))
+    await page.wait('翻页保持分享者 UID', `!!${second}`)
+    await page.click(second)
+    await page.click(control('刷新歌单', picker))
+    await page.wait('刷新仍为分享者且保留选择', `${first}?.checked`)
+    await page.click(control('导入 / 更新所选', picker))
+    await page.wait('两页歌单均已保存', `${lists}.length === 2`)
+    await page.key('Escape')
+    await page.wait('关闭歌单选择', `!${picker}`)
+    assert.deepEqual(await page.evaluate(`${lists}.map(item => [item.id, item.profilePosition.userId])`),
+      [['8021', '802'], ['8022', '802']])
+    assert.equal(await page.evaluate(profiles), before)
+    assert.match(await page.evaluate(`${platformOptions('netease')}.innerText`), /已登录.*我的账号/)
+    assert.equal(await page.evaluate(`${loadPlaybackSession}.then(session => session.playbackAccount.value?.userId === '801' &&
+      session.playbackBearer() === 'P'.repeat(43))`), true, '原播放授权仍然有效')
+    assert.equal(requests.slice(start).some(item => item.first === 'playback' && item.last === 'end'), false)
+  }
+
+  // 首次手动关联仍然可用，只有主动扫码确认才允许直接切到另一身份。
+  const previous = accountLibraryFixture
+  accountLibraryFixture = { authorize: false }
+  try {
+    const page = await open(660, 560, 'frosted', {}, [])
+    await page.navigate('/connect')
+    await readProfile(page, '802')
+    assert.equal(await page.evaluate(`JSON.parse(${profiles}).netease.userId`), '802')
+    assert.equal(await page.evaluate(`!!(${control('取消关联', picker)})`), true)
+    await page.click(control('更换主页', picker))
+    await page.wait('主页输入框保留关联的 UID', `${input}?.value === '802' && !${picker}`)
+    accountLibraryFixture.authorize = true
+    await page.click(connectionMode('login'))
+    await page.wait('扫码确认后切换到已验证账号', `!!${picker} && JSON.parse(${profiles}).netease.userId === '801' &&
+      ${platformOptions('netease')}.innerText.includes('已登录 · 写回测试账号')`)
+  } finally {
+    accountLibraryFixture = previous
+  }
+  console.log('通过他人主页跨页导入、登录恢复、首次关联和主动扫码切换账号')
 }
 
 // 双材质下用键盘退出真实登录状态，检查服务端撤销与保留的本机数据。
