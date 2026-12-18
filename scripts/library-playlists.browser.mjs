@@ -1181,6 +1181,7 @@ try {
   if (process.argv.includes('--tooltip-only')) await checkTooltips()
   else if (process.argv.includes('--platform-connect-only')) await checkPlatformConnections()
   else if (process.argv.includes('--profile-import-only')) await checkProfileImport()
+  else if (process.argv.includes('--playlist-removal-only')) await checkPlaylistRemoval()
   else if (process.argv.includes('--account-availability-only')) await checkAccountAvailability()
   else if (process.argv.includes('--catalog-accounts-only')) await checkCatalogAccountLogin()
   else if (process.argv.includes('--romanization-only')) await checkRomanization()
@@ -1214,6 +1215,7 @@ try {
       await checkRomanization()
       await checkPlatformConnections()
       await checkProfileImport()
+      await checkPlaylistRemoval()
       await checkAccountAvailability()
       await checkAccountLibrary()
       await checkAvatarLogout()
@@ -1231,6 +1233,78 @@ try {
     if (browser.exitCode === null) browser.kill()
   }
   await server?.close()
+}
+
+// 从侧栏和窄窗详情实际移除同名歌单，验证键盘取消、保存失败、焦点与重启。
+async function checkPlaylistRemoval() {
+  const profile = { kuwo: { userId: '702', displayName: '原有账号', syncedAt: 1 } }
+  const lists = ['netease', 'kuwo'].map(platform => playlist(platform, '87025', '同名歌单 · 旅行收藏'))
+  // 详情自动同步时返回相同的同名歌单，独立校验移除前后的存储内容。
+  titles.set('kuwo:87025', lists[1].title)
+  const saved = "JSON.parse(localStorage.getItem('miraiMusic.publicPlaylists.v1'))"
+  const first = select('[data-custom="netease:87025"]')
+  const other = select('[data-custom="kuwo:87025"]')
+  const trigger = `${first}?.nextElementSibling`
+  const dialog = select('.playlist-removal[open]')
+  const cancel = control('取消', dialog)
+  const confirm = control('确认移除', dialog)
+  const details = select('[data-panel="playlist"].active')
+
+  for (const glass of ['frosted', 'liquid']) {
+    const page = await open(1080, 720, glass, profile, lists)
+    await page.wait('已恢复两份歌单', `!!${first} && !!${other}`)
+    const start = requests.length
+    await page.evaluate(`${first}.focus()`)
+    await page.key('Tab')
+    await page.wait('侧栏移除按钮可通过键盘访问', `document.activeElement === ${trigger}`)
+    await page.key('Enter')
+    await page.wait('确认默认聚焦取消', `!!${dialog} && document.activeElement === (${cancel})`)
+    assert.match(await page.evaluate(`${dialog}.innerText`), /同名歌单.*旅行收藏/)
+    assert.match(await page.evaluate(`${dialog}.innerText`), /网易云音乐.*共 1 首/)
+    assert.equal(await page.evaluate(`getComputedStyle(${dialog}).backgroundImage.includes('gradient')`), glass === 'liquid')
+    if (process.env.MIRAI_CAPTURE_PLAYLIST_REMOVAL === '1')
+      await page.screenshot('removal-' + glass, `!!${dialog}`)
+    await page.key('Escape')
+    await page.wait('取消后原按钮恢复焦点', `!${dialog} && document.activeElement === ${trigger}`)
+    assert.deepEqual(await page.evaluate(saved), lists)
+
+    await page.click(other)
+    await page.wait('另一份歌单正在展示', `!!${details} && ${other}?.classList.contains('on')`)
+    await page.hover(first)
+    await page.click(trigger)
+    await page.wait('再次打开确认', `!!${dialog}`)
+    // 只在当前隔离上下文中模拟下一次歌单写入失败，随后的重试使用真实存储。
+    await page.evaluate(`{
+      const write = Storage.prototype.setItem
+      Storage.prototype.setItem = function (key, data) {
+        if (key === 'miraiMusic.publicPlaylists.v1') {
+          Storage.prototype.setItem = write
+          throw new DOMException('storage full', 'QuotaExceededError')
+        }
+        return write.call(this, key, data)
+      }
+    }`)
+    await page.click(confirm)
+    await page.wait('存储失败保留原歌单和确认框', `!!${first} && ${dialog}?.innerText.includes('无法移除')`)
+    assert.deepEqual(await page.evaluate(saved), lists)
+    await page.click(confirm)
+    await page.wait('另一平台同编号歌单保留且获得焦点', `!${first} && !${dialog} && document.activeElement === ${other}`)
+    assert.deepEqual(await page.evaluate(saved), [lists[1]])
+    await page.wait('高亮跟随保留的歌单且详情未切换', `!!${details} && !!(${control('移除歌单', details)}) &&
+      Math.abs(${select('[data-pill]')}.getBoundingClientRect().top - ${other}.getBoundingClientRect().top) < 1`)
+    await page.reduceMotion()
+    await page.resize(600, 510)
+    await page.click(control('移除歌单', details))
+    await page.wait('窄窗确认可用且没有入场动效', `!!${dialog} && !${dialog}.getAnimations().length`)
+    await page.click(confirm)
+    await page.wait('移除最后一份后回到首页', `location.hash === '#/' && !${dialog} && !${other}`)
+    assert.deepEqual(await page.evaluate(saved), [])
+    assert.deepEqual(await page.evaluate("JSON.parse(localStorage.getItem('miraiMusic.publicPlatformProfiles.v1'))"), profile)
+    assert.equal(requests.slice(start).some(request => request.method === 'DELETE' || request.first === 'library'), false)
+    await page.reload()
+    await page.wait('重启后歌单未恢复', `!!${select('[data-nav="home"]')} && !${first} && !${other}`)
+  }
+  console.log('通过双材质歌单移除、键盘取消、写入失败重试、跨平台隔离及窄窗详情移除')
 }
 
 // 覆盖已有公开关联、仅有播放授权和启动恢复中的他人主页跨页导入。

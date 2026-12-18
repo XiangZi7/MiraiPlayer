@@ -110,6 +110,43 @@ function useMemoryStorage(t) {
   return memory
 }
 
+test('移除导入歌单只改本机副本，保留当前播放、重复队列和未选择的旧版条目', async t => {
+  const memory = useMemoryStorage(t)
+  const { usePlayerStore } = await loadPlayerStore()
+  const pages = new Map()
+  addPlaylistPages(pages, 4)
+  const key = 'miraiMusic.uniPlaylists.v1'
+  const copy = { id: 'uni:94023973-8753-4401-a2ec-11961c20f292',
+    document: { format: 'tuneweave_uni_playlist_v1', name: '早期本机副本', items: [] } }
+  const unknown = { id: 'future', document: { format: 'unknown', items: [1] } }
+  memory.set(key, JSON.stringify([copy, unknown]))
+  const player = usePlayerStore(createPinia())
+  const list = player.saveImportedPlaylist(pages.get(1))
+  const { state } = player
+  state.customPl = list
+  state.queue = [list.trackIndices[0], list.trackIndices[3], list.trackIndices[0]]
+  state.queuePosition = 2
+  state.idx = state.queue[2]
+  state.playing = true
+  const queue = [...state.queue]
+  assert.equal(player.removeImportedPlaylist('kuwo:66301'), false)
+  assert.equal(player.removeImportedPlaylist(list.id), true)
+  assert.equal(player.removeImportedPlaylist(list.id), false)
+  assert.equal(state.customPl, null)
+  assert.equal(state.playing, true)
+  assert.equal(state.idx, queue[2])
+  assert.equal(state.queuePosition, 2)
+  assert.deepEqual(state.queue, queue)
+  assert.deepEqual(state.queue.map(i => player.tracks[i].catalog.id), ['1', '4', '1'])
+  assert.deepEqual(state.imported.map(item => item.id), [copy.id])
+  assert.deepEqual(JSON.parse(memory.get(key)), [copy, unknown])
+  assert.equal(player.removeImportedPlaylist(copy.id), true)
+  assert.deepEqual(JSON.parse(memory.get(key)), [unknown])
+  player.saveImportedPlaylist(pages.get(1))
+  assert.deepEqual(state.imported.map(item => item.id), [list.id])
+  assert.deepEqual(usePlayerStore(createPinia()).state.imported.map(item => item.id), [list.id])
+})
+
 test('重启保留占位标记，当前曲和重复队列定位跳过这些位置', async (t) => {
   const memory = useMemoryStorage(t)
   const { usePlayerStore } = await loadPlayerStore()

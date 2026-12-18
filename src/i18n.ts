@@ -11,7 +11,19 @@ export const i18n = createI18n({
   fallbackLocale: 'zh-CN',
   messages: {
     'zh-CN': {
-      playlist: { unavailable: '当前窗口找不到这份歌单。' },
+      playlist: {
+        unavailable: '当前窗口找不到这份歌单。',
+        remove: '移除歌单',
+        removeNamed: '移除歌单 {name}',
+        removeTitle: '从「我的歌单」移除？',
+        removeHint: '仅移除本机副本，保留平台歌单、下载文件和播放队列。',
+        removeCopyHint:
+          '这是本机保存的副本，移除后无法恢复。下载文件和播放队列都会保留。',
+        cancel: '取消',
+        confirmRemoval: '确认移除',
+        removed: '已从「我的歌单」移除',
+        removalFailed: '无法移除这份歌单，请重试。',
+      },
       table: { title: '标题', album: '专辑', duration: '时长' },
       pagination: {
         previous: '上一页',
@@ -188,7 +200,20 @@ export const i18n = createI18n({
       },
     },
     en: {
-      playlist: { unavailable: 'This playlist is unavailable in this window.' },
+      playlist: {
+        unavailable: 'This playlist is unavailable in this window.',
+        remove: 'Remove playlist',
+        removeNamed: 'Remove playlist {name}',
+        removeTitle: 'Remove from My playlists?',
+        removeHint:
+          'Only the local copy will be removed. The original playlist, downloads and playback queue will stay intact.',
+        removeCopyHint:
+          'This local copy cannot be recovered after removal. Downloads and the playback queue will stay intact.',
+        cancel: 'Cancel',
+        confirmRemoval: 'Remove',
+        removed: 'Removed from My playlists',
+        removalFailed: 'Could not remove this playlist. Please try again.',
+      },
       table: { title: 'Title', album: 'Album', duration: 'Time' },
       pagination: {
         previous: 'Previous page',

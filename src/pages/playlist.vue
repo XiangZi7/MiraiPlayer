@@ -14,7 +14,7 @@ import { isPlayableTrack } from '@/services/player/local-audio'
 import { shuffledOrder } from '@/services/player/shuffle'
 import { usePlayerStore } from '@/stores/player'
 
-const { state, tracks, controller } = usePlayer()
+const { state, tracks, controller, requestPlaylistRemoval } = usePlayer()
 const { t } = useI18n()
 const route = useRoute()
 const store = usePlayerStore()
@@ -35,10 +35,11 @@ const missingPlaylist = computed(
     route.query.playlist !== undefined &&
     (!openId.value || state.customPl?.id !== openId.value)
 )
-const syncedId = computed(
-  () =>
-    openId.value &&
-    state.imported.find(item => item.id === openId.value && !item.localCopy)?.id
+const importedPlaylist = computed(() =>
+  state.imported.find(item => item.id === openId.value)
+)
+const syncedId = computed(() =>
+  importedPlaylist.value?.localCopy ? undefined : importedPlaylist.value?.id
 )
 // 已导入歌单由平台和原始编号组成，本地合辑没有线上评论入口。
 const commentSource = computed(() => {
@@ -170,6 +171,15 @@ function playShuffled(): void {
       @shuffle="playShuffled"
     >
       <template #sync-status>
+        <!-- 歌单详情：窄窗隐藏侧栏后，仍可移除当前导入的本机副本。 -->
+        <BaseButton
+          v-if="importedPlaylist && requestPlaylistRemoval"
+          class="imp-pick inline-flex min-h-9.5 items-center gap-1.5 rounded-full px-3 text-xs leading-5 font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85 [&>svg]:size-4"
+          icon="trash-2"
+          aria-haspopup="dialog"
+          @click="requestPlaylistRemoval(openId)"
+          >{{ t('playlist.remove') }}</BaseButton
+        >
         <span
           v-if="sync.pending || sync.error"
           role="status"

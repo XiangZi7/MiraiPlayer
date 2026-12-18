@@ -9,6 +9,7 @@ interface SavedPlaylistCopy {
 
 const copyId = /^uni:[\da-f-]{36}$/
 const numericId = /^[1-9]\d{0,19}$/
+const copiesKey = 'miraiMusic.uniPlaylists.v1'
 
 // 将磁盘中的旧数据限制为普通 JSON 对象。
 function storedRecord(value: unknown): Record<string, unknown> | undefined {
@@ -91,9 +92,7 @@ function readSavedTrack(value: unknown): CatalogTrack | undefined {
 // 只读恢复旧版本已保存的歌单，保留原编号和曲目出现顺序。
 export function readSavedPlaylistCopies(): SavedPlaylistCopy[] {
   try {
-    const saved: unknown = JSON.parse(
-      localStorage.getItem('miraiMusic.uniPlaylists.v1') || '[]'
-    )
+    const saved: unknown = JSON.parse(localStorage.getItem(copiesKey) || '[]')
     if (!Array.isArray(saved)) return []
     return saved.flatMap((value): SavedPlaylistCopy[] => {
       const item = storedRecord(value)
@@ -125,4 +124,15 @@ export function readSavedPlaylistCopies(): SavedPlaylistCopy[] {
   } catch {
     return []
   }
+}
+
+// 用户确认移除后仅删指定的旧版副本，其他条目按原始结构保留，避免丢失未识别的字段。
+export function removeSavedPlaylistCopy(id: string): boolean {
+  if (!copyId.test(id)) return false
+  const saved: unknown = JSON.parse(localStorage.getItem(copiesKey) || '[]')
+  if (!Array.isArray(saved)) return false
+  const next = saved.filter(item => storedRecord(item)?.id !== id)
+  if (next.length !== saved.length - 1) return false
+  localStorage.setItem(copiesKey, JSON.stringify(next))
+  return true
 }

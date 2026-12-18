@@ -48,7 +48,10 @@ import {
 import { trackArtistNames } from '@/services/player/library'
 import type { AudioOutputState } from '@/services/player/audio-output'
 import { notify } from '@/services/notification'
-import { readSavedPlaylistCopies } from '@/services/player/saved-playlist-copies'
+import {
+  readSavedPlaylistCopies,
+  removeSavedPlaylistCopy,
+} from '@/services/player/saved-playlist-copies'
 
 export interface Playlist {
   id?: string
@@ -275,7 +278,6 @@ export const usePlayerStore = defineStore('player', () => {
   >()
   const profilePages = new Map<string, Map<string, number>>()
   const savedPlaylists = shallowRef(readImportedPlaylists())
-  const savedCopies = readSavedPlaylistCopies()
   const linkedProfiles = shallowRef(readLinkedProfiles())
   const favorites = useTrackFavorites(
     tracks,
@@ -581,7 +583,7 @@ export const usePlayerStore = defineStore('player', () => {
     }
     state.imported = [
       ...sorted.map(item => views.get(catalogKey(item))!),
-      ...savedCopies.map(item => views.get(item.id)!),
+      ...state.imported.filter(list => list.localCopy),
     ]
   }
 
@@ -759,6 +761,22 @@ export const usePlayerStore = defineStore('player', () => {
     return state.imported.find(list => list.id === id)!
   }
 
+  // 按稳定编号移除本机歌单，写入成功后才更新视图。共享曲目索引和播放队列保持不变。
+  function removeImportedPlaylist(id: string): boolean {
+    const item = state.imported.find(list => list.id === id)
+    if (!item) return false
+    if (item.localCopy) {
+      if (!removeSavedPlaylistCopy(id)) return false
+      state.imported = state.imported.filter(list => list.id !== id)
+    } else {
+      const next = savedPlaylists.value.filter(list => catalogKey(list) !== id)
+      if (next.length !== savedPlaylists.value.length - 1) return false
+      commitPlaylists(next, [])
+    }
+    if (state.customPl?.id === id) state.customPl = null
+    return true
+  }
+
   // 重新进入来源歌单时读取所有分页，完整成功后原位替换；期间有红心写入则重读最新版本。
   async function refreshImportedPlaylist(
     id: string,
@@ -881,7 +899,7 @@ export const usePlayerStore = defineStore('player', () => {
     recordKugouVersion(index, track.catalog.kugouAlbumAudioId)
     restoredIndices.set(preferenceTrackKey(track), index)
   }
-  for (const copy of savedCopies) {
+  for (const copy of readSavedPlaylistCopies()) {
     // 本机快照填补未登记曲目，已从平台获取的元数据优先。
     const trackIndices = copy.tracks.map(
       track =>
@@ -1018,6 +1036,7 @@ export const usePlayerStore = defineStore('player', () => {
     legacyFavoriteIndices: favorites.legacyIndices,
     profileTracks,
     saveImportedPlaylist,
+    removeImportedPlaylist,
     syncPublicPlaylistPage,
     setLinkedProfile,
     saveIslandPreferences,

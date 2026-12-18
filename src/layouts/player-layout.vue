@@ -15,6 +15,7 @@ import {
   type Component,
 } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { getCatalogTrack, type MusicPlatform } from '@/api'
 import {
   getPlaylistCommentCapabilities,
@@ -30,6 +31,7 @@ import { isTauri } from '@tauri-apps/api/core'
 import { emit, emitTo, listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseDialog from '@/components/ui/BaseDialog.vue'
 import PlayerTitlebar from '@/components/player/PlayerTitlebar.vue'
 import PlayerSidebar from '@/components/player/PlayerSidebar.vue'
 import PlayerNowPlaying from '@/components/player/PlayerNowPlaying.vue'
@@ -43,6 +45,7 @@ import { playerKey, type PlayerController } from '@/composables/usePlayer'
 import { useActiveMusicPlatform } from '@/composables/useActiveMusicPlatform'
 import {
   usePlayerStore,
+  type Playlist,
   type PlayerPage,
   type PlayerSettings,
 } from '@/stores/player'
@@ -94,6 +97,7 @@ const main = useTemplateRef<HTMLElement>('main')
 const root = computed(() => frame.value?.element ?? null)
 const route = useRoute()
 const router = useRouter()
+const { t } = useI18n()
 const {
   state,
   tracks,
@@ -102,6 +106,7 @@ const {
   refreshFavorites,
   toggleFavorite,
   registerCatalogTracks,
+  removeImportedPlaylist,
   loadLocalAudioLibrary,
 } = usePlayerStore()
 const qualityPlatform = useActiveMusicPlatform()
@@ -468,6 +473,58 @@ async function prepareStage(signal: AbortSignal): Promise<void> {
   await nextTick()
 }
 
+const removal = reactive({
+  // 侧栏和详情共用一个原生确认弹窗，关闭动画期间仍保留歌单名称。
+  open: false,
+  // 打开确认时选中的歌单，后台同步或排序不会改变操作目标。
+  target: null as Playlist | null,
+  // 移除成功后聚焦相邻歌单，空字符串回到首页入口，取消时交给原生弹窗恢复焦点。
+  focusId: null as string | null,
+})
+
+// 只为当前本机曲库内的导入歌单打开确认，不操作平台账号或自建歌单。
+function requestPlaylistRemoval(id: string): void {
+  const item = state.imported.find(list => list.id === id)
+  if (!item || removal.open) return
+  removal.target = item
+  removal.focusId = null
+  removal.open = true
+}
+
+// 本地保存失败时保留歌单和弹窗；移除当前详情后返回首页，不打断播放。
+function confirmPlaylistRemoval(): void {
+  const id = removal.target?.id
+  if (!id || !removal.open) return
+  const index = state.imported.findIndex(list => list.id === id)
+  const current = route.path === '/playlist' && route.query.playlist === id
+  try {
+    if (!removeImportedPlaylist(id)) throw new Error()
+  } catch {
+    notify(t('playlist.removalFailed'), 'error')
+    return
+  }
+  removal.focusId = current
+    ? ''
+    : (state.imported[index]?.id ?? state.imported[index - 1]?.id ?? '')
+  removal.open = false
+  if (current) void router.replace({ name: 'home' })
+  notify(t('playlist.removed'))
+}
+
+// 原生模态层关闭后再聚焦仍可见的入口，避免快速重开时夺走新弹窗焦点。
+function finishPlaylistRemoval(): void {
+  if (removal.open) return
+  removal.target = null
+  const id = removal.focusId
+  if (id === null) return
+  removal.focusId = null
+  const row =
+    id &&
+    root.value?.querySelector<HTMLElement>(`[data-custom="${CSS.escape(id)}"]`)
+  if (row && row.getClientRects().length) row.focus()
+  else root.value?.querySelector<HTMLElement>('[data-nav="home"]')?.focus()
+}
+
 provide(playerKey, {
   state,
   tracks,
@@ -475,6 +532,7 @@ provide(playerKey, {
   controller: () => player.value,
   setSetting,
   setNowPlaying,
+  requestPlaylistRemoval,
   requestOutputDevice: authorizeOutputDevice,
 })
 
@@ -1083,6 +1141,72 @@ const compactLibrary = computed(() =>
       :track-comments-open="trackCommentsOpen"
       @track-comments="toggleTrackComments"
     />
+    <!-- 移除确认位于窗口玻璃根层，只清除本机选中的歌单。 -->
+    <BaseDialog
+      v-model="removal.open"
+      class="playlist-removal"
+      labelled-by="playlist-removal-title"
+      described-by="playlist-removal-name playlist-removal-hint"
+      @close="finishPlaylistRemoval"
+    >
+      <div class="panel-scroll min-h-0 overflow-y-auto px-5 py-5">
+        <h2
+          id="playlist-removal-title"
+          class="m-0 text-base font-bold"
+        >
+          {{ t('playlist.removeTitle') }}
+        </h2>
+        <div
+          id="playlist-removal-name"
+          class="mt-3 flex items-center gap-3"
+        >
+          <img
+            v-if="removal.target?.cover"
+            :src="removal.target.cover"
+            alt=""
+            decoding="async"
+            class="size-11 shrink-0 rounded-lg object-cover"
+          />
+          <div class="min-w-0">
+            <p class="m-0 text-sm font-semibold wrap-anywhere">
+              {{ removal.target?.name }}
+            </p>
+            <p
+              v-if="removal.target"
+              class="mt-1 mb-0 text-xs leading-4 text-white/60"
+            >
+              {{ removal.target.source }} ·
+              {{ t('pagination.totals.songs', removal.target.count) }}
+            </p>
+          </div>
+        </div>
+        <p
+          id="playlist-removal-hint"
+          class="mt-3 mb-0 text-[13px] leading-5 text-white/75"
+        >
+          {{
+            t(
+              removal.target?.localCopy
+                ? 'playlist.removeCopyHint'
+                : 'playlist.removeHint'
+            )
+          }}
+        </p>
+      </div>
+      <div class="panel-actions flex flex-wrap items-center justify-end gap-2">
+        <BaseButton
+          class="imp-pick min-h-9 rounded-full px-4 text-[13px] leading-5 font-semibold"
+          autofocus
+          @click="removal.open = false"
+          >{{ t('playlist.cancel') }}</BaseButton
+        >
+        <BaseButton
+          class="min-h-9 rounded-full border border-rose-200/30 bg-rose-500/25 px-4 text-[13px] leading-5 font-semibold text-rose-50 hover:bg-rose-500/40"
+          @click="confirmPlaylistRemoval"
+          >{{ t('playlist.confirmRemoval') }}</BaseButton
+        >
+      </div>
+    </BaseDialog>
     <!-- 歌单页头、底栏与舞台共用根层浮窗，滚动区和底栏不会裁切评论。 -->
     <Transition
       name="track-comments-transition"
@@ -1100,6 +1224,30 @@ const compactLibrary = computed(() =>
 </template>
 
 <style scoped>
+.playlist-removal[open] {
+  display: flex;
+  flex-direction: column;
+  max-width: 420px;
+  overflow: hidden;
+  background: rgb(24 26 36 / 91%);
+  backdrop-filter: blur(20px);
+}
+.liquid-win .playlist-removal[open] {
+  border-color: rgb(206 215 247 / 34%);
+  background: linear-gradient(
+    155deg,
+    rgb(66 75 105 / 87%),
+    rgb(24 28 43 / 93%) 70%
+  );
+  backdrop-filter: blur(18px) saturate(1.65);
+  box-shadow:
+    inset 0 1px 0 rgb(229 235 255 / 33%),
+    0 24px 80px rgb(0 0 0 / 48%);
+}
+.playlist-removal button:focus-visible {
+  outline: 2px solid rgb(255 255 255 / 85%);
+  outline-offset: 2px;
+}
 /* 舞台完全覆盖侧栏和主栏；保留布局和滚动位置，退出时原位恢复。 */
 .win-body[inert] {
   visibility: hidden;

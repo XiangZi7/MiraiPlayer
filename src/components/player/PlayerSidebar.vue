@@ -19,7 +19,7 @@ import {
   refreshCatalogAccount,
 } from '@/services/player/catalog-account-session'
 import { firstTrackIndices } from '@/services/player/library'
-const { state, tracks, controller } = usePlayer()
+const { state, tracks, controller, requestPlaylistRemoval } = usePlayer()
 const { t } = useI18n()
 useCatalogCapabilities('platforms', 'trackCatalog')
 const { accounts, accountPlatforms } = useContentImportAccounts(
@@ -127,7 +127,7 @@ function remove(index: number): void {
     controller()?.navigate('home')
   } else controller()?.render()
 }
-// Vue 完成侧栏列表更新后再定位原稿的滑动高亮。
+// 侧栏增删行也会改变选中项的位置，待 DOM 更新后重新测量滑动高亮。
 watch(
   () => [
     state.myLists.length,
@@ -137,6 +137,7 @@ watch(
     state._delPl,
   ],
   () => {
+    state._pageKey = ''
     controller()?.render()
   },
   { flush: 'post' }
@@ -150,6 +151,7 @@ const { page, customPl, playlistIdx, myLists, _renaming, _delPl, imported } =
   <aside
     ref="sidebarRoot"
     class="sidebar relative flex min-h-[0] flex-col gap-[4px] overflow-hidden p-[14px_12px_14px]"
+    :class="{ 'playlist-motion': state.settings.motion }"
   >
     <div
       class="side-pill pointer-events-none absolute top-[0] right-[12px] left-[12px] z-[1] h-[38px] opacity-[0]"
@@ -327,21 +329,54 @@ const { page, customPl, playlistIdx, myLists, _renaming, _delPl, imported } =
           >
         </div>
       </template>
-      <BaseButton
+      <!-- 已导入歌单：移除按钮与打开按钮并列，键盘聚焦或触屏时也能操作。 -->
+      <div
         v-for="item in imported"
         :key="item.id"
-        class="plist flex min-h-[40px] w-full items-center gap-[10px] rounded-[11px] border-none bg-transparent p-[7px_10px] text-left text-[13px] font-semibold text-inherit"
-        :data-custom="item.id"
-        :class="{ on: page === 'playlist' && customPl?.id === item.id }"
-        @click="openCustom(item)"
-        ><img
-          decoding="async"
-          loading="lazy"
-          :src="item.cover || defaultCover"
-          alt=""
-        /><span>{{ item.name }}</span></BaseButton
+        class="plist-row flex items-center gap-0.5 max-[641px]:hidden"
       >
+        <BaseButton
+          class="plist flex min-h-10 items-center gap-2.5 rounded-[11px] border-none bg-transparent px-2.5 py-1.75 text-left text-[13px] font-semibold text-inherit"
+          :data-custom="item.id"
+          :class="{ on: page === 'playlist' && customPl?.id === item.id }"
+          @click="openCustom(item)"
+        >
+          <img
+            decoding="async"
+            loading="lazy"
+            :src="item.cover || defaultCover"
+            alt=""
+          />
+          <span>{{ item.name }}</span>
+        </BaseButton>
+        <BaseButton
+          v-if="item.id && requestPlaylistRemoval"
+          class="pl-act z-2 mr-0.5 grid size-6.5 shrink-0 cursor-pointer place-items-center rounded-lg p-0 text-white hover:text-rose-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85"
+          icon="trash-2"
+          :aria-label="t('playlist.removeNamed', { name: item.name })"
+          :title="t('playlist.remove')"
+          aria-haspopup="dialog"
+          @click="requestPlaylistRemoval(item.id)"
+        />
+      </div>
     </div>
     <!-- 桌面功能在系统托盘；账号头像与设置统一在右上标题栏。 -->
   </aside>
 </template>
+
+<style scoped>
+/* 精细指针按行显露操作，保留键盘可达性，触屏直接显示。 */
+@media (hover: hover) and (pointer: fine) {
+  .plist-row:not(:hover, :focus-within) > .pl-act {
+    pointer-events: none;
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .playlist-motion .plist-row > .pl-act {
+    transition:
+      opacity 150ms ease,
+      color 150ms ease;
+  }
+}
+</style>

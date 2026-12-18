@@ -45,6 +45,8 @@ export interface PlayerContext {
     value: PlayerSettings[K]
   ) => void
   setNowPlaying: (open: boolean) => void
+  /** 侧栏和歌单详情共用主窗口的本机移除确认。 */
+  requestPlaylistRemoval?: (id: string) => void
   requestOutputDevice?: () => void
 }
 
