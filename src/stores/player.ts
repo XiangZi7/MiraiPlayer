@@ -15,6 +15,7 @@ import {
   preferenceTrackKey,
   readPlayerControls,
   readPlayerPreferences,
+  saveableTrack,
   writePlayerControls,
   writePlayerPreferences,
 } from '@/services/player/preferences'
@@ -52,6 +53,12 @@ import {
   readSavedPlaylistCopies,
   removeSavedPlaylistCopy,
 } from '@/services/player/saved-playlist-copies'
+import {
+  createLocalPlaylistId,
+  isLocalPlaylistId,
+  readLocalPlaylists,
+  writeLocalPlaylists,
+} from '@/services/player/local-playlists'
 
 export interface Playlist {
   id?: string
@@ -921,6 +928,41 @@ export const usePlayerStore = defineStore('player', () => {
     if (!id || localIndices.has(id)) continue
     localIndices.set(id, tracks.push(track) - 1)
   }
+  // 恢复本地自建歌单，曲目快照按稳定标识并入曲库，文件可用性仍由原生清单刷新。
+  for (const saved of readLocalPlaylists()) {
+    const trackIndices: number[] = []
+    for (const track of saved.tracks) {
+      const localId = track.localAudio?.localId
+      const catalog = track.catalog
+      let index: number | undefined
+      if (localId) {
+        index = localIndices.get(localId)
+        if (index === undefined) {
+          index = tracks.length
+          localIndices.set(localId, index)
+          tracks.push(track)
+        }
+      } else if (catalog) {
+        const key = catalogPlaybackKey(catalog)
+        index = catalogIndices.get(key)
+        if (index === undefined) {
+          index = tracks.length
+          catalogIndices.set(key, index)
+          recordKugouVersion(index, catalog.kugouAlbumAudioId)
+          tracks.push(track)
+        }
+      }
+      if (index !== undefined && !trackIndices.includes(index))
+        trackIndices.push(index)
+    }
+    state.myLists.push({
+      id: saved.id,
+      name: saved.name,
+      source: '本地自建',
+      count: trackIndices.length,
+      trackIndices,
+    })
+  }
   tracks.forEach((track, index) =>
     restoredIndices.set(playbackPreferenceKey(track), index)
   )
@@ -1022,6 +1064,111 @@ export const usePlayerStore = defineStore('player', () => {
     preferencesSaveFailed = !saved
     return saved
   }
+
+  let localPlaylistsSaveFailed = false
+  // 将自建歌单与曲目快照写入本地存储，供重启后按稳定标识恢复。
+  function saveLocalPlaylists(): boolean {
+    const saved = state.myLists.flatMap(item => {
+      if (!isLocalPlaylistId(item.id)) return []
+      const seen = new Set<number>()
+      const playlistTracks: SourceTrack[] = []
+      for (const index of item.trackIndices ?? []) {
+        if (seen.has(index)) continue
+        seen.add(index)
+        const track = tracks[index]
+        const stored = track && saveableTrack(track)
+        if (stored) playlistTracks.push(stored)
+      }
+      return [
+        {
+          id: item.id,
+          name: item.name.trim().slice(0, 60) || '未命名歌单',
+          tracks: playlistTracks,
+        },
+      ]
+    })
+    const written = writeLocalPlaylists(saved)
+    if (!written && !localPlaylistsSaveFailed)
+      notify('本地歌单未能保存，请检查本机存储空间或权限。', 'error')
+    localPlaylistsSaveFailed = !written
+    return written
+  }
+
+  // 新建本地自建歌单，可同时把指定曲目作为第一首加入并立即保存。
+  function createCustomPlaylist(trackIndex?: number): Playlist {
+    let name: string
+    do {
+      name = '新建歌单 ' + ++state._plSeq
+    } while (state.myLists.some(list => list.name === name))
+    const playlist: Playlist = {
+      id: createLocalPlaylistId(),
+      name,
+      source: '本地自建',
+      count: 0,
+      trackIndices: [],
+    }
+    if (trackIndex !== undefined && tracks[trackIndex]) {
+      playlist.trackIndices!.push(trackIndex)
+      playlist.count = 1
+    }
+    state.myLists.push(playlist)
+    saveLocalPlaylists()
+    return playlist
+  }
+
+  // 修改自建歌单名称并保存，空名称不覆盖原名。
+  function renameCustomPlaylist(id: string, name: string): boolean {
+    const playlist = state.myLists.find(item => item.id === id)
+    const next = name.trim().slice(0, 60)
+    if (!isLocalPlaylistId(id) || !playlist || !next) return false
+    playlist.name = next
+    saveLocalPlaylists()
+    return true
+  }
+
+  // 删除指定自建歌单并保存，不影响已导入的在线歌单。
+  function removeCustomPlaylist(id: string): boolean {
+    const index = state.myLists.findIndex(item => item.id === id)
+    if (!isLocalPlaylistId(id) || index < 0) return false
+    state.myLists.splice(index, 1)
+    saveLocalPlaylists()
+    return true
+  }
+
+  // 将曲目添加到指定自建歌单，重复添加保持幂等并立即保存。
+  function addTrackToCustomPlaylist(
+    id: string,
+    trackIndex: number
+  ): 'added' | 'existing' | 'missing' {
+    const playlist = state.myLists.find(item => item.id === id)
+    if (
+      !isLocalPlaylistId(id) ||
+      !playlist ||
+      !Number.isInteger(trackIndex) ||
+      !tracks[trackIndex]
+    )
+      return 'missing'
+    const indices = (playlist.trackIndices ??= [])
+    if (indices.includes(trackIndex)) return 'existing'
+    indices.push(trackIndex)
+    playlist.count = indices.length
+    saveLocalPlaylists()
+    return 'added'
+  }
+
+  // 从当前自建歌单移除一首曲目并保存，剩余曲目保持原顺序。
+  function removeTrackFromCustomPlaylist(id: string, trackIndex: number): boolean {
+    const playlist = state.myLists.find(item => item.id === id)
+    if (!isLocalPlaylistId(id) || !playlist) return false
+    const indices = playlist.trackIndices ?? []
+    const position = indices.indexOf(trackIndex)
+    if (position < 0) return false
+    indices.splice(position, 1)
+    playlist.count = indices.length
+    saveLocalPlaylists()
+    return true
+  }
+
   return {
     state,
     tracks,
@@ -1041,6 +1188,11 @@ export const usePlayerStore = defineStore('player', () => {
     setLinkedProfile,
     saveIslandPreferences,
     savePreferences,
+    createCustomPlaylist,
+    renameCustomPlaylist,
+    removeCustomPlaylist,
+    addTrackToCustomPlaylist,
+    removeTrackFromCustomPlaylist,
   }
 })
 

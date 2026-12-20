@@ -5,6 +5,7 @@ import { computed, nextTick, watch, useTemplateRef } from 'vue'
 import { useRouter } from 'vue-router'
 import { useEventListener } from '@vueuse/core'
 import type { Playlist } from '@/stores/player'
+import { usePlayerStore } from '@/stores/player'
 import { usePlayer } from '@/composables/usePlayer'
 import { useI18n } from 'vue-i18n'
 import {
@@ -20,6 +21,7 @@ import {
 } from '@/services/player/catalog-account-session'
 import { firstTrackIndices } from '@/services/player/library'
 const { state, tracks, controller, requestPlaylistRemoval } = usePlayer()
+const store = usePlayerStore()
 const { t } = useI18n()
 useCatalogCapabilities('platforms', 'trackCatalog')
 const { accounts, accountPlatforms } = useContentImportAccounts(
@@ -56,7 +58,8 @@ function openPlaylist(index: number): void {
 
 // 已导入和本机自建歌单都按稳定编号导航；仅重选平台同步歌单时强制回源。
 function openCustom(item: Playlist): void {
-  const id = (item.id ??= 'session:' + crypto.randomUUID())
+  const id = item.id
+  if (!id) return
   if (
     router.currentRoute.value.path === '/playlist' &&
     router.currentRoute.value.query.playlist === id
@@ -72,20 +75,9 @@ function openCustom(item: Playlist): void {
   controller()?.navigate('playlist', state.playlistIdx, false, path)
 }
 
-// 新建歌单只加入本窗口的列表，首次打开就分配独立于名称与顺序的地址。
+// 新建本地自建歌单并立即保存，分配合独立于名称与顺序的稳定地址后打开。
 function createPlaylist(): void {
-  let name: string
-  do {
-    name = '新建歌单 ' + ++state._plSeq
-  } while (state.myLists.some(list => list.name === name))
-  const playlist: Playlist = {
-    name,
-    source: '本地自建',
-    count: 0,
-    trackIndices: [],
-  }
-  state.myLists.push(playlist)
-  openCustom(playlist)
+  openCustom(store.createCustomPlaylist())
 }
 // 编辑歌单后聚焦名称输入框，不重新生成侧栏 DOM。
 async function rename(index: number): Promise<void> {
@@ -97,12 +89,12 @@ async function rename(index: number): Promise<void> {
   input?.focus()
   input?.select()
 }
-// 就地修改歌单名称，已打开的详情和历史记录继续引用同一份歌单。
+// 就地修改歌单名称并保存，已打开的详情和历史记录继续引用同一份歌单。
 function save(index: number, event: Event): void {
   const row = (event.currentTarget as HTMLElement).closest('.plist-edit')
   const name = row?.querySelector('input')?.value.trim()
   const item = state.myLists[index]
-  if (name && item) item.name = name
+  if (name && item?.id) store.renameCustomPlaylist(item.id, name)
   state._renaming = -1
   controller()?.render()
 }
@@ -112,14 +104,14 @@ function confirmDelete(item: Playlist): void {
   state._renaming = -1
 }
 
-// 删除选中的自建歌单，删除当前项后返回首页。
+// 删除选中的自建歌单并同步本地存储，删除当前项后返回首页。
 function remove(index: number): void {
   const item = state.myLists[index]
-  if (!item) return
+  if (!item?.id) return
   const opened =
     router.currentRoute.value.path === '/playlist' &&
     router.currentRoute.value.query.playlist === item.id
-  state.myLists.splice(index, 1)
+  if (!store.removeCustomPlaylist(item.id)) return
   state._delPl = null
   state._renaming = -1
   if (opened) {

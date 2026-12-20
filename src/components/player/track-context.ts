@@ -22,6 +22,7 @@ const icons = {
   up: 'M12 20V4m-6 6 6-6 6 6',
   down: 'M12 4v16m-6-6 6 6 6-6',
   remove: 'M4 6h16M9 6V4h6v2M6 6l1 14h10l1-14',
+  add: 'M12 5v14M5 12h14',
 }
 
 // 队列和歌曲行共用最近一次 MV 查找，新的菜单操作可以取消旧请求。
@@ -30,7 +31,13 @@ let activeMvLookup: AbortController | undefined
 // 队列和歌曲行使用同样的快捷操作，实际播放和收藏仍由主播放器执行。
 export function useTrackContext() {
   const { state, tracks, controller } = usePlayer()
-  const { registerCatalogTracks, toggleFavorite } = usePlayerStore()
+  const {
+    registerCatalogTracks,
+    toggleFavorite,
+    createCustomPlaylist,
+    addTrackToCustomPlaylist,
+    removeTrackFromCustomPlaylist,
+  } = usePlayerStore()
   const router = useRouter()
   const { location, canRelocate, relocate } = useLocalAudioLocation()
   let ownedMvLookup: AbortController | undefined
@@ -160,6 +167,26 @@ export function useTrackContext() {
         coverUrl: track.cover || null,
       },
     ])[0]
+  }
+
+  // 把当前曲目加入已有或新建的本地自建歌单，未入库的在线曲目先登记再保存。
+  function addToCustomPlaylist(track: SourceTrack, playlistId?: string): void {
+    const target = resolveTrack(track)
+    if (target === undefined) {
+      notify('无法登记这首曲目，请稍后重试。', 'error')
+      return
+    }
+    if (!playlistId) {
+      const playlist = createCustomPlaylist(target)
+      notify(`已添加到《${playlist.name}》`)
+      return
+    }
+    const playlist = state.myLists.find(item => item.id === playlistId)
+    if (!playlist) return
+    const result = addTrackToCustomPlaylist(playlistId, target)
+    if (result === 'added') notify(`已添加到《${playlist.name}》`)
+    else if (result === 'existing') notify(`《${playlist.name}》中已有这首歌`)
+    else notify('无法添加到歌单，请重试。', 'error')
   }
 
   // 队列菜单绑定一个真实位置，曲目移走或队列替换后旧操作失效。
@@ -294,9 +321,60 @@ export function useTrackContext() {
         action: () => findAndOpenMv(track, queueIndex),
       })
     }
+    // 本地自建歌单入口：可加入已有歌单或新建歌单，已加入项展示勾选状态。
+    const customPlaylists: ContextMenuEntry[] = state.myLists.flatMap(item => {
+      const id = item.id
+      if (!id) return []
+      const included =
+        index >= 0 && (item.trackIndices ?? []).includes(index)
+      return [
+        {
+          id: `add-to-${id}`,
+          label: included
+            ? `已加入《${item.name}》`
+            : `添加到《${item.name}》`,
+          checked: included || undefined,
+          disabled: included,
+          action: () => addToCustomPlaylist(track, id),
+        },
+      ]
+    })
+    customPlaylists.push({
+      id: 'add-to-new-playlist',
+      label: '新建歌单并添加',
+      icon: icons.add,
+      action: () => addToCustomPlaylist(track),
+    })
+    // 当前打开自建歌单时，提供将本行曲目从歌单移除的入口。
+    const playlistEdits: ContextMenuEntry[] = []
+    const activeCustom = state.customPl
+      ? state.myLists.find(item => item.id === state.customPl?.id)
+      : undefined
+    if (
+      activeCustom?.id &&
+      index >= 0 &&
+      (activeCustom.trackIndices ?? []).includes(index)
+    ) {
+      playlistEdits.push({
+        id: 'remove-from-playlist',
+        label: `从《${activeCustom.name}》移除`,
+        icon: icons.remove,
+        danger: true,
+        action: () => {
+          const target = findTrack(track)
+          if (
+            target >= 0 &&
+            removeTrackFromCustomPlaylist(activeCustom.id!, target)
+          )
+            notify(`已从《${activeCustom.name}》移除`)
+        },
+      })
+    }
     return [
       playback,
       info,
+      customPlaylists,
+      playlistEdits,
       queueIndex === undefined ? [] : queueEdits(queueIndex, queuePosition),
     ]
   }

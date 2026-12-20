@@ -38,6 +38,9 @@ const missingPlaylist = computed(
 const importedPlaylist = computed(() =>
   state.imported.find(item => item.id === openId.value)
 )
+const localPlaylist = computed(() =>
+  state.myLists.find(item => item.id === openId.value)
+)
 const syncedId = computed(() =>
   importedPlaylist.value?.localCopy ? undefined : importedPlaylist.value?.id
 )
@@ -203,9 +206,11 @@ function playShuffled(): void {
           :empty="
             sync.pending
               ? '正在读取歌单…'
-              : imported
-                ? '歌单里没有可读取的曲目。'
-                : undefined
+              : localPlaylist
+                ? '歌单里还没有歌曲，可在曲目菜单选择「添加到…」。'
+                : imported
+                  ? '歌单里没有可读取的曲目。'
+                  : undefined
           "
           list-key="pl"
         />
