@@ -15,19 +15,14 @@ import { uiIcons } from '@/components/ui/icon-data'
 import ContentImportHeader from '@/components/player/ContentImportHeader.vue'
 import TrackList from '@/components/player/TrackList.vue'
 import { usePlayer } from '@/composables/usePlayer'
+import { useLocalPlaylistSelection } from '@/composables/useLocalPlaylistSelection'
 import { isNativeStorageSupported } from '@/services/storage'
 import { pickLocalAudio } from '@/services/player/local-audio'
 import { notify } from '@/services/notification'
 import { usePlayerStore } from '@/stores/player'
 const { state, tracks, controller } = usePlayer()
-const {
-  registerLocalTracks,
-  loadLocalAudioLibrary,
-  createCustomPlaylist,
-  addTracksToCustomPlaylist,
-} = usePlayerStore()
+const { registerLocalTracks, loadLocalAudioLibrary } = usePlayerStore()
 const native = isNativeStorageSupported()
-const NEW_PLAYLIST = '__new_playlist__'
 const view = reactive({
   // 系统选择器保持单一活动操作，选择时给对应按钮显示进度。
   picking: null as 'files' | 'folder' | null,
@@ -37,8 +32,6 @@ const view = reactive({
   manualOpen: false,
   // 仅筛选当前本机曲库，无需写入全局搜索。
   query: '',
-  // 当前勾选的曲库索引，随筛选结果自动清理。
-  selected: new Set<number>(),
 })
 // 使用真实曲库位置，让统一列表继续处理播放、菜单和排序。
 const uploadedIndices = computed(() =>
@@ -86,102 +79,15 @@ const matchingIndices = computed(() => {
 watch(keyword, () => {
   state.pg.up = 1
 })
-// 搜索筛选或曲库刷新后只保留当前结果中的勾选，避免批量操作隐藏曲目。
-watch(matchingIndices, indices => {
-  const visible = new Set(indices)
-  for (const index of view.selected) {
-    if (!visible.has(index)) view.selected.delete(index)
-  }
-})
-
-const selectedCount = computed(() =>
-  matchingIndices.value.reduce(
-    (count, index) => count + (view.selected.has(index) ? 1 : 0),
-    0
-  )
-)
-const allSelected = computed(
-  () =>
-    matchingIndices.value.length > 0 &&
-    selectedCount.value === matchingIndices.value.length
-)
-// 批量操作菜单列出可追加的自建歌单，并保留一键新建入口。
-const playlistOptions = computed(() => [
-  ...state.myLists
-    .filter(item => !!item.id)
-    .map(item => ({
-      value: item.id!,
-      label: item.name,
-      detail: item.count ? `${item.count} 首` : undefined,
-    })),
-  { value: NEW_PLAYLIST, label: '新建歌单并添加' },
-])
-
-// 全选框按当前筛选结果选择或清空所有匹配曲目。
-function toggleAllSelected(checked: boolean): void {
-  for (const index of matchingIndices.value) {
-    if (checked) view.selected.add(index)
-    else view.selected.delete(index)
-  }
-}
-// 单行复选框只改变对应曲目的勾选状态，不影响播放。
-function setTrackSelected(index: number, selected: boolean): void {
-  if (selected) view.selected.add(index)
-  else view.selected.delete(index)
-}
-// 本地歌单写入或校验失败时给出明确提示，避免成功文案覆盖错误。
-function notifyPlaylistFailure(
-  reason: 'storage' | 'limit' | 'unsupported' | undefined
-): void {
-  if (reason === 'limit') notify('本地歌单数量或曲目数已达上限。', 'error')
-  else if (reason === 'unsupported')
-    notify('网页临时文件或手动登记曲目无法保存到本地歌单。', 'error')
-  else notify('本地歌单未能保存，请检查本机存储空间或权限。', 'error')
-}
-// 把当前勾选的曲目批量加入已有歌单或新建歌单，完成后清空选择。
-function addSelectedToPlaylist(value: string): void {
-  const indices = matchingIndices.value.filter(index =>
-    view.selected.has(index)
-  )
-  if (!indices.length) return
-  if (value === NEW_PLAYLIST) {
-    const result = createCustomPlaylist(indices)
-    if (!result.playlist || !result.saved) {
-      notifyPlaylistFailure(result.reason)
-      return
-    }
-    notify(
-      `已添加 ${result.playlist.count} 首到《${result.playlist.name}》` +
-        (result.skipped ? `，跳过 ${result.skipped} 首无法保存的曲目` : '')
-    )
-    view.selected.clear()
-    return
-  }
-  const playlist = state.myLists.find(item => item.id === value)
-  if (!playlist) return
-  const result = addTracksToCustomPlaylist(value, indices)
-  if (!result) return
-  if (!result.saved) {
-    notifyPlaylistFailure(result.reason)
-    return
-  }
-  if (result.added) {
-    notify(
-      `已添加 ${result.added} 首到《${playlist.name}》` +
-        (result.existing ? `，${result.existing} 首已存在` : '') +
-        (result.skipped ? `，跳过 ${result.skipped} 首无法保存的曲目` : '') +
-        (result.reason === 'limit' ? '（已达到曲目上限）' : '')
-    )
-    view.selected.clear()
-  } else if (result.skipped) {
-    notifyPlaylistFailure(result.reason ?? 'unsupported')
-  } else if (result.existing) {
-    notify(`所选的 ${result.existing} 首已在《${playlist.name}》中`)
-    view.selected.clear()
-  } else {
-    notify('无法添加到歌单，请重试。', 'error')
-  }
-}
+const {
+  selected,
+  selectedCount,
+  allSelected,
+  playlistOptions,
+  toggleAllSelected,
+  setTrackSelected,
+  addSelectedToPlaylist,
+} = useLocalPlaylistSelection(matchingIndices)
 
 // 清空筛选时把键盘焦点交还给输入框。
 function clearLibrarySearch(): void {
@@ -513,7 +419,7 @@ onActivated(() => refreshLocalFiles())
         list-key="up"
         play-as-queue
         selectable
-        :selected-indices="view.selected"
+        :selected-indices="selected"
         @toggle-select="setTrackSelected"
       />
       <div

@@ -2513,6 +2513,18 @@ async function checkLocalAudio() {
   await native.wait('移除曲目后保存并恢复焦点', `document.querySelectorAll('[data-panel="playlist"] .track-table-row').length === 1 &&
     document.activeElement?.matches('.track-table-row .context-trigger') &&
     JSON.parse(localStorage.getItem('miraiMusic.localPlaylists.v1') || '[]')[0]?.tracks.length === 1`)
+  await native.evaluate('location.hash = "/library"')
+  await native.wait('音乐库展示批量选择栏', `!!document.querySelector('[data-library-selection-bar]') &&
+    document.querySelector('[data-library-selected-count]')?.textContent.includes('已选 0 首')`)
+  await native.click(select('[data-library-select-all]'))
+  await native.wait('音乐库全选当前曲库', `document.querySelector('[data-library-selected-count]')?.textContent.includes('已选 2 首')`)
+  await native.click(select('[data-library-selection-bar] .choice-trigger'))
+  await native.wait('音乐库批量菜单含已有歌单与新建项', `document.querySelectorAll('.choice-panel:not([inert]) [data-choice]').length === 2`)
+  await native.click(
+    "document.querySelector('.choice-panel:not([inert]) [data-choice]:not([data-choice=\"__new_playlist__\"])')"
+  )
+  await native.wait('音乐库批量添加到已有歌单', `JSON.parse(localStorage.getItem('miraiMusic.localPlaylists.v1') || '[]')[0]?.tracks.length === 2 &&
+    document.querySelector('[data-library-selected-count]')?.textContent.includes('已选 0 首')`)
   console.log('通过本机 WAV 解码、授权选择取消、重新定位、队列收藏进度保持、试听下载原生 IPC 和批量歌单添加')
 }
 
