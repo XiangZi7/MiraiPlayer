@@ -1094,8 +1094,8 @@ export const usePlayerStore = defineStore('player', () => {
     return written
   }
 
-  // 新建本地自建歌单，可同时把指定曲目作为第一首加入并立即保存。
-  function createCustomPlaylist(trackIndex?: number): Playlist {
+  // 新建本地自建歌单，可同时把指定曲目或曲目列表加入并立即保存。
+  function createCustomPlaylist(trackIndex?: number | number[]): Playlist {
     let name: string
     do {
       name = '新建歌单 ' + ++state._plSeq
@@ -1107,10 +1107,19 @@ export const usePlayerStore = defineStore('player', () => {
       count: 0,
       trackIndices: [],
     }
-    if (trackIndex !== undefined && tracks[trackIndex]) {
-      playlist.trackIndices!.push(trackIndex)
-      playlist.count = 1
+    const initial =
+      trackIndex === undefined
+        ? []
+        : Array.isArray(trackIndex)
+          ? trackIndex
+          : [trackIndex]
+    const indices = playlist.trackIndices!
+    for (const index of initial) {
+      if (!Number.isInteger(index) || !tracks[index] || indices.includes(index))
+        continue
+      indices.push(index)
     }
+    playlist.count = indices.length
     state.myLists.push(playlist)
     saveLocalPlaylists()
     return playlist
@@ -1135,25 +1144,41 @@ export const usePlayerStore = defineStore('player', () => {
     return true
   }
 
-  // 将曲目添加到指定自建歌单，重复添加保持幂等并立即保存。
+  // 批量将曲目添加到指定自建歌单，去重后只保存一次并汇报新增和重复数量。
+  function addTracksToCustomPlaylist(
+    id: string,
+    trackIndices: readonly number[]
+  ): { added: number; existing: number } | undefined {
+    const playlist = state.myLists.find(item => item.id === id)
+    if (!isLocalPlaylistId(id) || !playlist) return undefined
+    const indices = (playlist.trackIndices ??= [])
+    let added = 0
+    let existing = 0
+    for (const trackIndex of trackIndices) {
+      if (!Number.isInteger(trackIndex) || !tracks[trackIndex]) continue
+      if (indices.includes(trackIndex)) {
+        existing++
+        continue
+      }
+      indices.push(trackIndex)
+      added++
+    }
+    if (added) {
+      playlist.count = indices.length
+      saveLocalPlaylists()
+    }
+    return { added, existing }
+  }
+
+  // 将单首曲目添加到指定自建歌单，重复添加保持幂等并立即保存。
   function addTrackToCustomPlaylist(
     id: string,
     trackIndex: number
   ): 'added' | 'existing' | 'missing' {
-    const playlist = state.myLists.find(item => item.id === id)
-    if (
-      !isLocalPlaylistId(id) ||
-      !playlist ||
-      !Number.isInteger(trackIndex) ||
-      !tracks[trackIndex]
-    )
-      return 'missing'
-    const indices = (playlist.trackIndices ??= [])
-    if (indices.includes(trackIndex)) return 'existing'
-    indices.push(trackIndex)
-    playlist.count = indices.length
-    saveLocalPlaylists()
-    return 'added'
+    const result = addTracksToCustomPlaylist(id, [trackIndex])
+    if (!result) return 'missing'
+    if (result.added) return 'added'
+    return result.existing ? 'existing' : 'missing'
   }
 
   // 从当前自建歌单移除一首曲目并保存，剩余曲目保持原顺序。
@@ -1191,6 +1216,7 @@ export const usePlayerStore = defineStore('player', () => {
     createCustomPlaylist,
     renameCustomPlaylist,
     removeCustomPlaylist,
+    addTracksToCustomPlaylist,
     addTrackToCustomPlaylist,
     removeTrackFromCustomPlaylist,
   }

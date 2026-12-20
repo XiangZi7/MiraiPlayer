@@ -9,6 +9,8 @@ import {
 } from 'vue'
 import { Icon } from '@iconify/vue/offline'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseCheckbox from '@/components/ui/BaseCheckbox.vue'
+import BaseChoiceMenu from '@/components/ui/BaseChoiceMenu.vue'
 import { uiIcons } from '@/components/ui/icon-data'
 import ContentImportHeader from '@/components/player/ContentImportHeader.vue'
 import TrackList from '@/components/player/TrackList.vue'
@@ -18,8 +20,14 @@ import { pickLocalAudio } from '@/services/player/local-audio'
 import { notify } from '@/services/notification'
 import { usePlayerStore } from '@/stores/player'
 const { state, tracks, controller } = usePlayer()
-const { registerLocalTracks, loadLocalAudioLibrary } = usePlayerStore()
+const {
+  registerLocalTracks,
+  loadLocalAudioLibrary,
+  createCustomPlaylist,
+  addTracksToCustomPlaylist,
+} = usePlayerStore()
 const native = isNativeStorageSupported()
+const NEW_PLAYLIST = '__new_playlist__'
 const view = reactive({
   // 系统选择器保持单一活动操作，选择时给对应按钮显示进度。
   picking: null as 'files' | 'folder' | null,
@@ -29,6 +37,8 @@ const view = reactive({
   manualOpen: false,
   // 仅筛选当前本机曲库，无需写入全局搜索。
   query: '',
+  // 当前勾选的曲库索引，随筛选结果自动清理。
+  selected: new Set<number>(),
 })
 // 使用真实曲库位置，让统一列表继续处理播放、菜单和排序。
 const uploadedIndices = computed(() =>
@@ -76,6 +86,72 @@ const matchingIndices = computed(() => {
 watch(keyword, () => {
   state.pg.up = 1
 })
+// 搜索筛选或曲库刷新后只保留当前结果中的勾选，避免批量操作隐藏曲目。
+watch(matchingIndices, indices => {
+  const visible = new Set(indices)
+  for (const index of view.selected) {
+    if (!visible.has(index)) view.selected.delete(index)
+  }
+})
+
+const selectedCount = computed(() =>
+  matchingIndices.value.reduce(
+    (count, index) => count + (view.selected.has(index) ? 1 : 0),
+    0
+  )
+)
+const allSelected = computed(
+  () =>
+    matchingIndices.value.length > 0 &&
+    selectedCount.value === matchingIndices.value.length
+)
+// 批量操作菜单列出可追加的自建歌单，并保留一键新建入口。
+const playlistOptions = computed(() => [
+  ...state.myLists
+    .filter(item => !!item.id)
+    .map(item => ({
+      value: item.id!,
+      label: item.name,
+      detail: item.count ? `${item.count} 首` : undefined,
+    })),
+  { value: NEW_PLAYLIST, label: '新建歌单并添加' },
+])
+
+// 全选框按当前筛选结果选择或清空所有匹配曲目。
+function toggleAllSelected(checked: boolean): void {
+  for (const index of matchingIndices.value) {
+    if (checked) view.selected.add(index)
+    else view.selected.delete(index)
+  }
+}
+// 单行复选框只改变对应曲目的勾选状态，不影响播放。
+function setTrackSelected(index: number, selected: boolean): void {
+  if (selected) view.selected.add(index)
+  else view.selected.delete(index)
+}
+// 把当前勾选的曲目批量加入已有歌单或新建歌单，完成后清空选择。
+function addSelectedToPlaylist(value: string): void {
+  const indices = matchingIndices.value.filter(index =>
+    view.selected.has(index)
+  )
+  if (!indices.length) return
+  if (value === NEW_PLAYLIST) {
+    const playlist = createCustomPlaylist(indices)
+    notify(`已添加 ${indices.length} 首到《${playlist.name}》`)
+  } else {
+    const playlist = state.myLists.find(item => item.id === value)
+    if (!playlist) return
+    const result = addTracksToCustomPlaylist(value, indices)
+    if (!result) return
+    if (result.added)
+      notify(
+        `已添加 ${result.added} 首到《${playlist.name}》` +
+          (result.existing ? `，${result.existing} 首已存在` : '')
+      )
+    else notify(`所选的 ${result.existing} 首已在《${playlist.name}》中`)
+  }
+  view.selected.clear()
+}
 
 // 清空筛选时把键盘焦点交还给输入框。
 function clearLibrarySearch(): void {
@@ -357,6 +433,38 @@ onActivated(() => refreshLocalFiles())
         />
       </div>
       <div
+        v-if="matchingIndices.length"
+        class="local-select-bar mb-2 flex flex-wrap items-center gap-2 rounded-[13px] border border-white/10 px-3 py-2"
+        data-local-selection-bar
+      >
+        <label
+          class="inline-flex cursor-pointer items-center gap-2 text-xs leading-5 font-semibold text-white/85"
+        >
+          <BaseCheckbox
+            :model-value="allSelected"
+            aria-label="全选当前列表"
+            data-local-select-all
+            @update:model-value="toggleAllSelected"
+          />
+          全选
+        </label>
+        <span
+          class="text-xs leading-5 text-white/65"
+          data-local-selected-count
+          >已选 {{ selectedCount }} 首</span
+        >
+        <BaseChoiceMenu
+          class="ml-auto"
+          label="选择歌单"
+          display-value="添加到歌单"
+          value=""
+          :options="playlistOptions"
+          :enabled="selectedCount > 0"
+          :motion="state.settings.motion"
+          @select="addSelectedToPlaylist"
+        />
+      </div>
+      <div
         v-if="view.reading && !uploadedIndices.length"
         class="local-library-empty flex min-h-20 items-center justify-center gap-2 rounded-[13px] p-3 text-xs text-white/75"
         role="status"
@@ -373,6 +481,9 @@ onActivated(() => refreshLocalFiles())
         :indices="matchingIndices"
         list-key="up"
         play-as-queue
+        selectable
+        :selected-indices="view.selected"
+        @toggle-select="setTrackSelected"
       />
       <div
         v-else-if="uploadedIndices.length"

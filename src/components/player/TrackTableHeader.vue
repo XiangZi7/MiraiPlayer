@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 
+defineProps<{ selectable?: boolean }>()
 const { t } = useI18n()
 </script>
 
 <template>
   <div
     class="table-head track-table-columns mb-1 shrink-0 items-center pt-3 pb-2 text-[11px] font-extrabold tracking-[.08em] text-white/60"
+    :class="{ 'has-selection': selectable }"
     aria-hidden="true"
   >
+    <span v-if="selectable" />
     <span>#</span>
     <span class="track-table-title min-w-0">{{ t('table.title') }}</span>
     <span>{{ t('table.album') }}</span>

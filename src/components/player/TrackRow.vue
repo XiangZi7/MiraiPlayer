@@ -2,6 +2,7 @@
 import { computed, useTemplateRef } from 'vue'
 import { useRouter } from 'vue-router'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseCheckbox from '@/components/ui/BaseCheckbox.vue'
 import BaseContextMenu from '@/components/ui/BaseContextMenu.vue'
 import CoverThumbnail from '@/components/player/CoverThumbnail.vue'
 import TrackPlaybackBars from '@/components/player/TrackPlaybackBars.vue'
@@ -17,8 +18,10 @@ const props = defineProps<{
   track: SourceTrack
   number: number
   active: boolean
+  selectable?: boolean
+  selected?: boolean
 }>()
-const emit = defineEmits<{ play: [] }>()
+const emit = defineEmits<{ play: []; select: [selected: boolean] }>()
 const { state, tracks, controller } = usePlayer()
 const router = useRouter()
 const menu = useTemplateRef<InstanceType<typeof BaseContextMenu>>('menu')
@@ -122,10 +125,26 @@ function openMenu(event: MouseEvent | KeyboardEvent): void {
   >
     <div
       class="trow track-table-columns min-h-[52px] w-full items-center py-[7px] text-left text-[13px] text-inherit"
-      :class="{ on: active, 'cursor-pointer': playable }"
+      :class="{
+        on: active,
+        'cursor-pointer': playable,
+        'has-selection': selectable,
+      }"
       :title="unavailableHint"
       @click="play"
     >
+      <!-- 批量选择列停止冒泡，勾选曲目不触发播放。 -->
+      <span
+        v-if="selectable"
+        class="row-select flex items-center justify-center"
+        @click.stop
+      >
+        <BaseCheckbox
+          :model-value="selected === true"
+          :aria-label="`选择《${track.title}》`"
+          @update:model-value="emit('select', $event)"
+        />
+      </span>
       <span class="num">{{ String(number).padStart(2, '0') }}</span>
       <span class="tt">
         <!-- 始终保留封面，紧凑布局隐藏序号时将标记移到封面中央。 -->

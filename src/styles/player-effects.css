@@ -916,6 +916,10 @@ h1 .thin {
   padding-inline: var(--track-table-inset);
 }
 
+.track-table-columns.has-selection {
+  grid-template-columns: 22px 28px minmax(0, 1.6fr) minmax(0, 1fr) 52px;
+}
+
 .table-head {
   padding-inline-end: calc(
     var(--track-table-inset) + var(--track-table-actions)
@@ -2979,6 +2983,9 @@ input[type='range']::-moz-range-thumb {
     grid-template-columns: minmax(0, 1fr) 48px;
     --track-signal-x: 18px;
     --track-signal-bg: rgb(10 12 24 / 68%);
+  }
+  .trow.has-selection {
+    grid-template-columns: 22px minmax(0, 1fr) 48px;
   }
   .trow .num,
   .trow .alb {

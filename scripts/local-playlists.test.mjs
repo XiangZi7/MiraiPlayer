@@ -188,3 +188,36 @@ test('自建歌单可移除曲目和删除，损坏条目不会阻止启动', as
     '456'
   )
 })
+
+test('批量新建和批量添加自建歌单会去重且保存到本地', async t => {
+  const memory = useMemoryStorage(t)
+  const { usePlayerStore } = await loadPlayerStore()
+  const first = usePlayerStore(createPinia())
+  const [a, b, c] = first.registerLocalTracks([
+    localRecord('a'.repeat(32), '第一首'),
+    localRecord('b'.repeat(32), '第二首'),
+    localRecord('c'.repeat(32), '第三首'),
+  ])
+  const playlist = first.createCustomPlaylist([a, b, a])
+  assert.equal(playlist.count, 2)
+  assert.deepEqual(playlist.trackIndices, [a, b])
+  assert.deepEqual(
+    first.addTracksToCustomPlaylist(playlist.id, [b, c, 999999]),
+    { added: 1, existing: 1 }
+  )
+  assert.equal(playlist.count, 3)
+  assert.equal(first.addTrackToCustomPlaylist(playlist.id, 999999), 'missing')
+  assert.deepEqual(
+    JSON.parse(memory.get(playlistsKey))[0].tracks.map(track => track.title),
+    ['第一首', '第二首', '第三首']
+  )
+
+  const second = usePlayerStore(createPinia())
+  const restored = second.state.myLists[0]
+  assert.equal(restored.count, 3)
+  assert.deepEqual(
+    restored.trackIndices.map(index => second.tracks[index].title),
+    ['第一首', '第二首', '第三首']
+  )
+  assert.equal(second.addTracksToCustomPlaylist('custom:none', [a]), undefined)
+})

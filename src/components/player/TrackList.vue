@@ -31,8 +31,13 @@ const props = defineProps<{
   numberByPosition?: boolean
   fitHeight?: boolean
   sourceTracks?: SourceTrack[]
+  selectable?: boolean
+  selectedIndices?: ReadonlySet<number>
 }>()
-const emit = defineEmits<{ playSource: [index: number, order: number[]] }>()
+const emit = defineEmits<{
+  playSource: [index: number, order: number[]]
+  toggleSelect: [index: number, selected: boolean]
+}>()
 const { state, tracks, controller } = usePlayer()
 const viewport = useTemplateRef<HTMLElement>('viewport')
 const height = ref(0)
@@ -139,7 +144,10 @@ defineExpose({ playFirst, playShuffled })
 
 <template>
   <div :class="{ 'flex min-h-0 flex-1 flex-col': fitHeight }">
-    <TrackTableHeader v-if="indices.length" />
+    <TrackTableHeader
+      v-if="indices.length"
+      :selectable="selectable"
+    />
     <div
       ref="viewport"
       :class="{ 'flex min-h-0 flex-1 flex-col': fitHeight }"
@@ -160,7 +168,10 @@ defineExpose({ playFirst, playShuffled })
               : index + 1
           "
           :active="isCurrent(index, (current - 1) * pageSize + position)"
+          :selectable="selectable"
+          :selected="selectedIndices?.has(index) ?? false"
           @play="play(index, (current - 1) * pageSize + position)"
+          @select="emit('toggleSelect', index, $event)"
         />
         <!-- 空态波普贴纸：页面传入插画时以 framed 贴纸图加文案呈现，未传时沿用原图标空态。 -->
         <div
