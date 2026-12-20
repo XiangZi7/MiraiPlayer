@@ -1,7 +1,12 @@
 import type { CatalogSource, SourceTrack } from '@/types/prototype'
 import type { CatalogRef } from '@/api'
 import type { SortMode } from '@/stores/player'
-import { defaultCover } from '@/constants/music'
+import {
+  defaultCover,
+  defaultLyricFont,
+  lyricFontOptions,
+  type LyricFont,
+} from '@/constants/music'
 import { isBrowserAudioKey, localAudioKey } from '@/services/player/local-audio'
 import {
   isUpdateSource,
@@ -38,6 +43,8 @@ interface PlayerControls {
     showRomanization: boolean
     /** 全屏时使用居中阅读布局。 */
     reading: boolean
+    /** 非手书全屏舞台使用的歌词字体。 */
+    font: LyricFont
   }
 }
 
@@ -51,6 +58,7 @@ export function readPlayerControls(): PlayerControls {
       showTranslation: true,
       showRomanization: false,
       reading: false,
+      font: defaultLyricFont,
     },
   }
   try {
@@ -78,6 +86,11 @@ export function readPlayerControls(): PlayerControls {
     result.lyricView.showTranslation = lyrics.showTranslation !== false
     result.lyricView.showRomanization = lyrics.showRomanization === true
     result.lyricView.reading = lyrics.reading === true
+    result.lyricView.font = lyricFontOptions.some(
+      option => option.value === lyrics.font
+    )
+      ? (lyrics.font as LyricFont)
+      : defaultLyricFont
   } catch {
     // 缺少存储权限或记录损坏时继续使用默认方式。
   }

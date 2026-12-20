@@ -2,6 +2,14 @@ import type { LinkedMusicPlatform, MusicPlatform } from '@/api'
 import type { SourceTrack } from '@/types/prototype'
 
 export const defaultCover = '/images/music-placeholder.svg'
+// 时尚、字幕、对话舞台可切换的歌词字体，按顺序循环切换。
+export const lyricFontOptions = [
+  { value: 'songti', label: '宋体', short: '宋体' },
+  { value: 'hanyi', label: '汉仪细行楷W', short: '行楷' },
+  { value: 'fz', label: '方正叶根友特楷', short: '特楷' },
+] as const
+export type LyricFont = (typeof lyricFontOptions)[number]['value']
+export const defaultLyricFont: LyricFont = 'songti'
 // 普通目录、搜索和详情在当前窗口内复用刚加载的结果；账号与日推使用各自的更新周期。
 export const catalogPageFreshnessMs = 5 * 60_000
 

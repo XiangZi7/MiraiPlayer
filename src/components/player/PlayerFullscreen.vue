@@ -23,7 +23,7 @@ import {
   fullscreenCoverPixels,
 } from '@/services/player/cover-thumbnail'
 import { readOnlyCatalogLyrics } from '@/services/player/catalog-lyrics'
-import { defaultCover } from '@/constants/music'
+import { defaultCover, lyricFontOptions } from '@/constants/music'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import SlidingTabs from '@/components/ui/SlidingTabs.vue'
 import PlayerPlayButton from '@/components/player/PlayerPlayButton.vue'
@@ -86,6 +86,23 @@ const state = reactive({
     themes[0].value,
 })
 const { showTranslation, showRomanization, reading, theme } = toRefs(state)
+const currentLyricFont = computed(
+  () =>
+    lyricFontOptions.find(
+      option => option.value === player.state.lyricView.font
+    ) ?? lyricFontOptions[0]
+)
+const nextLyricFont = computed(() => {
+  const list = lyricFontOptions
+  const index = list.findIndex(
+    option => option.value === currentLyricFont.value.value
+  )
+  return list[(index + 1) % list.length] ?? list[0]
+})
+// 在播放页按固定顺序循环切换歌词字体，并写入播放器偏好。
+function cycleLyricFont(): void {
+  player.state.lyricView.font = nextLyricFont.value.value
+}
 const trackCover = computed(
   () => player.tracks[player.state.idx]?.cover || defaultCover
 )
@@ -355,9 +372,9 @@ watch(
   { immediate: true }
 )
 useResizeObserver(() => (stage.value ? lyrics.value : null), alignLyrics)
-// 本地手书字体加载后行宽可能改变，重新居中当前唱句。
+// 本地歌词字体加载后行宽可能改变，重新居中当前唱句。
 useEventListener(document.fonts, 'loadingdone', () => {
-  if (state.theme === 'ink') alignLyrics()
+  if (player.state.stage) alignLyrics()
 })
 
 // 在线封面复用频谱的取色缓存；切歌、退出或图片无 CORS 时不沿用上一首颜色。
@@ -408,6 +425,7 @@ const dust = [
   <div
     ref="fullscreen"
     :data-lyric-theme="theme"
+    :data-lyric-font="player.state.lyricView.font"
     :style="{ '--chat-cover': chatCover }"
     :class="{
       qopen: fsQ,
@@ -502,6 +520,16 @@ const dust = [
         data-tauri-drag-region
       >
         <!-- 译文与阅读操作收进顶栏，歌词列留给对话与定位。 -->
+        <BaseButton
+          v-if="theme !== 'ink'"
+          class="fs-tool inline-flex h-7.5 shrink-0 items-center gap-1 rounded-[9px] px-2 text-xs font-semibold"
+          data-lyric-font-toggle
+          :aria-label="`歌词字体：${currentLyricFont.label}，点击切换到${nextLyricFont.label}`"
+          :title="`歌词字体：${currentLyricFont.label}，点击切换到${nextLyricFont.label}`"
+          @click="cycleLyricFont"
+        >
+          字体·{{ currentLyricFont.short }}
+        </BaseButton>
         <Transition
           name="romanization-control"
           :css="settings.motion"
@@ -1019,6 +1047,24 @@ const dust = [
   font-weight: 400;
   font-display: swap;
 }
+@font-face {
+  font-family: 'BundledSongti';
+  src: url('/fonts/Songti.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'HYXiXingKaiW';
+  src: url('/fonts/HYXiXingKaiW.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'FZYGYTKJW';
+  src: url('/fonts/FZYGYTKJW.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
 
 /* 歌词工具只在需要时突出，避免和当前歌词竞争注意力。 */
 .fs-tool {
@@ -1272,12 +1318,27 @@ const dust = [
   text-shadow: none;
 }
 
-/* 时尚、字幕、对话舞台的歌词使用宋体风格字体，手书保留手写字体。 */
+/* 时尚、字幕、对话舞台按切换按钮选择歌词字体并加粗，手书保留手写字体。 */
+.fs:not([data-lyric-theme='ink']) {
+  --lyric-font: 'BundledSongti', 'Songti SC', 'SimSun', serif;
+}
+.fs[data-lyric-font='hanyi']:not([data-lyric-theme='ink']) {
+  --lyric-font: 'HYXiXingKaiW', 'BundledSongti', 'Songti SC', 'SimSun', serif;
+}
+.fs[data-lyric-font='fz']:not([data-lyric-theme='ink']) {
+  --lyric-font: 'FZYGYTKJW', 'BundledSongti', 'Songti SC', 'SimSun', serif;
+}
 .fs:not([data-lyric-theme='ink'])
   .fs-lyrics:not(.lyrics-unavailable)
   :deep(.fl-line) {
-  font-family:
-    'Songti SC', 'SimSun', 'STSong', 'Noto Serif CJK SC', SimSun, serif;
+  font-family: var(--lyric-font);
+}
+.fs:not([data-lyric-theme='ink'])
+  .fs-lyrics:not(.lyrics-unavailable)
+  :deep(.fl-o) {
+  font-weight: 700;
+  font-synthesis: weight;
+  letter-spacing: 0;
 }
 
 /* 手书用暖色笔画和较大的行距，字幕把唱词放到舞台中央。 */
