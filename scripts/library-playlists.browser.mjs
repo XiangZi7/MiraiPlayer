@@ -2525,7 +2525,38 @@ async function checkLocalAudio() {
   )
   await native.wait('音乐库批量添加到已有歌单', `JSON.parse(localStorage.getItem('miraiMusic.localPlaylists.v1') || '[]')[0]?.tracks.length === 2 &&
     document.querySelector('[data-library-selected-count]')?.textContent.includes('已选 0 首')`)
-  console.log('通过本机 WAV 解码、授权选择取消、重新定位、队列收藏进度保持、试听下载原生 IPC 和批量歌单添加')
+  await native.wait('侧栏自建歌单可拖动排序', `document.querySelectorAll('.sidebar .plist-row[draggable="true"]').length === 1`)
+  await native.hover(select('.sidebar .plist-row [data-custom]'))
+  await native.click(select('.sidebar .plist-row [data-custom]'))
+  await native.wait('自建歌单展示拖动排序手柄', `decodeURIComponent(location.hash).includes('playlist=custom:') &&
+    document.querySelectorAll('[data-panel="playlist"] .track-table-row .row-drag').length === 2`)
+  await native.evaluate(`(() => {
+    const handle = document.querySelector('[data-panel="playlist"] .track-table-row .row-drag')
+    handle.focus()
+    handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
+  })()`)
+  await native.wait('方向键重排曲目并保存', `(() => {
+    const saved = JSON.parse(localStorage.getItem('miraiMusic.localPlaylists.v1') || '[]')[0]
+    return saved?.tracks.map(track => track.title).join('|') === '试听下载样本|本机测试 WAV'
+  })()`)
+  await native.wait('重排后焦点回到移动曲目手柄', `document.activeElement?.matches('[data-panel="playlist"] .row-drag') &&
+    document.activeElement?.getAttribute('aria-label')?.includes('本机测试 WAV')`)
+  await native.evaluate(`(() => {
+    const rows = [...document.querySelectorAll('[data-panel="playlist"] .track-table-row')]
+    const data = new DataTransfer()
+    const handle = rows[0].querySelector('.row-drag')
+    handle.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: data }))
+    const rect = rows[1].getBoundingClientRect()
+    const y = rect.bottom - 2
+    rows[1].dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: data, clientY: y }))
+    rows[1].dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data, clientY: y }))
+    handle.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: data }))
+  })()`)
+  await native.wait('拖动排序恢复原顺序并保存', `(() => {
+    const saved = JSON.parse(localStorage.getItem('miraiMusic.localPlaylists.v1') || '[]')[0]
+    return saved?.tracks.map(track => track.title).join('|') === '本机测试 WAV|试听下载样本'
+  })()`)
+  console.log('通过本机 WAV 解码、授权选择取消、重新定位、队列收藏进度保持、试听下载原生 IPC、批量歌单和拖动排序')
 }
 
 // 从上传队列正常点播 WAV，核对播放器曲名、音量、切曲时钟与不兼容格式回退。

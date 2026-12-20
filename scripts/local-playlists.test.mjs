@@ -368,3 +368,43 @@ test('恢复时会用完整快照升级占位曲目，并过滤重复和损坏�
   assert.equal(store.tracks[index].catalog.metadataUnavailable, undefined)
   assert.equal(store.tracks[index].dur, 60)
 })
+
+test('自建歌单和歌单内曲目可重排并持久化顺序', async t => {
+  const memory = useMemoryStorage(t)
+  const { usePlayerStore } = await loadPlayerStore()
+  const first = usePlayerStore(createPinia())
+  const [a, b, c] = first.registerLocalTracks([
+    localRecord('a'.repeat(32), '第一首'),
+    localRecord('b'.repeat(32), '第二首'),
+    localRecord('c'.repeat(32), '第三首'),
+  ])
+  const p1 = first.createCustomPlaylist([a, b]).playlist
+  const p2 = first.createCustomPlaylist([c]).playlist
+  assert.equal(first.moveCustomPlaylist(1, 0).moved, true)
+  assert.deepEqual(
+    first.state.myLists.map(item => item.name),
+    [p2.name, p1.name]
+  )
+  assert.equal(first.moveCustomPlaylistTrack(p1.id, 0, 2).moved, true)
+  assert.deepEqual(p1.trackIndices, [b, a])
+  assert.equal(first.moveCustomPlaylistTrack(p1.id, 0, 1).moved, false)
+  assert.equal(first.moveCustomPlaylistTrack(p1.id, 9, 0).moved, false)
+  assert.equal(first.moveCustomPlaylist(9, 0).moved, false)
+  assert.deepEqual(p1.trackIndices, [b, a])
+  assert.deepEqual(
+    JSON.parse(memory.get(playlistsKey)).map(item => item.name),
+    [p2.name, p1.name]
+  )
+
+  const second = usePlayerStore(createPinia())
+  assert.deepEqual(
+    second.state.myLists.map(item => item.name),
+    [p2.name, p1.name]
+  )
+  assert.deepEqual(
+    second.state.myLists[1].trackIndices.map(index =>
+      second.tracks[index].title
+    ),
+    ['第二首', '第一首']
+  )
+})

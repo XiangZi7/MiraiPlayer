@@ -20,8 +20,21 @@ const props = defineProps<{
   active: boolean
   selectable?: boolean
   selected?: boolean
+  reorderable?: boolean
+  dragging?: boolean
+  dropBefore?: boolean
+  dropAfter?: boolean
 }>()
-const emit = defineEmits<{ play: []; select: [selected: boolean] }>()
+const emit = defineEmits<{
+  play: []
+  select: [selected: boolean]
+  reorderStart: [event: DragEvent]
+  reorderOver: [event: DragEvent]
+  reorderLeave: []
+  reorderDrop: [event: DragEvent]
+  reorderEnd: []
+  reorderStep: [step: -1 | 1]
+}>()
 const { state, tracks, controller } = usePlayer()
 const router = useRouter()
 const menu = useTemplateRef<InstanceType<typeof BaseContextMenu>>('menu')
@@ -140,8 +153,16 @@ function openMenu(event: MouseEvent | KeyboardEvent): void {
   <div
     ref="row"
     class="track-table-row grid min-w-0 items-center rounded-[12px]"
+    :class="{
+      dragging,
+      'drop-before': dropBefore,
+      'drop-after': dropAfter,
+    }"
     @keydown="openMenu"
     @contextmenu="openMenu"
+    @dragover="reorderable && emit('reorderOver', $event)"
+    @dragleave="reorderable && emit('reorderLeave')"
+    @drop="reorderable && emit('reorderDrop', $event)"
   >
     <div
       class="trow track-table-columns min-h-[52px] w-full items-center py-[7px] text-left text-[13px] text-inherit"
@@ -149,10 +170,63 @@ function openMenu(event: MouseEvent | KeyboardEvent): void {
         on: active,
         'cursor-pointer': playable,
         'has-selection': selectable,
+        'has-reorder': reorderable,
       }"
       :title="unavailableHint"
       @click="play"
     >
+      <!-- 拖动排序手柄支持指针拖放，也支持聚焦后上下方向键移动一位。 -->
+      <button
+        v-if="reorderable"
+        type="button"
+        class="row-drag grid cursor-grab place-items-center border-0 bg-transparent p-0 text-inherit opacity-[.35] hover:opacity-[.7] focus-visible:opacity-[.8] focus-visible:outline focus-visible:outline-white/70"
+        draggable="true"
+        :aria-label="`拖动排序《${track.title}》`"
+        :title="`拖动排序《${track.title}》，聚焦后可用上下方向键移动`"
+        @click.stop
+        @keydown.up.prevent.stop="emit('reorderStep', -1)"
+        @keydown.down.prevent.stop="emit('reorderStep', 1)"
+        @dragstart.stop="emit('reorderStart', $event)"
+        @dragend.stop="emit('reorderEnd')"
+      >
+        <svg
+          viewBox="0 0 24 24"
+          class="size-3.5"
+          fill="currentColor"
+          aria-hidden="true"
+        >
+          <circle
+            cx="9"
+            cy="6"
+            r="1.6"
+          />
+          <circle
+            cx="15"
+            cy="6"
+            r="1.6"
+          />
+          <circle
+            cx="9"
+            cy="12"
+            r="1.6"
+          />
+          <circle
+            cx="15"
+            cy="12"
+            r="1.6"
+          />
+          <circle
+            cx="9"
+            cy="18"
+            r="1.6"
+          />
+          <circle
+            cx="15"
+            cy="18"
+            r="1.6"
+          />
+        </svg>
+      </button>
       <!-- 批量选择列停止冒泡，勾选曲目不触发播放。 -->
       <span
         v-if="selectable"

@@ -359,6 +359,7 @@ watch(
     <slot
       v-else
       :indices="matches"
+      :filtered="!!keyword"
     />
   </div>
 </template>

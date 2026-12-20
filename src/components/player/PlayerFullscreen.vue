@@ -1272,6 +1272,13 @@ const dust = [
   text-shadow: none;
 }
 
+/* 时尚主歌词使用宋体风格字体，兼容 macOS 宋体-简与 Windows 宋体。 */
+.fs[data-lyric-theme='magazine'] .fs-lyrics:not(.lyrics-unavailable) :deep(.fl-o) {
+  font-family:
+    'Songti SC', 'SimSun', 'STSong', 'Noto Serif CJK SC', SimSun, serif;
+  letter-spacing: 0;
+}
+
 /* 手书用暖色笔画和较大的行距，字幕把唱词放到舞台中央。 */
 .fs[data-lyric-theme='ink'] {
   --lyric-unsung: rgb(255 228 200 / 46%);
