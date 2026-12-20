@@ -920,6 +920,26 @@ h1 .thin {
   grid-template-columns: 22px 28px minmax(0, 1.6fr) minmax(0, 1fr) 52px;
 }
 
+.track-table-columns.has-reorder {
+  grid-template-columns: 18px 28px minmax(0, 1.6fr) minmax(0, 1fr) 52px;
+}
+
+.track-table-columns.has-reorder.has-selection {
+  grid-template-columns: 18px 22px 28px minmax(0, 1.6fr) minmax(0, 1fr) 52px;
+}
+
+.track-table-row.dragging {
+  opacity: 0.35;
+}
+
+.track-table-row.drop-before {
+  box-shadow: inset 0 2px 0 rgb(255 255 255 / 90%);
+}
+
+.track-table-row.drop-after {
+  box-shadow: inset 0 -2px 0 rgb(255 255 255 / 90%);
+}
+
 .table-head {
   padding-inline-end: calc(
     var(--track-table-inset) + var(--track-table-actions)
@@ -2986,6 +3006,12 @@ input[type='range']::-moz-range-thumb {
   }
   .trow.has-selection {
     grid-template-columns: 22px minmax(0, 1fr) 48px;
+  }
+  .trow.has-reorder {
+    grid-template-columns: 18px minmax(0, 1fr) 48px;
+  }
+  .trow.has-reorder.has-selection {
+    grid-template-columns: 18px 22px minmax(0, 1fr) 48px;
   }
   .trow .num,
   .trow .alb {

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { toRef, toRefs } from 'vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
-import { computed, nextTick, watch, useTemplateRef } from 'vue'
+import { computed, nextTick, reactive, watch, useTemplateRef } from 'vue'
 import { useRouter } from 'vue-router'
 import { useEventListener } from '@vueuse/core'
 import type { Playlist } from '@/stores/player'
@@ -134,6 +134,56 @@ function remove(index: number): void {
     state.customPl = null
     controller()?.navigate('home')
   } else controller()?.render()
+}
+
+// 侧栏自建歌单拖动状态，记录来源行和落点前后。
+const playlistDrag = reactive({
+  source: null as number | null,
+  over: null as number | null,
+  after: false,
+})
+// 开始拖动侧栏自建歌单，编辑或删除确认期间不进入拖放。
+function startPlaylistDrag(event: DragEvent, index: number): void {
+  if (state._renaming >= 0 || state._delPl) return
+  playlistDrag.source = index
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData('text/plain', String(index))
+  }
+}
+// 按目标行中线标记歌单前插或后插，并允许浏览器触发 drop。
+function overPlaylist(event: DragEvent, index: number): void {
+  if (playlistDrag.source === null || playlistDrag.source === index) return
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  playlistDrag.over = index
+  playlistDrag.after = event.clientY - rect.top > rect.height / 2
+}
+// 取消拖动或离开时清除全部落点标记。
+function endPlaylistDrag(): void {
+  playlistDrag.source = null
+  playlistDrag.over = null
+  playlistDrag.after = false
+}
+// 完成侧栏歌单拖动排序并保存，失败时给出提示。
+function dropPlaylist(event: DragEvent, index: number): void {
+  event.preventDefault()
+  if (
+    playlistDrag.source === null ||
+    playlistDrag.source === index ||
+    playlistDrag.over !== index
+  )
+    return
+  const result = store.moveCustomPlaylist(
+    playlistDrag.source,
+    index + Number(playlistDrag.after)
+  )
+  endPlaylistDrag()
+  if (!result.moved) return
+  if (!result.saved)
+    notify('本地歌单未能保存，请检查本机存储空间或权限。', 'error')
+  controller()?.render()
 }
 // 侧栏增删行也会改变选中项的位置，待 DOM 更新后重新测量滑动高亮。
 watch(
@@ -304,6 +354,18 @@ const { page, customPl, playlistIdx, myLists, _renaming, _delPl, imported } =
         <div
           v-else
           class="plist-row flex items-center gap-[2px]"
+          :class="{
+            dragging: playlistDrag.source === index,
+            'drop-before':
+              playlistDrag.over === index && !playlistDrag.after,
+            'drop-after': playlistDrag.over === index && playlistDrag.after,
+          }"
+          draggable="true"
+          @dragstart="startPlaylistDrag($event, index)"
+          @dragover="overPlaylist($event, index)"
+          @dragleave="playlistDrag.over = null"
+          @dragend="endPlaylistDrag"
+          @drop="dropPlaylist($event, index)"
         >
           <BaseButton
             class="plist flex min-h-[40px] w-full items-center gap-[10px] rounded-[11px] border-none bg-transparent p-[7px_10px] text-left text-[13px] font-semibold text-inherit"
@@ -312,7 +374,46 @@ const { page, customPl, playlistIdx, myLists, _renaming, _delPl, imported } =
               on: page === 'playlist' && item.id && customPl?.id === item.id,
             }"
             @click="openCustom(item)"
+            ><span
+              class="pl-grip pointer-events-none grid w-[9px] flex-none place-items-center opacity-[.32]"
+              aria-hidden="true"
+              ><svg
+                viewBox="0 0 24 24"
+                class="size-3.5"
+                fill="currentColor"
+              >
+                <circle
+                  cx="9"
+                  cy="6"
+                  r="1.6"
+                />
+                <circle
+                  cx="15"
+                  cy="6"
+                  r="1.6"
+                />
+                <circle
+                  cx="9"
+                  cy="12"
+                  r="1.6"
+                />
+                <circle
+                  cx="15"
+                  cy="12"
+                  r="1.6"
+                />
+                <circle
+                  cx="9"
+                  cy="18"
+                  r="1.6"
+                />
+                <circle
+                  cx="15"
+                  cy="18"
+                  r="1.6"
+                /></svg></span
             ><img
+              draggable="false"
               decoding="async"
               loading="lazy"
               :src="item.cover || defaultCover"
@@ -386,5 +487,14 @@ const { page, customPl, playlistIdx, myLists, _renaming, _delPl, imported } =
       opacity 150ms ease,
       color 150ms ease;
   }
+}
+.plist-row.dragging {
+  opacity: 0.35;
+}
+.plist-row.drop-before {
+  box-shadow: inset 0 2px 0 rgb(255 255 255 / 85%);
+}
+.plist-row.drop-after {
+  box-shadow: inset 0 -2px 0 rgb(255 255 255 / 85%);
 }
 </style>

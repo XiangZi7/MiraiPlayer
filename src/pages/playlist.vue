@@ -11,6 +11,7 @@ import { catalogPageFreshnessMs } from '@/constants/music'
 import { formatTime } from '@/utils/format'
 import { currentKugouIdentity } from '@/services/player/kugou-account-playlists'
 import { isPlayableTrack } from '@/services/player/local-audio'
+import { notify } from '@/services/notification'
 import { shuffledOrder } from '@/services/player/shuffle'
 import { usePlayerStore } from '@/stores/player'
 
@@ -40,6 +41,13 @@ const importedPlaylist = computed(() =>
 )
 const localPlaylist = computed(() =>
   state.myLists.find(item => item.id === openId.value)
+)
+// 只有自建歌单在默认排序下允许拖动或键盘调整曲目顺序。
+const canReorder = computed(
+  () =>
+    !!localPlaylist.value &&
+    (state.sorts.pl ?? 'def') === 'def' &&
+    !state.customPl?.localCopy
 )
 const syncedId = computed(() =>
   importedPlaylist.value?.localCopy ? undefined : importedPlaylist.value?.id
@@ -141,6 +149,15 @@ function playShuffled(): void {
   if (state.customPl?.localCopy) controller()?.playOrderedTracks(order, 0)
   else controller()?.playTracks(order, order[0]!)
 }
+
+// 调整自建歌单内的曲目顺序并保留到本地存储，失败时给出提示。
+function movePlaylistTrack(from: number, to: number): void {
+  const playlist = localPlaylist.value
+  if (!playlist?.id) return
+  const result = store.moveCustomPlaylistTrack(playlist.id, from, to)
+  if (result.moved && !result.saved)
+    notify('本地歌单未能保存，请检查本机存储空间或权限。', 'error')
+}
 </script>
 
 <template>
@@ -197,12 +214,13 @@ function playShuffled(): void {
           >重新同步</BaseButton
         >
       </template>
-      <template #default="{ indices }">
+      <template #default="{ indices, filtered }">
         <TrackList
           ref="list"
           :indices="indices"
           :play-as-queue="!!imported"
           :preserve-occurrences="!!state.customPl?.localCopy"
+          :reorderable="canReorder && !filtered"
           :empty="
             sync.pending
               ? '正在读取歌单…'
@@ -213,6 +231,7 @@ function playShuffled(): void {
                   : undefined
           "
           list-key="pl"
+          @reorder="movePlaylistTrack"
         />
       </template>
     </PlaylistLayout>

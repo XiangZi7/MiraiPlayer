@@ -1263,6 +1263,58 @@ export const usePlayerStore = defineStore('player', () => {
     return { removed: true, saved: saveLocalPlaylists() }
   }
 
+  // 按拖放插入位置移动自建歌单内曲目，保留其余顺序并保存。
+  function moveCustomPlaylistTrack(
+    id: string,
+    from: number,
+    to: number
+  ): { moved: boolean; saved: boolean } {
+    const playlist = state.myLists.find(item => item.id === id)
+    const indices = playlist?.trackIndices
+    if (
+      !isLocalPlaylistId(id) ||
+      !playlist ||
+      !indices ||
+      !Number.isInteger(from) ||
+      from < 0 ||
+      from >= indices.length
+    )
+      return { moved: false, saved: true }
+    let target = Number.isInteger(to) ? to : from
+    if (target > from) target--
+    const [trackIndex] = indices.splice(from, 1)
+    target = Math.max(0, Math.min(indices.length, target))
+    if (target === from) {
+      indices.splice(from, 0, trackIndex!)
+      return { moved: false, saved: true }
+    }
+    indices.splice(target, 0, trackIndex!)
+    return { moved: true, saved: saveLocalPlaylists() }
+  }
+
+  // 按拖放插入位置移动侧栏自建歌单顺序并保存。
+  function moveCustomPlaylist(
+    from: number,
+    to: number
+  ): { moved: boolean; saved: boolean } {
+    if (
+      !Number.isInteger(from) ||
+      from < 0 ||
+      from >= state.myLists.length
+    )
+      return { moved: false, saved: true }
+    let target = Number.isInteger(to) ? to : from
+    if (target > from) target--
+    const [playlist] = state.myLists.splice(from, 1)
+    target = Math.max(0, Math.min(state.myLists.length, target))
+    if (target === from) {
+      state.myLists.splice(from, 0, playlist!)
+      return { moved: false, saved: true }
+    }
+    state.myLists.splice(target, 0, playlist!)
+    return { moved: true, saved: saveLocalPlaylists() }
+  }
+
   return {
     state,
     tracks,
@@ -1287,6 +1339,8 @@ export const usePlayerStore = defineStore('player', () => {
     removeCustomPlaylist,
     addTracksToCustomPlaylist,
     removeTrackFromCustomPlaylist,
+    moveCustomPlaylistTrack,
+    moveCustomPlaylist,
   }
 })
 
