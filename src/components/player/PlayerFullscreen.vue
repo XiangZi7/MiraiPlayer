@@ -1272,11 +1272,12 @@ const dust = [
   text-shadow: none;
 }
 
-/* 时尚主歌词使用宋体风格字体，兼容 macOS 宋体-简与 Windows 宋体。 */
-.fs[data-lyric-theme='magazine'] .fs-lyrics:not(.lyrics-unavailable) :deep(.fl-o) {
+/* 时尚、字幕、对话舞台的歌词使用宋体风格字体，手书保留手写字体。 */
+.fs:not([data-lyric-theme='ink'])
+  .fs-lyrics:not(.lyrics-unavailable)
+  :deep(.fl-line) {
   font-family:
     'Songti SC', 'SimSun', 'STSong', 'Noto Serif CJK SC', SimSun, serif;
-  letter-spacing: 0;
 }
 
 /* 手书用暖色笔画和较大的行距，字幕把唱词放到舞台中央。 */
