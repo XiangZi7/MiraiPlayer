@@ -105,12 +105,32 @@ function openMenu(event: MouseEvent | KeyboardEvent): void {
   const trigger =
     control ?? row.value?.querySelector<HTMLButtonElement>('button:enabled')
   if (!trigger) return
+  const container = row.value?.parentElement
+  const position = row.value && container
+    ? Array.from(container.children).indexOf(row.value)
+    : -1
   menu.value.open(event, {
     label: `《${props.track.title}》的操作`,
     sections: sections(props.track, () => emit('play')),
     trigger,
     toggleTrigger:
       row.value?.querySelector<HTMLButtonElement>('.context-trigger'),
+    fallbackFocus: () => {
+      if (!container) return null
+      const rows = Array.from(container.children).filter(
+        (child): child is HTMLElement =>
+          child instanceof HTMLElement &&
+          child.matches('.track-table-row')
+      )
+      const neighbor = rows[Math.min(Math.max(position, 0), rows.length - 1)]
+      return (
+        neighbor?.querySelector<HTMLButtonElement>(
+          '.context-trigger:not(:disabled)'
+        ) ??
+        neighbor ??
+        container
+      )
+    },
   })
 }
 </script>

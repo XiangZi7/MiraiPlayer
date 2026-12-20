@@ -35,7 +35,7 @@ export function useTrackContext() {
     registerCatalogTracks,
     toggleFavorite,
     createCustomPlaylist,
-    addTrackToCustomPlaylist,
+    addTracksToCustomPlaylist,
     removeTrackFromCustomPlaylist,
   } = usePlayerStore()
   const router = useRouter()
@@ -169,6 +169,16 @@ export function useTrackContext() {
     ])[0]
   }
 
+  // 本地歌单写入或校验失败时给出明确提示，避免成功文案覆盖错误。
+  function reportPlaylistFailure(
+    reason: 'storage' | 'limit' | 'unsupported' | undefined
+  ): void {
+    if (reason === 'limit') notify('本地歌单数量或曲目数已达上限。', 'error')
+    else if (reason === 'unsupported')
+      notify('这首曲目无法保存到本地歌单。', 'error')
+    else notify('本地歌单未能保存，请检查本机存储空间或权限。', 'error')
+  }
+
   // 把当前曲目加入已有或新建的本地自建歌单，未入库的在线曲目先登记再保存。
   function addToCustomPlaylist(track: SourceTrack, playlistId?: string): void {
     const target = resolveTrack(track)
@@ -177,16 +187,29 @@ export function useTrackContext() {
       return
     }
     if (!playlistId) {
-      const playlist = createCustomPlaylist(target)
-      notify(`已添加到《${playlist.name}》`)
+      const result = createCustomPlaylist(target)
+      if (!result.playlist || !result.saved) {
+        reportPlaylistFailure(result.reason)
+        return
+      }
+      notify(`已添加到《${result.playlist.name}》`)
       return
     }
     const playlist = state.myLists.find(item => item.id === playlistId)
     if (!playlist) return
-    const result = addTrackToCustomPlaylist(playlistId, target)
-    if (result === 'added') notify(`已添加到《${playlist.name}》`)
-    else if (result === 'existing') notify(`《${playlist.name}》中已有这首歌`)
-    else notify('无法添加到歌单，请重试。', 'error')
+    const result = addTracksToCustomPlaylist(playlistId, [target])
+    if (!result) return
+    if (result.added && result.saved) {
+      notify(`已添加到《${playlist.name}》`)
+    } else if (!result.saved) {
+      reportPlaylistFailure(result.reason)
+    } else if (result.skipped) {
+      reportPlaylistFailure(result.reason ?? 'unsupported')
+    } else if (result.existing) {
+      notify(`《${playlist.name}》中已有这首歌`)
+    } else {
+      notify('无法添加到歌单，请重试。', 'error')
+    }
   }
 
   // 队列菜单绑定一个真实位置，曲目移走或队列替换后旧操作失效。
@@ -322,7 +345,9 @@ export function useTrackContext() {
       })
     }
     // 本地自建歌单入口：可加入已有歌单或新建歌单，已加入项展示勾选状态。
-    const customPlaylists: ContextMenuEntry[] = state.myLists.flatMap(item => {
+    const customPlaylists: ContextMenuEntry[] = (
+      state.myLists ?? []
+    ).flatMap(item => {
       const id = item.id
       if (!id) return []
       const included =
@@ -347,9 +372,10 @@ export function useTrackContext() {
     })
     // 当前打开自建歌单时，提供将本行曲目从歌单移除的入口。
     const playlistEdits: ContextMenuEntry[] = []
-    const activeCustom = state.customPl
-      ? state.myLists.find(item => item.id === state.customPl?.id)
-      : undefined
+    const activeCustom =
+      state.page === 'playlist' && state.customPl
+        ? (state.myLists ?? []).find(item => item.id === state.customPl?.id)
+        : undefined
     if (
       activeCustom?.id &&
       index >= 0 &&
@@ -362,11 +388,14 @@ export function useTrackContext() {
         danger: true,
         action: () => {
           const target = findTrack(track)
-          if (
-            target >= 0 &&
-            removeTrackFromCustomPlaylist(activeCustom.id!, target)
+          if (target < 0) return
+          const result = removeTrackFromCustomPlaylist(
+            activeCustom.id!,
+            target
           )
-            notify(`已从《${activeCustom.name}》移除`)
+          if (!result.removed) return
+          if (result.saved) notify(`已从《${activeCustom.name}》移除`)
+          else reportPlaylistFailure('storage')
         },
       })
     }

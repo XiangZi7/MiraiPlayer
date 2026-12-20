@@ -1160,7 +1160,7 @@ try {
   await Promise.all([mkdir(resolve('.tmp'), { recursive: true }), mkdir(outputDir, { recursive: true })])
   const profile = await mkdtemp(resolve('.tmp/library-playlists-edge-'))
   browser = spawn(process.env.MIRAI_TEST_BROWSER || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', [
-    '--headless=new', '--no-first-run', '--disable-background-networking', '--disable-gpu',
+    '--headless=new', '--mute-audio', '--no-first-run', '--disable-background-networking', '--disable-gpu',
     '--disable-features=SpareRendererForSitePerProcess', '--remote-debugging-pipe',
     '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--user-data-dir=' + profile, 'about:blank',
   ], { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] })
@@ -2482,7 +2482,38 @@ async function checkLocalAudio() {
   await native.click(control('播放试听《试听下载样本》'))
   await native.wait('试听下载仍由同一音频元素播放', `${media}?.src.endsWith('/' + 'b'.repeat(32)) && !${media}.paused`)
   assert.deepEqual(await native.evaluate('window.localAudioIpc.opens'), [localId, localId, 'b'.repeat(32)])
-  console.log('通过本机 WAV 解码、授权选择取消、重新定位、队列收藏进度保持和试听下载原生 IPC')
+  await native.evaluate('location.hash = "/upload"')
+  await native.wait('本地曲目页展示批量选择栏', `!!document.querySelector('[data-local-selection-bar]') &&
+    document.querySelector('[data-local-selected-count]')?.textContent.includes('已选 0 首')`)
+  await native.click(select('[data-local-select-all]'))
+  await native.wait('全选勾选本机曲目', `document.querySelector('[data-local-selected-count]')?.textContent.includes('已选 2 首') &&
+    document.querySelector('[data-local-selection-bar] input[type=checkbox]')?.checked`)
+  await native.click(select('[data-local-selection-bar] .choice-trigger'))
+  await native.wait('批量菜单展示新建歌单入口', `(() => {
+    const item = document.querySelector('[data-choice="__new_playlist__"]')
+    return item?.getAttribute('role') === 'menuitem' && !item.hasAttribute('aria-checked')
+  })()`)
+  await native.click(select('[data-choice="__new_playlist__"]'))
+  await native.wait('批量新建歌单并持久化选中曲目', `(() => {
+    const saved = JSON.parse(localStorage.getItem('miraiMusic.localPlaylists.v1') || '[]')
+    return saved.length === 1 && saved[0].name === '新建歌单 1' && saved[0].tracks.length === 2 &&
+      saved[0].tracks.some(track => track.title === '本机测试 WAV') &&
+      document.querySelector('[data-local-selected-count]')?.textContent.includes('已选 0 首')
+  })()`)
+  await native.hover(select('.sidebar .plist-row [data-custom]'))
+  await native.click(select('.sidebar .plist-row [data-custom]'))
+  await native.wait('批量添加结果可在自建歌单打开', `decodeURIComponent(location.hash).includes('playlist=custom:') &&
+    document.querySelector('[data-panel="playlist"]')?.textContent.includes('新建歌单 1') &&
+    !!${control('播放《本机测试 WAV》', select('[data-panel="playlist"]'))}`)
+  await native.click(
+    "document.querySelectorAll('[data-panel=\"playlist\"] .track-table-row .context-trigger')[1]"
+  )
+  await native.wait('自建歌单曲目菜单提供移除入口', `!!document.querySelector('.context-menu [data-action="remove-from-playlist"]')`)
+  await native.click(select('.context-menu [data-action="remove-from-playlist"]'))
+  await native.wait('移除曲目后保存并恢复焦点', `document.querySelectorAll('[data-panel="playlist"] .track-table-row').length === 1 &&
+    document.activeElement?.matches('.track-table-row .context-trigger') &&
+    JSON.parse(localStorage.getItem('miraiMusic.localPlaylists.v1') || '[]')[0]?.tracks.length === 1`)
+  console.log('通过本机 WAV 解码、授权选择取消、重新定位、队列收藏进度保持、试听下载原生 IPC 和批量歌单添加')
 }
 
 // 从上传队列正常点播 WAV，核对播放器曲名、音量、切曲时钟与不兼容格式回退。

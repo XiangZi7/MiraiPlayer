@@ -129,6 +129,15 @@ function setTrackSelected(index: number, selected: boolean): void {
   if (selected) view.selected.add(index)
   else view.selected.delete(index)
 }
+// 本地歌单写入或校验失败时给出明确提示，避免成功文案覆盖错误。
+function notifyPlaylistFailure(
+  reason: 'storage' | 'limit' | 'unsupported' | undefined
+): void {
+  if (reason === 'limit') notify('本地歌单数量或曲目数已达上限。', 'error')
+  else if (reason === 'unsupported')
+    notify('网页临时文件或手动登记曲目无法保存到本地歌单。', 'error')
+  else notify('本地歌单未能保存，请检查本机存储空间或权限。', 'error')
+}
 // 把当前勾选的曲目批量加入已有歌单或新建歌单，完成后清空选择。
 function addSelectedToPlaylist(value: string): void {
   const indices = matchingIndices.value.filter(index =>
@@ -136,21 +145,42 @@ function addSelectedToPlaylist(value: string): void {
   )
   if (!indices.length) return
   if (value === NEW_PLAYLIST) {
-    const playlist = createCustomPlaylist(indices)
-    notify(`已添加 ${indices.length} 首到《${playlist.name}》`)
-  } else {
-    const playlist = state.myLists.find(item => item.id === value)
-    if (!playlist) return
-    const result = addTracksToCustomPlaylist(value, indices)
-    if (!result) return
-    if (result.added)
-      notify(
-        `已添加 ${result.added} 首到《${playlist.name}》` +
-          (result.existing ? `，${result.existing} 首已存在` : '')
-      )
-    else notify(`所选的 ${result.existing} 首已在《${playlist.name}》中`)
+    const result = createCustomPlaylist(indices)
+    if (!result.playlist || !result.saved) {
+      notifyPlaylistFailure(result.reason)
+      return
+    }
+    notify(
+      `已添加 ${result.playlist.count} 首到《${result.playlist.name}》` +
+        (result.skipped ? `，跳过 ${result.skipped} 首无法保存的曲目` : '')
+    )
+    view.selected.clear()
+    return
   }
-  view.selected.clear()
+  const playlist = state.myLists.find(item => item.id === value)
+  if (!playlist) return
+  const result = addTracksToCustomPlaylist(value, indices)
+  if (!result) return
+  if (!result.saved) {
+    notifyPlaylistFailure(result.reason)
+    return
+  }
+  if (result.added) {
+    notify(
+      `已添加 ${result.added} 首到《${playlist.name}》` +
+        (result.existing ? `，${result.existing} 首已存在` : '') +
+        (result.skipped ? `，跳过 ${result.skipped} 首无法保存的曲目` : '') +
+        (result.reason === 'limit' ? '（已达到曲目上限）' : '')
+    )
+    view.selected.clear()
+  } else if (result.skipped) {
+    notifyPlaylistFailure(result.reason ?? 'unsupported')
+  } else if (result.existing) {
+    notify(`所选的 ${result.existing} 首已在《${playlist.name}》中`)
+    view.selected.clear()
+  } else {
+    notify('无法添加到歌单，请重试。', 'error')
+  }
 }
 
 // 清空筛选时把键盘焦点交还给输入框。
@@ -458,6 +488,7 @@ onActivated(() => refreshLocalFiles())
           label="选择歌单"
           display-value="添加到歌单"
           value=""
+          action-menu
           :options="playlistOptions"
           :enabled="selectedCount > 0"
           :motion="state.settings.motion"

@@ -9,8 +9,8 @@ export interface SavedLocalPlaylist {
 
 const localPlaylistsKey = 'miraiMusic.localPlaylists.v1'
 const playlistId = /^custom:[\da-f-]{36}$/
-const maxPlaylists = 200
-const maxPlaylistTracks = 5000
+export const maxLocalPlaylists = 200
+export const maxLocalPlaylistTracks = 5000
 
 // 生成与平台曲目编号独立的本地歌单地址，地址在重命名后保持不变。
 export function createLocalPlaylistId(): string {
@@ -29,25 +29,30 @@ export function readLocalPlaylists(): SavedLocalPlaylist[] {
     if (!text) return []
     const saved: unknown = JSON.parse(text)
     if (!Array.isArray(saved)) return []
-    return saved.slice(0, maxPlaylists).flatMap(value => {
+    const result: SavedLocalPlaylist[] = []
+    const seen = new Set<string>()
+    for (const value of saved) {
+      if (result.length >= maxLocalPlaylists) break
       if (!value || typeof value !== 'object' || Array.isArray(value))
-        return []
+        continue
       const item = value as Record<string, unknown>
-      if (!isLocalPlaylistId(item.id)) return []
-      if (typeof item.name !== 'string' || !item.name.trim()) return []
-      if (!Array.isArray(item.tracks)) return []
-      const tracks = item.tracks
-        .slice(0, maxPlaylistTracks)
-        .map(saveableTrack)
-        .filter((track): track is SourceTrack => !!track)
-      return [
-        {
-          id: item.id,
-          name: item.name.trim().slice(0, 60),
-          tracks,
-        },
-      ]
-    })
+      if (!isLocalPlaylistId(item.id) || seen.has(item.id)) continue
+      if (typeof item.name !== 'string' || !item.name.trim()) continue
+      if (!Array.isArray(item.tracks)) continue
+      const tracks: SourceTrack[] = []
+      for (const entry of item.tracks) {
+        if (tracks.length >= maxLocalPlaylistTracks) break
+        const track = saveableTrack(entry)
+        if (track) tracks.push(track)
+      }
+      seen.add(item.id)
+      result.push({
+        id: item.id,
+        name: item.name.trim().slice(0, 60),
+        tracks,
+      })
+    }
+    return result
   } catch {
     return []
   }

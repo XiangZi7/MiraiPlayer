@@ -20,6 +20,7 @@ import {
   refreshCatalogAccount,
 } from '@/services/player/catalog-account-session'
 import { firstTrackIndices } from '@/services/player/library'
+import { notify } from '@/services/notification'
 const { state, tracks, controller, requestPlaylistRemoval } = usePlayer()
 const store = usePlayerStore()
 const { t } = useI18n()
@@ -75,9 +76,17 @@ function openCustom(item: Playlist): void {
   controller()?.navigate('playlist', state.playlistIdx, false, path)
 }
 
-// 新建本地自建歌单并立即保存，分配合独立于名称与顺序的稳定地址后打开。
+// 新建本地自建歌单并立即保存，分配独立于名称与顺序的稳定地址后打开。
 function createPlaylist(): void {
-  openCustom(store.createCustomPlaylist())
+  const result = store.createCustomPlaylist()
+  if (result.playlist) openCustom(result.playlist)
+  if (!result.saved)
+    notify(
+      result.reason === 'limit'
+        ? '本地歌单数量已达上限。'
+        : '本地歌单未能保存，请检查本机存储空间或权限。',
+      'error'
+    )
 }
 // 编辑歌单后聚焦名称输入框，不重新生成侧栏 DOM。
 async function rename(index: number): Promise<void> {
@@ -94,7 +103,11 @@ function save(index: number, event: Event): void {
   const row = (event.currentTarget as HTMLElement).closest('.plist-edit')
   const name = row?.querySelector('input')?.value.trim()
   const item = state.myLists[index]
-  if (name && item?.id) store.renameCustomPlaylist(item.id, name)
+  if (name && item?.id) {
+    const result = store.renameCustomPlaylist(item.id, name)
+    if (result.renamed && !result.saved)
+      notify('本地歌单未能保存，请检查本机存储空间或权限。', 'error')
+  }
   state._renaming = -1
   controller()?.render()
 }
@@ -111,7 +124,10 @@ function remove(index: number): void {
   const opened =
     router.currentRoute.value.path === '/playlist' &&
     router.currentRoute.value.query.playlist === item.id
-  if (!store.removeCustomPlaylist(item.id)) return
+  const result = store.removeCustomPlaylist(item.id)
+  if (!result.removed) return
+  if (!result.saved)
+    notify('本地歌单未能保存，请检查本机存储空间或权限。', 'error')
   state._delPl = null
   state._renaming = -1
   if (opened) {

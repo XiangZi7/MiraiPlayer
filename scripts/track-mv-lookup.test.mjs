@@ -48,14 +48,29 @@ async function loadLookup() {
     '@/services/player/catalog': dataModule('export const catalogMvId = ({ mvId }) => /^[1-9]\\d{0,19}$/.test(mvId) ? mvId : undefined'),
     '@/services/player/local-audio': dataModule('export const isPlayableTrack = track => !!track?.catalog || track?.localAudio?.available === true'),
     '@/services/player/preferences': dataModule('export const catalogPlaybackKey = song => [song.platform, song.id, song.kugouAlbumAudioId].join(":")'),
-    '@/stores/player': dataModule('export const usePlayerStore = () => ({})'),
+    '@/stores/player': dataModule(
+      'export const usePlayerStore = () => ({ ' +
+        'createCustomPlaylist: () => ({ saved: true, skipped: 0 }), ' +
+        'addTracksToCustomPlaylist: () => ({ added: 1, existing: 0, skipped: 0, saved: true }), ' +
+        'removeTrackFromCustomPlaylist: () => ({ removed: true, saved: true }) })'
+    ),
   })
   return { ...await import(api), ...await import(context) }
 }
 
 // 为每个测试提供独立的列表、路由和请求记录。
 function setup(useTrackContext) {
-  const state = reactive({ page: 'search', searchKind: 'tracks', searchPlatform: 'netease', queryRevision: 1, queue: [0], liked: {}, idx: 0 })
+  const state = reactive({
+    page: 'search',
+    searchKind: 'tracks',
+    searchPlatform: 'netease',
+    queryRevision: 1,
+    queue: [0],
+    liked: {},
+    idx: 0,
+    myLists: [],
+    customPl: null,
+  })
   const fixture = {
     HttpError,
     calls: [],
@@ -174,4 +189,38 @@ test('切换菜单、路由、搜索、队列、发行版、Escape 与卸载都�
     assert.deepEqual(fixture.notices, [], mode)
     owner.stop()
   }
+})
+
+test('仅当前自建歌单页提供移除入口，切到其他页面后菜单恢复', async () => {
+  const { useTrackContext } = await loadLookup()
+  const context = setup(useTrackContext)
+  const { fixture, owner, state } = context
+  const track = song()
+  fixture.player.tracks.push(track)
+  state.myLists = [
+    {
+      id: 'custom:11111111-1111-4111-8111-111111111111',
+      name: '我的歌单',
+      source: '本地自建',
+      count: 1,
+      trackIndices: [0],
+    },
+  ]
+  state.customPl = state.myLists[0]
+  state.page = 'playlist'
+  const removeEntry = () =>
+    context
+      .sections(track, () => {})
+      .flat()
+      .find(entry => entry.id === 'remove-from-playlist')
+  assert.ok(removeEntry())
+  state.page = 'search'
+  assert.equal(removeEntry(), undefined)
+  assert.ok(
+    context
+      .sections(track, () => {})
+      .flat()
+      .some(entry => entry.id === 'add-to-new-playlist')
+  )
+  owner.stop()
 })

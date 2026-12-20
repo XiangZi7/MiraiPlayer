@@ -154,6 +154,7 @@ defineExpose({ playFirst, playShuffled })
     >
       <div
         data-vue-tracklist
+        tabindex="-1"
         :class="{ 'flex min-h-0 flex-1 flex-col overflow-y-auto': fitHeight }"
       >
         <!-- 满页平分剩余高度，短页保持原始行高，不把空白留在满页末尾。 -->

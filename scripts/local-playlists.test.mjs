@@ -58,7 +58,9 @@ function useMemoryStorage(t) {
 
 const localId = 'a'.repeat(32)
 const otherLocalId = 'b'.repeat(32)
+const thirdLocalId = 'c'.repeat(32)
 const playlistsKey = 'miraiMusic.localPlaylists.v1'
+const preferencesKey = 'miraiMusic.preferences.v1'
 
 function localRecord(id, title) {
   return {
@@ -74,6 +76,20 @@ function localRecord(id, title) {
   }
 }
 
+function catalogRecord(id, title, extra = {}) {
+  return {
+    id,
+    platform: 'netease',
+    title,
+    artists: ['在线歌手'],
+    album: '在线专辑',
+    durationMs: 120_000,
+    coverUrl: null,
+    sourceUrl: `https://music.163.com/song?id=${id}`,
+    ...extra,
+  }
+}
+
 test('自建歌单可加入本地曲目和在线曲目，重命名并在重启后恢复', async t => {
   const memory = useMemoryStorage(t)
   const { usePlayerStore } = await loadPlayerStore()
@@ -82,30 +98,21 @@ test('自建歌单可加入本地曲目和在线曲目，重命名并在重启�
     localRecord(localId, '本地歌曲'),
   ])
   const [catalogIndex] = first.registerCatalogTracks([
-    {
-      id: '123',
-      platform: 'netease',
-      title: '在线歌曲',
-      artists: ['在线歌手'],
-      album: '在线专辑',
-      durationMs: 120_000,
-      coverUrl: null,
-      sourceUrl: 'https://music.163.com/song?id=123',
-    },
+    catalogRecord('123', '在线歌曲'),
   ])
-  const playlist = first.createCustomPlaylist(localIndex)
+  const created = first.createCustomPlaylist(localIndex)
+  assert.equal(created.saved, true)
+  const playlist = created.playlist
   assert.match(playlist.id, /^custom:/)
   assert.equal(playlist.count, 1)
-  assert.equal(
-    first.addTrackToCustomPlaylist(playlist.id, catalogIndex),
-    'added'
-  )
-  assert.equal(
-    first.addTrackToCustomPlaylist(playlist.id, catalogIndex),
-    'existing'
-  )
+  const added = first.addTracksToCustomPlaylist(playlist.id, [catalogIndex])
+  assert.equal(added.added, 1)
+  assert.equal(added.saved, true)
+  const existing = first.addTracksToCustomPlaylist(playlist.id, [catalogIndex])
+  assert.equal(existing.added, 0)
+  assert.equal(existing.existing, 1)
   assert.equal(playlist.count, 2)
-  assert.equal(first.renameCustomPlaylist(playlist.id, '通勤歌单'), true)
+  assert.equal(first.renameCustomPlaylist(playlist.id, '通勤歌单').saved, true)
   assert.deepEqual(
     JSON.parse(memory.get(playlistsKey)).map(item => [
       item.name,
@@ -129,10 +136,7 @@ test('自建歌单可加入本地曲目和在线曲目，重命名并在重启�
     second.tracks[restored.trackIndices[0]].localAudio.localId,
     localId
   )
-  assert.equal(
-    second.tracks[restored.trackIndices[1]].catalog.id,
-    '123'
-  )
+  assert.equal(second.tracks[restored.trackIndices[1]].catalog.id, '123')
 })
 
 test('自建歌单可移除曲目和删除，损坏条目不会阻止启动', async t => {
@@ -143,15 +147,18 @@ test('自建歌单可移除曲目和删除，损坏条目不会阻止启动', as
     localRecord(localId, '第一首'),
     localRecord(otherLocalId, '第二首'),
   ])
-  const playlist = first.createCustomPlaylist(firstIndex)
-  assert.equal(first.addTrackToCustomPlaylist(playlist.id, secondIndex), 'added')
+  const playlist = first.createCustomPlaylist(firstIndex).playlist
   assert.equal(
-    first.removeTrackFromCustomPlaylist(playlist.id, firstIndex),
+    first.addTracksToCustomPlaylist(playlist.id, [secondIndex]).added,
+    1
+  )
+  assert.equal(
+    first.removeTrackFromCustomPlaylist(playlist.id, firstIndex).removed,
     true
   )
   assert.equal(playlist.count, 1)
   assert.deepEqual(playlist.trackIndices, [secondIndex])
-  assert.equal(first.removeCustomPlaylist(playlist.id), true)
+  assert.equal(first.removeCustomPlaylist(playlist.id).removed, true)
   assert.equal(first.state.myLists.length, 0)
   assert.deepEqual(JSON.parse(memory.get(playlistsKey)), [])
 
@@ -198,15 +205,20 @@ test('批量新建和批量添加自建歌单会去重且保存到本地', async
     localRecord('b'.repeat(32), '第二首'),
     localRecord('c'.repeat(32), '第三首'),
   ])
-  const playlist = first.createCustomPlaylist([a, b, a])
+  const created = first.createCustomPlaylist([a, b, a])
+  assert.equal(created.saved, true)
+  const playlist = created.playlist
   assert.equal(playlist.count, 2)
   assert.deepEqual(playlist.trackIndices, [a, b])
-  assert.deepEqual(
-    first.addTracksToCustomPlaylist(playlist.id, [b, c, 999999]),
-    { added: 1, existing: 1 }
-  )
+  assert.deepEqual(first.addTracksToCustomPlaylist(playlist.id, [b, c, 999999]), {
+    added: 1,
+    existing: 1,
+    skipped: 1,
+    saved: true,
+    reason: 'unsupported',
+  })
   assert.equal(playlist.count, 3)
-  assert.equal(first.addTrackToCustomPlaylist(playlist.id, 999999), 'missing')
+  assert.equal(first.addTracksToCustomPlaylist('custom:none', [a]), undefined)
   assert.deepEqual(
     JSON.parse(memory.get(playlistsKey))[0].tracks.map(track => track.title),
     ['第一首', '第二首', '第三首']
@@ -219,5 +231,140 @@ test('批量新建和批量添加自建歌单会去重且保存到本地', async
     restored.trackIndices.map(index => second.tracks[index].title),
     ['第一首', '第二首', '第三首']
   )
-  assert.equal(second.addTracksToCustomPlaylist('custom:none', [a]), undefined)
+})
+
+test('不可保存曲目会被跳过，写入失败时返回明确的保存状态', async t => {
+  const memory = useMemoryStorage(t)
+  const { usePlayerStore } = await loadPlayerStore()
+  const first = usePlayerStore(createPinia())
+  const [localIndex] = first.registerLocalTracks([
+    localRecord(localId, '本地歌曲'),
+  ])
+  const [browserIndex] = first.registerLocalTracks([
+    {
+      ...localRecord('browser-1', '网页临时文件'),
+      available: true,
+    },
+  ])
+  const manualIndex = first.tracks.push({
+    title: '手动登记',
+    artist: '未知歌手',
+    album: '—',
+    dur: 0,
+    cover: '/images/music-placeholder.svg',
+    q: '手动登记',
+    glow: 'rgba(110,140,255,.55)',
+    mine: true,
+  }) - 1
+  const rejected = first.createCustomPlaylist([browserIndex])
+  assert.equal(rejected.playlist, undefined)
+  assert.equal(rejected.saved, false)
+  assert.equal(rejected.reason, 'unsupported')
+  assert.equal(rejected.skipped, 1)
+  assert.equal(first.state.myLists.length, 0)
+
+  const mixed = first.createCustomPlaylist([
+    localIndex,
+    browserIndex,
+    manualIndex,
+  ])
+  assert.equal(mixed.playlist.count, 1)
+  assert.equal(mixed.saved, true)
+  assert.equal(mixed.skipped, 2)
+  assert.deepEqual(
+    JSON.parse(memory.get(playlistsKey))[0].tracks.map(track => track.title),
+    ['本地歌曲']
+  )
+  const rejectedAdd = first.addTracksToCustomPlaylist(mixed.playlist.id, [
+    browserIndex,
+    manualIndex,
+  ])
+  assert.equal(rejectedAdd.added, 0)
+  assert.equal(rejectedAdd.skipped, 2)
+  assert.equal(rejectedAdd.reason, 'unsupported')
+
+  const originalSetItem = globalThis.localStorage.setItem
+  globalThis.localStorage.setItem = () => {
+    throw new Error('quota exceeded')
+  }
+  const failed = first.addTracksToCustomPlaylist(mixed.playlist.id, [
+    first.registerLocalTracks([localRecord(otherLocalId, '另一首')])[0],
+  ])
+  assert.equal(failed.added, 1)
+  assert.equal(failed.saved, false)
+  assert.equal(failed.reason, 'storage')
+  const failedCreate = first.createCustomPlaylist()
+  assert.equal(failedCreate.saved, false)
+  assert.equal(failedCreate.reason, 'storage')
+  globalThis.localStorage.setItem = originalSetItem
+})
+
+test('恢复时会用完整快照升级占位曲目，并过滤重复和损坏记录', async t => {
+  const memory = useMemoryStorage(t)
+  memory.set(
+    preferencesKey,
+    JSON.stringify({
+      version: 1,
+      settings: {},
+      catalogTracks: [
+        {
+          title: '占位标题',
+          artist: '未知歌手',
+          album: '—',
+          dur: 0,
+          cover: '/images/music-placeholder.svg',
+          q: '网易云音乐',
+          glow: 'rgba(110,140,255,.55)',
+          catalog: {
+            platform: 'netease',
+            id: '777',
+            sourceUrl: 'https://music.163.com/song?id=777',
+            metadataUnavailable: true,
+          },
+        },
+      ],
+      localTracks: [],
+    })
+  )
+  const invalid = Array.from({ length: 200 }, () => ({
+    id: 'bad',
+    name: '损坏',
+    tracks: [],
+  }))
+  const duplicateId = 'custom:11111111-1111-4111-8111-111111111111'
+  const saved = [
+    ...invalid,
+    {
+      id: duplicateId,
+      name: '先出现的歌单',
+      tracks: [
+        {
+          title: '完整标题',
+          artist: '在线歌手',
+          artists: ['在线歌手'],
+          album: '在线专辑',
+          dur: 60,
+          cover: 'https://example.test/cover.jpg',
+          q: '网易云音乐',
+          glow: 'rgba(110,140,255,.55)',
+          catalog: {
+            platform: 'netease',
+            id: '777',
+            sourceUrl: 'https://music.163.com/song?id=777',
+          },
+        },
+      ],
+    },
+    { id: duplicateId, name: '重复的歌单', tracks: [] },
+  ]
+  memory.set(playlistsKey, JSON.stringify(saved))
+  const { usePlayerStore } = await loadPlayerStore()
+  const store = usePlayerStore(createPinia())
+  assert.equal(store.state.myLists.length, 1)
+  assert.equal(store.state.myLists[0].name, '先出现的歌单')
+  assert.equal(store.state.myLists[0].count, 1)
+  const index = store.state.myLists[0].trackIndices[0]
+  assert.equal(store.tracks[index].title, '完整标题')
+  assert.equal(store.tracks[index].catalog.metadataUnavailable, undefined)
+  assert.equal(store.tracks[index].dur, 60)
 })
