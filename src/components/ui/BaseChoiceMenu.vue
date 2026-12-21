@@ -27,6 +27,8 @@ const props = withDefaults(
     variant?: 'compact' | 'field' | 'icon'
     triggerIcon?: UiIconName
     descriptionId?: string
+    /** 动作菜单执行命令而非记住当前选项，读屏使用 menuitem 语义。 */
+    actionMenu?: boolean
   }>(),
   { motion: true, enabled: true, variant: 'compact' }
 )
@@ -327,13 +329,19 @@ watch(() => props.options, alignMenu, { flush: 'post' })
             v-for="option in options"
             :key="option.value"
             type="button"
-            :role="field ? 'option' : 'menuitemradio'"
+            :role="
+              field ? 'option' : actionMenu ? 'menuitem' : 'menuitemradio'
+            "
             tabindex="-1"
             :disabled="option.disabled"
             :title="option.title"
-            :aria-checked="field ? undefined : value === option.value"
+            :aria-checked="
+              field || actionMenu ? undefined : value === option.value
+            "
             :aria-selected="field ? value === option.value : undefined"
-            :data-selected="value === option.value"
+            :data-selected="
+              actionMenu ? undefined : value === option.value
+            "
             :data-choice="option.value"
             class="choice-option flex min-h-8 shrink-0 items-center gap-2 rounded-md px-2 py-1 text-left text-xs font-semibold text-white/85 enabled:cursor-pointer disabled:opacity-55"
             @click="choose(option.value)"

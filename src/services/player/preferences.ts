@@ -207,7 +207,7 @@ function publicTrack(value: unknown): SourceTrack | undefined {
   const row = object(value),
     catalog = object(row.catalog)
   if (
-    !['netease', 'kugou', 'kuwo', 'qq', 'bilibili', 'migu'].includes(
+    !['netease', 'kugou', 'kuwo', 'qq', 'bilibili', 'migu', 'soda'].includes(
       String(catalog.platform)
     ) ||
     typeof catalog.id !== 'string' ||
@@ -292,6 +292,13 @@ function publicTrack(value: unknown): SourceTrack | undefined {
               : undefined,
     },
   }
+}
+
+// 按曲目来源选择长期保存白名单，浏览器临时文件和非曲库条目不会写入歌单。
+export function saveableTrack(value: unknown): SourceTrack | undefined {
+  const row = object(value)
+  if (row.localAudio !== undefined) return localTrack(row)
+  return publicTrack(row)
 }
 
 // 限制缓存中的键数量和长度，恢复缺失曲目时由 store 忽略而不是伪造曲库。

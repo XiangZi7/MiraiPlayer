@@ -1,5 +1,13 @@
 <script setup lang="ts">
-import { computed, ref, toRefs, useTemplateRef } from 'vue'
+import {
+  computed,
+  nextTick,
+  reactive,
+  ref,
+  toRefs,
+  useTemplateRef,
+  watch,
+} from 'vue'
 import { useResizeObserver } from '@vueuse/core'
 import TrackRow from '@/components/player/TrackRow.vue'
 import TrackTableHeader from '@/components/player/TrackTableHeader.vue'
@@ -31,8 +39,15 @@ const props = defineProps<{
   numberByPosition?: boolean
   fitHeight?: boolean
   sourceTracks?: SourceTrack[]
+  selectable?: boolean
+  selectedIndices?: ReadonlySet<number>
+  reorderable?: boolean
 }>()
-const emit = defineEmits<{ playSource: [index: number, order: number[]] }>()
+const emit = defineEmits<{
+  playSource: [index: number, order: number[]]
+  toggleSelect: [index: number, selected: boolean]
+  reorder: [from: number, to: number]
+}>()
 const { state, tracks, controller } = usePlayer()
 const viewport = useTemplateRef<HTMLElement>('viewport')
 const height = ref(0)
@@ -114,6 +129,98 @@ function isCurrent(index: number, position: number): boolean {
     catalogPlaybackKey(song) === catalogPlaybackKey(current)
   )
 }
+// 拖动排序使用完整列表位置，重复曲目也能单独移动。
+const drag = reactive({
+  /** 正在拖动的完整列表位置。 */
+  source: null as number | null,
+  /** 拖放指针所在的完整列表位置。 */
+  over: null as number | null,
+  /** 是否放到目标行之后。 */
+  after: false,
+})
+
+// 记录拖动来源，供目标行根据指针位置决定插入前后。
+function startReorder(event: DragEvent, position: number): void {
+  if (!props.reorderable) return
+  drag.source = position
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData('text/plain', String(position))
+  }
+}
+
+// 目标行按中线标记前插或后插，并允许浏览器触发 drop。
+function overReorder(event: DragEvent, position: number): void {
+  if (
+    !props.reorderable ||
+    drag.source === null ||
+    drag.source === position
+  )
+    return
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  drag.over = position
+  drag.after = event.clientY - rect.top > rect.height / 2
+}
+
+// 离开当前目标行时只清理同一位置的高亮。
+function leaveReorder(position: number): void {
+  if (drag.over === position) drag.over = null
+}
+
+// 完成一次拖放，按目标行前后发出插入位置并清除拖动状态。
+function dropReorder(event: DragEvent, position: number): void {
+  if (!props.reorderable) return
+  event.preventDefault()
+  if (
+    drag.source !== null &&
+    drag.source !== position &&
+    drag.over === position
+  ) {
+    const source = drag.source
+    let target = position + Number(drag.after)
+    if (target > source) target--
+    target = Math.max(0, Math.min(sorted.value.length - 1, target))
+    emit('reorder', source, position + Number(drag.after))
+    if (target !== source) focusMovedRow(target)
+  }
+  endReorder()
+}
+
+// 取消拖动或列表切换时清除所有拖放标记。
+function endReorder(): void {
+  drag.source = null
+  drag.over = null
+  drag.after = false
+}
+
+// 拖动手柄上的上下方向键移动相邻位置，边界位置保持不变。
+function stepReorder(position: number, step: -1 | 1): void {
+  if (!props.reorderable) return
+  const target = position + step
+  if (target < 0 || target >= sorted.value.length) return
+  emit('reorder', position, step > 0 ? position + 2 : position - 1)
+  focusMovedRow(target)
+}
+
+// 重排后把焦点移到移动后曲目的拖动手柄，保持键盘连续操作。
+async function focusMovedRow(position: number): Promise<void> {
+  await nextTick()
+  const start = (current.value - 1) * pageSize.value
+  const visiblePosition = position - start
+  if (visiblePosition < 0 || visiblePosition >= visible.value.length) return
+  const handles = viewport.value?.querySelectorAll<HTMLButtonElement>(
+    '[data-vue-tracklist] .row-drag'
+  )
+  handles?.[visiblePosition]?.focus({ preventScroll: true })
+}
+
+watch(
+  () => [props.reorderable, current.value] as const,
+  () => endReorder()
+)
+
 // 从列表当前排序中的第一个可播放位置开始，保留曲目的表内位置。
 function playFirst(): void {
   const position = sorted.value.findIndex(index =>
@@ -139,13 +246,18 @@ defineExpose({ playFirst, playShuffled })
 
 <template>
   <div :class="{ 'flex min-h-0 flex-1 flex-col': fitHeight }">
-    <TrackTableHeader v-if="indices.length" />
+    <TrackTableHeader
+      v-if="indices.length"
+      :selectable="selectable"
+      :reorderable="reorderable"
+    />
     <div
       ref="viewport"
       :class="{ 'flex min-h-0 flex-1 flex-col': fitHeight }"
     >
       <div
         data-vue-tracklist
+        tabindex="-1"
         :class="{ 'flex min-h-0 flex-1 flex-col overflow-y-auto': fitHeight }"
       >
         <!-- 满页平分剩余高度，短页保持原始行高，不把空白留在满页末尾。 -->
@@ -160,7 +272,26 @@ defineExpose({ playFirst, playShuffled })
               : index + 1
           "
           :active="isCurrent(index, (current - 1) * pageSize + position)"
+          :selectable="selectable"
+          :selected="selectedIndices?.has(index) ?? false"
+          :reorderable="reorderable"
+          :dragging="drag.source === (current - 1) * pageSize + position"
+          :drop-before="
+            drag.over === (current - 1) * pageSize + position && !drag.after
+          "
+          :drop-after="
+            drag.over === (current - 1) * pageSize + position && drag.after
+          "
           @play="play(index, (current - 1) * pageSize + position)"
+          @select="emit('toggleSelect', index, $event)"
+          @reorder-start="startReorder($event, (current - 1) * pageSize + position)"
+          @reorder-over="overReorder($event, (current - 1) * pageSize + position)"
+          @reorder-leave="leaveReorder((current - 1) * pageSize + position)"
+          @reorder-drop="dropReorder($event, (current - 1) * pageSize + position)"
+          @reorder-end="endReorder"
+          @reorder-step="
+            step => stepReorder((current - 1) * pageSize + position, step)
+          "
         />
         <!-- 空态波普贴纸：页面传入插画时以 framed 贴纸图加文案呈现，未传时沿用原图标空态。 -->
         <div

@@ -1,16 +1,28 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import BaseCheckbox from '@/components/ui/BaseCheckbox.vue'
+import BaseChoiceMenu from '@/components/ui/BaseChoiceMenu.vue'
 import LibraryTabs from '@/components/player/LibraryTabs.vue'
 import PlayerTabs from '@/components/player/PlayerTabs.vue'
 import TrackList from '@/components/player/TrackList.vue'
 import { usePlayer } from '@/composables/usePlayer'
+import { useLocalPlaylistSelection } from '@/composables/useLocalPlaylistSelection'
 import { formatTime } from '@/utils/format'
 
-const { tracks } = usePlayer()
+const { state, tracks } = usePlayer()
 const indices = computed(() => tracks.map((_, index) => index))
 const totalTime = computed(() =>
   formatTime(tracks.reduce((sum, track) => sum + track.dur, 0))
 )
+const {
+  selected,
+  selectedCount,
+  allSelected,
+  playlistOptions,
+  toggleAllSelected,
+  setTrackSelected,
+  addSelectedToPlaylist,
+} = useLocalPlaylistSelection(indices)
 </script>
 
 <template>
@@ -71,11 +83,46 @@ const totalTime = computed(() =>
             >{{ indices.length }} 首 · {{ totalTime }}</span
           >
         </div>
+        <div
+          class="mt-2 flex flex-none flex-wrap items-center gap-2 rounded-[13px] border border-white/10 px-3 py-2"
+          data-library-selection-bar
+        >
+          <label
+            class="inline-flex cursor-pointer items-center gap-2 text-xs leading-5 font-semibold text-white/85"
+          >
+            <BaseCheckbox
+              :model-value="allSelected"
+              aria-label="全选当前列表"
+              data-library-select-all
+              @update:model-value="toggleAllSelected"
+            />
+            全选
+          </label>
+          <span
+            class="text-xs leading-5 text-white/65"
+            data-library-selected-count
+            >已选 {{ selectedCount }} 首</span
+          >
+          <BaseChoiceMenu
+            class="ml-auto"
+            label="选择歌单"
+            display-value="添加到歌单"
+            value=""
+            action-menu
+            :options="playlistOptions"
+            :enabled="selectedCount > 0"
+            :motion="state.settings.motion"
+            @select="addSelectedToPlaylist"
+          />
+        </div>
         <!-- 曲库列表：根据当前窗口可用高度分页。 -->
         <TrackList
           :indices="indices"
           list-key="lib"
           fit-height
+          selectable
+          :selected-indices="selected"
+          @toggle-select="setTrackSelected"
         />
       </template>
     </div>

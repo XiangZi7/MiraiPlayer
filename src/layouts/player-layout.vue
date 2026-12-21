@@ -954,7 +954,7 @@ async function syncRoute(): Promise<void> {
           state.myLists.find(item => item.id === id) ??
           null)
         : null
-  }
+  } else state.customPl = null
   const index =
     route.query.index === undefined
       ? state.playlistIdx

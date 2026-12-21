@@ -377,7 +377,8 @@ async function assertScrollableMenu() {
     await key('End')
     await wait('最后一项随键盘滚动进入可见区域', `(() => {
       const panel = ${menu}
-      const last = ${action('mv')}
+      const items = panel.querySelectorAll('button:not(:disabled)')
+      const last = items[items.length - 1]
       return document.activeElement === last && panel.scrollTop > 0 &&
         last.getBoundingClientRect().bottom <= panel.getBoundingClientRect().bottom
     })()`)
@@ -725,7 +726,10 @@ async function checkLocalPlaylistRoutes() {
   await pointer(create)
   await wait('新建第一份歌单', `${name}?.textContent === '新建歌单 1'`)
   const first = await evaluate('location.hash')
-  assert.match(decodeURIComponent(first), /playlist=session:[\da-f-]+/)
+  assert.match(
+    decodeURIComponent(first),
+    /playlist=custom:[\da-f-]{36}$/
+  )
   await pointer(create)
   await wait('新建第二份歌单', `${name}?.textContent === '新建歌单 2'`)
   const second = await evaluate('location.hash')
@@ -755,8 +759,11 @@ async function checkLocalPlaylistRoutes() {
   await pointer(back)
   await wait('仍能返回保留的歌单', `location.hash === ${JSON.stringify(first)} && ${name}?.textContent === '改名后的歌单'`)
   await send('Page.reload')
-  await wait('重启后会话地址不会选中其他歌单', `!${name} && ${select('[data-panel="playlist"]')}?.textContent.includes('当前窗口找不到这份歌单。')`)
-  console.log('Chromium 自建歌单路由通过，新建、重选、重命名、删除和会话结束后均按原地址恢复。')
+  await wait(
+    '重启后自建歌单仍按原地址恢复',
+    `location.hash === ${JSON.stringify(first)} && ${name}?.textContent === '改名后的歌单'`
+  )
+  console.log('Chromium 自建歌单路由与持久化通过，新建、重选、重命名、删除和重启后均按原地址恢复。')
 }
 
 // 从旧版存储恢复歌单，验证界面去除旧入口并保留按位置播放、编辑与重载。
@@ -954,7 +961,7 @@ try {
     await assertCompactMenu()
     await screenshot('frosted')
     await key('End')
-    assert.equal(await evaluate(active), 'mv')
+    assert.equal(await evaluate(active), 'add-to-new-playlist')
     await key('Escape')
     await wait('Esc 恢复歌曲播放入口的焦点', '!' + menu + ' && document.activeElement === ' + songPlay(0))
     await key('F10', true)

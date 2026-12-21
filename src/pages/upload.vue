@@ -9,10 +9,13 @@ import {
 } from 'vue'
 import { Icon } from '@iconify/vue/offline'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseCheckbox from '@/components/ui/BaseCheckbox.vue'
+import BaseChoiceMenu from '@/components/ui/BaseChoiceMenu.vue'
 import { uiIcons } from '@/components/ui/icon-data'
 import ContentImportHeader from '@/components/player/ContentImportHeader.vue'
 import TrackList from '@/components/player/TrackList.vue'
 import { usePlayer } from '@/composables/usePlayer'
+import { useLocalPlaylistSelection } from '@/composables/useLocalPlaylistSelection'
 import { isNativeStorageSupported } from '@/services/storage'
 import { pickLocalAudio } from '@/services/player/local-audio'
 import { notify } from '@/services/notification'
@@ -76,6 +79,15 @@ const matchingIndices = computed(() => {
 watch(keyword, () => {
   state.pg.up = 1
 })
+const {
+  selected,
+  selectedCount,
+  allSelected,
+  playlistOptions,
+  toggleAllSelected,
+  setTrackSelected,
+  addSelectedToPlaylist,
+} = useLocalPlaylistSelection(matchingIndices)
 
 // 清空筛选时把键盘焦点交还给输入框。
 function clearLibrarySearch(): void {
@@ -357,6 +369,39 @@ onActivated(() => refreshLocalFiles())
         />
       </div>
       <div
+        v-if="matchingIndices.length"
+        class="local-select-bar mb-2 flex flex-wrap items-center gap-2 rounded-[13px] border border-white/10 px-3 py-2"
+        data-local-selection-bar
+      >
+        <label
+          class="inline-flex cursor-pointer items-center gap-2 text-xs leading-5 font-semibold text-white/85"
+        >
+          <BaseCheckbox
+            :model-value="allSelected"
+            aria-label="全选当前列表"
+            data-local-select-all
+            @update:model-value="toggleAllSelected"
+          />
+          全选
+        </label>
+        <span
+          class="text-xs leading-5 text-white/65"
+          data-local-selected-count
+          >已选 {{ selectedCount }} 首</span
+        >
+        <BaseChoiceMenu
+          class="ml-auto"
+          label="选择歌单"
+          display-value="添加到歌单"
+          value=""
+          action-menu
+          :options="playlistOptions"
+          :enabled="selectedCount > 0"
+          :motion="state.settings.motion"
+          @select="addSelectedToPlaylist"
+        />
+      </div>
+      <div
         v-if="view.reading && !uploadedIndices.length"
         class="local-library-empty flex min-h-20 items-center justify-center gap-2 rounded-[13px] p-3 text-xs text-white/75"
         role="status"
@@ -373,6 +418,9 @@ onActivated(() => refreshLocalFiles())
         :indices="matchingIndices"
         list-key="up"
         play-as-queue
+        selectable
+        :selected-indices="selected"
+        @toggle-select="setTrackSelected"
       />
       <div
         v-else-if="uploadedIndices.length"

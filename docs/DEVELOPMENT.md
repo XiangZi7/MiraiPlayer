@@ -137,6 +137,8 @@ pnpm tauri build --debug --no-bundle
 
 `node --test scripts/home-feed.test.mjs scripts/playlist-import.test.mjs` 检查首页请求复用、账号切换、旧请求取消，以及只返回部分公开曲目资料时的歌单导入。测试使用模拟服务。
 
+`node --test scripts/local-playlists.test.mjs` 检查本地自建歌单添加、去重、移除、重命名、删除、批量加入，以及本地曲目和在线曲目快照在重启后的恢复与损坏记录过滤。
+
 `node scripts/context-menu.browser.mjs --saved-playlist-only` 验证旧版已保存的歌单可通过原地址打开，覆盖重复曲目、顺序、重启恢复和原始记录保留。`node scripts/context-menu.browser.mjs` 检查两种材质下的菜单及队列，包含 733 首队列的虚拟渲染。
 
 `node scripts/library-playlists.browser.mjs --browser-local-only` 使用浏览器实际解码本机 WAV，验证文件加入、正常点播和重载后的会话清理。`--account-library-only` 使用模拟网关覆盖批量分享导入和失败重试、独立扫码、公开歌单完整分页、歌单写入读回和授权撤销。
