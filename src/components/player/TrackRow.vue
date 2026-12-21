@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, useTemplateRef } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseCheckbox from '@/components/ui/BaseCheckbox.vue'
@@ -37,6 +38,7 @@ const emit = defineEmits<{
 }>()
 const { state, tracks, controller } = usePlayer()
 const router = useRouter()
+const { t } = useI18n()
 const menu = useTemplateRef<InstanceType<typeof BaseContextMenu>>('menu')
 const row = useTemplateRef<HTMLElement>('row')
 const { sections } = useTrackContext()
@@ -116,14 +118,18 @@ function openMenu(event: MouseEvent | KeyboardEvent): void {
       ? event.target.closest<HTMLElement>('button:enabled, a[href]')
       : null
   const trigger =
-    control ?? row.value?.querySelector<HTMLButtonElement>('button:enabled')
+    control ??
+    row.value?.querySelector<HTMLButtonElement>(
+      '.track-row-play:enabled, .context-trigger:enabled'
+    )
   if (!trigger) return
   const container = row.value?.parentElement
-  const position = row.value && container
-    ? Array.from(container.children).indexOf(row.value)
-    : -1
+  const position =
+    row.value && container
+      ? Array.from(container.children).indexOf(row.value)
+      : -1
   menu.value.open(event, {
-    label: `《${props.track.title}》的操作`,
+    label: t('trackMenu.actions', { name: props.track.title }),
     sections: sections(props.track, () => emit('play')),
     trigger,
     toggleTrigger:
@@ -132,8 +138,7 @@ function openMenu(event: MouseEvent | KeyboardEvent): void {
       if (!container) return null
       const rows = Array.from(container.children).filter(
         (child): child is HTMLElement =>
-          child instanceof HTMLElement &&
-          child.matches('.track-table-row')
+          child instanceof HTMLElement && child.matches('.track-table-row')
       )
       const neighbor = rows[Math.min(Math.max(position, 0), rows.length - 1)]
       return (
@@ -176,57 +181,24 @@ function openMenu(event: MouseEvent | KeyboardEvent): void {
       @click="play"
     >
       <!-- 拖动排序手柄支持指针拖放，也支持聚焦后上下方向键移动一位。 -->
-      <button
+      <BaseButton
         v-if="reorderable"
-        type="button"
-        class="row-drag grid cursor-grab place-items-center border-0 bg-transparent p-0 text-inherit opacity-[.35] hover:opacity-[.7] focus-visible:opacity-[.8] focus-visible:outline focus-visible:outline-white/70"
+        icon="grip-vertical"
+        class="row-drag grid h-8 w-6 cursor-grab place-items-center rounded-md text-white/55 hover:bg-white/10 hover:text-white focus-visible:text-white focus-visible:outline-2 focus-visible:outline-white/80 active:cursor-grabbing"
+        :class="{
+          'motion-safe:transition-colors motion-safe:duration-150':
+            state.settings.motion,
+        }"
         draggable="true"
-        :aria-label="`拖动排序《${track.title}》`"
-        :title="`拖动排序《${track.title}》，聚焦后可用上下方向键移动`"
+        aria-keyshortcuts="ArrowUp ArrowDown"
+        :aria-label="t('playlist.moveTrack', { name: track.title })"
+        :title="t('playlist.moveHint')"
         @click.stop
         @keydown.up.prevent.stop="emit('reorderStep', -1)"
         @keydown.down.prevent.stop="emit('reorderStep', 1)"
         @dragstart.stop="emit('reorderStart', $event)"
         @dragend.stop="emit('reorderEnd')"
-      >
-        <svg
-          viewBox="0 0 24 24"
-          class="size-3.5"
-          fill="currentColor"
-          aria-hidden="true"
-        >
-          <circle
-            cx="9"
-            cy="6"
-            r="1.6"
-          />
-          <circle
-            cx="15"
-            cy="6"
-            r="1.6"
-          />
-          <circle
-            cx="9"
-            cy="12"
-            r="1.6"
-          />
-          <circle
-            cx="15"
-            cy="12"
-            r="1.6"
-          />
-          <circle
-            cx="9"
-            cy="18"
-            r="1.6"
-          />
-          <circle
-            cx="15"
-            cy="18"
-            r="1.6"
-          />
-        </svg>
-      </button>
+      />
       <!-- 批量选择列停止冒泡，勾选曲目不触发播放。 -->
       <span
         v-if="selectable"
@@ -235,7 +207,7 @@ function openMenu(event: MouseEvent | KeyboardEvent): void {
       >
         <BaseCheckbox
           :model-value="selected === true"
-          :aria-label="`选择《${track.title}》`"
+          :aria-label="t('playlist.select', { name: track.title })"
           @update:model-value="emit('select', $event)"
         />
       </span>
@@ -265,7 +237,7 @@ function openMenu(event: MouseEvent | KeyboardEvent): void {
             :aria-description="
               active ? (state.playing ? '正在播放' : '当前曲目') : undefined
             "
-            :aria-label="`播放《${track.title}》`"
+            :aria-label="t('playlist.playTrack', { name: track.title })"
             @click.stop="play"
           >
             <b :title="track.title">{{ track.title }}</b>
@@ -291,7 +263,7 @@ function openMenu(event: MouseEvent | KeyboardEvent): void {
                 <a
                   class="track-row-link"
                   :href="artist.route.href"
-                  :aria-label="'查看歌手：' + artist.name"
+                  :aria-label="t('trackMenu.artist', { name: artist.name })"
                   :title="artist.name"
                   @click.stop="
                     openDetail($event, 'artist', artist.route.fullPath)
@@ -318,7 +290,7 @@ function openMenu(event: MouseEvent | KeyboardEvent): void {
           v-if="albumLink"
           class="track-row-link block w-fit max-w-full"
           :href="albumLink.route.href"
-          :aria-label="'查看专辑：' + albumLink.name"
+          :aria-label="t('trackMenu.album', { name: albumLink.name })"
           @click.stop="openDetail($event, 'album', albumLink.route.fullPath)"
           >{{ albumLink.name }}</a
         >
@@ -332,35 +304,13 @@ function openMenu(event: MouseEvent | KeyboardEvent): void {
         'transition-colors duration-150 motion-reduce:transition-none':
           state.settings.motion,
       }"
-      :aria-label="`《${track.title}》的更多操作`"
+      :aria-label="t('playlist.moreNamed', { name: track.title })"
       aria-haspopup="menu"
       :aria-expanded="!!menu?.activeToggleTrigger"
-      title="更多操作"
+      :title="t('playlist.more')"
+      icon="ellipsis"
       @click="openMenu"
-    >
-      <svg
-        viewBox="0 0 20 20"
-        fill="currentColor"
-        class="size-4"
-        aria-hidden="true"
-      >
-        <circle
-          cx="4"
-          cy="10"
-          r="1.35"
-        />
-        <circle
-          cx="10"
-          cy="10"
-          r="1.35"
-        />
-        <circle
-          cx="16"
-          cy="10"
-          r="1.35"
-        />
-      </svg>
-    </BaseButton>
+    />
     <BaseContextMenu
       ref="menu"
       :motion="state.settings.motion"

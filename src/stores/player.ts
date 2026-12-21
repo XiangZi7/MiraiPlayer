@@ -1,4 +1,5 @@
 import { reactive, shallowRef, watch } from 'vue'
+import { i18n } from '@/i18n'
 import { defineStore } from 'pinia'
 import { useLocalStorage } from '@vueuse/core'
 import type { SourceTrack } from '@/types/prototype'
@@ -58,8 +59,8 @@ import {
   isLocalPlaylistId,
   maxLocalPlaylistTracks,
   maxLocalPlaylists,
-  readLocalPlaylists,
-  writeLocalPlaylists,
+  useLocalPlaylistStorage,
+  type SavedLocalPlaylist,
 } from '@/services/player/local-playlists'
 
 export interface Playlist {
@@ -73,6 +74,8 @@ export interface Playlist {
   /** 本机副本可记录重复曲目，打开时无需同步在线歌单。 */
   localCopy?: boolean
 }
+
+type LocalPlaylist = Playlist & { id: string; trackIndices: number[] }
 
 interface QueueRemoval {
   /** 本次移除曲目的会话内稳定索引。 */
@@ -368,7 +371,7 @@ export const usePlayerStore = defineStore('player', () => {
     /** 已关联的公开资料，搜索或链接导入不会创建关联。 */
     linkedProfiles,
     /** 导入和自建歌单。 */ imported: [] as Playlist[],
-    myLists: [] as Playlist[],
+    /** 按本机保存顺序展示的自建歌单。 */ myLists: [] as LocalPlaylist[],
     customPl: null as Playlist | null,
     /** 重选当前导入歌单时触发一次平台刷新。 */
     playlistReload: 0,
@@ -389,10 +392,8 @@ export const usePlayerStore = defineStore('player', () => {
     _util: null as string | null,
     _pageKey: '',
     _srcKey: '',
-    _renaming: -1,
-    _delPl: null as string | null,
     _renameP: null as HTMLElement | null,
-    _plSeq: 0,
+    /** 最近一次新建成功的歌单编号。 */ _plSeq: 0,
     _lyrHoldUntil: 0,
   })
 
@@ -930,50 +931,69 @@ export const usePlayerStore = defineStore('player', () => {
     if (!id || localIndices.has(id)) continue
     localIndices.set(id, tracks.push(track) - 1)
   }
-  // 恢复本地自建歌单，曲目快照按稳定标识并入曲库，文件可用性仍由原生清单刷新。
-  for (const saved of readLocalPlaylists()) {
-    const trackIndices: number[] = []
-    for (const track of saved.tracks) {
-      const localId = track.localAudio?.localId
-      const catalog = track.catalog
-      let index: number | undefined
-      if (localId) {
-        index = localIndices.get(localId)
-        if (index === undefined) {
-          index = tracks.length
-          localIndices.set(localId, index)
-          tracks.push(track)
-        }
-      } else if (catalog) {
-        const key = catalogPlaybackKey(catalog)
-        index = catalogIndices.get(key)
-        if (index === undefined) {
-          index = tracks.length
-          catalogIndices.set(key, index)
-          recordKugouVersion(index, catalog.kugouAlbumAudioId)
-          tracks.push(track)
-        } else {
-          const existing = tracks[index]!
-          if (
-            existing.catalog?.metadataUnavailable &&
-            !catalog.metadataUnavailable
-          ) {
-            Object.assign(existing, track)
+  // 更新侧栏顺序，复用已有对象，使打开的详情同步显示重命名、增删和排序结果。
+  function applyLocalPlaylists(next: LocalPlaylist[]): void {
+    const previous = new Map(state.myLists.map(list => [list.id, list]))
+    state.myLists = next.map(item => {
+      const current = previous.get(item.id)
+      if (!current || current === item) return item
+      Object.assign(current, item)
+      return current
+    })
+    const openId = state.customPl?.id
+    if (isLocalPlaylistId(openId))
+      state.customPl = state.myLists.find(list => list.id === openId) ?? null
+  }
+
+  // 启动及跨窗口同步共用稳定标识映射，不替换曲库或已建立的播放队列。
+  function restoreLocalPlaylists(playlists: SavedLocalPlaylist[]): void {
+    const next: LocalPlaylist[] = []
+    for (const saved of playlists) {
+      const indices = new Set<number>()
+      for (const track of saved.tracks) {
+        const localId = track.localAudio?.localId
+        const catalog = track.catalog
+        let index: number | undefined
+        if (localId) {
+          index = localIndices.get(localId)
+          if (index === undefined) {
+            index = tracks.length
+            localIndices.set(localId, index)
+            tracks.push(track)
+          }
+        } else if (catalog) {
+          const key = catalogPlaybackKey(catalog)
+          index = catalogIndices.get(key)
+          if (index === undefined) {
+            index = tracks.length
+            catalogIndices.set(key, index)
             recordKugouVersion(index, catalog.kugouAlbumAudioId)
+            tracks.push(track)
+          } else {
+            const existing = tracks[index]!
+            if (
+              existing.catalog?.metadataUnavailable &&
+              !catalog.metadataUnavailable
+            ) {
+              Object.assign(existing, track)
+              recordKugouVersion(index, catalog.kugouAlbumAudioId)
+            }
           }
         }
+        if (index !== undefined) indices.add(index)
       }
-      if (index !== undefined && !trackIndices.includes(index))
-        trackIndices.push(index)
+      const trackIndices = [...indices]
+      next.push({
+        id: saved.id,
+        name: saved.name,
+        source: '本地自建',
+        count: trackIndices.length,
+        trackIndices,
+      })
     }
-    state.myLists.push({
-      id: saved.id,
-      name: saved.name,
-      source: '本地自建',
-      count: trackIndices.length,
-      trackIndices,
-    })
+    applyLocalPlaylists(next)
   }
+  const playlistStorage = useLocalPlaylistStorage(restoreLocalPlaylists)
   tracks.forEach((track, index) =>
     restoredIndices.set(playbackPreferenceKey(track), index)
   )
@@ -1076,243 +1096,251 @@ export const usePlayerStore = defineStore('player', () => {
     return saved
   }
 
-  // 将自建歌单与曲目快照写入本地存储，由调用方根据返回值反馈错误。
-  function saveLocalPlaylists(): boolean {
-    const saved = state.myLists.flatMap(item => {
-      if (!isLocalPlaylistId(item.id)) return []
-      const seen = new Set<number>()
-      const playlistTracks: SourceTrack[] = []
-      for (const index of item.trackIndices ?? []) {
-        if (seen.has(index)) continue
-        seen.add(index)
-        const track = tracks[index]
-        const stored = track && saveableTrack(track)
-        if (stored) playlistTracks.push(stored)
+  // 先持久化完整快照再更新响应式列表，任何一首曲目无法序列化都不能静默丢弃。
+  function commitLocalPlaylists(next: LocalPlaylist[]): boolean {
+    const saved: SavedLocalPlaylist[] = []
+    for (const item of next) {
+      const entries: SourceTrack[] = []
+      for (const index of item.trackIndices) {
+        const track = saveableTrack(tracks[index])
+        if (!track) return false
+        entries.push(track)
       }
-      return [
-        {
-          id: item.id,
-          name: item.name.trim().slice(0, 60) || '未命名歌单',
-          tracks: playlistTracks,
-        },
-      ]
-    })
-    return writeLocalPlaylists(saved)
+      saved.push({ id: item.id, name: item.name, tracks: entries })
+    }
+    if (!playlistStorage.write(saved)) return false
+    applyLocalPlaylists(next)
+    return true
   }
 
-  // 新建本地自建歌单，可同时把指定曲目或曲目列表加入并立即保存。
-  function createCustomPlaylist(trackIndex?: number | number[]): {
-    playlist?: Playlist
-    saved: boolean
-    skipped: number
-    reason?: 'storage' | 'limit' | 'unsupported'
-  } {
+  // 用副本替换一项，保存完成前不触碰详情页正在引用的对象和曲目数组。
+  function replaceLocalPlaylist(item: LocalPlaylist): boolean {
+    return commitLocalPlaylists(
+      state.myLists.map(list => (list.id === item.id ? item : list))
+    )
+  }
+
+  // 新建和追加共用去重及上限检查，保持当前输入顺序并统计未能加入的曲目。
+  function collectTracks(current: number[], requested: readonly number[]) {
+    const indices = [...current]
+    const seen = new Set(current)
+    let existing = 0
+    let skipped = 0
+    let reason: 'unsupported' | 'limit' | undefined
+    for (const index of requested) {
+      if (seen.has(index)) {
+        existing++
+      } else if (!Number.isInteger(index) || !saveableTrack(tracks[index])) {
+        skipped++
+        reason ??= 'unsupported'
+      } else if (indices.length >= maxLocalPlaylistTracks) {
+        skipped++
+        reason = 'limit'
+      } else {
+        indices.push(index)
+        seen.add(index)
+      }
+    }
+    return { indices, existing, skipped, reason }
+  }
+
+  // 锁内按最新名称分配编号，保存失败时不占用编号，也不返回未保存的歌单。
+  function createCustomPlaylist(trackIndex?: number | number[]) {
     const requested =
       trackIndex === undefined
         ? []
         : Array.isArray(trackIndex)
           ? trackIndex
           : [trackIndex]
-    if (state.myLists.length >= maxLocalPlaylists)
-      return { saved: false, skipped: requested.length, reason: 'limit' }
-    let name: string
-    do {
-      name = '新建歌单 ' + ++state._plSeq
-    } while (state.myLists.some(list => list.name === name))
-    const playlist: Playlist = {
-      id: createLocalPlaylistId(),
-      name,
-      source: '本地自建',
-      count: 0,
-      trackIndices: [],
+    const failure = {
+      saved: false,
+      skipped: requested.length,
+      reason: 'storage' as const,
     }
-    const indices = playlist.trackIndices!
-    let skipped = 0
-    let limited = false
-    for (const index of requested) {
-      const track = tracks[index]
-      if (
-        !Number.isInteger(index) ||
-        !track ||
-        !saveableTrack(track) ||
-        indices.includes(index)
-      ) {
-        skipped++
-        continue
+    return playlistStorage.edit<{
+      playlist?: LocalPlaylist
+      saved: boolean
+      skipped: number
+      reason?: 'storage' | 'limit' | 'unsupported'
+    }>(() => {
+      if (state.myLists.length >= maxLocalPlaylists)
+        return { ...failure, reason: 'limit' }
+      const { indices, existing, skipped, reason } = collectTracks(
+        [],
+        requested
+      )
+      if (requested.length && !indices.length)
+        return { ...failure, reason: 'unsupported' }
+      let seq = state._plSeq
+      let name: string
+      do {
+        name = i18n.global.t('playlist.defaultName', { number: ++seq })
+      } while (state.myLists.some(list => list.name === name))
+      const playlist: LocalPlaylist = {
+        id: createLocalPlaylistId(),
+        name,
+        source: '本地自建',
+        count: indices.length,
+        trackIndices: indices,
       }
-      if (indices.length >= maxLocalPlaylistTracks) {
-        skipped++
-        limited = true
-        continue
-      }
-      indices.push(index)
-    }
-    if (requested.length && !indices.length)
-      return { saved: false, skipped, reason: 'unsupported' }
-    playlist.count = indices.length
-    state.myLists.push(playlist)
-    const saved = saveLocalPlaylists()
-    return {
-      playlist,
-      saved,
-      skipped,
-      reason: !saved
-        ? 'storage'
-        : limited
-          ? 'limit'
-          : skipped
-            ? 'unsupported'
-            : undefined,
-    }
+      if (!commitLocalPlaylists([...state.myLists, playlist])) return failure
+      state._plSeq = seq
+      return { playlist, saved: true, skipped: skipped + existing, reason }
+    }, failure)
   }
 
-  // 修改自建歌单名称并保存，空名称不覆盖原名。
-  function renameCustomPlaylist(
-    id: string,
-    name: string
-  ): { renamed: boolean; saved: boolean } {
-    const playlist = state.myLists.find(item => item.id === id)
-    const next = name.trim().slice(0, 60)
-    if (!isLocalPlaylistId(id) || !playlist || !next)
-      return { renamed: false, saved: true }
-    playlist.name = next
-    return { renamed: true, saved: saveLocalPlaylists() }
+  // 只修改稳定编号匹配的自建歌单，写入失败时保留旧名称。
+  function renameCustomPlaylist(id: string, name: string) {
+    return playlistStorage.edit(
+      () => {
+        const item = state.myLists.find(list => list.id === id)
+        const next = name.trim().slice(0, 60)
+        if (!item || !next) return { renamed: false, saved: true }
+        const saved = replaceLocalPlaylist({ ...item, name: next })
+        return { renamed: saved, saved }
+      },
+      { renamed: false, saved: false }
+    )
   }
 
-  // 删除指定自建歌单并保存，不影响已导入的在线歌单。
-  function removeCustomPlaylist(id: string): {
-    removed: boolean
-    saved: boolean
-  } {
-    const index = state.myLists.findIndex(item => item.id === id)
-    if (!isLocalPlaylistId(id) || index < 0)
-      return { removed: false, saved: true }
-    state.myLists.splice(index, 1)
-    return { removed: true, saved: saveLocalPlaylists() }
+  // 删除前重新核对目标，其他窗口已删除的歌单不重复写入。
+  function removeCustomPlaylist(id: string) {
+    return playlistStorage.edit(
+      () => {
+        const lists = state.myLists.filter(item => item.id !== id)
+        if (lists.length === state.myLists.length)
+          return { removed: false, saved: true }
+        const saved = commitLocalPlaylists(lists)
+        return { removed: saved, saved }
+      },
+      { removed: false, saved: false }
+    )
   }
 
-  // 批量将曲目添加到指定自建歌单，过滤不可保存曲目并只保存一次。
+  // 在目标歌单的最新曲目后面追加，失败时新增数量为零，允许直接重试。
   function addTracksToCustomPlaylist(
     id: string,
     trackIndices: readonly number[]
-  ): {
-    added: number
-    existing: number
-    skipped: number
-    saved: boolean
-    reason?: 'storage' | 'limit' | 'unsupported'
-  } | undefined {
-    const playlist = state.myLists.find(item => item.id === id)
-    if (!isLocalPlaylistId(id) || !playlist) return undefined
-    const indices = (playlist.trackIndices ??= [])
-    let added = 0
-    let existing = 0
-    let skipped = 0
-    let limited = false
-    for (const trackIndex of trackIndices) {
-      const track = tracks[trackIndex]
-      if (!Number.isInteger(trackIndex) || !track || !saveableTrack(track)) {
-        skipped++
-        continue
-      }
-      if (indices.includes(trackIndex)) {
-        existing++
-        continue
-      }
-      if (indices.length >= maxLocalPlaylistTracks) {
-        skipped++
-        limited = true
-        continue
-      }
-      indices.push(trackIndex)
-      added++
+  ) {
+    const failure = {
+      added: 0,
+      existing: 0,
+      skipped: 0,
+      saved: false,
+      reason: 'storage' as const,
     }
-    let saved = true
-    if (added) {
-      playlist.count = indices.length
-      saved = saveLocalPlaylists()
-    }
-    return {
-      added,
-      existing,
-      skipped,
-      saved,
-      reason: !saved
-        ? 'storage'
-        : limited
-          ? 'limit'
-          : skipped
-            ? 'unsupported'
-            : undefined,
-    }
+    return playlistStorage.edit<
+      | {
+          added: number
+          existing: number
+          skipped: number
+          saved: boolean
+          reason?: 'storage' | 'limit' | 'unsupported'
+        }
+      | undefined
+    >(() => {
+      const item = state.myLists.find(list => list.id === id)
+      if (!item) return
+      const { indices, existing, skipped, reason } = collectTracks(
+        item.trackIndices,
+        trackIndices
+      )
+      const added = indices.length - item.trackIndices.length
+      if (
+        added &&
+        !replaceLocalPlaylist({
+          ...item,
+          trackIndices: indices,
+          count: indices.length,
+        })
+      )
+        return failure
+      return { added, existing, skipped, saved: true, reason }
+    }, failure)
   }
 
-  // 从当前自建歌单移除一首曲目并保存，剩余曲目保持原顺序。
-  function removeTrackFromCustomPlaylist(
-    id: string,
-    trackIndex: number
-  ): { removed: boolean; saved: boolean } {
-    const playlist = state.myLists.find(item => item.id === id)
-    if (!isLocalPlaylistId(id) || !playlist)
-      return { removed: false, saved: true }
-    const indices = playlist.trackIndices ?? []
-    const position = indices.indexOf(trackIndex)
-    if (position < 0) return { removed: false, saved: true }
-    indices.splice(position, 1)
-    playlist.count = indices.length
-    return { removed: true, saved: saveLocalPlaylists() }
+  // 从最新歌单按曲库索引移除目标，不会误删已移到原位置的另一首曲目。
+  function removeTrackFromCustomPlaylist(id: string, trackIndex: number) {
+    return playlistStorage.edit(
+      () => {
+        const item = state.myLists.find(list => list.id === id)
+        if (!item?.trackIndices.includes(trackIndex))
+          return { removed: false, saved: true }
+        const indices = item.trackIndices.filter(index => index !== trackIndex)
+        const saved = replaceLocalPlaylist({
+          ...item,
+          trackIndices: indices,
+          count: indices.length,
+        })
+        return { removed: saved, saved }
+      },
+      { removed: false, saved: false }
+    )
   }
 
-  // 按拖放插入位置移动自建歌单内曲目，保留其余顺序并保存。
-  function moveCustomPlaylistTrack(
-    id: string,
+  // 按操作时的来源与相邻目标定位插入点。另一窗口已移除任一项时取消本次移动。
+  function reordered<T>(
+    original: T[],
+    latest: T[],
     from: number,
     to: number
-  ): { moved: boolean; saved: boolean } {
-    const playlist = state.myLists.find(item => item.id === id)
-    const indices = playlist?.trackIndices
+  ): T[] | undefined {
     if (
-      !isLocalPlaylistId(id) ||
-      !playlist ||
-      !indices ||
       !Number.isInteger(from) ||
+      !Number.isInteger(to) ||
       from < 0 ||
-      from >= indices.length
+      from >= original.length
     )
-      return { moved: false, saved: true }
-    let target = Number.isInteger(to) ? to : from
-    if (target > from) target--
-    const [trackIndex] = indices.splice(from, 1)
-    target = Math.max(0, Math.min(indices.length, target))
-    if (target === from) {
-      indices.splice(from, 0, trackIndex!)
-      return { moved: false, saved: true }
-    }
-    indices.splice(target, 0, trackIndex!)
-    return { moved: true, saved: saveLocalPlaylists() }
+      return
+    const after = to > from
+    const target = Math.max(
+      0,
+      Math.min(original.length - 1, after ? to - 1 : to)
+    )
+    if (target === from) return
+    const source = latest.indexOf(original[from]!)
+    const anchor = latest.indexOf(original[target]!)
+    if (source < 0 || anchor < 0) return
+    const position = anchor + Number(after) - Number(source < anchor)
+    if (source === position) return
+    const result = [...latest]
+    result.splice(source, 1)
+    result.splice(position, 0, latest[source]!)
+    return result
   }
 
-  // 按拖放插入位置移动侧栏自建歌单顺序并保存。
-  function moveCustomPlaylist(
-    from: number,
-    to: number
-  ): { moved: boolean; saved: boolean } {
-    if (
-      !Number.isInteger(from) ||
-      from < 0 ||
-      from >= state.myLists.length
+  // 移动自建歌单中的一首曲目，返回实际位置供列表切页并恢复焦点。
+  function moveCustomPlaylistTrack(id: string, from: number, to: number) {
+    const original = state.myLists.find(item => item.id === id)?.trackIndices
+    return playlistStorage.edit(
+      () => {
+        const item = state.myLists.find(list => list.id === id)
+        const indices =
+          original && item && reordered(original, item.trackIndices, from, to)
+        if (!indices || !item || !original) return { moved: false, saved: true }
+        const saved = replaceLocalPlaylist({ ...item, trackIndices: indices })
+        return {
+          moved: saved,
+          saved,
+          position: saved ? indices.indexOf(original[from]!) : undefined,
+        }
+      },
+      { moved: false, saved: false }
     )
-      return { moved: false, saved: true }
-    let target = Number.isInteger(to) ? to : from
-    if (target > from) target--
-    const [playlist] = state.myLists.splice(from, 1)
-    target = Math.max(0, Math.min(state.myLists.length, target))
-    if (target === from) {
-      state.myLists.splice(from, 0, playlist!)
-      return { moved: false, saved: true }
-    }
-    state.myLists.splice(target, 0, playlist!)
-    return { moved: true, saved: saveLocalPlaylists() }
+  }
+
+  // 侧栏按稳定歌单身份移动，持锁期间其他标签页新增的歌单也会保留。
+  function moveCustomPlaylist(from: number, to: number) {
+    const original = state.myLists
+    return playlistStorage.edit(
+      () => {
+        const lists = reordered(original, state.myLists, from, to)
+        if (!lists) return { moved: false, saved: true }
+        const saved = commitLocalPlaylists(lists)
+        return { moved: saved, saved }
+      },
+      { moved: false, saved: false }
+    )
   }
 
   return {

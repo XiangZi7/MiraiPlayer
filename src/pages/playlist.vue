@@ -11,7 +11,7 @@ import { catalogPageFreshnessMs } from '@/constants/music'
 import { formatTime } from '@/utils/format'
 import { currentKugouIdentity } from '@/services/player/kugou-account-playlists'
 import { isPlayableTrack } from '@/services/player/local-audio'
-import { notify } from '@/services/notification'
+import { notifyPlaylistFailure } from '@/services/player/playlist-feedback'
 import { shuffledOrder } from '@/services/player/shuffle'
 import { usePlayerStore } from '@/stores/player'
 
@@ -97,7 +97,12 @@ const imported = computed(() => state.customPl?.trackIndices)
 const hasPlayableTracks = computed(
   () => imported.value?.some(index => isPlayableTrack(tracks[index])) ?? false
 )
-const first = computed(() => tracks[state.playlistIdx])
+const first = computed(() => {
+  const index = localPlaylist.value
+    ? localPlaylist.value.trackIndices[0]
+    : state.playlistIdx
+  return index === undefined ? undefined : tracks[index]
+})
 const playlistIndices = computed(
   () =>
     imported.value ??
@@ -106,6 +111,7 @@ const playlistIndices = computed(
       .filter(index => !tracks[index]?.catalog)
 )
 const description = computed(() => {
+  if (localPlaylist.value) return t('playlist.local')
   if (state.customPl)
     return state.customPl.description || '来自 ' + state.customPl.source
   return first.value?.album
@@ -113,7 +119,8 @@ const description = computed(() => {
     : ''
 })
 const meta = computed(() => {
-  if (state.customPl) return '共 ' + state.customPl.count + ' 首'
+  if (state.customPl)
+    return t('pagination.totals.songs', { count: state.customPl.count })
   const duration = playlistIndices.value.reduce(
     (sum, index) => sum + tracks[index]!.dur,
     0
@@ -151,12 +158,15 @@ function playShuffled(): void {
 }
 
 // 调整自建歌单内的曲目顺序并保留到本地存储，失败时给出提示。
-function movePlaylistTrack(from: number, to: number): void {
+async function movePlaylistTrack(
+  from: number,
+  to: number
+): Promise<number | undefined> {
   const playlist = localPlaylist.value
-  if (!playlist?.id) return
-  const result = store.moveCustomPlaylistTrack(playlist.id, from, to)
-  if (result.moved && !result.saved)
-    notify('本地歌单未能保存，请检查本机存储空间或权限。', 'error')
+  if (!playlist || !canReorder.value) return
+  const result = await store.moveCustomPlaylistTrack(playlist.id, from, to)
+  if (!result.saved) notifyPlaylistFailure()
+  return result.position
 }
 </script>
 
@@ -220,18 +230,17 @@ function movePlaylistTrack(from: number, to: number): void {
           :indices="indices"
           :play-as-queue="!!imported"
           :preserve-occurrences="!!state.customPl?.localCopy"
-          :reorderable="canReorder && !filtered"
+          :reorder="canReorder && !filtered ? movePlaylistTrack : undefined"
           :empty="
             sync.pending
               ? '正在读取歌单…'
               : localPlaylist
-                ? '歌单里还没有歌曲，可在曲目菜单选择「添加到…」。'
+                ? t('playlist.empty')
                 : imported
                   ? '歌单里没有可读取的曲目。'
                   : undefined
           "
           list-key="pl"
-          @reorder="movePlaylistTrack"
         />
       </template>
     </PlaylistLayout>

@@ -56,7 +56,7 @@ function send(method, params = {}, target = session) {
       if (error) reject(new Error(method + ' ' + error.message))
       else resolve(result)
     })
-    browser.stdio[3].write(JSON.stringify({ id, method, params, sessionId: target }) + '\0')
+    browser.stdio[3].write(JSON.stringify({ id, method, params, sessionId: target ?? undefined }) + '\0')
   })
 }
 
@@ -882,7 +882,7 @@ try {
   const profile = await mkdtemp(resolve('.tmp/context-menu-edge-'))
   browser = spawn(process.env.MIRAI_TEST_BROWSER || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', [
     '--headless=new', '--no-first-run', '--disable-background-networking', '--disable-gpu',
-    '--disable-features=SpareRendererForSitePerProcess', '--remote-debugging-pipe',
+    '--disable-features=SpareRendererForSitePerProcess,AutofillAiWalletPrivatePasses,AutofillAmbientAutofill', '--remote-debugging-pipe',
     '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--user-data-dir=' + profile, 'about:blank',
   ], { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] })
   let rest = ''

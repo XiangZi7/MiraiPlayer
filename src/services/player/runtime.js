@@ -877,9 +877,10 @@ export function mountSourcePlayer(root, options = {}) {
     if (state._util)
       target = p.querySelector('[data-util="' + state._util + '"]')
     if (!target && state.page === 'playlist' && state.customPl) {
-      target = Array.from(p.querySelectorAll('[data-custom]')).find(
+      // 编辑过渡会让按钮的 offsetParent 临时变成动画行，始终测量侧栏内不参与动画的外层。
+      target = Array.from(p.querySelectorAll('[data-playlist-anchor]')).find(
         el =>
-          el.getAttribute('data-custom') ===
+          el.getAttribute('data-playlist-anchor') ===
           (state.customPl.id || state.customPl.name)
       )
       kind = 'pl'

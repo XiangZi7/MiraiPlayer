@@ -265,11 +265,12 @@ watch(() => props.options, alignMenu, { flush: 'post' })
                 : 'h-[30px] px-2 text-[11px] text-white/80',
             ]
       "
-      :aria-label="`${label}，${visibleValue}`"
+      :aria-label="actionMenu ? visibleValue : `${label}，${visibleValue}`"
       :aria-describedby="descriptionId"
       :title="hint || label"
       :aria-haspopup="field ? 'listbox' : 'menu'"
       :aria-expanded="open"
+      :loading="actionMenu && busy"
       :aria-busy="busy || undefined"
       :aria-controls="open ? menuId : undefined"
       :disabled="!canOpen"
@@ -329,19 +330,15 @@ watch(() => props.options, alignMenu, { flush: 'post' })
             v-for="option in options"
             :key="option.value"
             type="button"
-            :role="
-              field ? 'option' : actionMenu ? 'menuitem' : 'menuitemradio'
-            "
+            :role="field ? 'option' : actionMenu ? 'menuitem' : 'menuitemradio'"
             tabindex="-1"
             :disabled="option.disabled"
-            :title="option.title"
+            :title="option.title ?? (actionMenu ? option.label : undefined)"
             :aria-checked="
               field || actionMenu ? undefined : value === option.value
             "
             :aria-selected="field ? value === option.value : undefined"
-            :data-selected="
-              actionMenu ? undefined : value === option.value
-            "
+            :data-selected="actionMenu ? undefined : value === option.value"
             :data-choice="option.value"
             class="choice-option flex min-h-8 shrink-0 items-center gap-2 rounded-md px-2 py-1 text-left text-xs font-semibold text-white/85 enabled:cursor-pointer disabled:opacity-55"
             @click="choose(option.value)"
@@ -359,7 +356,11 @@ watch(() => props.options, alignMenu, { flush: 'post' })
             >
               <path :d="option.icon" />
             </svg>
-            <span class="min-w-0 wrap-anywhere">{{ option.label }}</span>
+            <span
+              class="min-w-0"
+              :class="actionMenu ? 'max-w-60 truncate' : 'wrap-anywhere'"
+              >{{ option.label }}</span
+            >
             <span
               v-if="option.badge"
               class="shrink-0 rounded border border-amber-200/30 bg-amber-200/10 px-1 text-[9px] font-bold text-amber-100"
@@ -371,6 +372,7 @@ watch(() => props.options, alignMenu, { flush: 'post' })
               >{{ option.detail }}</span
             >
             <svg
+              v-if="!actionMenu"
               viewBox="0 0 16 16"
               class="size-3 shrink-0"
               :class="{

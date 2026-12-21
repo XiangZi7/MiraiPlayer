@@ -133,11 +133,17 @@ pnpm tauri build --debug --no-bundle
 
 `node scripts/library-playlists.browser.mjs --song-tables-only` 检查两种玻璃材质下歌曲电台及播客入口的移除、旧地址回退、曲目表头和菜单焦点。按钮可直接传入 `icon="search"`，名称来自本地图标表。
 
+`node scripts/charts.browser.mjs --home-preview-only` 使用模拟榜单检查首页 0～4 首的双材质排版、窄窗高度、长标题、缺失封面及键盘焦点。设置 `MIRAI_CHART_SCREENSHOTS` 为截图目录可保留预览。
+
 `node scripts/charts.browser.mjs --language-only` 验证榜单、最近播放以及共享控件的英文界面。`node scripts/track-comments.browser.mjs --with-actions` 覆盖评论独立授权、提交回执、主评论与楼中楼回复和点赞读回。账号授权可用 `--ordinary-qr-only` 或 `--authorization-only` 单独检查。写操作全部由浏览器夹具提供响应。
 
 `node --test scripts/home-feed.test.mjs scripts/playlist-import.test.mjs` 检查首页请求复用、账号切换、旧请求取消，以及只返回部分公开曲目资料时的歌单导入。测试使用模拟服务。
 
-`node --test scripts/local-playlists.test.mjs` 检查本地自建歌单添加、去重、移除、重命名、删除、批量加入，以及本地曲目和在线曲目快照在重启后的恢复与损坏记录过滤。
+`node --test scripts/local-playlists.test.mjs` 检查本地自建歌单添加、去重、移除、重命名、删除、批量加入，快照恢复、损坏记录过滤、多窗口顺序写入和保存失败后的重试。
+
+`node scripts/library-playlists.browser.mjs --custom-playlists-only` 使用同一浏览器进程的两个标签页验证并发创建与跨页同步。另用两种材质检查键盘重排、跨页焦点、存储失败重试、窄窗长标题和减少动效，并用模拟原生接口验证本机曲目与批量操作。设置 `MIRAI_CAPTURE_PLAYLISTS=1` 可保存界面截图。
+
+`node scripts/context-menu.browser.mjs --local-playlist-routes` 检查自建歌单的重命名、前进后退、删除与重载。
 
 `node scripts/context-menu.browser.mjs --saved-playlist-only` 验证旧版已保存的歌单可通过原地址打开，覆盖重复曲目、顺序、重启恢复和原始记录保留。`node scripts/context-menu.browser.mjs` 检查两种材质下的菜单及队列，包含 733 首队列的虚拟渲染。
 

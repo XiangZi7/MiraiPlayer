@@ -1,28 +1,18 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import BaseCheckbox from '@/components/ui/BaseCheckbox.vue'
-import BaseChoiceMenu from '@/components/ui/BaseChoiceMenu.vue'
+import { useI18n } from 'vue-i18n'
 import LibraryTabs from '@/components/player/LibraryTabs.vue'
 import PlayerTabs from '@/components/player/PlayerTabs.vue'
-import TrackList from '@/components/player/TrackList.vue'
+import SelectableTrackList from '@/components/player/SelectableTrackList.vue'
 import { usePlayer } from '@/composables/usePlayer'
-import { useLocalPlaylistSelection } from '@/composables/useLocalPlaylistSelection'
 import { formatTime } from '@/utils/format'
 
-const { state, tracks } = usePlayer()
+const { tracks } = usePlayer()
+const { t } = useI18n()
 const indices = computed(() => tracks.map((_, index) => index))
 const totalTime = computed(() =>
   formatTime(tracks.reduce((sum, track) => sum + track.dur, 0))
 )
-const {
-  selected,
-  selectedCount,
-  allSelected,
-  playlistOptions,
-  toggleAllSelected,
-  setTrackSelected,
-  addSelectedToPlaylist,
-} = useLocalPlaylistSelection(indices)
 </script>
 
 <template>
@@ -40,8 +30,12 @@ const {
           decoding="async"
         />
         <div class="lib-pop-text">
-          <h3>音乐库</h3>
-          <p>{{ indices.length }} 首歌曲 · 共 {{ totalTime }}</p>
+          <h3>{{ t('nav.library') }}</h3>
+          <p>
+            {{
+              t('playlist.duration', { count: indices.length, time: totalTime })
+            }}
+          </p>
         </div>
       </div>
       <!-- 音乐库分类：每个标签页独立展示对应内容。 -->
@@ -70,59 +64,24 @@ const {
             kind="segment"
             class="sort-seg inline-flex gap-[3px] rounded-full p-[3px]"
             role="group"
-            aria-label="列表排序"
+            :aria-label="t('playlist.sort')"
             hook="data-sort"
             :options="[
-              { label: '默认', value: 'lib:def' },
-              { label: '歌名', value: 'lib:title' },
-              { label: '歌手', value: 'lib:artist' },
-              { label: '时长', value: 'lib:dur' },
+              { label: t('recent.default'), value: 'lib:def' },
+              { label: t('recent.songTitle'), value: 'lib:title' },
+              { label: t('nav.artist'), value: 'lib:artist' },
+              { label: t('table.duration'), value: 'lib:dur' },
             ]"
           />
           <span class="text-xs opacity-70"
-            >{{ indices.length }} 首 · {{ totalTime }}</span
+            >{{ t('charts.trackCount', { count: indices.length }) }} ·
+            {{ totalTime }}</span
           >
         </div>
-        <div
-          class="mt-2 flex flex-none flex-wrap items-center gap-2 rounded-[13px] border border-white/10 px-3 py-2"
-          data-library-selection-bar
-        >
-          <label
-            class="inline-flex cursor-pointer items-center gap-2 text-xs leading-5 font-semibold text-white/85"
-          >
-            <BaseCheckbox
-              :model-value="allSelected"
-              aria-label="全选当前列表"
-              data-library-select-all
-              @update:model-value="toggleAllSelected"
-            />
-            全选
-          </label>
-          <span
-            class="text-xs leading-5 text-white/65"
-            data-library-selected-count
-            >已选 {{ selectedCount }} 首</span
-          >
-          <BaseChoiceMenu
-            class="ml-auto"
-            label="选择歌单"
-            display-value="添加到歌单"
-            value=""
-            action-menu
-            :options="playlistOptions"
-            :enabled="selectedCount > 0"
-            :motion="state.settings.motion"
-            @select="addSelectedToPlaylist"
-          />
-        </div>
-        <!-- 曲库列表：根据当前窗口可用高度分页。 -->
-        <TrackList
+        <!-- 音乐库批量操作与自适应分页列表。 -->
+        <SelectableTrackList
           :indices="indices"
           list-key="lib"
-          fit-height
-          selectable
-          :selected-indices="selected"
-          @toggle-select="setTrackSelected"
         />
       </template>
     </div>
@@ -138,6 +97,12 @@ const {
   margin-bottom: 14px;
   overflow: hidden;
   border-radius: 20px;
+}
+@media (max-width: 640px), (max-height: 720px) {
+  .lib-pop-banner {
+    height: clamp(68px, 11vh, 90px);
+    margin-bottom: 8px;
+  }
 }
 .lib-pop-art {
   position: absolute;

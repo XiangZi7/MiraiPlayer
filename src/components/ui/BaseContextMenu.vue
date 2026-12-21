@@ -1,9 +1,12 @@
 <script lang="ts">
+import type { UiIconName } from '@/components/ui/icon-data'
+
 export interface ContextMenuEntry {
   id: string
   label: string
   action: () => void | Promise<unknown>
   icon?: string
+  iconName?: UiIconName
   disabled?: boolean
   checked?: boolean
   danger?: boolean
@@ -24,6 +27,8 @@ export interface ContextMenuRequest {
 import { computed, nextTick, reactive, toRefs, useTemplateRef } from 'vue'
 import { useEventListener, useResizeObserver } from '@vueuse/core'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import { Icon } from '@iconify/vue/offline'
+import { uiIcons } from '@/components/ui/icon-data'
 import { notify } from '@/services/notification'
 
 const props = withDefaults(
@@ -231,9 +236,20 @@ function release(): void {
 // 关闭弹层后提交真实业务操作，失败通过应用通知反馈。
 async function select(entry: ContextMenuEntry): Promise<void> {
   if (entry.disabled || !state.shown) return
+  const previous = state.request
   close(true)
+  const current = revision
   try {
     await entry.action()
+    await nextTick()
+    // 异步删除行后再确认一次焦点，新菜单或用户主动移焦时不抢回焦点。
+    if (
+      current === revision &&
+      previous &&
+      !previous.trigger.isConnected &&
+      document.activeElement === document.body
+    )
+      previous.fallbackFocus?.()?.focus({ preventScroll: true })
   } catch {
     notify(`无法${entry.label}，请重试。`, 'error')
   }
@@ -363,6 +379,7 @@ defineExpose({ open, close, handles, contains, activeToggleTrigger })
               "
               :aria-checked="entry.checked"
               :disabled="entry.disabled"
+              :icon="entry.iconName"
               :data-action="entry.id"
               :data-danger="entry.danger || undefined"
               class="context-menu-item flex min-h-[30px] shrink-0 items-center gap-2 rounded-md px-2 py-1 text-left text-xs/4 font-medium enabled:cursor-pointer"
@@ -385,19 +402,12 @@ defineExpose({ open, close, handles, contains, activeToggleTrigger })
               <span class="min-w-0 flex-1 wrap-anywhere">{{
                 entry.label
               }}</span>
-              <svg
+              <Icon
                 v-if="entry.checked"
+                :icon="uiIcons.check"
                 class="size-3.5 shrink-0"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
                 aria-hidden="true"
-              >
-                <path d="m5 12 4 4 10-10" />
-              </svg>
+              />
             </BaseButton>
           </div>
         </template>

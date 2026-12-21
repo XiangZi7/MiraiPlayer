@@ -14,6 +14,7 @@ const failures = []
 const pending = new Map()
 let failKuwo = false
 let legacy = false
+let homePreview
 let slowPage
 let browser
 let server
@@ -45,8 +46,12 @@ function apiData(url) {
     if (section === 'playlists' && /^\d+$/.test(id || '')) {
       const pageNum = Number(url.searchParams.get('pageNum') ?? 1)
       const pageSize = Number(url.searchParams.get('pageSize') ?? 20)
+      // 预览测试让每日推荐占满三行，复现宽窗中榜单被相邻卡片拉高的布局。
+      const tracks = homePreview
+        ? Array.from({ length: 6 }, (_, i) => song(platform, id + i, '推荐歌曲 ' + (i + 1)))
+        : [song(platform, id + '1', '普通歌单曲目')]
       return [200, { platform, id, title: '普通歌单榜样本', coverUrl: null, pageNum, pageSize,
-        total: 1, tracks: [song(platform, id + '1', '普通歌单曲目')], sourceUrl: 'https://example.test/playlist' }]
+        total: tracks.length, tracks, sourceUrl: 'https://example.test/playlist' }]
     }
     if (section === 'tracks' && action === 'playback')
       return [200, { status: 'unavailable', url: null, bitrateKbps: null }]
@@ -64,7 +69,7 @@ function apiData(url) {
   const periodId = platform === 'kugou' ? url.searchParams.get('periodId') || '882' : undefined
   const empty = platform === 'kuwo'
   const ranks = empty ? [] : periodId === '881' ? [4, 9] : pageNum === 1 ? [1, 7, 13] : [29, 42]
-  const tracks = ranks.map(rank => ({ rank, track: song(platform, `${id}${rank}`, `${platformNames[platform]}曲目 ${rank}`) }))
+  const tracks = homePreview ?? ranks.map(rank => ({ rank, track: song(platform, `${id}${rank}`, `${platformNames[platform]}曲目 ${rank}`) }))
   return [200, { platform, chart: chart(platform, id), pageNum, pageSize,
     total: empty ? 0 : 23, hasMore: !empty && pageNum === 1 && periodId !== '881', tracks, periodId }]
 }
@@ -155,13 +160,85 @@ const rankText = scope => `[...document.querySelectorAll(${JSON.stringify(`${sco
 const chartPane = '[data-panel="charts"].active'
 
 // 只有显式设置截图目录时保存双材质验收画面。
-async function capture(name) {
+async function capture(name, area) {
   const output = process.env.MIRAI_CHART_SCREENSHOTS
   if (!output) return
   await delay(240)
   await mkdir(output, { recursive: true })
-  const { data } = await send('Page.captureScreenshot', { format: 'png' })
+  // 宽窗首屏能放下整张榜单，窄窗等横幅收起后再居中，避免截到移动中的卡片。
+  const clip = area && await evaluate(`(async () => {
+    const card = ${area}
+    if (innerWidth <= 640) {
+      const banner = document.querySelector('[data-banner]')
+      await Promise.allSettled((banner?.getAnimations() ?? []).filter(a => a instanceof CSSTransition).map(a => a.finished))
+      card.scrollIntoView({ block: 'center', behavior: 'instant' })
+    }
+    await Promise.all([...card.querySelectorAll('img')].map(image => image.decode()))
+    await new Promise(requestAnimationFrame)
+    await new Promise(requestAnimationFrame)
+    const { x, y, width, height } = card.getBoundingClientRect()
+    return { x: x - 10, y: y - 14, width: width + 20, height: height + 24, scale: 1 }
+  })()`)
+  const { data } = await send('Page.captureScreenshot', { format: 'png', clip, captureBeyondViewport: false })
   await writeFile(resolve(output, name + '.png'), Buffer.from(data, 'base64'))
+}
+
+// 按接口返回数量验证首页榜单，宽窗同高、窄窗收紧，名次仍以平台为准。
+async function checkHomePreviews(origin) {
+  const card = select('[data-home-chart]')
+  const rows = "[...document.querySelectorAll('[data-home-chart] .chart-row')]"
+  const names = ['海风来信', '星河漫游', '夜色里的城市与远方', '雨后']
+  const covers = ['pop-stage', 'pop-hero-pinkwave', 'pop-hero-minttwin', 'pop-library']
+  const samples = names.map((title, index) => ({
+    rank: [1, 2, 3, 7][index],
+    track: { ...song('netease', String(1811 + index), title), coverUrl: '/images/' + covers[index] + '.webp',
+      durationMs: [123000, 119000, 181000, 147000][index] },
+  }))
+  for (const style of ['frosted', 'liquid']) {
+    const reduced = style === 'liquid'
+    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: reduced ? 'reduce' : 'no-preference' }] })
+    for (const count of [4, 2, 1, 3, 0]) {
+      homePreview = samples.slice(0, count)
+      if (count === 3) homePreview[2] = { rank: 13, track: song('netease', '1840', names[2].repeat(5)) }
+      await send('Emulation.setDeviceMetricsOverride', { width: 1660, height: 910, mobile: false, deviceScaleFactor: 1 })
+      await send('Page.navigate', { url: `${origin}/?style=${style}&preview=${count}#/` })
+      if (!count) {
+        await wait('空榜只显示空态', `${body('暂无榜单曲目。')} && !${rows}.length`)
+        continue
+      }
+      await wait('首页保留实际名次', `${rankText('[data-home-chart]')}.join(',') === '${homePreview.map(item => item.rank).join(',')}'`)
+      await wait('推荐与榜单内容就绪', `document.querySelectorAll('.daily-tile button.daily-row').length === 6 &&
+        ${rows}.every(row => row.querySelector('img')?.naturalWidth > 0)`)
+      await evaluate('document.fonts.ready.then(() => true)')
+      const inside = `${rows}.every(row => row.scrollWidth <= row.clientWidth + 1 && row.offsetHeight >= 44) &&
+        ${card}.scrollWidth <= ${card}.clientWidth + 1`
+      await wait('宽窗榜单与每日推荐同高，标题不溢出', `${inside} &&
+        ${card}.offsetHeight === document.querySelector('.daily-tile').offsetHeight`)
+      if (count <= 2) {
+        assert.ok(await evaluate(`${rows}.every(row => row.querySelector('img').offsetWidth >= 110 &&
+          row.offsetTop === ${rows}[0].offsetTop)`), '短榜并排展示大封面')
+      } else {
+        assert.ok(await evaluate(`${rows}.every((row, i, list) => row.offsetHeight <= 80 &&
+          (!i || Math.abs(row.getBoundingClientRect().top - list[i - 1].getBoundingClientRect().bottom) < 1))`), '榜单行之间没有分散的空白')
+      }
+      await capture(`home-chart-${style}-${count}`, card)
+      await send('Emulation.setDeviceMetricsOverride', { width: 410, height: 800, mobile: false, deviceScaleFactor: 1 })
+      await evaluate(`${card}.scrollIntoView({ block: 'center', behavior: 'instant' })`)
+      await wait('窄窗榜单按实际首数收起，标题与时长不越界', `${inside} &&
+        ${card}.offsetHeight <= 90 + 66 * ${count} &&
+        ${rows}.every((row, index, list) => !index || row.offsetTop > list[index - 1].offsetTop)`)
+      if (count <= 2) await capture(`home-chart-narrow-${style}-${count}`, card)
+      if (count === 2) {
+        await evaluate(`${select('[data-open-charts]')}.focus()`)
+        await press('Tab', 9)
+        await wait('键盘进入首行时浮现播放图标', `document.activeElement === ${rows}[0] &&
+          getComputedStyle(${rows}[0].querySelector('.chart-play')).opacity === '1'`)
+        if (reduced) assert.equal(await evaluate(`getComputedStyle(${rows}[0].querySelector('.chart-play')).transitionDuration`), '0s')
+      }
+    }
+  }
+  homePreview = undefined
+  console.log('首页榜单通过双材质、0 到 4 首、缺失封面、长标题及窄窗回归。')
 }
 
 // 验证原有中文榜单流程，沿用中文控件及真实键盘操作。
@@ -337,6 +414,7 @@ try {
   const profile = await mkdtemp(resolve('.tmp/chart-browser-'))
   browser = spawn(process.env.MIRAI_TEST_BROWSER || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', [
     '--headless=new', '--no-first-run', '--disable-gpu', '--disable-background-networking', '--remote-debugging-pipe',
+    '--disable-features=AutofillAiWalletPrivatePasses,AutofillAmbientAutofill',
     '--user-data-dir=' + profile, 'about:blank',
   ], { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] })
   browser.on('error', error => failures.push(String(error)))
@@ -352,7 +430,8 @@ try {
     }
   })
   try {
-    const { targetId } = await send('Target.createTarget', { url: 'about:blank' })
+    const { browserContextId } = await send('Target.createBrowserContext')
+    const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId })
     session = (await send('Target.attachToTarget', { targetId, flatten: true })).sessionId
     await send('Runtime.enable')
     await send('Page.enable')
@@ -365,8 +444,11 @@ try {
       const language = query.get('lang') || 'zh-CN';
       localStorage.setItem('miraiMusic.preferences.v1', JSON.stringify({version:1, settings:{glassStyle, language, weather:false, autoUpdate:false}}));
     }` })
-    if (!process.argv.includes('--language-only')) await checkCharts(origin)
-    await checkFeatureLanguage(origin)
+    if (process.argv.includes('--home-preview-only')) await checkHomePreviews(origin)
+    else {
+      if (!process.argv.includes('--language-only')) await checkCharts(origin)
+      await checkFeatureLanguage(origin)
+    }
     assert.deepEqual(failures, [])
   } finally {
     browser.kill()

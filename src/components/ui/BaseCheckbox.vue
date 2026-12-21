@@ -4,6 +4,7 @@ import { uiIcons } from '@/components/ui/icon-data'
 
 defineOptions({ inheritAttrs: false })
 
+defineProps<{ indeterminate?: boolean }>()
 const checked = defineModel<boolean>({ required: true })
 </script>
 
@@ -13,6 +14,7 @@ const checked = defineModel<boolean>({ required: true })
     <input
       v-bind="$attrs"
       v-model="checked"
+      :indeterminate="!!indeterminate"
       type="checkbox"
       class="base-checkbox-input absolute inset-0 z-10 m-0 size-full opacity-0 enabled:cursor-pointer"
     />
@@ -21,7 +23,7 @@ const checked = defineModel<boolean>({ required: true })
       aria-hidden="true"
     >
       <Icon
-        :icon="uiIcons.check"
+        :icon="indeterminate ? uiIcons.minus : uiIcons.check"
         class="base-checkbox-mark size-3.5"
       />
     </span>
@@ -62,11 +64,13 @@ const checked = defineModel<boolean>({ required: true })
     opacity 150ms ease,
     transform 150ms ease;
 }
-.base-checkbox-input:checked + .base-checkbox-box {
+.base-checkbox-input:is(:checked, :indeterminate) + .base-checkbox-box {
   border-color: transparent;
   background: var(--checkbox-selected);
 }
-.base-checkbox-input:checked + .base-checkbox-box .base-checkbox-mark {
+.base-checkbox-input:is(:checked, :indeterminate)
+  + .base-checkbox-box
+  .base-checkbox-mark {
   opacity: 1;
   transform: none;
 }
@@ -97,7 +101,7 @@ const checked = defineModel<boolean>({ required: true })
     color: ButtonText;
     box-shadow: none;
   }
-  .base-checkbox-input:checked + .base-checkbox-box {
+  .base-checkbox-input:is(:checked, :indeterminate) + .base-checkbox-box {
     border-color: Highlight;
     background: Highlight;
     color: HighlightText;

@@ -12,18 +12,13 @@ import { catalogPlaybackKey } from '@/services/player/preferences'
 import { isPlayableTrack } from '@/services/player/local-audio'
 import { usePlayerStore } from '@/stores/player'
 import type { SourceTrack } from '@/types/prototype'
+import { i18n } from '@/i18n'
+import {
+  addToLocalPlaylist,
+  notifyPlaylistFailure,
+} from '@/services/player/playlist-feedback'
 
-const icons = {
-  play: 'm8 5 12 7-12 7z',
-  next: 'm4 5 8 7-8 7zM15 5v14m5-14v14',
-  heart:
-    'M20.8 5.6a5.2 5.2 0 0 0-7.4 0L12 7l-1.4-1.4a5.2 5.2 0 1 0-7.4 7.4L12 22l8.8-9a5.2 5.2 0 0 0 0-7.4Z',
-  video: 'M4 5h16v14H4zm6 4 5 3-5 3z',
-  up: 'M12 20V4m-6 6 6-6 6 6',
-  down: 'M12 4v16m-6-6 6 6 6-6',
-  remove: 'M4 6h16M9 6V4h6v2M6 6l1 14h10l1-14',
-  add: 'M12 5v14M5 12h14',
-}
+const { t } = i18n.global
 
 // 队列和歌曲行共用最近一次 MV 查找，新的菜单操作可以取消旧请求。
 let activeMvLookup: AbortController | undefined
@@ -31,13 +26,12 @@ let activeMvLookup: AbortController | undefined
 // 队列和歌曲行使用同样的快捷操作，实际播放和收藏仍由主播放器执行。
 export function useTrackContext() {
   const { state, tracks, controller } = usePlayer()
+  const store = usePlayerStore()
   const {
     registerCatalogTracks,
     toggleFavorite,
-    createCustomPlaylist,
-    addTracksToCustomPlaylist,
     removeTrackFromCustomPlaylist,
-  } = usePlayerStore()
+  } = store
   const router = useRouter()
   const { location, canRelocate, relocate } = useLocalAudioLocation()
   let ownedMvLookup: AbortController | undefined
@@ -169,47 +163,17 @@ export function useTrackContext() {
     ])[0]
   }
 
-  // 本地歌单写入或校验失败时给出明确提示，避免成功文案覆盖错误。
-  function reportPlaylistFailure(
-    reason: 'storage' | 'limit' | 'unsupported' | undefined
-  ): void {
-    if (reason === 'limit') notify('本地歌单数量或曲目数已达上限。', 'error')
-    else if (reason === 'unsupported')
-      notify('这首曲目无法保存到本地歌单。', 'error')
-    else notify('本地歌单未能保存，请检查本机存储空间或权限。', 'error')
-  }
-
-  // 把当前曲目加入已有或新建的本地自建歌单，未入库的在线曲目先登记再保存。
-  function addToCustomPlaylist(track: SourceTrack, playlistId?: string): void {
+  // 提交菜单操作时才登记临时搜索结果，并与批量入口共用写入反馈。
+  async function addToCustomPlaylist(
+    track: SourceTrack,
+    playlistId?: string
+  ): Promise<void> {
     const target = resolveTrack(track)
     if (target === undefined) {
-      notify('无法登记这首曲目，请稍后重试。', 'error')
+      notify(t('playlist.registerFailed'), 'error')
       return
     }
-    if (!playlistId) {
-      const result = createCustomPlaylist(target)
-      if (!result.playlist || !result.saved) {
-        reportPlaylistFailure(result.reason)
-        return
-      }
-      notify(`已添加到《${result.playlist.name}》`)
-      return
-    }
-    const playlist = state.myLists.find(item => item.id === playlistId)
-    if (!playlist) return
-    const result = addTracksToCustomPlaylist(playlistId, [target])
-    if (!result) return
-    if (result.added && result.saved) {
-      notify(`已添加到《${playlist.name}》`)
-    } else if (!result.saved) {
-      reportPlaylistFailure(result.reason)
-    } else if (result.skipped) {
-      reportPlaylistFailure(result.reason ?? 'unsupported')
-    } else if (result.existing) {
-      notify(`《${playlist.name}》中已有这首歌`)
-    } else {
-      notify('无法添加到歌单，请重试。', 'error')
-    }
+    await addToLocalPlaylist(store, [target], playlistId)
   }
 
   // 队列菜单绑定一个真实位置，曲目移走或队列替换后旧操作失效。
@@ -241,8 +205,8 @@ export function useTrackContext() {
     return [
       {
         id: 'move-up',
-        label: '上移一位',
-        icon: icons.up,
+        label: t('trackMenu.up'),
+        iconName: 'arrow-up',
         get disabled() {
           return position.value <= 0
         },
@@ -250,8 +214,8 @@ export function useTrackContext() {
       },
       {
         id: 'move-down',
-        label: '下移一位',
-        icon: icons.down,
+        label: t('trackMenu.down'),
+        iconName: 'arrow-down',
         get disabled() {
           return position.value < 0 || position.value >= queue.length - 1
         },
@@ -259,8 +223,8 @@ export function useTrackContext() {
       },
       {
         id: 'remove',
-        label: '移出队列',
-        icon: icons.remove,
+        label: t('trackMenu.remove'),
+        iconName: 'trash-2',
         danger: true,
         get disabled() {
           return position.value < 0 || position.value === playingPosition.value
@@ -286,15 +250,15 @@ export function useTrackContext() {
     const playback: ContextMenuEntry[] = [
       {
         id: 'play',
-        label: '立即播放',
-        icon: icons.play,
+        label: t('trackMenu.play'),
+        iconName: 'play',
         action: play,
         disabled: !canPlay,
       },
       {
         id: 'play-next',
-        label: '下一首播放',
-        icon: icons.next,
+        label: t('trackMenu.next'),
+        iconName: 'skip-forward',
         disabled:
           !canPlay ||
           (index >= 0 &&
@@ -312,7 +276,7 @@ export function useTrackContext() {
     if (canRelocate(track)) {
       playback.push({
         id: 'relocate-local',
-        label: '重新定位文件',
+        label: t('trackMenu.relocate'),
         get disabled() {
           return location.activeId !== null
         },
@@ -322,8 +286,12 @@ export function useTrackContext() {
     const info: ContextMenuEntry[] = [
       {
         id: 'favorite',
-        label: index >= 0 && state.liked[index] ? '取消收藏' : '收藏',
-        icon: icons.heart,
+        label: t(
+          index >= 0 && state.liked[index]
+            ? 'trackMenu.unfavorite'
+            : 'trackMenu.favorite'
+        ),
+        iconName: 'heart',
         disabled: index < 0 && !source,
         action: () => {
           const target = resolveTrack(track)
@@ -339,63 +307,57 @@ export function useTrackContext() {
     if (source && (knownMv || canLookUpMv)) {
       info.push({
         id: 'mv',
-        label: knownMv ? '观看 MV' : '查找 MV',
-        icon: icons.video,
+        label: t(knownMv ? 'trackMenu.watchMv' : 'trackMenu.findMv'),
+        iconName: 'video',
         action: () => findAndOpenMv(track, queueIndex),
       })
     }
     // 本地自建歌单入口：可加入已有歌单或新建歌单，已加入项展示勾选状态。
-    const customPlaylists: ContextMenuEntry[] = (
-      state.myLists ?? []
-    ).flatMap(item => {
-      const id = item.id
-      if (!id) return []
-      const included =
-        index >= 0 && (item.trackIndices ?? []).includes(index)
-      return [
-        {
-          id: `add-to-${id}`,
-          label: included
-            ? `已加入《${item.name}》`
-            : `添加到《${item.name}》`,
-          checked: included || undefined,
-          disabled: included,
-          action: () => addToCustomPlaylist(track, id),
-        },
-      ]
+    const customPlaylists = state.myLists.map<ContextMenuEntry>(item => {
+      const included = index >= 0 && item.trackIndices.includes(index)
+      return {
+        id: 'add-to-' + item.id,
+        label: t(included ? 'playlist.included' : 'playlist.addTo', {
+          name: item.name,
+        }),
+        iconName: 'list',
+        checked: included || undefined,
+        disabled: included,
+        action: () => addToCustomPlaylist(track, item.id),
+      }
     })
     customPlaylists.push({
       id: 'add-to-new-playlist',
-      label: '新建歌单并添加',
-      icon: icons.add,
+      label: t('playlist.createWithTracks'),
+      iconName: 'list-plus',
       action: () => addToCustomPlaylist(track),
     })
     // 当前打开自建歌单时，提供将本行曲目从歌单移除的入口。
     const playlistEdits: ContextMenuEntry[] = []
     const activeCustom =
       state.page === 'playlist' && state.customPl
-        ? (state.myLists ?? []).find(item => item.id === state.customPl?.id)
+        ? state.myLists.find(item => item.id === state.customPl?.id)
         : undefined
     if (
       activeCustom?.id &&
       index >= 0 &&
-      (activeCustom.trackIndices ?? []).includes(index)
+      activeCustom.trackIndices.includes(index)
     ) {
       playlistEdits.push({
         id: 'remove-from-playlist',
-        label: `从《${activeCustom.name}》移除`,
-        icon: icons.remove,
+        label: t('playlist.removeFrom', { name: activeCustom.name }),
+        iconName: 'trash-2',
         danger: true,
-        action: () => {
+        action: async () => {
           const target = findTrack(track)
           if (target < 0) return
-          const result = removeTrackFromCustomPlaylist(
-            activeCustom.id!,
+          const result = await removeTrackFromCustomPlaylist(
+            activeCustom.id,
             target
           )
-          if (!result.removed) return
-          if (result.saved) notify(`已从《${activeCustom.name}》移除`)
-          else reportPlaylistFailure('storage')
+          if (!result.saved) notifyPlaylistFailure()
+          else if (result.removed)
+            notify(t('playlist.removedTrack', { name: activeCustom.name }))
         },
       })
     }

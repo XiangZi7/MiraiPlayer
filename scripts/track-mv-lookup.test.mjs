@@ -37,7 +37,14 @@ async function loadLookup() {
     '@tauri-apps/api/core': dataModule('export const invoke = () => {}; export const isTauri = () => false'),
     '@/utils/http': dataModule(`export const HttpError = ${fixture}.HttpError; export const httpGet = (...args) => ${fixture}.httpGet(...args)`),
   })
+  const i18n = await loadModule('../src/i18n.ts', { 'vue-i18n': import.meta.resolve('vue-i18n') })
+  const feedback = await loadModule('../src/services/player/playlist-feedback.ts', {
+    '@/i18n': i18n,
+    '@/services/notification': dataModule(`export const notify = (...args) => ${fixture}.notices.push(args)`),
+  })
   const context = await loadModule('../src/components/player/track-context.ts', {
+    '@/i18n': i18n,
+    '@/services/player/playlist-feedback': feedback,
     vue: import.meta.resolve('vue'),
     'vue-router': dataModule(`export const useRouter = () => ${fixture}.router`),
     '@/api/mv': api,

@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { computed, inject, reactive, useTemplateRef, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { Icon } from '@iconify/vue/offline'
+import { uiIcons } from '@/components/ui/icon-data'
 import PlayerTabs from '@/components/player/PlayerTabs.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
@@ -30,6 +33,7 @@ const emit = defineEmits<{
   shuffle: []
 }>()
 const { state } = usePlayer()
+const { t } = useI18n()
 const comments = inject(playlistCommentsKey)
 const canOpenComments = computed(() => {
   const source = props.commentSource
@@ -109,10 +113,10 @@ function handleEscape(event: KeyboardEvent): void {
   clearSearch()
 }
 const sortOptions = computed(() => [
-  { label: '默认', value: props.listKey + ':def' },
-  { label: '歌名', value: props.listKey + ':title' },
-  { label: '歌手', value: props.listKey + ':artist' },
-  { label: '时长', value: props.listKey + ':dur' },
+  { label: t('recent.default'), value: props.listKey + ':def' },
+  { label: t('recent.songTitle'), value: props.listKey + ':title' },
+  { label: t('nav.artist'), value: props.listKey + ':artist' },
+  { label: t('table.duration'), value: props.listKey + ':dur' },
 ])
 
 // 远端封面失效时在原位置使用曲库缺省图，保留信息区尺寸。
@@ -183,7 +187,7 @@ watch(
         <div
           class="pl-kicker flex items-center gap-2 font-mono text-[11px] font-bold tracking-[.08em] opacity-75"
         >
-          <slot name="kicker">歌单 · PLAYLIST</slot>
+          <slot name="kicker">{{ t('playlist.kicker') }}</slot>
         </div>
         <h3
           data-pl-name
@@ -203,43 +207,22 @@ watch(
         >
           <BaseButton
             class="banner-play inline-flex min-h-[38px] items-center gap-2 rounded-full border-none p-[9px_18px] text-[13px] font-extrabold"
+            icon="play"
             :disabled="!canPlayMatches"
             @click="emit('play', matches, !!keyword)"
           >
-            <svg
-              viewBox="0 0 24 24"
-              fill="currentColor"
-              aria-hidden="true"
-            >
-              <path d="M8 5.5v13l11-6.5z" />
-            </svg>
-            {{ keyword ? '播放搜索结果' : '播放全部' }}
+            {{ t(keyword ? 'playlist.playResults' : 'playlist.playAll') }}
           </BaseButton>
           <span data-pl-meta>{{ meta }}</span>
           <!-- 随机播放：幽灵小圆钮，排在歌曲数之后，打乱顺序后从第一首开始播。 -->
           <BaseButton
             class="pl-shuffle grid h-[38px] w-[38px] flex-none place-items-center rounded-full p-0"
             :disabled="!playable"
-            aria-label="随机播放"
-            title="随机播放此歌单，保留全局播放方式"
+            icon="shuffle"
+            :aria-label="t('playlist.shuffle')"
+            :title="t('playlist.shuffleHint')"
             @click="emit('shuffle')"
-          >
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M16 3h5v5" />
-              <path d="M4 20 21 3" />
-              <path d="M21 16v5h-5" />
-              <path d="m15 15 6 6" />
-              <path d="m4 4 5 5" />
-            </svg>
-          </BaseButton>
+          />
           <!-- 评论入口使用当前歌单的独立编号，歌单加载后按平台能力显示。 -->
           <BaseButton
             v-if="canOpenComments"
@@ -250,28 +233,18 @@ watch(
             :aria-controls="
               commentsOpen ? 'playlist-comments-panel' : undefined
             "
+            icon="message-square-text"
             @click="toggleComments"
           >
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path
-                d="M20 11.5c0 4-3.6 7.3-8 7.3-1.1 0-2.1-.2-3-.5L4 20l1.4-4.1A6.9 6.9 0 0 1 4 11.5c0-4 3.6-7.3 8-7.3s8 3.3 8 7.3ZM8.5 10h7m-7 3.2h4.5"
-              />
-            </svg>
-            歌单评论
+            {{ t('playlist.comments') }}
           </BaseButton>
           <slot name="sync-status" />
           <span
             aria-live="polite"
             aria-atomic="true"
-            >{{ keyword ? '找到 ' + matches.length + ' 首' : '' }}</span
+            >{{
+              keyword ? t('playlist.matchCount', { count: matches.length }) : ''
+            }}</span
           >
         </div>
       </div>
@@ -282,13 +255,13 @@ watch(
       >
         <span
           class="sort-lab text-[11px] font-extrabold tracking-[.08em] opacity-[.65]"
-          >排序</span
+          >{{ t('playlist.sortLabel') }}</span
         >
         <PlayerTabs
           kind="segment"
           class="sort-seg inline-flex gap-[3px] rounded-full p-[3px]"
           role="group"
-          aria-label="列表排序"
+          :aria-label="t('playlist.sort')"
           hook="data-sort"
           :options="sortOptions"
         />
@@ -297,28 +270,18 @@ watch(
           v-if="indices.length"
           class="search-box playlist-filter"
           role="search"
-          aria-label="歌单内搜索"
+          :aria-label="t('playlist.search')"
         >
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
+          <Icon
+            :icon="uiIcons.search"
             aria-hidden="true"
-          >
-            <circle
-              cx="10.5"
-              cy="10.5"
-              r="6.5"
-            />
-            <path d="m16 16 5 5" />
-          </svg>
+          />
           <input
             ref="filterInput"
             v-model="search.query"
             type="search"
-            placeholder="在歌单内搜索"
-            aria-label="在歌单内搜索歌名、歌手或专辑"
+            :placeholder="t('playlist.searchHint')"
+            :aria-label="t('playlist.searchLabel')"
             autocomplete="off"
             @keydown.esc="handleEscape"
           />
@@ -329,19 +292,10 @@ watch(
             <BaseButton
               v-if="search.query"
               class="filter-clear"
-              aria-label="清空歌单搜索"
+              icon="x"
+              :aria-label="t('playlist.clear')"
               @click="clearSearch"
-            >
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                aria-hidden="true"
-              >
-                <path d="m6 6 12 12M18 6 6 18" />
-              </svg>
-            </BaseButton>
+            />
           </Transition>
         </div>
       </div>
@@ -354,7 +308,7 @@ watch(
         icon="search"
         aria-hidden="true"
       />
-      <p class="text-sm text-white/70">这份歌单里没有匹配的歌曲</p>
+      <p class="text-sm text-white/70">{{ t('playlist.noMatches') }}</p>
     </div>
     <slot
       v-else
@@ -372,7 +326,8 @@ watch(
 /* 页头氛围光：封面主色径向晕开，只铺页头带左侧封面周围，向右向下渐隐，不进列表区。 */
 .pl-head-glow {
   position: absolute;
-  inset: -18px -24px;
+  /* 与主内容区 22px 横向内边距齐平，避免窄窗多出横向滚动条。 */
+  inset: -18px -22px;
   background: radial-gradient(
     ellipse 680px 280px at 110px 50%,
     rgba(var(--pl-accent, 255, 255, 255), 0.32),
@@ -386,7 +341,7 @@ watch(
   .pl-head-in {
     animation: pl-head-in 200ms ease-out both;
   }
-  .pl-head-glow {
+  .pl-head-in .pl-head-glow {
     animation: pl-glow-in 260ms ease-out both;
   }
 }
@@ -526,7 +481,7 @@ watch(
   background: rgb(255 255 255 / 15%);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .pl-shuffle {
+  .pl-head-in .pl-shuffle {
     transition:
       filter 150ms ease,
       transform 150ms ease;

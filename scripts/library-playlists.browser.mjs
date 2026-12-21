@@ -714,8 +714,8 @@ function send(method, params = {}, sessionId) {
 
 
 // 使用独立浏览器上下文，测试数据通过应用已有的存储入口载入。
-async function open(width, height, theme, profiles, imports = [playlist('kuwo', '660', '本地导入样本')], native = '', accountAuth = configuredAccountAuth) {
-  const { browserContextId } = await send('Target.createBrowserContext')
+async function open(width, height, theme, profiles, imports = [playlist('kuwo', '660', '本地导入样本')], native = '', accountAuth = configuredAccountAuth, sharedContext) {
+  const browserContextId = sharedContext ?? (await send('Target.createBrowserContext')).browserContextId
   const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId })
   const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true })
   const call = (method, params) => send(method, params, sessionId)
@@ -848,7 +848,7 @@ async function open(width, height, theme, profiles, imports = [playlist('kuwo', 
 
   // 用浏览器键盘事件验证默认按钮行为和菜单焦点，不直接修改页面选择。
   async function key(name, { shift = false } = {}) {
-    const keyCode = { Tab: 9, Enter: 13, Escape: 27, End: 35, Home: 36, ArrowLeft: 37, ArrowRight: 39 }[name]
+    const keyCode = { Tab: 9, Enter: 13, Escape: 27, End: 35, Home: 36, ArrowLeft: 37, ArrowRight: 39, ArrowUp: 38, ArrowDown: 40 }[name]
     const event = { key: name, code: name, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode, modifiers: shift ? 8 : 0 }
     const character = name === 'Enter' ? { text: '\r', unmodifiedText: '\r' } : {}
     await call('Input.dispatchKeyEvent', { type: 'keyDown', ...event, ...character })
@@ -868,7 +868,11 @@ async function open(width, height, theme, profiles, imports = [playlist('kuwo', 
     await call('Page.reload')
     await wait('等待重新加载后的文档', `performance.timeOrigin !== ${timeOrigin} && document.readyState !== 'loading'`)
   }
-  return { evaluate, wait, hover, click, search, key, screenshot, resize, reduceMotion, navigate, reload }
+  // 后台标签会暂停动画帧，交互检查前先将该页切到前台。
+  function activate() {
+    return call('Page.bringToFront')
+  }
+  return { browserContextId, activate, evaluate, wait, hover, click, search, key, screenshot, resize, reduceMotion, navigate, reload }
 }
 
 const select = selector => 'document.querySelector(' + JSON.stringify(selector) + ')'
@@ -1161,7 +1165,7 @@ try {
   const profile = await mkdtemp(resolve('.tmp/library-playlists-edge-'))
   browser = spawn(process.env.MIRAI_TEST_BROWSER || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', [
     '--headless=new', '--mute-audio', '--no-first-run', '--disable-background-networking', '--disable-gpu',
-    '--disable-features=SpareRendererForSitePerProcess', '--remote-debugging-pipe',
+    '--disable-features=SpareRendererForSitePerProcess,AutofillAiWalletPrivatePasses,AutofillAmbientAutofill', '--remote-debugging-pipe',
     '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--user-data-dir=' + profile, 'about:blank',
   ], { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] })
   exited = once(browser, 'exit').catch(error => { launchError = error })
@@ -1194,7 +1198,11 @@ try {
   else if (process.argv.includes('--language-only')) await checkLanguage()
   else if (process.argv.includes('--playback-modes-only')) await checkPlaybackModes()
   else if (process.argv.includes('--browser-local-only')) await checkBrowserLocalAudio()
-  else if (process.argv.includes('--local-only')) await checkLocalAudio()
+  else if (process.argv.includes('--custom-playlists-only')) {
+    await checkSharedPlaylists()
+    for (const theme of ['frosted', 'liquid']) await checkCustomPlaylistControls(theme)
+    await checkLocalAudio()
+  } else if (process.argv.includes('--local-only')) await checkLocalAudio()
   else if (process.argv.includes('--local-transition-only')) await checkLocalTransition()
   else if (process.argv.includes('--replay-gain-only')) await checkReplayGain()
   else if (process.argv.includes('--kugou-only')) await checkKugouAccountPlaylists()
@@ -1233,6 +1241,199 @@ try {
     if (browser.exitCode === null) browser.kill()
   }
   await server?.close()
+}
+
+// 两个真实标签页同时保存，验证锁内重读、外部变动同步与重新打开。
+async function checkSharedPlaylists() {
+  const first = await open(1040, 800, 'frosted', {}, [])
+  const second = await open(1040, 800, 'frosted', {}, [], '', configuredAccountAuth, first.browserContextId)
+  const create = select('[data-newpl]')
+  const ids = "JSON.parse(localStorage.getItem('miraiMusic.localPlaylists.v1') || '[]').map(list => list.id)"
+  const buttons = "document.querySelectorAll('.sidebar .plist-row [data-custom]')"
+  await Promise.all([first, second].map(tab => tab.wait('可以新建歌单', '!!' + create)))
+  // 将两个操作排在同一把写锁之后，强制两个标签都从空列表发起。
+  await first.evaluate(`new Promise(ready => navigator.locks.request('miraiMusic.localPlaylists.v1', () =>
+    new Promise(release => { window.releasePlaylistTest = release; ready(true) })))`)
+  try {
+    await Promise.all([first, second].map(tab => tab.evaluate(create + '.click()')))
+    await first.wait('两次操作同时排队', "navigator.locks.query().then(info => info.pending.filter(l => l.name === 'miraiMusic.localPlaylists.v1').length === 2)")
+  } finally {
+    await first.evaluate('window.releasePlaylistTest()')
+  }
+  for (const tab of [first, second]) {
+    await tab.wait('两个歌单都落盘并出现在侧栏', ids + '.length === 2 && ' + buttons + '.length === 2')
+  }
+  const order = await first.evaluate(ids)
+  assert.equal(new Set(order).size, 2)
+  await first.activate()
+  await first.reload()
+  await first.wait('重载后两个歌单仍可见', buttons + '.length === 2')
+  assert.deepEqual(await first.evaluate(ids), order)
+  await second.evaluate(buttons + '[0].click()')
+  await second.wait('打开第一份歌单', "decodeURIComponent(location.hash).endsWith(" + JSON.stringify(order[0]) + ")")
+  await first.evaluate("document.querySelector('.playlist-slot .pl-act').click()")
+  await first.wait('重命名自动聚焦', "document.activeElement.matches('.plist-edit input')")
+  await first.evaluate(`(() => {
+    const input = document.activeElement
+    input.value = '跨窗口更新的自建歌单'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    input.form.requestSubmit()
+  })()`)
+  await second.wait('另一窗口的详情同步改名', "document.querySelector('[data-pl-name]')?.textContent === '跨窗口更新的自建歌单'")
+  await first.wait('编辑动画结束', "!document.querySelector('.playlist-edit-leave-active')")
+  await first.evaluate("document.querySelector('.playlist-slot .pl-act:last-child').click()")
+  await first.wait('删除先聚焦取消', "document.activeElement.matches('.plist-confirm [data-initial-focus]')")
+  await first.key('Escape')
+  await first.wait('取消恢复焦点', "document.activeElement.matches('[data-custom]') && !document.querySelector('.plist-confirm')")
+  await first.evaluate("document.querySelector('.playlist-slot .pl-act:last-child').click()")
+  await first.wait('显示删除操作', "!!document.querySelector('.plist-confirm .danger')")
+  await first.evaluate("document.querySelector('.plist-confirm .danger').click()")
+  await second.activate()
+  await second.wait('被删除的歌单不再显示旧内容', "!document.querySelector('[data-pl-name]') && document.body.innerText.includes('当前窗口找不到这份歌单')")
+  assert.deepEqual(await second.evaluate(ids), order.slice(1))
+  console.log('通过两标签页并发新建、实时同步、取消、删除与刷新验证')
+}
+
+// 用有分页的真实列表检查跨页连续操作、两种材质、半选、存储重试和窄窗。
+async function checkCustomPlaylistControls(theme) {
+  const view = await open(1120, 800, theme, {}, [])
+  if (theme === 'liquid') await view.reduceMotion()
+  await view.wait('应用就绪', "!!document.querySelector('[data-newpl]')")
+  const id = await view.evaluate(`(async () => {
+    const { usePlayerStore } = await import('/src/stores/player.ts')
+    const store = usePlayerStore()
+    const indices = store.registerCatalogTracks(Array.from({ length: 13 }, (_, i) => ({
+      platform: 'netease', id: String(81230 + i), title: '曲目 ' + (i + 1),
+      artists: ['歌手'], album: '专辑', durationMs: 120000, coverUrl: null,
+      sourceUrl: 'https://music.163.com/song?id=' + (81230 + i),
+    })))
+    const { playlist } = await store.createCustomPlaylist(indices.slice(0, 12))
+    await store.createCustomPlaylist()
+    return playlist.id
+  })()`)
+  await view.navigate('/playlist?playlist=' + encodeURIComponent(id))
+  const handles = "document.querySelectorAll('[data-panel=playlist] .row-drag')"
+  const label = "document.activeElement.getAttribute('aria-label')"
+  const saved = `JSON.parse(localStorage.getItem('miraiMusic.localPlaylists.v1')).find(p => p.id === "${id}").tracks`
+  await view.wait('歌单默认每页十首', handles + '.length === 10')
+  if (process.env.MIRAI_CAPTURE_PLAYLISTS === '1')
+    await view.screenshot('detail-' + theme, handles + '.length === 10')
+  await view.evaluate(handles + '[9].focus()')
+  await view.key('ArrowDown')
+  await view.wait('从十移至十一并聚焦下一页首行', `${handles}.length === 2 && document.activeElement === ${handles}[0] &&
+    ${label}.includes('曲目 10') && ${saved}[10].title === '曲目 10'`)
+  await view.key('ArrowUp')
+  await view.wait('上移后返回第一页并保持聚焦', `document.activeElement === ${handles}[9] && ${label}.includes('曲目 10') && ${saved}[9].title === '曲目 10'`)
+  const grips = "document.querySelectorAll('.sidebar .pl-grip')"
+  await view.evaluate(grips + '[0].focus()')
+  await view.key('ArrowDown')
+  await view.wait('键盘重排侧栏并恢复焦点', `document.activeElement === ${grips}[1] && document.activeElement.dataset.moveId === "${id}"`)
+  await view.key('ArrowDown')
+  await view.key('ArrowUp')
+  await view.wait('末行不能下移且可以向上移回', `document.activeElement === ${grips}[0] && document.activeElement.dataset.moveId === "${id}"`)
+  // 高亮与歌单共用侧栏坐标，编辑、取消和保存后仍对齐原行。
+  const activePlaylist = select('.playlist-slot [data-custom="' + id + '"]')
+  const rename = select('.playlist-slot .pl-act[aria-label^="重命名"]')
+  const input = select('.plist-edit input')
+  const aligned = `(() => {
+    const pill = document.querySelector('.sidebar [data-pill]')
+    const row = document.querySelector('.playlist-slot [data-custom="${id}"], [data-edit-id="${id}"]')?.closest('.playlist-slot')
+    if (!row || document.querySelector('.playlist-edit-leave-active') || getComputedStyle(pill).opacity !== '1') return false
+    const rect = row.getBoundingClientRect()
+    const highlight = pill.getBoundingClientRect()
+    return Math.abs(rect.top - highlight.top) < 1 && Math.abs(rect.bottom - highlight.bottom) < 1
+  })()`
+  await view.wait('侧栏高亮对齐当前歌单', aligned)
+  await view.hover(activePlaylist)
+  await view.click(rename)
+  await view.wait('重命名时焦点和高亮均在当前歌单', `document.activeElement === ${input} && ${aligned}`)
+  const tooltip = select('.app-tooltip[role="tooltip"]')
+  await view.hover(input)
+  await view.hover(select('.plist-edit [type="submit"]'))
+  await view.wait('保存按钮有文字提示', `${tooltip}?.textContent.trim() === '保存' && !${tooltip}.classList.contains('app-tooltip--measuring')`)
+  await view.key('Escape')
+  await view.wait('先关闭按钮提示并保留编辑状态', `!${tooltip} && document.activeElement === ${input}`)
+  if (process.env.MIRAI_CAPTURE_PLAYLISTS === '1')
+    await view.screenshot('sidebar-edit-' + theme, aligned)
+  await view.key('Escape')
+  await view.wait('取消重命名后高亮留在歌单行', `document.activeElement === ${activePlaylist} && ${aligned}`)
+  await view.click(rename)
+  await view.wait('再次重命名', `document.activeElement === ${input}`)
+  await view.evaluate(`(() => {
+    const field = ${input}
+    field.value = '午后散步'
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+  await view.key('Enter')
+  await view.wait('保存后高亮和焦点恢复到歌单行', `document.activeElement === ${activePlaylist} && ${activePlaylist}.textContent.trim() === '午后散步' && ${aligned}`)
+  await view.hover(select('.sidebar .brand'))
+  if (process.env.MIRAI_CAPTURE_PLAYLISTS === '1')
+    await view.screenshot('sidebar-selected-' + theme, aligned)
+  await view.navigate('/library')
+  const bar = select('[data-library-selection-bar]')
+  const trigger = select('[data-library-selection-bar] .choice-trigger')
+  const option = select('.choice-panel:not([inert]) [data-choice="' + id + '"]')
+  const all = select('[data-library-select-all]')
+  await view.click(select('[data-panel=library] .row-select input'))
+  await view.wait('半选时原生复选框状态正确', all + '.indeterminate && !' + all + '.checked')
+  await view.click(all)
+  await view.wait('整份列表均已勾选', all + '.checked && !' + all + '.indeterminate')
+  await view.click(trigger)
+  await view.wait('动作菜单展开', '!!' + option)
+  if (process.env.MIRAI_CAPTURE_PLAYLISTS === '1')
+    await view.screenshot('custom-' + theme, '!!' + option)
+  await view.key('Escape')
+  await view.wait('关闭菜单恢复焦点', 'document.activeElement === ' + trigger)
+  await view.evaluate(`window.realWrite = Storage.prototype.setItem
+    Storage.prototype.setItem = function(key, value) {
+      if (key === 'miraiMusic.localPlaylists.v1') throw new DOMException('quota', 'QuotaExceededError')
+      return window.realWrite.call(this, key, value)
+    }`)
+  await view.click(trigger)
+  await view.click(option)
+  await view.wait('写入失败保留选择且可以直接重试', `document.body.innerText.includes('歌单未保存') && ${all}.checked && !${trigger}.disabled && ${saved}.length === 12`)
+  await view.evaluate('Storage.prototype.setItem = window.realWrite')
+  await view.click(trigger)
+  await view.click(option)
+  await view.wait('重试后加入第十三首', `!${all}.checked && ${saved}.length === 13`)
+  await view.resize(440, 670)
+  await view.click(all)
+  await view.click(trigger)
+  await view.wait('窄窗菜单可见', '!!' + option)
+  await delay(230)
+  assert.equal(await view.evaluate(`[${bar}, ${trigger}, ${option}].every(el => {
+    const rect = el.getBoundingClientRect()
+    return rect.left >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight && rect.top >= 0
+  })`), true)
+  if (process.env.MIRAI_CAPTURE_PLAYLISTS === '1')
+    await view.screenshot('custom-narrow-' + theme, '!!' + option)
+  await view.key('Escape')
+  await view.reload()
+  await view.wait('重载后保留第十三首', `!!${bar} && ${saved}.length === 13`)
+  const rows = "document.querySelectorAll('[data-panel=library] .track-table-row')"
+  await view.wait('窄窗保留完整曲目行', `${rows}.length === 10 && ${rows}[9].offsetHeight >= 52`)
+  await view.click(rows + '[9].querySelector(".row-select input")')
+  await view.wait('窄窗可以滚到本页最后一首并勾选', all + '.indeterminate')
+  await view.click(select('[data-compact-playlists] .choice-trigger'))
+  await view.click(option)
+  await view.wait('窄窗也能从导航打开自建歌单', handles + '.length === 10')
+  await view.evaluate(`(async () => {
+    const store = (await import('/src/stores/player.ts')).usePlayerStore()
+    store.state.settings.language = 'en'
+    store.state.settings.motion = false
+    await store.renameCustomPlaylist(store.state.customPl.id, 'A long custom playlist name '.repeat(3))
+  })()`)
+  if (process.env.MIRAI_CAPTURE_PLAYLISTS === '1')
+    await view.screenshot('detail-narrow-' + theme, handles + '.length === 10')
+  await view.wait('关闭动效时保留英文与长标题布局', `${handles}[0]?.getAttribute('aria-label')?.includes('Reorder') &&
+    document.querySelector('[data-pl-name]').textContent.length === 60 &&
+    document.querySelector('main.main').scrollWidth <= document.querySelector('main.main').clientWidth + 1`)
+  await view.click(select('[data-compact-playlists] .choice-trigger'))
+  await view.wait('禁用动效时打开窄窗歌单菜单', `!!${option} && document.activeElement === ${option} &&
+    ${option}.closest('.choice-panel').getBoundingClientRect().right <= innerWidth &&
+    getComputedStyle(${option}.closest('.choice-panel')).transitionDuration === '0s'`)
+  await view.key('Escape')
+  console.log(theme, '通过跨页焦点、侧栏键盘排序、半选、保存失败重试和窄窗回归')
 }
 
 // 从侧栏和窄窗详情实际移除同名歌单，验证键盘取消、保存失败、焦点与重启。

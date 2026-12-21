@@ -41,14 +41,14 @@ const props = defineProps<{
   sourceTracks?: SourceTrack[]
   selectable?: boolean
   selectedIndices?: ReadonlySet<number>
-  reorderable?: boolean
+  reorder?: (from: number, to: number) => Promise<number | undefined>
 }>()
 const emit = defineEmits<{
   playSource: [index: number, order: number[]]
   toggleSelect: [index: number, selected: boolean]
-  reorder: [from: number, to: number]
 }>()
 const { state, tracks, controller } = usePlayer()
+const reorderable = computed(() => !!props.reorder)
 const viewport = useTemplateRef<HTMLElement>('viewport')
 const height = ref(0)
 const trackRowHeight = 52
@@ -141,7 +141,7 @@ const drag = reactive({
 
 // 记录拖动来源，供目标行根据指针位置决定插入前后。
 function startReorder(event: DragEvent, position: number): void {
-  if (!props.reorderable) return
+  if (!reorderable.value) return
   drag.source = position
   if (event.dataTransfer) {
     event.dataTransfer.effectAllowed = 'move'
@@ -151,11 +151,7 @@ function startReorder(event: DragEvent, position: number): void {
 
 // 目标行按中线标记前插或后插，并允许浏览器触发 drop。
 function overReorder(event: DragEvent, position: number): void {
-  if (
-    !props.reorderable ||
-    drag.source === null ||
-    drag.source === position
-  )
+  if (!reorderable.value || drag.source === null || drag.source === position)
     return
   event.preventDefault()
   if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
@@ -171,19 +167,14 @@ function leaveReorder(position: number): void {
 
 // 完成一次拖放，按目标行前后发出插入位置并清除拖动状态。
 function dropReorder(event: DragEvent, position: number): void {
-  if (!props.reorderable) return
+  if (!reorderable.value) return
   event.preventDefault()
   if (
     drag.source !== null &&
     drag.source !== position &&
     drag.over === position
   ) {
-    const source = drag.source
-    let target = position + Number(drag.after)
-    if (target > source) target--
-    target = Math.max(0, Math.min(sorted.value.length - 1, target))
-    emit('reorder', source, position + Number(drag.after))
-    if (target !== source) focusMovedRow(target)
+    void moveRow(drag.source, position + Number(drag.after))
   }
   endReorder()
 }
@@ -197,29 +188,52 @@ function endReorder(): void {
 
 // 拖动手柄上的上下方向键移动相邻位置，边界位置保持不变。
 function stepReorder(position: number, step: -1 | 1): void {
-  if (!props.reorderable) return
+  if (!reorderable.value) return
   const target = position + step
   if (target < 0 || target >= sorted.value.length) return
-  emit('reorder', position, step > 0 ? position + 2 : position - 1)
-  focusMovedRow(target)
+  void moveRow(position, step > 0 ? position + 2 : position - 1)
 }
 
-// 重排后把焦点移到移动后曲目的拖动手柄，保持键盘连续操作。
-async function focusMovedRow(position: number): Promise<void> {
-  await nextTick()
-  const start = (current.value - 1) * pageSize.value
-  const visiblePosition = position - start
-  if (visiblePosition < 0 || visiblePosition >= visible.value.length) return
-  const handles = viewport.value?.querySelectorAll<HTMLButtonElement>(
-    '[data-vue-tracklist] .row-drag'
+let moveRevision = 0
+// 仅在保存成功后跟随曲目翻页。用户已离开或开始新操作时不再抢占焦点。
+async function moveRow(from: number, to: number): Promise<void> {
+  if (!props.reorder) return
+  const revision = ++moveRevision
+  const previousPage = current.value
+  const focus = document.activeElement
+  const index = sorted.value[from]
+  const position = await props.reorder(from, to)
+  if (
+    position === undefined ||
+    revision !== moveRevision ||
+    !reorderable.value ||
+    !viewport.value?.isConnected ||
+    previousPage !== current.value ||
+    sorted.value[position] !== index ||
+    (document.activeElement !== focus &&
+      document.activeElement !== document.body)
   )
-  handles?.[visiblePosition]?.focus({ preventScroll: true })
+    return
+  current.value = Math.floor(position / pageSize.value) + 1
+  await nextTick()
+  if (
+    revision !== moveRevision ||
+    visible.value[position % pageSize.value] !== index
+  )
+    return
+  const handles =
+    viewport.value?.querySelectorAll<HTMLButtonElement>('.row-drag')
+  const handle = handles?.[position % pageSize.value]
+  handle?.focus({ preventScroll: true })
+  handle?.scrollIntoView({
+    block: 'nearest',
+    inline: 'nearest',
+    behavior: 'instant',
+  })
 }
 
-watch(
-  () => [props.reorderable, current.value] as const,
-  () => endReorder()
-)
+// 翻页、切换排序、过滤或外部同步后，取消基于旧位置的拖放。
+watch([reorderable, current, sorted], endReorder)
 
 // 从列表当前排序中的第一个可播放位置开始，保留曲目的表内位置。
 function playFirst(): void {
@@ -253,7 +267,12 @@ defineExpose({ playFirst, playShuffled })
     />
     <div
       ref="viewport"
-      :class="{ 'flex min-h-0 flex-1 flex-col': fitHeight }"
+      :class="{ 'flex flex-1 flex-col': fitHeight }"
+      :style="
+        fitHeight
+          ? { minHeight: trackRowHeight + paginationHeight + 'px' }
+          : undefined
+      "
     >
       <div
         data-vue-tracklist
@@ -263,7 +282,7 @@ defineExpose({ playFirst, playShuffled })
         <!-- 满页平分剩余高度，短页保持原始行高，不把空白留在满页末尾。 -->
         <TrackRow
           v-for="(index, position) in visible"
-          :key="`${index}:${position}`"
+          :key="reorderable ? index : `${index}:${position}`"
           :class="{ 'flex-1': fitHeight && visible.length === pageSize }"
           :track="rows[index]!"
           :number="
@@ -284,10 +303,16 @@ defineExpose({ playFirst, playShuffled })
           "
           @play="play(index, (current - 1) * pageSize + position)"
           @select="emit('toggleSelect', index, $event)"
-          @reorder-start="startReorder($event, (current - 1) * pageSize + position)"
-          @reorder-over="overReorder($event, (current - 1) * pageSize + position)"
+          @reorder-start="
+            startReorder($event, (current - 1) * pageSize + position)
+          "
+          @reorder-over="
+            overReorder($event, (current - 1) * pageSize + position)
+          "
           @reorder-leave="leaveReorder((current - 1) * pageSize + position)"
-          @reorder-drop="dropReorder($event, (current - 1) * pageSize + position)"
+          @reorder-drop="
+            dropReorder($event, (current - 1) * pageSize + position)
+          "
           @reorder-end="endReorder"
           @reorder-step="
             step => stepReorder((current - 1) * pageSize + position, step)

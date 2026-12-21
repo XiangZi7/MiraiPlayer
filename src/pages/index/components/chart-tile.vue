@@ -1,9 +1,13 @@
 <script setup lang="ts">
+import { Icon } from '@iconify/vue/offline'
 import { useRouter } from 'vue-router'
+import CoverThumbnail from '@/components/player/CoverThumbnail.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import { uiIcons } from '@/components/ui/icon-data'
 import { usePlayer } from '@/composables/usePlayer'
 import type { CatalogTrack, MusicPlatform } from '@/api'
 import type { ChartTrackPage } from '@/api/charts'
+import { defaultCover } from '@/constants/music'
 import { platformNames } from '@/services/player/catalog'
 import { formatTime } from '@/utils/format'
 
@@ -90,28 +94,50 @@ function openCharts(): void {
         v-if="phase === 'ready' && props.chart"
         :key="props.chart.platform"
         class="chart-rows"
+        :class="{ 'chart-short': props.chart.tracks.length <= 2 }"
       >
         <BaseButton
           v-for="({ rank, track }, position) in props.chart.tracks"
           :key="rank + ':' + track.id + ':' + position"
           class="chart-row"
           :class="{ 'chart-row-motion': state.settings.motion }"
-          :title="track.title + ' · ' + track.artists.join(' / ')"
+          :data-tooltip="track.title + ' · ' + track.artists.join(' / ')"
           @click="playRow(position)"
         >
-          <span
-            class="chart-rank"
-            :class="{ hot: rank <= 3 }"
-            data-chart-rank
-            >{{ rank }}</span
-          >
+          <span class="chart-media">
+            <span
+              class="chart-rank"
+              :class="{ hot: rank <= 3 }"
+              data-chart-rank
+              >{{ rank }}</span
+            >
+            <span class="chart-cover">
+              <CoverThumbnail
+                :src="track.coverUrl || defaultCover"
+                :size="props.chart.tracks.length <= 2 ? 152 : 48"
+                alt=""
+                loading="lazy"
+              />
+              <span
+                class="chart-play absolute inset-0 grid place-items-center bg-black/45 text-white opacity-0"
+                aria-hidden="true"
+              >
+                <Icon
+                  :icon="uiIcons.play"
+                  class="size-4 fill-current"
+                />
+              </span>
+            </span>
+          </span>
           <span class="chart-text">
             <b>{{ track.title }}</b>
-            <span>{{ track.artists.join(' / ') }}</span>
+            <span class="chart-meta">
+              <span class="chart-artist">{{ track.artists.join(' / ') }}</span>
+              <span class="chart-dur">{{
+                track.durationMs ? formatTime(track.durationMs / 1000) : '—'
+              }}</span>
+            </span>
           </span>
-          <span class="chart-dur">{{
-            track.durationMs ? formatTime(track.durationMs / 1000) : '—'
-          }}</span>
         </BaseButton>
       </div>
       <div
@@ -191,34 +217,46 @@ function openCharts(): void {
 }
 .chart-rows {
   display: flex;
-  min-height: 176px;
-  flex: 1;
+  flex: 1 0 auto;
   flex-direction: column;
-  justify-content: space-evenly;
-  margin-top: 8px;
+  justify-content: center;
+  margin-top: 12px;
 }
-/* 行间发丝线分隔，与主打 tile 迷你行同一语言。 */
-.chart-row + .chart-row {
-  border-top: 1px solid rgb(255 255 255 / 7%);
-}
-/* 榜单行：名次列定宽，歌名歌手截断，时长右对齐。 */
+/* 整行都是点播热区，分隔线居中，不随按钮圆角弯折。 */
 .chart-row {
+  position: relative;
   display: flex;
+  flex: 1 0 auto;
   align-items: center;
-  gap: 11px;
+  gap: 12px;
   width: 100%;
-  min-height: 44px;
-  padding: 4px 8px;
-  border-radius: 10px;
+  min-height: 62px;
+  max-height: 80px;
+  padding: 8px 6px;
+  border-radius: 12px;
   color: inherit;
   text-align: start;
   cursor: pointer;
 }
-.chart-rank {
-  width: 18px;
+.chart-row + .chart-row::before {
+  content: '';
+  position: absolute;
+  inset: 0 6px auto 38px;
+  height: 1px;
+  background: rgb(255 255 255 / 8%);
+}
+.chart-media {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   flex: none;
-  font: 700 14px var(--font-mono);
-  color: rgb(255 255 255 / 45%);
+}
+.chart-rank {
+  min-width: 22px;
+  flex: none;
+  font: 700 15px var(--font-mono);
+  color: rgb(255 255 255 / 58%);
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
@@ -228,33 +266,110 @@ function openCharts(): void {
 .liquid-win .chart-rank.hot {
   color: #ffd9a0;
 }
+.chart-cover {
+  position: relative;
+  display: block;
+  width: 44px;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: 9px;
+  background: rgb(255 255 255 / 8%);
+  box-shadow: 0 3px 9px rgb(0 0 0 / 18%);
+}
+.chart-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.chart-row:is(:hover, :focus-visible) .chart-play {
+  opacity: 1;
+}
 .chart-text {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 10px;
   min-width: 0;
   flex: 1;
 }
+.chart-meta {
+  display: contents;
+}
 .chart-text b,
-.chart-text span {
+.chart-artist {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .chart-text b {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 650;
-  line-height: 1.35;
+  line-height: 20px;
 }
-.chart-text span {
-  font-size: 11.5px;
-  color: rgb(255 255 255 / 58%);
+.chart-artist {
+  font-size: 12px;
+  line-height: 17px;
+  color: rgb(255 255 255 / 64%);
 }
 .chart-dur {
+  grid-area: 1 / 2 / 3 / 3;
+  align-self: center;
   flex: none;
-  min-width: 32px;
-  font: 11px var(--font-mono);
-  color: rgb(255 255 255 / 58%);
+  font: 12px var(--font-mono);
+  color: rgb(255 255 255 / 62%);
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+/* 和每日推荐同高时，短榜展示一到两张唱片；单列首页始终按曲目实际高度排列。 */
+@container (min-width: 800px) {
+  .chart-short {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    align-items: center;
+    gap: 12px;
+  }
+  .chart-short .chart-row {
+    flex-direction: column;
+    max-height: none;
+    padding: 12px 6px;
+    text-align: center;
+  }
+  .chart-short .chart-row::before {
+    content: none;
+  }
+  .chart-short .chart-media {
+    width: min(100%, clamp(120px, 14cqw, 152px));
+  }
+  .chart-short .chart-cover {
+    width: 100%;
+    border-radius: 14px;
+    box-shadow: 0 8px 18px rgb(0 0 0 / 25%);
+  }
+  .chart-short .chart-rank {
+    position: absolute;
+    z-index: 1;
+    top: 7px;
+    left: 7px;
+    min-width: 26px;
+    padding: 0 6px;
+    border-radius: 8px;
+    background: rgb(12 14 26 / 82%);
+    line-height: 26px;
+  }
+  .chart-short .chart-rank:not(.hot) {
+    color: white;
+  }
+  .chart-short .chart-text {
+    width: 100%;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  .chart-short .chart-meta {
+    display: flex;
+    justify-content: center;
+    gap: 8px;
+  }
 }
 .chart-more {
   color: rgb(255 255 255 / 72%);
@@ -269,6 +384,9 @@ function openCharts(): void {
 }
 .chart-row-motion {
   transition: background-color 150ms ease;
+}
+.chart-row-motion .chart-play {
+  transition: opacity 150ms ease;
 }
 .chart-empty {
   display: flex;
@@ -296,6 +414,7 @@ function openCharts(): void {
 }
 @media (prefers-reduced-motion: reduce) {
   .chart-row,
+  .chart-row .chart-play,
   .chart-preview-enter-active,
   .chart-preview-leave-active {
     transition: none;
