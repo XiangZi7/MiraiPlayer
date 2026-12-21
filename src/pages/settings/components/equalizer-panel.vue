@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, toRefs } from 'vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseChoiceMenu from '@/components/ui/BaseChoiceMenu.vue'
 import BaseDialog from '@/components/ui/BaseDialog.vue'
 import { usePlayer } from '@/composables/usePlayer'
 import { notify } from '@/services/notification'
@@ -57,11 +58,17 @@ const customPresets = computed(() => {
     return []
   }
 })
-const description = computed(
-  () =>
-    [...equalizerPresets, ...customPresets.value].find(
-      item => item.name === player.state.settings.eq
-    )?.description || '自定义频段曲线；双击任意滑杆可归零该频段。'
+// 内置与自定义预设共用选择入口，手动调节后的曲线没有对应选项。
+const presets = computed(() => [...equalizerPresets, ...customPresets.value])
+const presetOptions = computed(() =>
+  presets.value.map(preset => ({
+    value: preset.id,
+    label: preset.name,
+    title: preset.description,
+  }))
+)
+const selectedPreset = computed(() =>
+  presets.value.find(preset => preset.name === settings.value.eq)
 )
 const effectivePreamp = computed(() =>
   equalizerHeadroom({
@@ -86,13 +93,15 @@ const statusLabel = computed(
     })[player.state.equalizerStatus]
 )
 
-// 将增益位置换算成轨道填充区间，始终从 0 dB 填充到当前档位。
-function gainFill(gain: number, vertical = false) {
-  const position = 50 + ((vertical ? -gain : gain) / 24) * 100
-  return {
-    '--eq-fill-start': `${Math.min(position, 50)}%`,
-    '--eq-fill-end': `${Math.max(position, 50)}%`,
-  }
+// 将增益换算成轨道位置，填充范围从中央的 0 dB 延伸至当前值。
+function gainFill(gain: number) {
+  return { '--eq-level': `${((gain + 12) / 24) * 100}%` }
+}
+
+// 菜单按稳定编号选择预设，忽略已经从草稿中移除的项目。
+function selectPreset(id: string): void {
+  const preset = presets.value.find(item => item.id === id)
+  if (preset) choosePreset(preset)
 }
 
 // 选择预设时只更新当前设置草稿，点击应用/保存后才改变主窗口音色。
@@ -186,102 +195,47 @@ function confirmDelete(): void {
   <!-- 均衡器完整业务区：真实十频段、保护设置、预设和自定义集中展示。 -->
   <section
     class="eq-panel space-y-[14px]"
-    :class="{ 'eq-calm': !settings.motion }"
+    :class="{ 'eq-calm': !settings.motion, 'eq-bypassed': !settings.eqEnabled }"
   >
-    <header class="flex flex-wrap items-center justify-between gap-[12px]">
-      <div>
-        <h3 class="m-0 text-[14px] font-bold">十频段均衡器</h3>
-        <p class="mt-[4px] mb-0 text-[11.5px] leading-[1.6] text-white/55">
-          31 Hz–16 kHz · 每段 ±12 dB · 0.5 dB 步进
-        </p>
-      </div>
-      <!-- EQ 开关：关闭后走旁路，内置预设不会强行替代原始声音。 -->
-      <BaseButton
-        class="switch relative h-[25px] w-[42px] flex-none rounded-full p-0"
-        :class="{ on: settings.eqEnabled }"
-        role="switch"
-        :aria-checked="settings.eqEnabled"
-        aria-label="启用均衡器"
-        @click="player.setSetting('eqEnabled', !settings.eqEnabled)"
-        ><i
-      /></BaseButton>
-    </header>
-    <div class="set-card rounded-[16px] border border-transparent p-[12px]">
-      <div class="flex items-center justify-between gap-[10px]">
-        <span class="text-[11px] font-bold text-white/55">设置曲线 · dB</span
-        ><span class="text-[11px] text-white/50">{{
-          settings.eqEnabled ? settings.eq : '旁路'
-        }}</span>
-      </div>
-      <!-- 曲线预览：展示设置值，不冒充设备频响测量。 -->
-      <svg
-        class="mt-[6px] block h-[82px] w-full"
-        viewBox="0 0 640 144"
-        preserveAspectRatio="none"
-        role="img"
-        aria-label="十个频段的增益设置曲线"
-      >
-        <path
-          d="M22 24H616M22 72H616M22 120H616"
-          stroke="currentColor"
-          class="text-white/10"
-          stroke-dasharray="3 5"
-        />
-        <text
-          x="0"
-          y="27"
-          class="eq-axis"
-        >
-          +12
-        </text>
-        <text
-          x="7"
-          y="76"
-          class="eq-axis"
-        >
-          0
-        </text>
-        <text
-          x="0"
-          y="123"
-          class="eq-axis"
-        >
-          −12
-        </text>
-        <polygon
-          :points="`22,72 ${points} 616,72`"
-          fill="currentColor"
-          class="text-white/5"
-        />
-        <polyline
-          :points="points"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linejoin="round"
-          stroke-linecap="round"
-          class="text-white/80"
-        />
-        <circle
-          v-for="(gain, index) in gains"
-          :key="index"
-          :cx="22 + index * 66"
-          :cy="72 - gain * 4"
-          r="3"
-          fill="currentColor"
-          class="text-white/90"
-        />
-      </svg>
+    <div
+      class="eq-console set-card rounded-2xl border border-transparent px-4 py-3"
+    >
+      <header class="flex flex-wrap items-center justify-between gap-3">
+        <h3 class="m-0 text-[15px] font-bold">十频段均衡器</h3>
+        <!-- 选择预设自动启用均衡器，关闭时仍可先编辑草稿。 -->
+        <div class="ml-auto flex min-w-0 items-center gap-4">
+          <BaseChoiceMenu
+            class="eq-chooser"
+            variant="field"
+            label="均衡器预设"
+            :options="presetOptions"
+            :value="selectedPreset?.id ?? ''"
+            :display-value="selectedPreset?.name ?? '自定义'"
+            :motion="settings.motion"
+            @select="selectPreset"
+          />
+          <BaseButton
+            class="switch relative h-[25px] w-[42px] flex-none rounded-full p-0"
+            :class="{ on: settings.eqEnabled }"
+            role="switch"
+            :aria-checked="settings.eqEnabled"
+            aria-label="启用均衡器"
+            @click="player.setSetting('eqEnabled', !settings.eqEnabled)"
+            ><i
+          /></BaseButton>
+        </div>
+      </header>
       <!-- 十频段滑杆：原生键盘可操作，频段说明和当前 dB 可由辅助技术读取。 -->
-      <div class="eq-bands grid grid-cols-10 gap-[6px]">
+      <div
+        class="eq-bands mt-3 grid grid-cols-10 gap-y-4 font-mono tabular-nums"
+      >
         <label
           v-for="(band, index) in equalizerBands"
           :key="band.frequency"
-          class="flex min-w-0 flex-col items-center gap-[6px]"
+          class="flex min-w-0 flex-col items-center gap-1.5"
           :title="band.description"
         >
-          <output
-            class="text-[10px] font-semibold whitespace-nowrap tabular-nums"
+          <output class="text-[11px] whitespace-nowrap text-white/65"
             >{{ gains[index]! > 0 ? '+' : ''
             }}{{ gains[index]!.toFixed(1) }}</output
           >
@@ -294,7 +248,7 @@ function confirmDelete(): void {
             :aria-label="`${band.label} 增益`"
             :aria-valuetext="`${gains[index]} 分贝`"
             class="eq-slider eq-band"
-            :style="gainFill(gains[index]!, true)"
+            :style="gainFill(gains[index]!)"
             @input="
               updateBand(
                 index,
@@ -303,54 +257,126 @@ function confirmDelete(): void {
             "
             @dblclick="updateBand(index, 0)"
           />
-          <span class="text-[10px] whitespace-nowrap text-white/65">{{
-            band.label
+          <span class="text-xs font-medium whitespace-nowrap">{{
+            band.frequency < 1000 ? band.frequency : band.frequency / 1000 + 'K'
           }}</span>
         </label>
       </div>
-      <div
-        class="mt-[10px] flex flex-wrap items-center justify-between gap-[8px]"
-      >
-        <span class="text-[10.5px] text-white/45"
-          >双击滑杆归零该段；曲线不是硬件校准或听力保护保证。</span
-        ><BaseButton
-          class="imp-pick rounded-full px-[11px] py-[6px] text-[11px]"
+      <div class="mt-3 flex flex-wrap items-center justify-between gap-2">
+        <span class="text-[11px] leading-5 text-white/65">
+          31 Hz–16 kHz · ±12 dB · 每步 0.5 dB · 双击滑杆归零
+        </span>
+        <BaseButton
+          class="imp-pick rounded-full px-3 py-1 text-xs leading-5"
           @click="resetCurve"
           >重置曲线</BaseButton
         >
       </div>
-    </div>
-    <div
-      class="set-card space-y-[12px] rounded-[16px] border border-transparent p-[14px]"
-    >
-      <!-- 前级与余量：用户增益和保护后的估算增益分别展示。 -->
-      <div class="flex flex-wrap items-center gap-[12px]">
-        <div class="min-w-0 flex-1">
-          <b class="text-[12px]">前级增益</b>
-          <p class="mt-[4px] mb-0 text-[11px] text-white/50">
-            保护后估算 {{ effectivePreamp.toFixed(1) }} dB（48 kHz）
-          </p>
+      <div class="mt-3 border-t border-white/10 pt-3">
+        <div class="flex items-baseline justify-between gap-3 text-xs">
+          <h4 class="m-0 shrink-0 font-semibold">设置曲线 · dB</h4>
+          <span class="min-w-0 truncate text-white/65">{{
+            settings.eqEnabled ? (selectedPreset?.name ?? '自定义') : '旁路'
+          }}</span>
         </div>
-        <input
-          type="range"
-          min="-12"
-          max="12"
-          step="0.5"
-          :value="settings.eqPreamp"
-          aria-label="均衡器前级增益"
-          class="eq-slider eq-preamp"
-          :style="gainFill(settings.eqPreamp)"
-          @input="updatePreamp"
-        /><span class="w-[58px] text-right text-[11px] tabular-nums"
-          >{{ settings.eqPreamp.toFixed(1) }} dB</span
-        >
+        <!-- 曲线预览：展示设置值，不冒充设备频响测量。 -->
+        <div class="mt-1 flex items-center gap-2">
+          <div
+            aria-hidden="true"
+            class="flex h-16 flex-col justify-between text-right font-mono text-[10px] leading-5 text-white/65"
+          >
+            <span>+12</span><span>0</span><span>−12</span>
+          </div>
+          <svg
+            class="block h-16 min-w-0 flex-1"
+            viewBox="12 0 614 144"
+            preserveAspectRatio="none"
+            role="img"
+            aria-label="十个频段的增益设置曲线"
+          >
+            <path
+              d="M22 24H616M22 72H616M22 120H616"
+              stroke="currentColor"
+              class="text-white/15"
+              stroke-dasharray="3 5"
+              vector-effect="non-scaling-stroke"
+            />
+            <polygon
+              :points="`22,72 ${points} 616,72`"
+              fill="currentColor"
+              class="text-white/5"
+            />
+            <polyline
+              :points="points"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.75"
+              vector-effect="non-scaling-stroke"
+              stroke-linejoin="round"
+              stroke-linecap="round"
+              class="text-white/80"
+            />
+            <circle
+              v-for="(gain, index) in gains"
+              :key="index"
+              :cx="22 + index * 66"
+              :cy="72 - gain * 4"
+              r="3"
+              fill="currentColor"
+              class="text-white/90"
+            />
+          </svg>
+        </div>
+
+        <!-- 只在切换预设时替换说明，拖动曲线时保持控制区位置。 -->
+        <div class="min-h-10 text-[11.5px] leading-5 text-white/65">
+          <Transition
+            name="eq-copy"
+            mode="out-in"
+            :css="settings.motion"
+          >
+            <p
+              :key="selectedPreset?.id ?? ''"
+              class="m-0"
+            >
+              {{ selectedPreset?.description ?? '自定义频段曲线' }}
+            </p>
+          </Transition>
+          <p class="m-0">曲线仅展示设置值，不代表硬件校准或听力保护。</p>
+        </div>
       </div>
-      <div class="flex items-center gap-[12px]">
-        <div class="min-w-0 flex-1">
-          <b class="text-[12px]">自动余量保护</b>
-          <p class="mt-[4px] mb-0 text-[11px] leading-[1.6] text-white/50">
-            考虑相邻滤波器的叠加峰值并降低前级，减少正增益削波风险。关闭后请保守调整音量。
-          </p>
+    </div>
+    <div class="set-card rounded-2xl border border-transparent px-4">
+      <!-- 前级与余量：用户增益和保护后的估算增益分别展示。 -->
+      <div class="set-row flex flex-wrap items-center gap-x-3 gap-y-1 py-3">
+        <div class="set-txt min-w-0 flex-1 basis-40">
+          <b>前级增益</b>
+          <span>保护后估算 {{ effectivePreamp.toFixed(1) }} dB（48 kHz）</span>
+        </div>
+        <div class="flex min-w-0 flex-1 basis-48 items-center gap-2">
+          <input
+            type="range"
+            min="-12"
+            max="12"
+            step="0.5"
+            :value="settings.eqPreamp"
+            aria-label="均衡器前级增益"
+            :aria-valuetext="`${settings.eqPreamp} 分贝`"
+            class="eq-slider eq-preamp"
+            :style="gainFill(settings.eqPreamp)"
+            @input="updatePreamp"
+          />
+          <span class="w-16 shrink-0 text-right font-mono text-xs tabular-nums">
+            {{ settings.eqPreamp.toFixed(1) }} dB
+          </span>
+        </div>
+      </div>
+      <div class="set-row flex items-center gap-3 py-3">
+        <div class="set-txt min-w-0 flex-1">
+          <b>自动余量保护</b>
+          <span
+            >根据相邻频段的叠加峰值降低前级，减少削波风险。关闭后请保守调整音量。</span
+          >
         </div>
         <BaseButton
           class="switch relative h-[25px] w-[42px] flex-none rounded-full p-0"
@@ -363,45 +389,15 @@ function confirmDelete(): void {
         /></BaseButton>
       </div>
       <p
-        class="m-0 border-t border-white/8 pt-[10px] text-[11px] leading-[1.6] text-white/55"
+        class="m-0 border-t border-white/10 py-3 text-xs leading-5 text-white/65"
       >
         主窗口状态：{{ statusLabel }}。应用或保存后生效。当前音源不支持 EQ
         时会保持原声。
       </p>
     </div>
-    <!-- 内置预设：每项有明确用途说明，切换说明文字有短淡入淡出。 -->
-    <section>
-      <h4 class="mb-[8px] text-[12px] font-bold">
-        内置预设 · {{ equalizerPresets.length }} 种
-      </h4>
-      <div class="grid grid-cols-3 gap-[7px]">
-        <BaseButton
-          v-for="preset in equalizerPresets"
-          :key="preset.id"
-          class="eq-preset rounded-[11px] border border-white/8 bg-white/3 px-[11px] py-[9px] text-left text-[12px] transition-colors hover:bg-white/8"
-          :class="{ selected: settings.eq === preset.name }"
-          :aria-pressed="settings.eq === preset.name"
-          :title="preset.description"
-          @click="choosePreset(preset)"
-          >{{ preset.name }}</BaseButton
-        >
-      </div>
-      <div class="mt-[8px] min-h-[34px]">
-        <Transition
-          name="eq-copy"
-          mode="out-in"
-          ><p
-            :key="settings.eq"
-            class="m-0 text-[11px] leading-[1.6] text-white/50"
-          >
-            {{ description }}
-          </p></Transition
-        >
-      </div>
-    </section>
     <!-- 自定义预设：最多二十项，保存和删除仍遵循设置草稿语义。 -->
-    <section>
-      <h4 class="mb-[8px] text-[12px] font-bold">我的预设</h4>
+    <section class="set-card rounded-2xl border border-transparent px-4 py-3">
+      <h4 class="m-0 mb-3 text-sm font-semibold">我的预设</h4>
       <form
         class="flex gap-[8px]"
         @submit.prevent="savePreset"
@@ -411,10 +407,10 @@ function confirmDelete(): void {
           maxlength="40"
           aria-label="自定义均衡器预设名称"
           placeholder="为当前曲线命名…"
-          class="min-w-0 flex-1 rounded-[10px] border border-white/12 bg-white/5 px-[11px] py-[8px] text-[12px] text-white outline-none focus-visible:ring-2 focus-visible:ring-white/65"
+          class="min-w-0 flex-1 rounded-xl border border-white/20 bg-black/15 px-3 py-2 text-xs leading-5 text-white placeholder:text-white/60"
         /><BaseButton
           type="submit"
-          class="imp-pick rounded-full px-[12px] py-[7px] text-[12px]"
+          class="imp-pick shrink-0 rounded-full px-3 py-2 text-xs leading-5"
           >保存预设</BaseButton
         >
       </form>
@@ -428,10 +424,12 @@ function confirmDelete(): void {
           class="flex items-center gap-[8px] rounded-[10px] bg-white/3 px-[10px] py-[7px]"
         >
           <BaseButton
-            class="min-w-0 flex-1 truncate bg-transparent text-left text-[12px]"
+            class="min-w-0 flex-1 truncate bg-transparent text-left text-xs leading-5 text-white/75 hover:text-white aria-pressed:font-bold aria-pressed:text-white"
+            :title="preset.name"
+            :aria-pressed="selectedPreset?.id === preset.id"
             @click="choosePreset(preset)"
             >{{ preset.name }}</BaseButton><BaseButton
-            class="rounded-full px-[9px] py-[5px] text-[11px] text-white/50 hover:bg-white/8 hover:text-white"
+            class="rounded-full px-3 py-1 text-xs leading-5 text-white/70 hover:bg-white/8 hover:text-white"
             :aria-label="`删除预设 ${preset.name}`"
             @click="requestDelete(preset)"
             >删除</BaseButton
@@ -442,45 +440,67 @@ function confirmDelete(): void {
     <!-- 自定义删除确认：仅删除指定预设，不清理播放配置或其它用户数据。 -->
     <BaseDialog
       v-model="deleteOpen"
+      class="eq-delete"
       labelled-by="eq-delete-title"
-      ><div class="p-[22px]">
+      described-by="eq-delete-description"
+    >
+      <div class="panel-scroll min-h-0 overflow-y-auto p-5">
         <h3
           id="eq-delete-title"
           class="m-0 text-[15px] font-bold"
         >
           删除自定义预设？
         </h3>
-        <p class="mt-[10px] text-[12px] text-white/60">
+        <p
+          id="eq-delete-description"
+          class="mt-2 text-xs leading-5 wrap-anywhere text-white/75"
+        >
           移除「{{
             deletePreset?.name
-          }}」，当前曲线仍然保留；修改应用前可通过取消设置撤销。
+          }}」，当前曲线仍然保留。应用前可通过取消设置撤销。
         </p>
-        <div class="mt-[16px] flex justify-end gap-[8px]">
-          <BaseButton
-            class="imp-pick rounded-full px-[13px] py-[7px] text-xs leading-5"
-            @click="deleteOpen = false"
-            >取消</BaseButton
-          ><BaseButton
-            class="banner-play rounded-full px-[13px] py-[7px] text-xs leading-5"
-            @click="confirmDelete"
-            >删除预设</BaseButton
-          >
-        </div>
-      </div></BaseDialog
-    >
+      </div>
+      <div class="panel-actions flex flex-wrap items-center justify-end gap-2">
+        <BaseButton
+          class="imp-pick rounded-full px-[13px] py-[7px] text-xs leading-5"
+          autofocus
+          @click="deleteOpen = false"
+          >取消</BaseButton
+        ><BaseButton
+          class="banner-play rounded-full px-[13px] py-[7px] text-xs leading-5"
+          @click="confirmDelete"
+          >删除预设</BaseButton
+        >
+      </div>
+    </BaseDialog>
   </section>
 </template>
 
 <style scoped>
-.eq-axis {
-  font-size: 13px;
-  fill: rgb(255 255 255 / 55%);
-}
-input.eq-slider {
+.eq-panel {
+  container: equalizer / inline-size;
   --eq-track: rgb(255 255 255 / 18%);
-  --eq-fill: rgb(199 202 255 / 72%);
+  --eq-fill: rgb(255 255 255 / 78%);
+}
+
+/* 旁路时保留草稿可编辑性，仅减弱增益填充。 */
+.eq-bypassed {
+  --eq-fill: rgb(255 255 255 / 52%);
+}
+
+.eq-chooser {
+  width: clamp(104px, 24cqi, 152px);
+}
+.eq-chooser :deep(.choice-trigger) {
+  width: 100%;
+}
+
+input.eq-slider {
   --eq-zero: rgb(255 255 255 / 30%);
   --eq-thumb-size: 12px;
+  --eq-shadow: 0 2px 8px rgb(0 0 0 / 35%);
+  --eq-fill-start: min(50%, var(--eq-level));
+  --eq-fill-end: max(50%, var(--eq-level));
   margin: 0;
   border-radius: 999px;
   background:
@@ -496,12 +516,12 @@ input.eq-slider {
 }
 
 input.eq-band {
-  --eq-track-direction: to bottom;
+  --eq-track-direction: to top;
   --eq-track-size: 4px calc(100% - var(--eq-thumb-size));
   --eq-zero-size: 10px 1px;
-  width: 28px;
+  width: 32px;
   max-width: 100%;
-  height: 82px;
+  height: clamp(100px, 22dvh, 166px);
   flex: none;
   writing-mode: vertical-lr;
   direction: rtl;
@@ -511,9 +531,8 @@ input.eq-preamp {
   --eq-track-direction: to right;
   --eq-track-size: calc(100% - var(--eq-thumb-size)) 4px;
   --eq-zero-size: 1px 10px;
-  width: 160px;
-  max-width: 100%;
-  height: 22px;
+  width: 100%;
+  height: 24px;
 }
 
 input.eq-slider::-webkit-slider-runnable-track {
@@ -531,7 +550,8 @@ input.eq-slider::-webkit-slider-thumb {
   width: var(--eq-thumb-size);
   height: var(--eq-thumb-size);
   margin: 0;
-  background: #f3f2ff;
+  background: #fff;
+  box-shadow: var(--eq-shadow);
 }
 
 input.eq-slider::-moz-range-track,
@@ -542,11 +562,44 @@ input.eq-slider::-moz-range-progress {
 input.eq-slider::-moz-range-thumb {
   width: var(--eq-thumb-size);
   height: var(--eq-thumb-size);
-  background: #f3f2ff;
+  background: #fff;
+  box-shadow: var(--eq-shadow);
 }
-.eq-preset.selected {
-  background: rgb(255 255 255 / 0.12);
-  border-color: rgb(255 255 255 / 0.3);
+
+input.eq-slider:enabled:is(:hover, :focus-visible, :active) {
+  --eq-shadow: 0 0 0 4px rgb(255 255 255 / 14%), 0 2px 8px rgb(0 0 0 / 35%);
+}
+input.eq-slider:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.eq-bands label:is(:hover, :focus-within) output {
+  color: #fff;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .eq-panel:not(.eq-calm) input.eq-slider::-webkit-slider-thumb {
+    transition: box-shadow 140ms ease;
+  }
+  .eq-panel:not(.eq-calm) input.eq-slider::-moz-range-thumb {
+    transition: box-shadow 140ms ease;
+  }
+}
+
+@container equalizer (max-width: 395px) {
+  .eq-bands {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  input.eq-band {
+    height: 96px;
+  }
+}
+
+.eq-delete[open] {
+  display: flex;
+  max-width: 410px;
+  flex-direction: column;
+  overflow: hidden;
 }
 .eq-panel :deep(:focus-visible) {
   outline: 2px solid rgb(255 255 255 / 0.72);

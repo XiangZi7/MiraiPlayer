@@ -49,8 +49,9 @@ async function loadClient(baseURL: string): Promise<AxiosInstance> {
       throw cause
     if (cause.code === 'ECONNABORTED' || cause.code === 'ETIMEDOUT')
       throw new HttpError('音乐服务响应超时，请重试。', 408)
+    // 状态 0 表示未收到 HTTP 响应，便于扫码轮询区分断线与平台明确拒绝。
     if (!cause.response)
-      throw new Error('无法连接音乐服务，请检查网络连接后重试。')
+      throw new HttpError('无法连接音乐服务，请检查网络连接后重试。', 0)
     const detail = cause.response.data?.detail
     const code = typeof detail === 'object' ? detail?.code : undefined
     const error = new HttpError(

@@ -48,7 +48,7 @@ import {
 import { isValidUpdateProxy } from '@/services/update-preferences'
 import { useAppUpdaterStore } from '@/stores/app-updater'
 import { setCloseToTray } from '@/services/desktop'
-import { defaultCover } from '@/constants/music'
+import { emptyTrack } from '@/constants/music'
 import { updateStorageConfig } from '@/services/storage'
 import type {
   SettingsAction,
@@ -73,41 +73,50 @@ const sections: {
   icon: string
   // 分类图标的平涂底色，七个分组沿用原有色板。
   chip: string
+  // 中文界面标题旁的英文副题。
+  caption: string
 }[] = [
   {
     key: 'general',
     icon: 'M4 7h16M4 17h16M8 4v6m8 4v6',
     chip: 'var(--pop-blue)',
+    caption: 'General',
   },
   {
     key: 'audio',
     icon: 'M5 9H2v6h3l5 4V5L5 9zm9-1a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14',
     chip: 'var(--pop-pink)',
+    caption: 'Audio',
   },
   {
     key: 'storage',
     icon: 'M3 7h18v13H3zM3 7V4h7l2 3M12 10v7m-3-3 3 3 3-3',
     chip: 'var(--pop-yellow)',
+    caption: 'Storage',
   },
   {
     key: 'appearance',
     icon: 'M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 0-4h-1a1.5 1.5 0 0 1 0-3h3a6 6 0 0 0 0-12zM7 9h.01M10 6h.01M15 6h.01M7 13h.01',
     chip: 'var(--pop-violet)',
+    caption: 'Appearance',
   },
   {
     key: 'desktop',
     icon: 'M3 4h18v12H3zM8 21h8m-4-5v5',
     chip: 'var(--pop-mint)',
+    caption: 'Desktop',
   },
   {
     key: 'shortcuts',
     icon: 'M3 5h18v14H3zM6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M7 16h10',
     chip: 'var(--pop-coral)',
+    caption: 'Keys',
   },
   {
     key: 'about',
     icon: 'M12 8h.01M11 12h1v5m9-5a9 9 0 1 1-18 0 9 9 0 0 1 18 0',
     chip: 'var(--pop-blue)',
+    caption: 'About',
   },
 ]
 
@@ -115,8 +124,8 @@ const sections: {
 const state = reactive({
   /** 首次接收主窗口状态后开放表单。 */ ready: !isTauri(),
   /** 提交期间禁止重复点击。 */ saving: false,
-  /** 当前曲目封面，曲库为空时使用默认封面。 */ cover:
-    tracks[0]?.cover || defaultCover,
+  /** 当前曲目，窗口底图与灵动岛预览共用同一份封面和曲名。 */ track:
+    tracks[playerState.idx] || emptyTrack,
   /** 主窗口当前账号对应的平台，供独立设置窗口使用。 */ qualityPlatform:
     undefined as LinkedMusicPlatform | undefined,
   /** 设置分类历史，供标题栏前进和后退使用。 */ history: [
@@ -138,8 +147,11 @@ const state = reactive({
     selected: null,
   } as AutostartDraft,
 })
-const { ready, saving, cover } = toRefs(state)
+const { ready, saving, track } = toRefs(state)
 const section = computed(() => state.history[state.historyIndex]!)
+const heading = computed(() =>
+  sections.find(item => item.key === section.value)!
+)
 const sectionTitle = computed(() => t(`settings.groups.${section.value}.title`))
 const sectionDescription = computed(() =>
   t(`settings.groups.${section.value}.description`)
@@ -248,7 +260,7 @@ function applySnapshot(snapshot: SettingsSnapshot): void {
     outputDraft !== state.baseline.output
   Object.assign(state.baseline, snapshot.settings)
   state.baselinePanel = snapshot.npOpen
-  state.cover = snapshot.track.cover
+  state.track = snapshot.track
   state.qualityPlatform = snapshot.qualityPlatform
   playerState.sleepDeadline =
     typeof snapshot.sleepDeadline === 'number' &&
@@ -499,11 +511,12 @@ onUnmounted(() => {
 <template>
   <!-- 设置原生窗口：复用主播放器的玻璃外框、圆角、阴影和缩放行为。 -->
   <PlayerWindowFrame
+    class="settings-window"
     :class="{ 'settings-calm': !playerState.settings.motion }"
-    :cover="cover"
+    :cover="track.cover"
     :glass-style="glassStyle"
   >
-    <!-- 设置标题栏：按参考布局放置标题、分类前后导航和关闭入口。 -->
+    <!-- 沿用原设置窗的应用图标、标题栏和拖动区域。 -->
     <header
       class="settings-chrome relative z-[5] flex h-[48px] shrink-0 items-center gap-[16px] border-b border-white/10 bg-white/[.025] pl-[18px]"
       data-tauri-drag-region
@@ -519,37 +532,19 @@ onUnmounted(() => {
           alt=""
         />{{ t('nav.settings') }}</span
       >
-      <div class="chrome-nav flex items-center gap-[4px]">
-        <!-- 分类历史按钮：沿用主界面前进、后退图标与按钮样式。 -->
+      <div class="chrome-nav flex items-center gap-1">
         <BaseButton
+          icon="chevron-left"
           :disabled="!canBack"
           :aria-label="t('settings.back')"
           @click="moveHistory(-1)"
-          ><svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <path d="m14.5 5.5-6.5 6.5 6.5 6.5" /></svg
-        ></BaseButton>
-        <!-- 分类历史按钮：可返回刚才浏览的设置分组。 -->
+        />
         <BaseButton
+          icon="chevron-right"
           :disabled="!canForward"
           :aria-label="t('settings.forward')"
           @click="moveHistory(1)"
-          ><svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <path d="m9.5 5.5 6.5 6.5-6.5 6.5" /></svg
-        ></BaseButton>
+        />
       </div>
       <div
         class="h-full flex-1"
@@ -561,7 +556,7 @@ onUnmounted(() => {
     <!-- 设置主体：左侧固定分类，右侧分组内容和独立滚动区域。 -->
     <div class="relative z-[3] flex min-h-0 flex-1">
       <aside
-        class="sidebar panel-scroll w-[190px] shrink-0 overflow-y-auto p-[14px_12px] max-[760px]:w-[160px]"
+        class="sidebar settings-sidebar panel-scroll shrink-0 overflow-y-auto p-[14px_12px]"
         :aria-label="t('settings.categories')"
       >
         <nav
@@ -576,6 +571,7 @@ onUnmounted(() => {
             class="navitem flex min-h-[38px] w-full items-center gap-[10px] rounded-[11px] border-none bg-transparent p-[9px_10px] text-left text-[13.5px] font-bold text-inherit"
             :class="{ on: section === item.key }"
             :data-slide-value="item.key"
+            :title="t(`settings.groups.${item.key}.label`)"
             :aria-current="section === item.key ? 'page' : undefined"
             @click="selectSection(item.key)"
           >
@@ -606,57 +602,57 @@ onUnmounted(() => {
         </nav>
       </aside>
       <main
-        class="main flex min-h-0 min-w-0 flex-1 flex-col p-0"
+        class="main settings-main flex min-h-0 min-w-0 flex-1 flex-col p-0"
         :aria-busy="!ready"
       >
-        <!-- 当前分类标题区：与可滚动设置表单分开，切换分类时始终可见。 -->
-        <div
-          class="settings-head relative shrink-0 overflow-hidden border-b border-white/[.07] px-[20px] py-[15px]"
-        >
-          <!-- 页头波普半调带：只从中部向右渐显，左侧标题与说明保持干净。 -->
+        <!-- 标题与表单各自淡入，滚动时保留当前分类及底部操作。 -->
+        <div class="settings-head relative shrink-0 overflow-hidden">
           <span
             class="settings-head-dots pop-halftone"
             aria-hidden="true"
           />
-          <!-- 页头波普原画贴纸：横幅同源的耳机少女小幅贴纸，压在半调带上，窄窗隐藏不挤标题。 -->
+          <Transition
+            name="settings-section"
+            mode="out-in"
+          >
+            <div
+              :key="section"
+              class="relative"
+              :data-heading="section"
+            >
+              <h2
+                class="m-0 flex items-center gap-2 font-extrabold"
+                :aria-label="sectionTitle"
+              >
+                {{ t(`settings.groups.${section}.label`) }}
+                <span
+                  v-if="playerState.settings.language === 'zh-CN'"
+                  class="settings-caption"
+                  lang="en"
+                  aria-hidden="true"
+                  >{{ heading.caption }}</span
+                >
+              </h2>
+              <p class="m-0 mt-1 text-xs leading-[18px] text-white/65">
+                {{ sectionDescription }}
+              </p>
+            </div>
+          </Transition>
           <span
-            class="settings-head-artwrap"
+            class="settings-head-star pop-sticker"
             aria-hidden="true"
           >
-            <img
-              class="settings-head-art pop-sticker pop-sticker--framed"
-              style="--pop-sticker-angle: -2deg"
-              src="/images/pop-hero.webp"
-              width="1200"
-              height="440"
-              alt=""
-              decoding="async"
-            />
+            <svg viewBox="0 0 24 24">
+              <path
+                class="sticker-halo"
+                d="M12 1.8l3.1 6.6 7.2.8-5.3 4.9 1.4 7.1L12 17.7l-6.4 3.5 1.4-7.1-5.3-4.9 7.2-.8z"
+              />
+              <path
+                class="sticker-star"
+                d="M12 1.8l3.1 6.6 7.2.8-5.3 4.9 1.4 7.1L12 17.7l-6.4 3.5 1.4-7.1-5.3-4.9 7.2-.8z"
+              />
+            </svg>
           </span>
-          <h2
-            class="m-0 flex items-center gap-[8px] text-[15px] font-extrabold"
-          >
-            {{ sectionTitle }}
-            <!-- 页头波普点缀：与队列面板同一星形贴纸配方，只作标题识别点缀。 -->
-            <span
-              class="settings-head-star pop-sticker"
-              aria-hidden="true"
-            >
-              <svg viewBox="0 0 24 24">
-                <path
-                  class="sticker-halo"
-                  d="M12 1.8l3.1 6.6 7.2.8-5.3 4.9 1.4 7.1L12 17.7l-6.4 3.5 1.4-7.1-5.3-4.9 7.2-.8z"
-                />
-                <path
-                  class="sticker-star"
-                  d="M12 1.8l3.1 6.6 7.2.8-5.3 4.9 1.4 7.1L12 17.7l-6.4 3.5 1.4-7.1-5.3-4.9 7.2-.8z"
-                />
-              </svg>
-            </span>
-          </h2>
-          <p class="mt-[4px] mb-0 text-[11.5px] leading-[1.5] text-white/[.58]">
-            {{ sectionDescription }}
-          </p>
         </div>
         <div
           ref="content"
@@ -676,10 +672,10 @@ onUnmounted(() => {
               class="size-5 animate-spin rounded-full border-2 border-white/20 border-t-white/80"
             />
           </div>
-          <!-- 当前分类的设置表单：原有卡片、开关和标签控件保持原样。 -->
+          <!-- 当前分类的设置表单与播放窗口共享同一份设置草稿。 -->
           <div
             v-if="ready"
-            class="p-[18px_20px_24px]"
+            class="settings-body"
           >
             <Transition
               name="settings-section"
@@ -689,6 +685,7 @@ onUnmounted(() => {
               <SettingsPanel
                 :key="section"
                 :section="section"
+                :track="track"
                 :autostart="state.autostart"
                 :autostart-saving="saving && autostartChanged"
                 @toggle-autostart="toggleAutostart"
@@ -698,7 +695,7 @@ onUnmounted(() => {
         </div>
         <!-- 固定底部操作栏：左侧重置，右侧取消、应用和保存。 -->
         <footer
-          class="panel-actions flex items-center justify-between gap-[12px]"
+          class="panel-actions flex flex-wrap items-center justify-between gap-[12px]"
         >
           <!-- 重置操作：只改当前草稿，点击应用或保存后才写回主播放器。 -->
           <BaseButton
@@ -738,6 +735,15 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+/* 窗口、侧栏、主区与卡片的背景由播放器原有双材质样式提供。 */
+.settings-window {
+  --rail: 190px;
+  --gutter: clamp(18px, 3vw, 32px);
+  --serif: Georgia, 'Times New Roman', serif;
+}
+.settings-sidebar {
+  width: var(--rail);
+}
 /* 分类沿用 24px 圆角平涂底衬及 14px 白色图标。 */
 .nav-chip {
   display: grid;
@@ -748,53 +754,40 @@ onUnmounted(() => {
   border-radius: 8px;
   color: #fff;
 }
-/* 页头波普半调带：点色压低、遮罩从 52% 起渐显，只做右侧氛围不进标题区。 */
+.nav-chip svg {
+  width: 14px;
+  height: 14px;
+  opacity: 1;
+}
+/* 与音乐库和功能页共用半调点阵及星形贴纸，说明文字始终避开装饰。 */
+.settings-head {
+  padding: 14px calc(var(--gutter) + 34px) 12px var(--gutter);
+}
+.settings-head h2 {
+  font-size: clamp(21px, 2.8vw, 26px);
+  line-height: 1.25;
+}
+.settings-caption {
+  margin-left: 3px;
+  font: italic 400 0.94em/1 var(--serif);
+  color: rgb(255 255 255 / 72%);
+}
+[data-heading='audio'] .settings-caption,
+[data-heading='shortcuts'] .settings-caption {
+  font: 500 0.62em/1 var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.17em;
+}
 .settings-head-dots {
   position: absolute;
   inset: 0;
-  --pop-halftone-color: rgb(255 255 255 / 13%);
-  mask-image: linear-gradient(90deg, transparent 52%, #000 88%);
-  -webkit-mask-image: linear-gradient(90deg, transparent 52%, #000 88%);
+  --pop-halftone-color: rgb(255 255 255 / 11%);
+  mask-image: linear-gradient(90deg, transparent 45%, #000 95%);
 }
-/* 页头原画贴纸定位层：垂直居中贴在标题区右侧，贴纸本身的倾斜与白框走共享配方。 */
-.settings-head-artwrap {
-  position: absolute;
-  top: 50%;
-  right: 20px;
-  translate: 0 -50%;
-}
-.settings-head-art {
-  display: block;
-  width: 132px;
-  height: 46px;
-  border-radius: 9px;
-  object-fit: cover;
-  object-position: 62% 36%;
-}
-/* 标题与说明层级压在半调带之上，右侧留出贴纸宽度避免文字钻到贴纸下。 */
-.settings-head > h2,
-.settings-head > p {
-  position: relative;
-  z-index: 1;
-}
-.settings-head > h2 {
-  padding-right: 148px;
-}
-.settings-head > p {
-  padding-right: 148px;
-}
-/* 窄窗先撤贴纸与标题留白，半调带保留，标题恢复整行宽度。 */
-@media (max-width: 900px) {
-  .settings-head-artwrap {
-    display: none;
-  }
-  .settings-head > h2,
-  .settings-head > p {
-    padding-right: 0;
-  }
-}
-/* 页头星星贴纸：与队列面板同一星形配方（白晕 + 黄星墨描边），22px 压在分类标题右侧。 */
 .settings-head-star {
+  position: absolute;
+  top: 17px;
+  right: var(--gutter);
   width: 22px;
   height: 22px;
   flex: none;
@@ -814,15 +807,113 @@ onUnmounted(() => {
   transform: scale(0.76);
   transform-origin: center;
 }
-.nav-chip svg {
-  width: 14px;
-  height: 14px;
+.settings-body {
+  padding: 2px calc(var(--gutter) - 8px) 18px var(--gutter);
+}
+/* 各分类共享分隔线和行距，内嵌表单及弹窗保留原有尺寸。 */
+.settings-body :deep([data-panel='settings']) {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.settings-body :deep(.pg-secttl) {
+  margin: 0 0 5px 2px;
+  font-size: 11px;
+  color: inherit;
+  opacity: 0.68;
+  letter-spacing: 0.11em;
+}
+.settings-body :deep(.set-row) {
+  padding-block: 10px;
+}
+.settings-body :deep(.key-row) {
+  padding-block: 9px;
+}
+/* 通用页面板保留完整行间距，小窗为操作控件留出空间。 */
+.settings-body :deep([data-section='general'] .set-row) {
+  padding-block: clamp(10px, 2.1vh, 16px);
+}
+.settings-body :deep(.set-txt b) {
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.45;
+}
+.settings-body :deep(.set-txt > span) {
+  display: block;
+  font-size: 12px;
+  line-height: 1.55;
   opacity: 1;
+  color: rgb(255 255 255 / 74%);
+  margin-top: 2px;
 }
 /* 设置开关使用原有绿色轨道，滑块位置与焦点样式沿用公共控件。 */
 .main :deep(.switch.on) {
   border-color: transparent;
   background: #34c759;
+}
+/* 按键沿用播放器的双材质样式，同列只统一宽度和文字对齐。 */
+.settings-body :deep(.key-row kbd) {
+  min-width: 46px;
+  text-align: center;
+}
+.settings-main > .panel-actions {
+  padding-inline: var(--gutter);
+}
+.settings-main > .panel-actions button {
+  transition:
+    background-color 150ms ease,
+    transform 150ms ease,
+    opacity 150ms ease;
+}
+.settings-main > .panel-actions button:enabled:hover {
+  filter: brightness(1.1);
+}
+.settings-main > .panel-actions button:enabled:active {
+  transform: scale(0.97);
+}
+.settings-window :deep(:is(button, input, a):focus-visible) {
+  outline: 2px solid white;
+  outline-offset: 2px;
+}
+@media (max-height: 640px), (max-width: 760px) {
+  .settings-head {
+    padding-block: 12px;
+  }
+}
+@media (max-width: 760px) {
+  .settings-window {
+    --rail: 160px;
+  }
+}
+@media (max-width: 640px) {
+  .settings-window {
+    --rail: 62px;
+    --gutter: 14px;
+  }
+  .settings-sidebar {
+    overflow-y: auto;
+    padding-inline: 8px 2px;
+  }
+  .settings-sidebar .navitem {
+    font-size: 0;
+    gap: 0;
+    justify-content: center;
+  }
+  .settings-sidebar .side-pill {
+    display: block;
+  }
+  .settings-main > .panel-actions button {
+    min-width: unset;
+    padding-inline: 10px;
+  }
+}
+.settings-calm :deep(.win *) {
+  transition-duration: 0s !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .settings-window :deep(.win *) {
+    transition-duration: 0s !important;
+  }
 }
 .settings-section-enter-active,
 .settings-section-leave-active {

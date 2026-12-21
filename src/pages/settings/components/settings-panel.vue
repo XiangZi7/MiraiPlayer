@@ -1,4 +1,14 @@
 <script setup lang="ts">
+import { Icon } from '@iconify/vue/offline'
+import play from '@iconify-icons/lucide/play'
+import rewind from '@iconify-icons/lucide/rewind'
+import fastForward from '@iconify-icons/lucide/fast-forward'
+import volume2 from '@iconify-icons/lucide/volume-2'
+import volume1 from '@iconify-icons/lucide/volume-1'
+import volumeX from '@iconify-icons/lucide/volume-x'
+import minimize from '@iconify-icons/lucide/minimize'
+import IslandCover from '@/components/player/IslandCover.vue'
+import type { SourceTrack } from '@/types/prototype'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseChoiceMenu from '@/components/ui/BaseChoiceMenu.vue'
 import { playbackQualityKeys, playbackQualityOptions } from '@/constants/music'
@@ -28,6 +38,7 @@ import type { AutostartDraft } from '@/services/player/autostart'
 
 const props = defineProps<{
   section: SettingsSection
+  track: Pick<SourceTrack, 'cover' | 'title'>
   autostart: AutostartDraft
   autostartSaving: boolean
 }>()
@@ -36,6 +47,11 @@ const { state, qualityPlatform, setSetting, setNowPlaying } = usePlayer()
 const { t } = useI18n()
 const { settings, npOpen } = toRefs(state)
 const appInfo = __APP_INFO__
+const materials = [
+  { label: '跟随窗口', value: 'match' },
+  { label: '毛玻璃', value: 'frosted' },
+  { label: '液态玻璃', value: 'liquid' },
+] as const
 const localTransitionAvailable = isTauri()
 const gaplessDescriptionId = useId()
 const crossfadeDescriptionId = useId()
@@ -157,20 +173,13 @@ function pickBannerCharacter(value: string): void {
 </script>
 
 <template>
-  <!-- 设置内容组件：原有卡片、开关与滑动标签的视觉和动画保持不变。 -->
   <div
-    :class="section === 'audio' ? 'space-y-[12px]' : 'space-y-[22px]'"
+    :data-section="section"
     data-panel="settings"
   >
     <!-- 设置分组：保留原稿控件，按左侧分类展示。 -->
-    <template v-if="section === 'general'"
-      ><!-- 窗口设置：选择关闭主窗口后是否在托盘继续运行。 -->
-      <section>
-        <h3
-          class="pg-secttl m-[0_2px_8px] text-[11px] font-extrabold tracking-[.11em] opacity-[.6]"
-        >
-          窗口
-        </h3>
+    <template v-if="section === 'general'">
+      <section aria-label="窗口与播放">
         <div
           class="set-card rounded-[16px] border border-transparent p-[4px_14px]"
         >
@@ -178,7 +187,7 @@ function pickBannerCharacter(value: string): void {
             <div class="set-txt min-w-0 flex-1">
               <b>关闭时收起到系统托盘</b>
               <span id="close-to-tray-help"
-                >开启后继续播放，可从托盘恢复窗口。关掉此选项后，关闭主窗口会退出播放器。</span
+                >开启后，关闭窗口仍会继续播放。关掉此选项，关闭窗口时将退出播放器。</span
               >
             </div>
             <!-- 设置开关：只修改草稿，应用或保存后生效。 -->
@@ -193,17 +202,7 @@ function pickBannerCharacter(value: string): void {
               ><i></i
             ></BaseButton>
           </div>
-        </div>
-      </section>
-      <section>
-        <h3
-          class="pg-secttl m-[0_2px_8px] text-[11px] font-extrabold tracking-[.11em] opacity-[.6]"
-        >
-          播放 · PLAYBACK
-        </h3>
-        <div
-          class="set-card rounded-[16px] border border-transparent p-[4px_14px]"
-        >
+
           <div class="set-row flex items-center gap-[14px] p-[12px_0]">
             <div class="set-txt min-w-[0] flex-1">
               <b>无缝播放</b>
@@ -253,10 +252,7 @@ function pickBannerCharacter(value: string): void {
           <div class="set-row flex items-center gap-[14px] p-[12px_0]">
             <div class="set-txt min-w-[0] flex-1">
               <b>淡化时长</b
-              ><span
-                >交叉淡化持续的秒数 · 当前
-                <span>{{ settings.localPcmFadeSeconds }} 秒</span></span
-              >
+              ><span>交叉淡化持续 {{ settings.localPcmFadeSeconds }} 秒</span>
             </div>
             <div class="set-slider w-[min(35vw,172px)] flex-none">
               <input
@@ -295,17 +291,7 @@ function pickBannerCharacter(value: string): void {
               ><i></i
             ></BaseButton>
           </div>
-        </div>
-      </section>
-      <section>
-        <h3
-          class="pg-secttl m-[0_2px_8px] text-[11px] font-extrabold tracking-[.11em] opacity-[.6]"
-        >
-          睡眠定时器
-        </h3>
-        <div
-          class="set-card rounded-[16px] border border-transparent p-[4px_14px]"
-        >
+
           <div class="set-row flex items-center gap-[14px] p-[12px_0]">
             <div class="set-txt min-w-[0] flex-1">
               <b>睡眠定时器</b
@@ -325,11 +311,7 @@ function pickBannerCharacter(value: string): void {
     <!-- 设置分组：保留原稿控件，按左侧分类展示。 -->
     <template v-if="section === 'audio'"
       ><section>
-        <h3
-          class="pg-secttl m-[0_2px_8px] text-[11px] font-extrabold tracking-[.11em] opacity-[.6]"
-        >
-          音质与输出 · AUDIO
-        </h3>
+        <h3 class="sr-only">音质与输出</h3>
         <div
           class="set-card rounded-[16px] border border-transparent p-[4px_14px]"
         >
@@ -391,35 +373,36 @@ function pickBannerCharacter(value: string): void {
     <!-- 设置分组：保留原稿控件，按左侧分类展示。 -->
     <template v-if="section === 'appearance'"
       ><section>
-        <h3
-          class="pg-secttl m-[0_2px_8px] text-[11px] font-extrabold tracking-[.11em] opacity-[.6]"
-        >
-          界面 · INTERFACE
-        </h3>
+        <fieldset class="material-picker">
+          <legend class="mb-2.5 text-sm font-semibold">玻璃质感</legend>
+          <div class="grid grid-cols-3 gap-3">
+            <label
+              v-for="option in materials"
+              :key="option.value"
+              class="material-choice"
+              :data-slide-value="option.value"
+            >
+              <input
+                type="radio"
+                class="sr-only"
+                name="glassStyle"
+                :checked="settings.glassStyle === option.value"
+                :value="option.value"
+                @change="setSetting('glassStyle', option.value)"
+              />
+              <span
+                class="material-art"
+                aria-hidden="true"
+              ></span>
+              <span class="material-name"
+                ><i aria-hidden="true"></i>{{ option.label }}</span
+              >
+            </label>
+          </div>
+        </fieldset>
         <div
           class="set-card rounded-[16px] border border-transparent p-[4px_14px]"
         >
-          <div class="set-row flex items-center gap-[14px] p-[12px_0]">
-            <div class="set-txt min-w-[0] flex-1">
-              <b>玻璃质感</b
-              ><span
-                >整个窗口的材质风格 —
-                沿用播放器的毛玻璃或液态玻璃材质，应用后同步到主窗口</span
-              >
-            </div>
-            <!-- 页面分类与排序组件：复用公共标签条和原稿滑动胶囊。 -->
-            <PlayerTabs
-              kind="segment"
-              class="set-seg flex flex-none flex-wrap justify-end gap-[4px]"
-              setting-key="glassStyle"
-              hook="data-set-seg"
-              :options="[
-                { label: '跟随窗口', value: 'match' },
-                { label: '毛玻璃', value: 'frosted' },
-                { label: '液态玻璃', value: 'liquid' },
-              ]"
-            />
-          </div>
           <div
             class="set-row flex flex-wrap items-center gap-x-[14px] gap-y-2 py-3"
           >
@@ -438,6 +421,70 @@ function pickBannerCharacter(value: string): void {
               :motion="settings.motion"
               @select="setSetting('language', $event)"
             />
+          </div>
+          <div class="set-row flex items-center gap-[14px] p-[12px_0]">
+            <div class="set-txt min-w-[0] flex-1">
+              <b>底栏频谱</b><span>在播放进度条下方显示音频频谱</span>
+            </div>
+            <BaseButton
+              class="switch relative h-[25px] w-[42px] flex-none rounded-full p-0"
+              :class="{ on: settings.bottomSpectrum }"
+              role="switch"
+              aria-label="底栏频谱"
+              :aria-checked="settings.bottomSpectrum"
+              @click="setSetting('bottomSpectrum', !settings.bottomSpectrum)"
+              ><i
+            /></BaseButton>
+          </div>
+          <div class="set-row flex items-center gap-[14px] p-[12px_0]">
+            <div class="set-txt min-w-[0] flex-1">
+              <b>天气胶囊</b
+              ><span>顶栏与全屏显示本地天气和附近城市，地名在设备上匹配。</span>
+            </div>
+            <!-- 页面操作按钮：复用公共按钮的点击、禁用与加载语义。 -->
+            <BaseButton
+              class="switch relative h-[25px] w-[42px] flex-none rounded-full p-0"
+              :class="{ on: settings.weather }"
+              role="switch"
+              :aria-checked="settings.weather"
+              @click="setSetting('weather', !settings.weather)"
+              aria-label="天气胶囊"
+              ><i></i
+            ></BaseButton>
+          </div>
+          <div class="set-row flex items-center gap-[14px] p-[12px_0]">
+            <div class="set-txt min-w-[0] flex-1">
+              <b>界面动效</b
+              ><span>天气图标漂移、全屏背景巨字缓漂等动态效果</span>
+            </div>
+            <!-- 页面操作按钮：复用公共按钮的点击、禁用与加载语义。 -->
+            <BaseButton
+              class="switch relative h-[25px] w-[42px] flex-none rounded-full p-0"
+              :class="{ on: settings.motion }"
+              role="switch"
+              :aria-checked="settings.motion"
+              @click="setSetting('motion', !settings.motion)"
+              aria-label="界面动效"
+              ><i></i
+            ></BaseButton>
+          </div>
+          <div class="set-row flex items-center gap-[14px] p-[12px_0]">
+            <div class="set-txt min-w-[0] flex-1">
+              <b>正在播放面板</b
+              ><span
+                >在主窗口右侧显示封面、歌词和播放队列，也可用分隔线上的箭头收起。</span
+              >
+            </div>
+            <!-- 页面操作按钮：复用公共按钮的点击、禁用与加载语义。 -->
+            <BaseButton
+              class="switch relative h-[25px] w-[42px] flex-none rounded-full p-0"
+              :class="{ on: npOpen }"
+              role="switch"
+              :aria-checked="npOpen"
+              @click="setNowPlaying(!npOpen)"
+              aria-label="正在播放面板"
+              ><i></i
+            ></BaseButton>
           </div>
           <div class="set-row flex flex-col gap-[10px] p-[12px_0]">
             <div class="set-txt min-w-[0]">
@@ -532,7 +579,7 @@ function pickBannerCharacter(value: string): void {
                     : '还没上传时横幅先显示原始人物，上传后立即切换。'
                 }}</span>
               </div>
-              <div class="flex flex-none items-center gap-[7px]">
+              <div class="main-chips flex flex-none items-center gap-[7px]">
                 <!-- 页面操作按钮：打开系统文件选择器挑图。 -->
                 <BaseButton
                   class="min-h-[30px] rounded-full px-[13px] py-[6px] text-[11.5px] font-bold disabled:opacity-40"
@@ -559,81 +606,38 @@ function pickBannerCharacter(value: string): void {
               />
             </div>
           </Transition>
-          <div class="set-row flex items-center gap-[14px] p-[12px_0]">
-            <div class="set-txt min-w-[0] flex-1">
-              <b>底栏频谱</b><span>在播放进度条下方显示音频频谱</span>
-            </div>
-            <BaseButton
-              class="switch relative h-[25px] w-[42px] flex-none rounded-full p-0"
-              :class="{ on: settings.bottomSpectrum }"
-              role="switch"
-              aria-label="底栏频谱"
-              :aria-checked="settings.bottomSpectrum"
-              @click="setSetting('bottomSpectrum', !settings.bottomSpectrum)"
-              ><i
-            /></BaseButton>
-          </div>
-          <div class="set-row flex items-center gap-[14px] p-[12px_0]">
-            <div class="set-txt min-w-[0] flex-1">
-              <b>天气胶囊</b
-              ><span>顶栏与全屏显示本地天气和附近城市，地名在设备上匹配。</span>
-            </div>
-            <!-- 页面操作按钮：复用公共按钮的点击、禁用与加载语义。 -->
-            <BaseButton
-              class="switch relative h-[25px] w-[42px] flex-none rounded-full p-0"
-              :class="{ on: settings.weather }"
-              role="switch"
-              :aria-checked="settings.weather"
-              @click="setSetting('weather', !settings.weather)"
-              aria-label="天气胶囊"
-              ><i></i
-            ></BaseButton>
-          </div>
-          <div class="set-row flex items-center gap-[14px] p-[12px_0]">
-            <div class="set-txt min-w-[0] flex-1">
-              <b>界面动效</b
-              ><span>天气图标漂移、全屏背景巨字缓漂等动态效果</span>
-            </div>
-            <!-- 页面操作按钮：复用公共按钮的点击、禁用与加载语义。 -->
-            <BaseButton
-              class="switch relative h-[25px] w-[42px] flex-none rounded-full p-0"
-              :class="{ on: settings.motion }"
-              role="switch"
-              :aria-checked="settings.motion"
-              @click="setSetting('motion', !settings.motion)"
-              aria-label="界面动效"
-              ><i></i
-            ></BaseButton>
-          </div>
-          <div class="set-row flex items-center gap-[14px] p-[12px_0]">
-            <div class="set-txt min-w-[0] flex-1">
-              <b>正在播放面板</b
-              ><span
-                >右侧大封面、歌词与播放队列面板 —
-                关掉即收起，给中间列表腾出横向空间；也可以点主区与右栏接缝处的小箭头</span
-              >
-            </div>
-            <!-- 页面操作按钮：复用公共按钮的点击、禁用与加载语义。 -->
-            <BaseButton
-              class="switch relative h-[25px] w-[42px] flex-none rounded-full p-0"
-              :class="{ on: npOpen }"
-              role="switch"
-              :aria-checked="npOpen"
-              @click="setNowPlaying(!npOpen)"
-              aria-label="正在播放面板"
-              ><i></i
-            ></BaseButton>
-          </div>
         </div></section
     ></template>
     <!-- 设置分组：保留原稿控件，按左侧分类展示。 -->
     <template v-if="section === 'desktop'"
       ><section>
-        <h3
-          class="pg-secttl m-[0_2px_8px] text-[11px] font-extrabold tracking-[.11em] opacity-[.6]"
+        <!-- 按原生小窗的收起状态预览，不接管真实灵动岛的拖动和播放操作。 -->
+        <div
+          class="island-preview mx-auto mb-4 flex items-center gap-[9px] rounded-full px-2 text-[12.5px] font-bold text-white"
+          role="img"
+          :aria-label="'桌面灵动岛预览，' + track.title"
         >
-          桌面窗口 · DESKTOP
-        </h3>
+          <IslandCover
+            :src="track.cover"
+            :motion="settings.motion"
+          />
+          <span
+            class="min-w-0 flex-1 truncate"
+            :title="track.title"
+            >{{ track.title }}</span
+          >
+          <span
+            class="cap-eq flex h-3 flex-none items-end gap-[2.5px]"
+            aria-hidden="true"
+          >
+            <i /><i /><i />
+          </span>
+          <span
+            class="grid size-6 shrink-0 place-items-center text-[11px] opacity-70"
+            aria-hidden="true"
+            >▸</span
+          >
+        </div>
         <div
           class="set-card rounded-[16px] border border-transparent p-[4px_14px]"
         >
@@ -670,11 +674,7 @@ function pickBannerCharacter(value: string): void {
           </div>
           <div class="set-row flex items-center gap-[14px] p-[12px_0]">
             <div class="set-txt min-w-[0] flex-1">
-              <b>桌面歌词</b
-              ><span
-                >页面下方桌面区的悬浮歌词窗 —
-                可拖动，字号与透明度在桌面区工具条里调</span
-              >
+              <b>桌面歌词</b><span>在桌面置顶显示歌词，可拖动调整位置</span>
             </div>
             <!-- 页面操作按钮：复用公共按钮的点击、禁用与加载语义。 -->
             <BaseButton
@@ -691,7 +691,7 @@ function pickBannerCharacter(value: string): void {
             <div class="set-txt min-w-[0] flex-1">
               <b>桌面歌词锁定</b
               ><span
-                >锁定后歌词窗点击穿透、不挡鼠标 — 在桌面区工具条或这里解锁</span
+                >锁定后可点击歌词下方的窗口，在这里关闭锁定即可恢复拖动</span
               >
             </div>
             <!-- 页面操作按钮：复用公共按钮的点击、禁用与加载语义。 -->
@@ -708,10 +708,7 @@ function pickBannerCharacter(value: string): void {
           <div class="set-row flex items-center gap-[14px] p-[12px_0]">
             <div class="set-txt min-w-[0] flex-1">
               <b>托盘迷你播放器</b
-              ><span
-                >桌面区任务栏右下角的 MiraiPlayer 托盘图标 —
-                关掉即隐藏，点开是迷你播放器</span
-              >
+              ><span>从系统托盘打开迷你播放器，关闭此项会收起已打开的小窗</span>
             </div>
             <!-- 页面操作按钮：复用公共按钮的点击、禁用与加载语义。 -->
             <BaseButton
@@ -754,12 +751,17 @@ function pickBannerCharacter(value: string): void {
         <h3
           class="pg-secttl m-[0_2px_8px] text-[11px] font-extrabold tracking-[.11em] opacity-[.6]"
         >
-          快捷键 · SHORTCUTS
+          窗口快捷键
         </h3>
         <div
           class="set-card rounded-[16px] border border-transparent p-[4px_14px]"
         >
           <div class="key-row flex items-center gap-[14px] p-[10px_0]">
+            <Icon
+              :icon="play"
+              class="shortcut-icon"
+              aria-hidden="true"
+            />
             <div class="set-txt min-w-[0] flex-1">
               <b>播放 / 暂停</b
               ><span
@@ -769,32 +771,62 @@ function pickBannerCharacter(value: string): void {
             <kbd>空格</kbd>
           </div>
           <div class="key-row flex items-center gap-[14px] p-[10px_0]">
+            <Icon
+              :icon="rewind"
+              class="shortcut-icon"
+              aria-hidden="true"
+            />
             <div class="set-txt min-w-[0] flex-1"><b>快退 5 秒</b></div>
-            <kbd>←</kbd>
+            <kbd class="direction-key">←</kbd>
           </div>
           <div class="key-row flex items-center gap-[14px] p-[10px_0]">
+            <Icon
+              :icon="fastForward"
+              class="shortcut-icon"
+              aria-hidden="true"
+            />
             <div class="set-txt min-w-[0] flex-1"><b>快进 5 秒</b></div>
-            <kbd>→</kbd>
+            <kbd class="direction-key">→</kbd>
           </div>
           <div class="key-row flex items-center gap-[14px] p-[10px_0]">
+            <Icon
+              :icon="volume2"
+              class="shortcut-icon"
+              aria-hidden="true"
+            />
             <div class="set-txt min-w-[0] flex-1">
               <b>音量增大</b><span>每次 +5</span>
             </div>
-            <kbd>↑</kbd>
+            <kbd class="direction-key">↑</kbd>
           </div>
           <div class="key-row flex items-center gap-[14px] p-[10px_0]">
+            <Icon
+              :icon="volume1"
+              class="shortcut-icon"
+              aria-hidden="true"
+            />
             <div class="set-txt min-w-[0] flex-1">
               <b>音量减小</b><span>每次 −5</span>
             </div>
-            <kbd>↓</kbd>
+            <kbd class="direction-key">↓</kbd>
           </div>
           <div class="key-row flex items-center gap-[14px] p-[10px_0]">
+            <Icon
+              :icon="volumeX"
+              class="shortcut-icon"
+              aria-hidden="true"
+            />
             <div class="set-txt min-w-[0] flex-1">
               <b>静音 / 恢复音量</b><span>恢复到静音前的音量</span>
             </div>
             <kbd>M</kbd>
           </div>
           <div class="key-row flex items-center gap-[14px] p-[10px_0]">
+            <Icon
+              :icon="minimize"
+              class="shortcut-icon"
+              aria-hidden="true"
+            />
             <div class="set-txt min-w-[0] flex-1">
               <b>关闭全屏播放 / 返回首页</b>
             </div>
@@ -806,13 +838,27 @@ function pickBannerCharacter(value: string): void {
     </template>
     <!-- 设置分组：保留原稿控件，按左侧分类展示。 -->
     <template v-if="section === 'about'">
-      <!-- 关于页的更新操作与已安装的播放器信息。 -->
+      <div
+        class="about-art"
+        aria-hidden="true"
+      >
+        <div class="about-signature">
+          <img
+            src="@/pages/settings/mark.svg"
+            width="56"
+            height="34"
+            alt=""
+          />
+          <span>Mirai</span>
+          <small>MUSIC PLAYER</small>
+        </div>
+      </div>
       <AppUpdatePanel />
       <section>
         <h3
           class="pg-secttl m-[0_2px_8px] text-[11px] font-extrabold tracking-[.11em] opacity-[.6]"
         >
-          关于 · ABOUT
+          应用信息
         </h3>
         <div
           class="set-card rounded-[16px] border border-transparent p-[4px_14px]"
@@ -870,6 +916,199 @@ function pickBannerCharacter(value: string): void {
 </template>
 
 <style scoped>
+/* 材质对比保持取景一致，跟随窗口并排显示两种效果。 */
+.material-picker {
+  min-width: 0;
+  margin: 0 0 14px;
+  padding: 0 4px;
+  border: 0;
+}
+.material-choice {
+  cursor: pointer;
+  display: grid;
+  position: relative;
+  gap: 8px;
+  justify-items: center;
+}
+.material-art {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: clamp(88px, 15vh, 144px);
+  border-radius: 14px;
+  border: 1px solid rgb(255 255 255 / 20%);
+  background: rgb(255 255 255 / 5%) url('@/pages/settings/dusk.jpg') left 79% /
+    210% auto;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 16%);
+  transition:
+    border-color 160ms,
+    box-shadow 160ms,
+    transform 160ms;
+}
+.material-art::before,
+.material-art::after {
+  content: '';
+  grid-area: 1/1;
+  width: 62%;
+  height: 72%;
+  border-radius: 15%;
+}
+.material-art::before {
+  background: rgb(24 24 32 / 36%);
+  backdrop-filter: blur(9px);
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 22%),
+    0 4px 12px rgb(0 0 0 / 22%);
+}
+.material-art::after {
+  background: linear-gradient(
+    165deg,
+    rgb(255 255 255 / 24%),
+    rgb(255 255 255 / 5%)
+  );
+  backdrop-filter: blur(1.5px) saturate(1.55);
+  box-shadow:
+    inset 0 1.5px 1px rgb(255 255 255 / 80%),
+    inset 0 0 0 1px rgb(255 255 255 / 52%),
+    0 4px 12px rgb(0 0 0 / 22%);
+}
+[data-slide-value='frosted'] .material-art::after,
+[data-slide-value='liquid'] .material-art::before {
+  display: none;
+}
+[data-slide-value='match'] .material-art::before {
+  clip-path: inset(0 50% 0 0);
+}
+[data-slide-value='match'] .material-art::after {
+  clip-path: inset(0 0 0 50%);
+}
+.material-choice:hover .material-art {
+  border-color: rgb(255 255 255 / 58%);
+  transform: translateY(-1px);
+}
+.material-choice input:checked + .material-art {
+  border-color: white;
+  box-shadow:
+    0 0 0 1px rgb(255 255 255 / 70%),
+    0 4px 12px rgb(0 0 0 / 24%);
+}
+.material-choice input:focus-visible + .material-art {
+  outline: 2px solid white;
+  outline-offset: 3px;
+}
+.material-name {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+  color: rgb(255 255 255 / 72%);
+}
+.material-name i {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1px solid rgb(255 255 255 / 40%);
+}
+.material-choice input:checked ~ .material-name {
+  color: white;
+}
+.material-choice input:checked ~ .material-name i {
+  background: white;
+  border-color: transparent;
+}
+.material-choice input:checked ~ .material-name i::after {
+  content: '';
+  width: 5px;
+  height: 9px;
+  border: solid var(--pop-ink);
+  border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+/* 对齐桌面灵动岛的收起尺寸及两种玻璃材质。 */
+.island-preview {
+  width: min(320px, 100%);
+  height: 40px;
+  border: 1px solid rgb(255 255 255 / 25%);
+  background: linear-gradient(
+    135deg,
+    rgb(32 35 46 / 98.5%),
+    rgb(14 16 24 / 98%)
+  );
+  backdrop-filter: blur(22px) saturate(1.25);
+  box-shadow:
+    0 4px 12px rgb(0 0 0 / 24%),
+    inset 0 1px 0 rgb(255 255 255 / 8%);
+}
+.liquid-win .island-preview {
+  border-color: rgb(255 255 255 / 48%);
+  background: linear-gradient(
+    160deg,
+    rgb(58 58 74 / 98.5%),
+    rgb(20 20 33 / 98%)
+  );
+  box-shadow:
+    inset 0 1.5px 1px rgb(255 255 255 / 48%),
+    0 4px 12px rgb(0 0 0 / 24%);
+}
+/* 方向键单独使用本机符号字体，避免窄字面的箭头在小字号下糊成横线。 */
+kbd.direction-key {
+  font:
+    600 16px/16.5px 'Segoe UI Symbol',
+    sans-serif;
+}
+.shortcut-icon {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  color: rgb(255 255 255 / 80%);
+}
+.about-art {
+  display: flex;
+  align-items: center;
+  padding-left: 8%;
+  aspect-ratio: 3 / 1;
+  min-height: 154px;
+  max-height: 320px;
+  border-radius: 16px;
+  background:
+    linear-gradient(90deg, rgb(34 13 24 / 40%), transparent 60%),
+    url('@/pages/settings/mirai-kuriyama.jpg') 76% 35% / cover;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 18%);
+}
+.about-signature {
+  display: grid;
+  justify-items: center;
+  color: white;
+  text-shadow: 0 2px 12px rgb(48 12 27 / 70%);
+}
+.about-signature span {
+  font: italic 400 clamp(48px, 8.2vw, 88px)/1.04 var(--serif);
+  letter-spacing: -0.055em;
+  padding-right: 0.08em;
+}
+.about-signature small {
+  font-size: 10px;
+  letter-spacing: 0.4em;
+  font-weight: 600;
+  margin-top: 6px;
+}
+@media (max-width: 520px) {
+  .material-art {
+    height: 76px;
+    background-size: cover;
+  }
+  .material-name {
+    font-size: 12px;
+    gap: 4px;
+  }
+  .about-art {
+    padding-left: 4%;
+  }
+}
 /* 横幅人物预览卡：等分排布（宽窗 6 列、中窗 4 列、窄窗 2 列，11 张卡排 6+5 两行不落单），缩略图按横幅 3:1 裁切不变形。 */
 .banner-art-cards {
   display: grid;
@@ -908,7 +1147,7 @@ function pickBannerCharacter(value: string): void {
   outline: 2px solid rgb(255 255 255 / 75%);
   outline-offset: 2px;
 }
-/* 选中态沿用设置页的亮边语言：提亮描边与底色，右上角白色勾选角标，不另起彩色。 */
+/* 人物和玻璃材质的选中项都使用白色勾选标记。 */
 .banner-art-card.on {
   border-color: rgb(255 255 255 / 78%);
   background: rgb(255 255 255 / 9%);
@@ -956,7 +1195,7 @@ function pickBannerCharacter(value: string): void {
   height: 18px;
   border-radius: 999px;
   background: #fff;
-  color: #111;
+  color: var(--pop-ink);
   box-shadow: 0 1px 5px rgb(0 0 0 / 45%);
 }
 .banner-art-check svg {
