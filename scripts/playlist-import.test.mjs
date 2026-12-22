@@ -213,3 +213,148 @@ test('播放方式脱离曲目记忆即时保存，非法字段独立回退且�
   memory.set(key, '{')
   assert.equal(usePlayerStore(createPinia()).state.repeat, 0)
 })
+
+// 生成含发行版本、歌手、专辑及封面的酷狗样本，额外字段模拟不应落盘的登录信息。
+function cloudPlaylist(id, size = 1, offset = 0) {
+  const tracks = Array.from({ length: size }, (_, index) => {
+    const number = offset + index + 1
+    const hash = number.toString(16).padStart(32, '0')
+    return {
+      platform: 'kugou', id: hash, kugouAlbumAudioId: String(number + 11000000),
+      title: '已确认的酷狗歌曲 ' + number, artists: ['测试歌手'], album: '完整测试专辑',
+      artistRefs: [{ id: '1234', name: '测试歌手', token: 'transient-secret' }],
+      albumRef: { id: '90587', name: '完整测试专辑' }, durationMs: 218000,
+      coverUrl: 'https://imge.kugou.com/stdmusic/400/20261130/' + hash + '.jpg',
+      sourceUrl: 'https://example.test/audio?token=transient-secret', cookie: 'transient-secret',
+    }
+  })
+  return { platform: 'kugou', id, title: '同名歌单', sourceUrl: '', coverUrl: null,
+    pageNum: 1, pageSize: size || 1, total: size, tracks, sessionId: 'transient-secret' }
+}
+
+test('酷狗扫码的 29 张歌单和 3000 首歌曲一次写入，重启恢复且不调用公开歌单接口', async t => {
+  const memory = useMemoryStorage(t)
+  const { usePlayerStore } = await loadPlayerStore()
+  const player = usePlayerStore(createPinia())
+  const key = 'miraiMusic.publicPlaylists.v1'
+  player.setLinkedProfile('kugou', { userId: '805', displayName: '扫码样本', syncedAt: 1 })
+  const writes = []
+  // 以 UTF-16 模拟有限容量的本机存储，并记录实际执行的批量写入次数。
+  localStorage.setItem = (name, text) => {
+    const bytes = Buffer.byteLength(text, 'utf16le')
+    if (bytes > 5 * 1024 * 1024) throw new DOMException('partial', 'QuotaExceededError')
+    writes.push({ name, bytes })
+    memory.set(name, text)
+  }
+  const lists = Array.from({ length: 29 }, (_, index) =>
+    cloudPlaylist(`cloudlist:805:${index % 2}:${index + 1}`, index === 28 ? 200 : 100, index * 100))
+  lists[0].favoriteOwnerId = '805'
+  lists[1].favoriteOwnerId = '999'
+  lists[1].coverUrl = 'https://imge.kugou.com/cover.jpg?token=transient-secret'
+  lists[1].accountSource = { token: 'transient-secret' }
+  player.saveKugouQrPlaylists('805', lists)
+  assert.deepEqual(writes.map(item => item.name), [key])
+  t.diagnostic('扫码歌单样本占用 ' + writes[0].bytes + ' 字节（UTF-16）')
+  assert.equal(memory.get(key).includes('transient-secret'), false)
+  const snapshot = JSON.parse(memory.get(key))
+  assert.equal(snapshot[0].favoriteOwnerId, '805')
+  assert.equal(snapshot[1].favoriteOwnerId, undefined)
+  assert.equal(snapshot[0].sourceUrl, '')
+  assert.equal(snapshot[0].tracks[0].sourceUrl, 'https://www.kugou.com/song/#hash=' + lists[0].tracks[0].id)
+  const restored = usePlayerStore(createPinia())
+  for (const store of [player, restored]) {
+    assert.deepEqual(store.state.imported.map(list => list.id), lists.map(list => 'kugou:' + list.id))
+    assert.equal(store.profileTracks('kugou', '805').length, 3000)
+    assert.equal(store.tracks.length, 3000)
+    assert.equal(store.tracks[store.state.imported.at(-1).trackIndices.at(-1)].catalog.kugouAlbumAudioId, '11003000')
+    await store.refreshImportedPlaylist(store.state.imported[0].id, AbortSignal.abort())
+  }
+  assert.equal(writes.length, 1)
+  assert.equal(restored.state.playing, false)
+})
+
+test('重扫按云歌单编号更新，缺失歌单、同名歌单和原生授权互不覆盖', async t => {
+  const memory = useMemoryStorage(t)
+  const { usePlayerStore } = await loadPlayerStore()
+  const key = 'miraiMusic.publicPlaylists.v1'
+  const owner = { userId: '805', displayName: '酷狗账号', syncedAt: 1 }
+  const first = cloudPlaylist('cloudlist:805:0:88')
+  const second = cloudPlaylist('cloudlist:805:1:88', 2)
+  const third = cloudPlaylist('cloudlist:805:0:89', 0)
+  const native = { ...cloudPlaylist('concept:kugou:cloudlist:805:0:88'),
+    accountSource: { uid: '805', edition: 'concept', reference: 'kugou:cloudlist:805:0:88' } }
+  const original = [{ ...cloudPlaylist('88'), sourceUrl: 'https://www.kugou.com/playlist/88' }, native]
+  memory.set(key, JSON.stringify(original))
+  const player = usePlayerStore(createPinia())
+  const { state } = player
+  player.setLinkedProfile('kugou', { ...owner, avatarUrl: 'http://imge.kugou.com/kugouicon/{size}/1.jpg' })
+  player.saveKugouQrPlaylists('805', [first, second, third])
+  const retained = JSON.parse(memory.get(key))[3]
+  state.customPl = state.imported[2]
+  player.saveKugouQrPlaylists('805', [first])
+  const updated = { ...first, title: '新名称', total: 2, pageSize: 2, tracks: [...first.tracks, ...first.tracks] }
+  player.saveKugouQrPlaylists('805', [third, updated])
+  assert.deepEqual(state.imported.map(list => list.id), [...original, third, second, first].map(list => 'kugou:' + list.id))
+  assert.equal(state.customPl.name, '新名称')
+  assert.deepEqual(state.customPl.trackIndices, [0, 0])
+  assert.deepEqual(JSON.parse(memory.get(key)).slice(0, 2), original)
+  assert.deepEqual(JSON.parse(memory.get(key))[3], retained)
+  player.setLinkedProfile('kugou', { ...owner, syncedAt: 2, avatarUrl: null })
+  assert.equal(state.linkedProfiles.kugou.avatarUrl, 'https://imge.kugou.com/kugouicon/165/1.jpg')
+  player.setLinkedProfile('kugou', { ...owner, userId: '806', syncedAt: 3 })
+  assert.equal(state.linkedProfiles.kugou.avatarUrl, null)
+  assert.throws(() => player.saveKugouQrPlaylists('805', [first]), /切换/)
+  const other = cloudPlaylist('cloudlist:806:0:88')
+  player.saveKugouQrPlaylists('806', [other])
+  assert.equal(state.imported.length, 6)
+  assert.equal(player.removeImportedPlaylist('kugou:' + other.id), true)
+  assert.equal(state.customPl.name, '新名称')
+  assert.equal(usePlayerStore(createPinia()).state.imported.length, 5)
+})
+
+test('收藏源屏蔽的歌曲按原位置保存，不生成曲目链接，也不能移用其他歌单的占位编号', async t => {
+  useMemoryStorage(t)
+  const { usePlayerStore } = await loadPlayerStore()
+  const player = usePlayerStore(createPinia())
+  player.setLinkedProfile('kugou', { userId: '805', displayName: '扫码样本', syncedAt: 1 })
+  const list = cloudPlaylist('cloudlist:805:1:9', 46)
+  list.tracks[0] = { ...list.tracks[0], id: 'unavailable:805:1:9:1', metadataUnavailable: true }
+  list.tracks[17] = { ...list.tracks[17], id: 'unavailable:805:1:9:18', metadataUnavailable: true }
+  player.saveKugouQrPlaylists('805', [list])
+  const restored = usePlayerStore(createPinia())
+  const indices = restored.state.imported[0].trackIndices
+  assert.equal(indices.length, 46)
+  for (const position of [0, 17]) {
+    const track = restored.tracks[indices[position]]
+    assert.equal(track.catalog.metadataUnavailable, true)
+    assert.equal(track.catalog.sourceUrl, '')
+    assert.equal(track.title, '此歌曲暂不可用')
+  }
+  assert.equal(restored.tracks[indices[1]].title, list.tracks[1].title)
+  assert.throws(() => player.saveKugouQrPlaylists('805', [{ ...list, id: 'cloudlist:805:1:10' }]), /酷狗/)
+  list.tracks[0].metadataUnavailable = false
+  assert.throws(() => player.saveKugouQrPlaylists('805', [list]), /酷狗/)
+})
+
+test('酷狗扫码批次校验或存储失败时不写入部分歌单，也不改变原有曲库', async t => {
+  const memory = useMemoryStorage(t)
+  const { usePlayerStore } = await loadPlayerStore()
+  const player = usePlayerStore(createPinia())
+  player.setLinkedProfile('kugou', { userId: '805', displayName: '扫码样本', syncedAt: 1 })
+  const first = cloudPlaylist('cloudlist:805:0:1')
+  const next = cloudPlaylist('cloudlist:805:0:2', 3)
+  player.saveKugouQrPlaylists('805', [first])
+  const before = new Map(memory)
+  const view = player.state.imported
+  for (const bad of [
+    next, { ...first, total: 2 }, { ...first, hasMore: true }, { ...first, platform: 'netease' },
+    { ...first, id: 'cloudlist:806:0:1' }, { ...first, id: 'cloudlist:805:2:1' },
+    { ...first, id: 'cloudlist:805:0:0' }, { ...first, tracks: [{ ...first.tracks[0], id: 'invalid' }] },
+  ]) assert.throws(() => player.saveKugouQrPlaylists('805', [next, bad]), /酷狗/)
+  // 模拟真实容量超限异常，不清理其他已保存的用户数据。
+  localStorage.setItem = () => { throw new DOMException('full', 'QuotaExceededError') }
+  assert.throws(() => player.saveKugouQrPlaylists('805', [next]), /空间不足/)
+  assert.deepEqual(memory, before)
+  assert.equal(player.state.imported, view)
+  assert.equal(player.tracks.length, 1)
+})

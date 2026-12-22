@@ -55,6 +55,10 @@ import {
   removeSavedPlaylistCopy,
 } from '@/services/player/saved-playlist-copies'
 import {
+  isKugouQrPlaylist,
+  savedKugouQrPlaylist,
+} from '@/services/player/saved-kugou-playlists'
+import {
   createLocalPlaylistId,
   isLocalPlaylistId,
   maxLocalPlaylistTracks,
@@ -515,7 +519,7 @@ export const usePlayerStore = defineStore('player', () => {
       name: item.title || `歌单 ${item.id}`,
       source:
         platformNames[item.platform] +
-        (item.accountSource ? ' · 账号副本' : ''),
+        (item.accountSource || isKugouQrPlaylist(item) ? ' · 账号副本' : ''),
       count: item.tracks.length,
       cover: item.coverUrl || item.tracks[0]?.coverUrl || undefined,
       trackIndices: registerCatalogTracks(item.tracks, true),
@@ -568,11 +572,11 @@ export const usePlayerStore = defineStore('player', () => {
     }
   }
 
-  // 只重排本次来源涉及的槽位，保留其他账号、平台及单独导入的歌单位置。
+  // 只重排本次来源涉及的槽位，整批写入成功后再更新侧栏和已打开的歌单。
   function commitPlaylists(
     items: SavedPlaylist[],
     order: string[],
-    updated?: SavedPlaylist
+    updates: SavedPlaylist[] = []
   ): void {
     const ranks = new Map(order.map((key, index) => [key, index]))
     const matches = items.filter(item => ranks.has(catalogKey(item)))
@@ -586,7 +590,7 @@ export const usePlayerStore = defineStore('player', () => {
     localStorage.setItem(importedKey, JSON.stringify(sorted))
     savedPlaylists.value = sorted
     const views = new Map(state.imported.map(list => [list.id, list]))
-    if (updated) {
+    for (const updated of updates) {
       const list = buildImportedPlaylist(updated)
       views.set(list.id, list)
       if (state.customPl?.id === list.id) state.customPl = list
@@ -611,6 +615,7 @@ export const usePlayerStore = defineStore('player', () => {
       list =>
         list.platform === source.platform &&
         list.favoriteOwnerId === owner &&
+        !isKugouQrPlaylist(list) &&
         (!list.accountSource ||
           (native?.uid === list.accountSource.uid &&
             native.edition === list.accountSource.edition))
@@ -651,7 +656,7 @@ export const usePlayerStore = defineStore('player', () => {
       commitPlaylists(
         savedPlaylists.value.map(list => (list === saved ? updated : list)),
         [],
-        updated
+        [updated]
       )
     } catch {
       notify(
@@ -767,8 +772,42 @@ export const usePlayerStore = defineStore('player', () => {
     if (index === -1) next.push(saved)
     else next[index] = saved
     const order = userId ? profileOrder(next, item.platform, userId) : linkOrder
-    commitPlaylists(next, order, saved)
+    commitPlaylists(next, order, [saved])
     return state.imported.find(list => list.id === id)!
+  }
+
+  // 扫码授权只在本轮同步有效。按账号和云歌单编号原位替换完整副本，未取到的歌单保留原内容。
+  function saveKugouQrPlaylists(
+    userId: string,
+    playlists: CatalogPlaylist[]
+  ): void {
+    if (state.linkedProfiles.kugou?.userId !== userId)
+      throw new Error('酷狗关联账号已切换，请重新扫码同步歌单。')
+    if (!playlists.length) return
+    const next = [...savedPlaylists.value]
+    const positions = new Map(next.map((item, i) => [catalogKey(item), i]))
+    const order = new Set<string>()
+    const updates = playlists.map((item, index) => {
+      const snapshot = savedKugouQrPlaylist(userId, item)
+      const id = catalogKey(snapshot)
+      if (order.has(id))
+        throw new Error('酷狗返回了重复的歌单编号，请重新同步。')
+      order.add(id)
+      const position = positions.get(id) ?? next.length
+      const saved = {
+        ...keepSavedTrackDetails(snapshot, next[position]),
+        profilePosition: { userId, index },
+      }
+      next[position] = saved
+      return saved
+    })
+    try {
+      commitPlaylists(next, [...order], updates)
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'QuotaExceededError')
+        throw new Error('本机存储空间不足，未更新酷狗歌单。')
+      throw error
+    }
   }
 
   // 按稳定编号移除本机歌单，写入成功后才更新视图。共享曲目索引和播放队列保持不变。
@@ -794,6 +833,8 @@ export const usePlayerStore = defineStore('player', () => {
   ): Promise<void> {
     let saved = savedPlaylists.value.find(list => catalogKey(list) === id)
     while (saved) {
+      // 扫码副本没有公开歌单地址，再次扫码同步时才更新。
+      if (isKugouQrPlaylist(saved)) return
       let fresh: SavedPlaylist
       if (saved.accountSource) {
         const active = currentKugouIdentity()
@@ -828,7 +869,7 @@ export const usePlayerStore = defineStore('player', () => {
       commitPlaylists(
         savedPlaylists.value.map(list => (list === current ? updated : list)),
         [],
-        updated
+        [updated]
       )
       if (updated.favoriteOwnerId)
         void favorites.refreshPlaylistFavorites(updated)
@@ -851,6 +892,8 @@ export const usePlayerStore = defineStore('player', () => {
         !Number.isFinite(profile.syncedAt)
       )
         throw new Error('无效公开账号资料。')
+      // 重新扫码未带头像时，只能沿用同一酷狗账号曾经确认的头像。
+      const previous = next[platform]
       // 即使输入带额外字段，也只保存公开白名单，不保存 Cookie/token 或流程 ID。
       next[platform] = {
         userId: profile.userId,
@@ -859,7 +902,11 @@ export const usePlayerStore = defineStore('player', () => {
             ? profile.displayName.slice(0, 200)
             : null,
         syncedAt: profile.syncedAt,
-        avatarUrl: publicAvatar(profile.avatarUrl),
+        avatarUrl:
+          publicAvatar(profile.avatarUrl) ??
+          (platform === 'kugou' && previous?.userId === profile.userId
+            ? publicAvatar(previous.avatarUrl)
+            : null),
       }
     } else delete next[platform]
     localStorage.setItem(profilesKey, JSON.stringify(next))
@@ -1357,6 +1404,7 @@ export const usePlayerStore = defineStore('player', () => {
     legacyFavoriteIndices: favorites.legacyIndices,
     profileTracks,
     saveImportedPlaylist,
+    saveKugouQrPlaylists,
     removeImportedPlaylist,
     syncPublicPlaylistPage,
     setLinkedProfile,

@@ -8,7 +8,7 @@ import { createServer } from 'vite'
 import { renderSVG } from 'uqr'
 
 // 可单独运行 --tooltip-only、--platform-connect-only、--profile-import-only、--public-share-only、--account-availability-only、--catalog-accounts-only 或 --browser-local-only。
-// --kugou-qr-only 合跑酷狗扫码断线恢复、账号能力与桌面授权，MIRAI_CAPTURE_KUGOU_QR=1 保存模拟扫码截图。
+// --kugou-qr-only 合跑酷狗扫码断线恢复、头像与歌单同步、账号能力和桌面授权，MIRAI_CAPTURE_KUGOU_QR=1 保存模拟扫码截图。
 // --content-import-ui-only 检查本地曲目与下载管理，MIRAI_CAPTURE_CONTENT_IMPORT=1 会保存页面截图。
 // MIRAI_TEST_BROWSER 可指定 Chromium 浏览器，MIRAI_TEST_OUTPUT_DIR 可指定截图目录。
 // MIRAI_TEST_ISOLATED=1 时在临时端口运行，避免开发服务器的热更新干扰验证。
@@ -39,6 +39,7 @@ const captureNeteaseHome = process.env.MIRAI_CAPTURE_NETEASE_HOME === '1'
 const outputDir = resolve(process.env.MIRAI_TEST_OUTPUT_DIR || '.tmp')
 // 只用于截图的二维码没有登录凭据，扫码只会得到固定测试文字。
 const testQrCode = 'data:image/svg+xml;base64,' + Buffer.from(renderSVG('mirai-test:fixture', { border: 4 })).toString('base64')
+const kugouTestAvatar = '//imge.kugou.com/kugouicon/165/mirai-test-avatar.gif'
 const hot = { value: 'hot', label: '热门' }
 const browseFilters = {
   netease: { categoryOrders: true, orders: [hot],
@@ -74,7 +75,7 @@ function playlist(platform, id, title, pageNum = 1, pageSize = 100) {
       durationMs: 164000, coverUrl: null, sourceUrl }] }
 }
 
-// 模拟一次平台失败和一个可控的迟到响应，保留真实路由、Axios 和 Pinia。
+// 模拟平台响应、扫码目录与可控的迟到请求，保留真实路由、Axios 和 Pinia。
 async function mockPlatform(method, url, headers, postData, accountAuth) {
   const [, platform, api, first, last, mode] = url.pathname.replace('/api/v1', '').split('/')
   if (method === 'OPTIONS') return [204]
@@ -157,10 +158,13 @@ async function mockPlatform(method, url, headers, postData, accountAuth) {
   if ((platform === 'netease' || platform === 'kugou') && api === 'auth' && first === 'qr' && method === 'POST') {
     if (platform === 'kugou' && kugouQrFixture) {
       const { calls, sessions, polls } = kugouQrFixture
-      const sessionId = last ? JSON.parse(postData).sessionId : sessions.shift()
-      calls.push([last || 'create', sessionId])
+      const body = last ? JSON.parse(postData) : undefined
+      const sessionId = last ? body.sessionId : sessions.shift()
+      calls.push(last === 'playlist' ? [last, sessionId, body.playlistId] : [last || 'create', sessionId])
       if (!last) return [200, { platform, sessionId, status: 'waiting', qrCodeUrl: testQrCode,
         expiresAt: new Date(Date.now() + 60_000).toISOString() }]
+      if (last === 'playlists') return [200, kugouQrFixture.directory]
+      if (last === 'playlist') return kugouQrFixture.responses.get(body.playlistId) ?? [404]
       if (last === 'status') {
         const result = polls.shift()
         if (result === 'offline') return [0]
@@ -729,7 +733,7 @@ function send(method, params = {}, sessionId) {
 }
 
 
-// 使用独立浏览器上下文，测试数据通过应用已有的存储入口载入。
+// 使用独立浏览器上下文，通过应用存储入口载入测试数据，拦截测试头像以免访问真实图床。
 async function open(width, height, theme, profiles, imports = [playlist('kuwo', '660', '本地导入样本')], native = '', accountAuth = configuredAccountAuth, sharedContext) {
   const browserContextId = sharedContext ?? (await send('Target.createBrowserContext')).browserContextId
   const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId })
@@ -737,6 +741,12 @@ async function open(width, height, theme, profiles, imports = [playlist('kuwo', 
   const call = (method, params) => send(method, params, sessionId)
   interceptors.set(sessionId, async ({ requestId, request }) => {
     try {
+      if (request.url.endsWith(kugouTestAvatar)) {
+        await call('Fetch.fulfillRequest', { requestId, responseCode: 200,
+          responseHeaders: [{ name: 'Content-Type', value: 'image/gif' }],
+          body: 'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==' })
+        return
+      }
       if (request.url.includes('/mirai-test-local-audio/')) {
         const flac = native.startsWith('local-replaygain') && request.url.endsWith('/' + 'a'.repeat(32))
         const first = request.url.split('/').at(-1)?.[0]
@@ -776,7 +786,9 @@ async function open(width, height, theme, profiles, imports = [playlist('kuwo', 
         errors.push(error.message)
     }
   })
-  await call('Fetch.enable', { patterns: [{ urlPattern: '*/api/v1/*' }, { urlPattern: '*/mirai-test-local-audio/*' }] })
+  await call('Fetch.enable', { patterns: [
+    { urlPattern: '*/api/v1/*' }, { urlPattern: '*/mirai-test-local-audio/*' }, { urlPattern: '*:' + kugouTestAvatar },
+  ] })
   await call('Runtime.enable')
   await call('Page.enable')
   await call('Page.bringToFront')
@@ -1210,6 +1222,7 @@ try {
   else if (process.argv.includes('--account-availability-only')) await checkAccountAvailability()
   else if (process.argv.includes('--kugou-qr-only')) {
     await checkKugouQrRecovery()
+    await checkKugouQrLibrary()
     await checkAccountAvailability()
     await checkCatalogAccountLogin()
   }
@@ -1251,6 +1264,7 @@ try {
       await checkProfileImport()
       await checkPlaylistRemoval()
       await checkKugouQrRecovery()
+      await checkKugouQrLibrary()
       await checkAccountAvailability()
       await checkAccountLibrary()
       await checkAvatarLogout()
@@ -1790,7 +1804,7 @@ async function checkPlatformConnections() {
   }
 }
 
-// 公开资料扫码后丢失一次状态响应，确认原会话可继续，关闭或过期后不会再关联旧身份。
+// 旧网关扫码后丢失一次状态响应，确认仍可关联资料，关闭或过期后不会再关联旧身份。
 async function checkKugouQrRecovery() {
   const image = select('#platform-connection-dialog [data-platform-qr-image]')
   const preview = select('[data-platform-qr-phase="scanned"] [data-platform-qr-scan-preview]')
@@ -1820,7 +1834,7 @@ async function checkKugouQrRecovery() {
     try {
       await page.navigate('/connect')
       await page.click(platformOptions('kugou'))
-      await page.wait('未开通桌面账号时能获取公开资料二维码', `${image}?.naturalWidth > 0 && !${favoriteMode}`)
+      await page.wait('未开通桌面账号时也能获取酷狗二维码', `${image}?.naturalWidth > 0 && !${favoriteMode}`)
       await page.evaluate(`window.originalKugouQr = ${image}.src`)
       const reconnecting = `${qrStatus}?.textContent.includes('已扫码，正在重新查询') && ${image}?.src === window.originalKugouQr &&
         ${scanPreview ? `${preview}?.textContent.includes('酷狗扫码样本')` : `!${preview}`} && !(${saved}) && !(${retry})`
@@ -1828,7 +1842,8 @@ async function checkKugouQrRecovery() {
       if (process.env.MIRAI_CAPTURE_KUGOU_QR === '1') await page.screenshot('kugou-qr-reconnect-' + theme, reconnecting)
       if (theme === 'frosted') {
         await page.wait('同一会话恢复后只关联已确认的公开身份', `!${platformConnectionDialog} &&
-          (${saved})?.userId === '805' && ${platformOptions('kugou')}?.textContent.includes('酷狗扫码样本')`)
+          (${saved})?.userId === '805' && ${platformOptions('kugou')}?.textContent.includes('酷狗扫码样本') &&
+          ${select('.notification-toast')}?.textContent.includes('未提供歌单同步')`)
         await expectClosed(first, 4)
         continue
       }
@@ -1845,7 +1860,7 @@ async function checkKugouQrRecovery() {
       accountAuth[1].platforms.push('kugou')
       await page.evaluate(`(${retry}).focus()`)
       await page.key('Enter')
-      await page.wait('键盘重试后恢复播放与收藏入口，同时只生成新的公开资料码',
+      await page.wait('键盘重试后恢复播放与收藏入口，同时只生成新的网关二维码',
         `${image}?.naturalWidth > 0 && !!${favoriteMode} && !(${retry}) && window.catalogAccountIpc.legacyBegins.length === 0`)
       await page.wait('账号冲突立即终止，不自动重试或关联',
         `!${image} && ${qrStatus}?.textContent.includes('未能确认有效账号') && !!(${retry}) && !(${saved})`)
@@ -1857,6 +1872,124 @@ async function checkKugouQrRecovery() {
     }
   }
   console.log('通过酷狗扫码后断线重查、原会话确认、关闭撤销、过期键盘重试与账号能力恢复')
+}
+
+// 保留旧版扫码仅关联昵称的记录，验证重新扫码可补齐头像和自建、收藏歌单。
+async function checkKugouQrLibrary() {
+  const profile = { userId: '805', displayName: '概念版样本', avatarUrl: 'http:' + kugouTestAvatar }
+  const linked = { kugou: { ...profile, avatarUrl: null, syncedAt: 1 } }
+  const local = playlist('kuwo', '660', '其他平台歌单')
+  const saved = "JSON.parse(localStorage.getItem('miraiMusic.publicPlaylists.v1'))"
+  const savedProfile = "JSON.parse(localStorage.getItem('miraiMusic.publicPlatformProfiles.v1'))?.kugou"
+  const avatar = select('[data-account-menu] .account-avatar img')
+  const menuAvatar = select('.account-bubble .identity-icon img')
+  const secureAvatar = JSON.stringify('https:' + kugouTestAvatar)
+  const details = select('[data-panel="playlist"].active')
+
+  // 账号歌单没有公开分享链接，曲目使用酷狗的哈希标识。
+  function accountPlaylist(kind, id, title) {
+    const item = playlist('kugou', `cloudlist:805:${kind}:${id}`, title, 1, 1)
+    item.sourceUrl = ''
+    item.tracks[0].id = id.repeat(32)
+    item.tracks[0].sourceUrl = 'https://www.kugou.com/song/#hash=' + item.tracks[0].id
+    return item
+  }
+  const created = accountPlaylist(0, '1', '自建云歌单')
+  const collected = accountPlaylist(1, '2', '收藏云歌单')
+  collected.tracks.unshift({
+    platform: 'kugou', id: 'unavailable:805:1:2:13', title: '此歌曲暂不可用',
+    artists: [], album: null, durationMs: null, coverUrl: null, sourceUrl: '', metadataUnavailable: true,
+  })
+  collected.total = collected.pageSize = collected.tracks.length
+  const unavailable = 'cloudlist:805:0:3'
+  const first = select(`.sidebar [data-custom="kugou:${created.id}"]`)
+  const second = select(`.sidebar [data-custom="kugou:${collected.id}"]`)
+  const restored = `${avatar}?.naturalWidth > 0 && ${avatar}.src === ${secureAvatar} &&
+    ${first}?.textContent.includes('自建云歌单') && ${second}?.textContent.includes('收藏云歌单')`
+
+  for (const [theme, scenario] of [['frosted', 'complete'], ['liquid', 'partial'], ['liquid', 'cancel']]) {
+    const page = await open(1020, 680, theme, linked, [local], 'catalog-accounts', [200, { platforms: [] }])
+    if (theme === 'liquid') await page.reduceMotion()
+    const before = requests.length
+    const sessionId = 'S'.repeat(43)
+    const calls = []
+    const pending = Promise.withResolvers()
+    const playlistIds = [created.id, collected.id]
+    if (scenario === 'partial') playlistIds.splice(1, 0, unavailable)
+    kugouQrFixture = {
+      calls, sessions: [sessionId], polls: [{ status: 'authorized', profile, kugouLibrary: true }],
+      directory: { userId: profile.userId, playlistIds },
+      responses: new Map([[created.id, [200, created]], [collected.id, pending.promise],
+        [unavailable, [502, { detail: { code: 'upstream_error' } }]]]),
+    }
+    try {
+      await page.navigate('/connect')
+      await page.click(platformOptions('kugou'))
+      await page.wait('扫码前说明会在本机保存头像和歌单', `${platformConnectionDialog}?.textContent.includes('头像和歌单')`)
+      await page.wait('确认后显示歌单同步进度', `${qrStatus}?.textContent.includes('正在同步酷狗歌单')`)
+      for (const end = Date.now() + 3000; calls.length < 3 + playlistIds.length && Date.now() < end;) await delay(25)
+      assert.deepEqual(calls.at(-1), ['playlist', sessionId, collected.id])
+      assert.deepEqual(await page.evaluate(saved), [local], '读取中不提前写入第一张歌单')
+      if (scenario === 'cancel') await page.key('Escape')
+      else pending.resolve([200, collected])
+      await page.wait('退出酷狗扫码弹窗', `!${platformConnectionDialog}`)
+      for (const end = Date.now() + 3000; calls.at(-1)?.[0] !== 'cancel' && Date.now() < end;) await delay(25)
+      pending.resolve([200, collected])
+      assert.deepEqual(calls, [['create', sessionId], ['status', sessionId], ['playlists', sessionId],
+        ...playlistIds.map(id => ['playlist', sessionId, id]), ['cancel', sessionId]])
+      const loginRequests = requests.slice(before).filter(r => r.platform === 'kugou' && r.first === 'qr')
+      assert.ok(loginRequests[0]?.libraryOptIn && loginRequests.every(r => !r.hasAuthorization))
+      assert.equal(await page.evaluate(`JSON.stringify([localStorage, sessionStorage]).includes('${sessionId}')`), false)
+      if (scenario === 'cancel') {
+        await delay(150)
+        assert.deepEqual(await page.evaluate(saved), [local], '取消后忽略迟到曲目且保留其他平台歌单')
+        continue
+      }
+      await page.wait('头像和两张已完整读取的歌单显示在主窗口', restored)
+      if (scenario === 'partial')
+        await page.wait('中途失败一张后继续同步并提示未完成数量', `${select('.notification-toast')}?.textContent.includes('1 张未完成')`)
+      else await page.wait('同步完成提示屏蔽条目数量', `${select('.notification-toast')}?.textContent.includes('1 首暂不可用')`)
+      assert.equal(await page.evaluate(`(${savedProfile}).avatarUrl`), 'https:' + kugouTestAvatar)
+      assert.deepEqual(await page.evaluate(`${saved}.map(item => item.id)`), [local.id, created.id, collected.id])
+      await page.hover(select('[data-account-menu] .account-avatar'))
+      await page.wait('账号气泡加载同一张头像', `${menuAvatar}?.naturalWidth > 0 && ${menuAvatar}.src === ${secureAvatar}`)
+      await page.reload()
+      await page.wait('重载后保留头像和两张歌单', restored)
+      const start = requests.length
+      await page.click(second)
+      await page.wait('从侧栏打开完整的收藏歌单', `${details}?.innerText.includes('歌曲 收藏云歌单')`)
+      await page.wait('不可用条目保留原位置并禁用播放', `${details}?.querySelector('.track-row-play:disabled')?.textContent.includes('此歌曲暂不可用')`)
+      await page.resize(600, 520)
+      await page.click(select('[data-compact-playlists] .choice-trigger'))
+      await page.click(select(`[data-choice="kugou:${created.id}"]`))
+      await page.wait('从窄窗侧栏打开已同步的自建歌单', `${details}?.innerText.includes('歌曲 自建云歌单')`)
+      assert.ok(!requests.slice(start).some(r => r.platform === 'kugou' &&
+        (r.api === 'playlists' || r.first === 'qr')), '本机账号歌单不能再按公开编号读取或重用扫码流程')
+    } finally {
+      pending.resolve([200, collected])
+      kugouQrFixture = undefined
+    }
+  }
+  for (const mismatch of [false, true]) {
+    const page = await open(1020, 680, 'frosted', linked, [local], 'catalog-accounts', [200, { platforms: [] }])
+    const calls = []
+    kugouQrFixture = {
+      calls, sessions: ['D'.repeat(43)], polls: [{ status: 'authorized', profile, kugouLibrary: true }],
+      directory: mismatch ? { userId: '806', playlistIds: ['cloudlist:806:0:1'] } : { userId: '805', playlistIds: [] },
+    }
+    try {
+      await page.navigate('/connect')
+      await page.click(platformOptions('kugou'))
+      const message = mismatch ? '歌单目录读取失败' : '没有可同步的歌单'
+      await page.wait('空目录和错误账号不影响头像和原有歌单', `!${platformConnectionDialog} &&
+        ${avatar}?.naturalWidth > 0 && ${select('.notification-toast')}?.textContent.includes('${message}')`)
+      assert.deepEqual(await page.evaluate(saved), [local])
+      assert.ok(!calls.some(([operation]) => operation === 'playlist'))
+    } finally {
+      kugouQrFixture = undefined
+    }
+  }
+  console.log('通过酷狗概念版双材质头像、歌单同步、不可用曲目、单张失败、取消、重载、空目录与账号隔离')
 }
 
 // 账号能力和公开曲库分别由网关声明。故障、待探测和未配置平台仍可从平台卡搜索。
@@ -1882,10 +2015,10 @@ async function checkAccountAvailability() {
       !!${select(`[data-panel="search"] [data-search-source="${platform}"][aria-pressed="true"]`)}`)
     await page.navigate('/connect')
   }
-  // 打开公开资料关联，不应自动退到未配置的桌面播放与收藏登录。
+  // 打开资料与歌单扫码，不应自动退到未配置的桌面播放与收藏登录。
   async function checkLegacyKugou(page, nativeAvailable) {
     await page.click(platformOptions('kugou'))
-    await page.wait('酷狗公开资料扫码不依赖桌面连接配置', `${publicQr}?.naturalWidth > 0`)
+    await page.wait('酷狗资料与歌单扫码不依赖桌面连接配置', `${publicQr}?.naturalWidth > 0`)
     assert.equal(await page.evaluate(`!!${favoriteMode}`), nativeAvailable)
     await page.key('Escape')
     await page.wait('已关闭旧平台连接', `!${platformConnectionDialog}`)
@@ -1999,7 +2132,8 @@ async function checkCatalogAccountLogin() {
       await openAccount(platform)
       if (platform === 'kugou') {
         const publicQrImage = select('#platform-connection-dialog img[alt*="登录二维码"]')
-        await page.wait('酷狗公开资料登录打开即扫码且没有取码按钮', `${publicQrImage}?.naturalWidth > 0 && ${noQrActionButtons}`)
+        await page.wait('酷狗资料与歌单入口自动取码，保留播放与收藏选项', `${publicQrImage}?.naturalWidth > 0 && ${noQrActionButtons} &&
+          ${connectionMode('login')}?.textContent.includes('资料与歌单')`)
         await page.click(connectionMode('favorites'))
         const standard = kugouEdition('standard')
         const concept = kugouEdition('concept')

@@ -1,5 +1,7 @@
 import type { MusicPlatform } from '@/api'
 import type {
+  KugouQrSync,
+  qrLoginApi,
   QrLoginProfile,
   QrLoginResult,
   QrLoginSession,
@@ -13,6 +15,7 @@ export type LoginViewStatus =
   | 'creating'
   | 'waiting'
   | 'scanned'
+  | 'syncing'
   | 'authorized'
   | 'expired'
   | 'error'
@@ -24,10 +27,12 @@ export interface PlatformLoginState {
   profile: QrLoginProfile | null
   scanPreview: QrScanPreview | null
   pollFailures: number
+  syncProgress: string
   error: string
 }
 
 export interface PlatformLoginApi {
+  readKugouLibrary?: typeof qrLoginApi.readKugouLibrary
   authorized?: (
     profile: QrLoginProfile,
     grant?: QrLoginResult['playback']
@@ -63,6 +68,8 @@ export function createPlatformLoginState(): PlatformLoginState {
     scanPreview: null,
     // 同一二维码连续查询失败的次数，用于重连提示和控制重试间隔。
     pollFailures: 0,
+    // 当前读取的酷狗歌单序号及总数，不含账号和凭据。
+    syncProgress: '',
     // 本次扫码流程的可读错误提示。
     error: '',
   }
@@ -114,6 +121,8 @@ export function createPlatformLoginFlow(
   now: () => number = Date.now
 ) {
   let generation = 0
+  // 完整歌单暂存于当前流程，避免将数千首曲目变成弹窗的响应式状态。
+  let kugouSync: KugouQrSync | null | undefined
   let controller: AbortController | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   let expiryTimer: ReturnType<typeof setTimeout> | undefined
@@ -127,6 +136,7 @@ export function createPlatformLoginFlow(
   // 关闭、失效或重新取码时一并终止等待中的重连。
   function stop(): void {
     generation++
+    kugouSync = undefined
     state.pollFailures = 0
     controller?.abort()
     controller = undefined
@@ -210,7 +220,31 @@ export function createPlatformLoginFlow(
           await api.authorized(profile, result.playback)
           if (current !== generation || request.signal.aborted) return
         }
-        // 已取得公开身份后立即回收服务端槽位，不等弹窗关闭或 TTL 清理。
+        if (
+          active.platform === 'kugou' &&
+          result.kugouLibrary &&
+          api.readKugouLibrary
+        ) {
+          state.status = 'syncing'
+          state.qrCodeUrl = ''
+          state.scanPreview = null
+          // 手机已确认，目录到期只影响本次同步，仍可关联核验通过的头像和昵称。
+          if (expiryTimer !== undefined) clearTimeout(expiryTimer)
+          const synced = await api
+            .readKugouLibrary(
+              active.id,
+              profile.userId,
+              request.signal,
+              (index, total) => {
+                if (current === generation)
+                  state.syncProgress = `${index} / ${total}`
+              }
+            )
+            .catch(() => null)
+          if (current !== generation || request.signal.aborted) return
+          kugouSync = synced
+        }
+        // 本次资料和歌单读取完毕立即回收服务端槽位。
         release(active.platform, active.id)
         session = undefined
         controller = undefined
@@ -300,5 +334,10 @@ export function createPlatformLoginFlow(
     }
   }
 
-  return { start, cancel }
+  // 仅将当前批次交给同一次登录的资料保存步骤，取消时一并释放。
+  function currentKugouSync(): KugouQrSync | null | undefined {
+    return kugouSync
+  }
+
+  return { start, cancel, kugouSync: currentKugouSync }
 }

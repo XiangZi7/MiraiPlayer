@@ -54,8 +54,12 @@ if (catalogAccountDesktop)
   })
 const router = useRouter()
 const narrow = useMediaQuery('(max-width: 640px)')
+// 窄窗按宽窗的顺序列出自建和导入歌单，用来源区分同名歌单。
 const compactPlaylists = computed(() => [
   ...state.myLists.map(list => ({ value: list.id, label: list.name })),
+  ...state.imported.flatMap(list =>
+    list.id ? [{ value: list.id, label: list.name, detail: list.source }] : []
+  ),
   { value: 'new', label: t('nav.newPlaylist') },
 ])
 
@@ -65,7 +69,9 @@ function choosePlaylist(id: string): void {
     void createPlaylist()
     return
   }
-  const item = state.myLists.find(list => list.id === id)
+  const item =
+    state.myLists.find(list => list.id === id) ??
+    state.imported.find(list => list.id === id)
   if (item) openCustom(item)
 }
 const sidebarRoot = useTemplateRef<HTMLElement>('sidebarRoot')

@@ -302,7 +302,7 @@ function openPlatformCard(platform: MusicPlatform): void {
   )
 }
 
-// 独立授权核对账号与权限后进入对应目录，公开关联则进入公开歌单选择。
+// 账号核验后保存本次酷狗扫码的歌单副本，网易云和公开关联进入相应目录。
 async function submitProfile(input: string): Promise<void> {
   const platform = state.dialogPlatform
   if (!platform || !isLinkedMusicPlatform(platform) || !state.dialogOpen) return
@@ -331,7 +331,11 @@ async function submitProfile(input: string): Promise<void> {
     return
   }
   const connected = verifiedProfile
-    ? await importer.connectQrProfile(platform, verifiedProfile)
+    ? await importer.connectQrProfile(
+        platform,
+        verifiedProfile,
+        login.kugouSync()
+      )
     : await connectProfile(platform, input)
   if (!connected || !state.dialogOpen || state.dialogPlatform !== platform)
     return
@@ -901,6 +905,7 @@ onDeactivated(() => {
       :account-supported="dialogAccountSupported"
       :login-supported="loginSupported"
       :login-status="loginStatus"
+      :login-sync-progress="login.syncProgress.value"
       :login-qr-code-url="loginQrCodeUrl"
       :login-error="loginError"
       :login-profile="loginProfile"

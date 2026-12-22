@@ -7,7 +7,7 @@ import {
   type PublicUserPlaylists,
 } from '@/api'
 import { notify } from '@/services/notification'
-import type { QrLoginProfile } from '@/api/auth'
+import type { KugouQrSync, QrLoginProfile } from '@/api/auth'
 import { publicAvatar } from '@/services/public-avatar'
 import {
   fetchLinkedPlaylist,
@@ -264,10 +264,11 @@ export function usePlatformImport() {
     return loadProfile(platform, uid, 1, 'connect')
   }
 
-  // 扫码已由服务端验证。酷狗只关联公开身份，不保留 token 或擅自读取账户歌单。
+  // 只提交同次扫码完整读取的歌单。资料关联成功后，目录或存储失败可单独重试。
   async function connectQrProfile(
     platform: LinkedMusicPlatform,
-    profile: QrLoginProfile
+    profile: QrLoginProfile,
+    sync?: KugouQrSync | null
   ): Promise<boolean> {
     if (
       state.loading ||
@@ -289,11 +290,47 @@ export function usePlatformImport() {
       state.active = platform
       state.page = null
       state.selected = []
-      return true
     } catch {
       state.profileError = '无法保存公开关联资料，请重试。'
       return false
     }
+    if (sync === undefined) {
+      notify(
+        '酷狗资料已关联。当前音乐服务未提供歌单同步，请更新后端后重新扫码。'
+      )
+    } else if (!sync) {
+      notify('酷狗资料已关联，歌单目录读取失败，请重新扫码同步。', 'error')
+    } else if (!sync.total) {
+      notify('酷狗资料已关联，账号中没有可同步的歌单。')
+    } else {
+      const count = sync.playlists.length
+      try {
+        if (count) player.saveKugouQrPlaylists(profile.userId, sync.playlists)
+        if (count === sync.total) {
+          const unavailable = sync.playlists.reduce(
+            (sum, item) =>
+              sum +
+              item.tracks.filter(track => track.metadataUnavailable).length,
+            0
+          )
+          notify(
+            `已同步 ${count} 张酷狗歌单到「我的歌单」。` +
+              (unavailable ? `其中 ${unavailable} 首暂不可用。` : '')
+          )
+        } else
+          notify(
+            `已同步 ${count} 张酷狗歌单，${sync.total - count} 张未完成，可重新扫码重试。`,
+            'error'
+          )
+      } catch (error) {
+        const reason =
+          error instanceof Error && error.message.includes('酷狗')
+            ? error.message
+            : '歌单未能保存，请重试。'
+        notify(`酷狗资料已关联。${reason}`, 'error')
+      }
+    }
+    return true
   }
 
   function clearProfileError(): void {

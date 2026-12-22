@@ -14,7 +14,7 @@ import {
   createPlatformLoginState,
 } from '@/services/platform-login'
 
-// 弹窗负责呈现、流程负责串行轮询；切换方式、平台和缓存路由时立即释放短期扫码会话。
+// 资料与歌单共用短期扫码会话，切换方式、平台和缓存路由时立即释放。
 export function usePlatformQrLogin(
   platform: Ref<MusicPlatform | null>,
   enabled: Ref<boolean>,
@@ -24,10 +24,12 @@ export function usePlatformQrLogin(
   const state = reactive(createPlatformLoginState())
   const flow = createPlatformLoginFlow(state, {
     ...qrLoginApi,
-    // 先确认网易云可申请的权限，并在弹窗关闭或切换方式后取消创建。
+    // 酷狗资料与歌单使用同一码，网易云仍先确认网关提供的权限。
     async create(platform, signal) {
       const scopes =
-        platform === 'netease' ? await loadNeteaseScopes() : undefined
+        platform === 'netease'
+          ? await loadNeteaseScopes()
+          : { library: platform === 'kugou' }
       signal.throwIfAborted()
       return createQrLogin(platform, signal, scopes)
     },
@@ -51,5 +53,11 @@ export function usePlatformQrLogin(
   )
   onBeforeUnmount(flow.cancel)
   onDeactivated(flow.cancel)
-  return { ...toRefs(state), supported, refresh, cancel: flow.cancel }
+  return {
+    ...toRefs(state),
+    supported,
+    refresh,
+    cancel: flow.cancel,
+    kugouSync: flow.kugouSync,
+  }
 }

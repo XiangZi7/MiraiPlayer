@@ -11,6 +11,7 @@ import PlatformLoginQr from '@/components/player/PlatformLoginQr.vue'
 const props = defineProps<{
   platform: MusicPlatform | null
   status: LoginViewStatus
+  syncProgress?: string
   qrCodeUrl: string
   error: string
   profile: QrLoginProfile | null
@@ -26,7 +27,7 @@ const platformLabel = computed(() =>
   props.platform ? platformNames[props.platform] : '音乐平台'
 )
 const compact = computed(() => props.platform === 'netease')
-// 扫码状态只显示已确认的当次进度。
+// 显示当前扫码和逐张同步进度，尚未读取完毕时不提示保存成功。
 const message = computed(() => {
   if (props.reconnecting)
     return props.status === 'scanned'
@@ -43,9 +44,13 @@ const message = computed(() => {
     case 'scanned':
       if (props.platform === 'kugou') return '已扫码，请在手机上确认登录。'
       return `已扫码，请在${platformLabel.value} App 内确认登录。`
+    case 'syncing':
+      return props.syncProgress
+        ? `正在同步酷狗歌单 ${props.syncProgress}`
+        : '正在同步酷狗歌单…'
     case 'authorized':
       return props.platform === 'kugou'
-        ? '酷狗账号已确认，正在关联公开资料。'
+        ? '酷狗账号已确认，正在保存资料。'
         : props.busy
           ? '账号已确认，正在读取公开歌单…'
           : '账号已确认。'
@@ -75,7 +80,9 @@ const showQr = computed(
       :src="showQr ? qrCodeUrl : undefined"
       :alt="'使用' + platformLabel + ' App 扫描此登录二维码'"
       :message="message"
-      :loading="status === 'idle' || status === 'creating'"
+      :loading="
+        status === 'idle' || status === 'creating' || status === 'syncing'
+      "
       :scanned="status === 'scanned'"
       :scan-preview="status === 'scanned' ? scanPreview : null"
       :failed="status === 'error' || status === 'expired'"
@@ -126,7 +133,11 @@ const showQr = computed(
       v-if="!compact"
       class="mt-4 mb-0 text-[11px] leading-relaxed text-white/55"
     >
-      公开歌单可通过分享链接导入。
+      {{
+        status === 'syncing'
+          ? '关闭窗口将取消本次同步。'
+          : '自建和收藏的歌单将显示在「我的歌单」。'
+      }}
     </p>
   </section>
 </template>
