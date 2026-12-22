@@ -13,6 +13,7 @@ import type { MusicPlatform } from '@/api'
 import type { QrLoginScopes } from '@/api/auth'
 import { useRoute, useRouter } from 'vue-router'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseCheckbox from '@/components/ui/BaseCheckbox.vue'
 import BaseDialog from '@/components/ui/BaseDialog.vue'
 import { uiIcons } from '@/components/ui/icon-data'
 import ContentImportHeader from '@/components/player/ContentImportHeader.vue'
@@ -131,6 +132,12 @@ const linkRetryCount = computed(() =>
 const selectionRetryCount = computed(() =>
   retryTasks.value[0]?.kind === 'selection' ? retryTasks.value.length : 0
 )
+// 勾选单张歌单时保留其他页的选择，批量写入期间锁定本次导入范围。
+function setPlaylistSelected(id: string, checked: boolean): void {
+  if (loading.value || selected.value.includes(id) === checked) return
+  if (checked) selected.value.push(id)
+  else selected.value = selected.value.filter(value => value !== id)
+}
 useCatalogCapabilities('platforms', 'trackCatalog', ...neteaseQrFeatures)
 // 扫码一次申请网关已公布的权限，旧网关只申请其实际支持的功能。
 const requestedScopes = computed<QrLoginScopes>(() => {
@@ -694,7 +701,7 @@ onDeactivated(() => {
       </div>
       <section
         :key="page?.pageNum"
-        class="panel-scroll relative max-h-[430px] min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-[16px] py-[12px]"
+        class="playlist-page panel-scroll relative max-h-[430px] min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-[16px] py-[12px]"
         tabindex="0"
         :aria-label="
           active === 'kugou' ? '可选择的酷狗歌单' : '可选择的公开歌单'
@@ -713,23 +720,29 @@ onDeactivated(() => {
           />
         </div>
         <template v-else>
-          <EmptyState
+          <div
             v-if="!page?.playlists.length"
-            class="min-h-[180px]"
-            icon="playlist"
-            :label="
+            class="flex min-h-[180px] flex-col items-center justify-center gap-3 text-[13px]/5 text-white/70"
+            role="status"
+          >
+            <EmptyState
+              class="h-auto"
+              icon="playlist"
+              aria-hidden="true"
+            />
+            <span>{{
               kugouExpired
                 ? '请重新扫码后选择歌单'
                 : active === 'kugou'
                   ? '没有可选择的酷狗歌单'
                   : '没有可展示的公开歌单，可尝试刷新'
-            "
-          />
+            }}</span>
+          </div>
           <!-- 歌单选择列表：整行可点击，清晰区分已导入状态与选择状态。 -->
           <label
             v-for="item in page?.playlists"
             :key="item.id"
-            class="playlist-pick mb-[7px] flex min-h-[62px] cursor-pointer items-center gap-[12px] rounded-[13px] border border-white/8 bg-white/3 px-[12px] py-[9px] transition-colors hover:bg-white/6"
+            class="playlist-pick mb-[7px] flex min-h-[62px] cursor-pointer items-center gap-[12px] rounded-[13px] border border-white/8 bg-white/3 px-[12px] py-[9px] last:mb-0 hover:bg-white/6"
             :class="{ 'playlist-picked': selected.includes(item.id) }"
           >
             <img
@@ -753,15 +766,14 @@ onDeactivated(() => {
               class="flex-none text-[11px] text-white/45"
               >已导入 · 可更新</span
             >
-            <input
-              v-model="selected"
-              type="checkbox"
+            <BaseCheckbox
+              :model-value="selected.includes(item.id)"
               :value="item.id"
               :aria-label="
                 (isImported(item.id) ? '选择更新 ' : '选择导入 ') + item.title
               "
               :disabled="!!loading"
-              class="size-4 flex-none cursor-pointer accent-white"
+              @update:model-value="setPlaylistSelected(item.id, $event)"
             />
           </label>
         </template>
@@ -1091,11 +1103,15 @@ onDeactivated(() => {
 .share-import-dialog {
   width: min(540px, calc(100% - 32px));
   max-width: 540px;
+}
+.share-import-dialog,
+.playlist-dialog {
   overflow: hidden;
   background: rgb(24 26 36 / 90%);
   backdrop-filter: blur(20px);
 }
-.liquid-win .share-import-dialog {
+.liquid-win .share-import-dialog,
+.liquid-win .playlist-dialog {
   border-color: rgb(206 215 247 / 34%);
   background: linear-gradient(
     155deg,
@@ -1170,6 +1186,14 @@ onDeactivated(() => {
   color: rgb(255 255 255 / 55%);
 }
 @media (prefers-reduced-motion: no-preference) {
+  body:not(.calm) .playlist-page {
+    animation: playlist-page-in 180ms ease-out;
+  }
+  body:not(.calm) .playlist-pick {
+    transition:
+      border-color 150ms ease,
+      background-color 150ms ease;
+  }
   body:not(.calm) .platform-card-button {
     transition: background-color 140ms ease;
   }
@@ -1185,10 +1209,19 @@ onDeactivated(() => {
     transform: translateY(-3px);
   }
 }
+@keyframes playlist-page-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
 .playlist-dialog {
   width: min(640px, calc(100vw - 32px));
   max-width: 640px;
-  overflow: hidden;
   font-family: var(--font-sans);
   color-scheme: dark;
 }
@@ -1199,7 +1232,14 @@ onDeactivated(() => {
 .playlist-dialog :deep(button) {
   font-family: inherit;
   font-size: 12px;
-  line-height: 1.4;
+  line-height: 18px;
+}
+.playlist-dialog :deep(button:disabled:not([aria-busy='true'])) {
+  cursor: default;
+  opacity: 0.48;
+}
+.playlist-dialog .playlist-pick:has(input:disabled) {
+  cursor: default;
 }
 .playlist-dialog :deep(:focus-visible:not(.panel-scroll)) {
   outline: 2px solid rgb(255 255 255 / 0.75);

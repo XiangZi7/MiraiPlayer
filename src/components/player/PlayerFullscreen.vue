@@ -1586,6 +1586,9 @@ const dust = [
 }
 
 @media (max-width: 640px) {
+  .fs:not(.fs-reading) .fs-main {
+    padding-top: clamp(10px, 2.2vh, 16px);
+  }
   .fs-reading .fs-main {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);

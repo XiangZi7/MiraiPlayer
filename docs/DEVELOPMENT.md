@@ -143,7 +143,9 @@ pnpm tauri build --debug --no-bundle
 
 `node --test scripts/home-feed.test.mjs scripts/playlist-import.test.mjs` 检查首页请求复用、账号切换、旧请求取消，以及只返回部分公开曲目资料时的歌单导入。测试使用模拟服务。
 
-`node --test scripts/local-playlists.test.mjs` 检查本地自建歌单添加、去重、移除、重命名、删除、批量加入，快照恢复、损坏记录过滤、多窗口顺序写入和保存失败后的重试。
+`node --test scripts/local-playlists.test.mjs` 检查本地自建歌单添加、去重、移除、重命名、删除、批量加入，快照恢复、损坏记录过滤、多窗口顺序写入和保存失败后的重试。侧栏混排仅将稳定编号写入 `miraiMusic.sidebarPlaylistOrder.v1`，不调整在线目录和曲目顺序。
+
+`node scripts/library-playlists.browser.mjs --playlist-selection-only` 在同一个浏览器进程中用模拟账号核对酷狗和网易云选单导入、右键管理、侧栏混排、曲目多选与全屏顶栏。设置 `MIRAI_CAPTURE_MULTISELECT=1` 可保存宽窄窗口截图，`MIRAI_TEST_OUTPUT_DIR` 可指定截图目录。
 
 `node scripts/library-playlists.browser.mjs --custom-playlists-only` 使用同一浏览器进程的两个标签页验证并发创建与跨页同步。另用两种材质检查键盘重排、跨页焦点、存储失败重试、窄窗长标题和减少动效，并用模拟原生接口验证本机曲目与批量操作。设置 `MIRAI_CAPTURE_PLAYLISTS=1` 可保存界面截图。
 

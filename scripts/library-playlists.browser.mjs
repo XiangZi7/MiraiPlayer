@@ -1248,6 +1248,7 @@ try {
       try {
         await check()
       } catch (error) {
+        if (error.message.includes('ERR_CONNECTION_REFUSED')) throw error
         console.error(error)
         failures.push(error.message.split('\n')[0])
       }
@@ -1401,6 +1402,9 @@ async function checkSidebarOrder() {
     })()`
     await view.wait('悬停导入歌单后手柄可操作且不挤压标题', hovering)
     if (capture) await view.screenshot('sidebar-order-hover-' + theme, hovering)
+    assert.equal(await view.evaluate(`!!document.querySelector('.app-tooltip[role="tooltip"]')`), false, '可完整展示的歌单不弹同名提示')
+    await view.hover(`${rows}[2]`)
+    await view.wait('被截断的歌单显示完整名称', `${select('.app-tooltip[role="tooltip"]')}?.textContent.trim() === ${rows}[2].textContent.trim()`)
     await view.hover(select('.sidebar .brand'))
     await view.evaluate(`${firstImport}.focus()`)
     await view.key('Tab')
@@ -2246,7 +2250,8 @@ async function checkKugouQrLibrary() {
           ${select('.notification-toast')}?.textContent.includes('${message}')`)
       } else {
         await page.wait('进入歌单选择时默认不勾选且不能提交', `!!${picker} && (${commit})?.disabled &&
-          !${picker}.querySelector('input:checked')`)
+          Number(getComputedStyle(${commit}).opacity) < 0.7 && !${picker}.querySelector('input:checked')`)
+        assert.equal(await page.evaluate(`getComputedStyle(${picker}).backgroundImage.includes('gradient')`), theme === 'liquid')
         assert.deepEqual(calls, expected, '打开目录不能提前读取曲目或释放本次授权')
         assert.deepEqual(await page.evaluate(saved), previous, '登录不改变原有歌单')
         if (scenario === 'empty') {
@@ -2255,6 +2260,7 @@ async function checkKugouQrLibrary() {
         } else {
           await page.wait('已导入的歌单标为可更新', `!!${update} && !${update}.checked`)
           if (scenario === 'some') {
+            if (process.env.MIRAI_CAPTURE_MULTISELECT === '1') await page.screenshot('kugou-select-frosted', `!!${update}`)
             await page.resize(600, 520)
             await page.click(control('下一页', picker))
             await page.wait('只显示目录第二页的收藏歌单', `!!${add} && !${update} && ${picker}.innerText.includes('2 首')`)
@@ -2264,6 +2270,7 @@ async function checkKugouQrLibrary() {
           } else if (scenario === 'all') {
             await page.click(toggle)
             await page.wait('全选包含已保存和未保存歌单', `${update}?.checked && ${add}?.checked`)
+            if (process.env.MIRAI_CAPTURE_MULTISELECT === '1') await page.screenshot('kugou-select-liquid', `${update}?.checked && ${add}?.checked`)
             await page.click(toggle)
             await page.wait('取消全选后禁用提交', `!${update}.checked && !${add}.checked && (${commit})?.disabled`)
             await page.click(toggle)

@@ -55,6 +55,11 @@ export function useAppTooltip(
 
   // 显式提示优先；兼容层的文案供尚未迁移的 title 使用。
   function textFor(element: HTMLElement): string {
+    // 行内标题完整显示时不再弹出同名气泡，避免遮住下一行的点击区域。
+    if (element.hasAttribute('data-tooltip-overflow')) {
+      const label = element.querySelector('.truncate') ?? element
+      if (label.scrollWidth <= label.clientWidth) return ''
+    }
     return (
       element.getAttribute('data-tooltip') ??
       element.getAttribute('data-native-tooltip') ??

@@ -563,7 +563,8 @@ const { page, customPl, playlistIdx } = toRefs(state)
             <BaseButton
               class="plist flex min-h-[42px] min-w-0 items-center gap-2.5 rounded-[11px] border-none bg-transparent px-2.5 py-1.5 text-left text-[13px]/5 font-semibold text-inherit"
               :data-custom="item.id"
-              :title="item.name"
+              :data-tooltip="item.name"
+              data-tooltip-overflow
               aria-haspopup="menu"
               aria-keyshortcuts="Shift+F10 ContextMenu"
               :class="{ on: page === 'playlist' && customPl?.id === item.id }"
