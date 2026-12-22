@@ -2,6 +2,7 @@
 import { computed, useTemplateRef, watch } from 'vue'
 import { Icon } from '@iconify/vue/offline'
 import type { QrScanPreview } from '@/api/auth'
+import BaseButton from '@/components/ui/BaseButton.vue'
 import { uiIcons } from '@/components/ui/icon-data'
 
 defineOptions({ inheritAttrs: false })
@@ -16,7 +17,16 @@ const props = defineProps<{
   compact?: boolean
   retryAvailable?: boolean
 }>()
+const emit = defineEmits<{ retry: [] }>()
 const previewCard = useTemplateRef<HTMLElement>('previewCard')
+const statusLine = useTemplateRef<HTMLElement>('statusLine')
+
+// 重试时按钮会移除，先把键盘焦点交给原位更新的扫码提示。
+function retry(): void {
+  if (!props.failed || !props.retryAvailable) return
+  statusLine.value?.focus({ preventScroll: true })
+  emit('retry')
+}
 
 // 二维码方框只用于生成、扫码和等待手机确认。
 const phase = computed(() => {
@@ -135,6 +145,7 @@ function hideAvatar(event: Event): void {
     <div>
       <slot name="title" />
       <p
+        ref="statusLine"
         class="text-xs leading-relaxed text-white/75"
         :class="compact ? 'm-0' : 'mt-3'"
         role="status"
@@ -149,6 +160,15 @@ function hideAvatar(event: Event): void {
           >关闭后重新打开可重试。</span
         >
       </p>
+      <Transition name="platform-qr-reveal">
+        <BaseButton
+          v-if="failed && retryAvailable"
+          icon="refresh-cw"
+          class="mt-2 inline-flex min-h-9 items-center gap-2 rounded-full bg-white px-4 text-xs leading-5 font-bold text-[#17171c] hover:bg-white/90 focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[#17171c]"
+          @click="retry"
+          >重新获取二维码</BaseButton
+        >
+      </Transition>
       <slot name="details" />
     </div>
   </div>

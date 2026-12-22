@@ -39,6 +39,7 @@ const props = withDefaults(
     loginError?: string
     loginProfile?: QrLoginProfile | null
     loginScanPreview?: QrScanPreview | null
+    loginReconnecting?: boolean
   }>(),
   {
     busy: false,
@@ -57,6 +58,7 @@ const emit = defineEmits<{
   profile: [input: string]
   modeChange: [mode: Mode]
   clearError: []
+  retry: []
 }>()
 const id = useId()
 const titleId = `${id}-title`
@@ -90,7 +92,7 @@ const availableModes = computed(() =>
     [
       {
         value: 'login',
-        label: '登录平台',
+        label: props.platform === 'kugou' ? '公开资料' : '登录平台',
         available: props.loginSupported,
       },
       {
@@ -118,6 +120,10 @@ const preferredMode = computed<Mode>(() => {
 // 根据当前连接方式说明弹窗能完成的操作。
 const methodDescription = computed(() => {
   if (catalogPlatform.value) return '连接后的账号仅用于本次桌面会话。'
+  if (props.platform === 'kugou')
+    return favoritePlatform.value
+      ? '在「播放与收藏」中选择酷狗标准版或概念版。'
+      : '扫码关联公开资料，不会同步收藏或播放权限。'
   if (favoritePlatform.value) return '选择收藏同步，或关联平台公开资料。'
   if (!props.loginSupported) return '通过个人主页关联公开资料与歌单。'
   return profileSupported.value
@@ -331,7 +337,9 @@ function focusProfile(element: Element): void {
             :error="loginError || error"
             :profile="loginProfile"
             :scan-preview="loginScanPreview"
+            :reconnecting="loginReconnecting"
             :busy="busy"
+            @retry="emit('retry')"
             @profile="emit('profile', $event)"
           />
         </div>

@@ -15,10 +15,12 @@ const props = defineProps<{
   error: string
   profile: QrLoginProfile | null
   scanPreview?: QrScanPreview | null
+  reconnecting?: boolean
   busy: boolean
 }>()
 const emit = defineEmits<{
   profile: [input: string]
+  retry: []
 }>()
 const platformLabel = computed(() =>
   props.platform ? platformNames[props.platform] : '音乐平台'
@@ -26,13 +28,20 @@ const platformLabel = computed(() =>
 const compact = computed(() => props.platform === 'netease')
 // 扫码状态只显示已确认的当次进度。
 const message = computed(() => {
+  if (props.reconnecting)
+    return props.status === 'scanned'
+      ? '已扫码，正在重新查询确认结果，无需重复扫码。'
+      : '连接暂时中断，正在重新查询扫码结果…'
   switch (props.status) {
     case 'idle':
     case 'creating':
       return '正在向音乐平台申请二维码…'
     case 'waiting':
+      if (props.platform === 'kugou')
+        return '请用酷狗音乐或酷狗概念版扫码，并在手机上确认。'
       return `请使用${platformLabel.value} App 扫码，并在 App 内确认。`
     case 'scanned':
+      if (props.platform === 'kugou') return '已扫码，请在手机上确认登录。'
       return `已扫码，请在${platformLabel.value} App 内确认登录。`
     case 'authorized':
       return props.platform === 'kugou'
@@ -70,7 +79,9 @@ const showQr = computed(
       :scanned="status === 'scanned'"
       :scan-preview="status === 'scanned' ? scanPreview : null"
       :failed="status === 'error' || status === 'expired'"
+      :retry-available="platform === 'kugou'"
       :compact="compact"
+      @retry="emit('retry')"
     >
       <template
         v-if="compact"
@@ -115,7 +126,7 @@ const showQr = computed(
       v-if="!compact"
       class="mt-4 mb-0 text-[11px] leading-relaxed text-white/55"
     >
-      酷狗扫码可关联公开资料，公开歌单可通过分享链接导入。
+      公开歌单可通过分享链接导入。
     </p>
   </section>
 </template>

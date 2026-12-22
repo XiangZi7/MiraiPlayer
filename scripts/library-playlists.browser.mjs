@@ -8,6 +8,7 @@ import { createServer } from 'vite'
 import { renderSVG } from 'uqr'
 
 // 可单独运行 --tooltip-only、--platform-connect-only、--profile-import-only、--public-share-only、--account-availability-only、--catalog-accounts-only 或 --browser-local-only。
+// --kugou-qr-only 合跑酷狗扫码断线恢复、账号能力与桌面授权，MIRAI_CAPTURE_KUGOU_QR=1 保存模拟扫码截图。
 // --content-import-ui-only 检查本地曲目与下载管理，MIRAI_CAPTURE_CONTENT_IMPORT=1 会保存页面截图。
 // MIRAI_TEST_BROWSER 可指定 Chromium 浏览器，MIRAI_TEST_OUTPUT_DIR 可指定截图目录。
 // MIRAI_TEST_ISOLATED=1 时在临时端口运行，避免开发服务器的热更新干扰验证。
@@ -57,6 +58,7 @@ let delayPrivateFm = false
 let allowRecentHistory = false
 let enablePublicMusicPlatforms = false
 let accountLibraryFixture
+let kugouQrFixture
 const publicShareAttempts = []
 const delayedPublicShare = Promise.withResolvers()
 const pendingPublicShare = Promise.withResolvers()
@@ -153,6 +155,20 @@ async function mockPlatform(method, url, headers, postData, accountAuth) {
     return [200, { playlist: item, changed: true }]
   }
   if ((platform === 'netease' || platform === 'kugou') && api === 'auth' && first === 'qr' && method === 'POST') {
+    if (platform === 'kugou' && kugouQrFixture) {
+      const { calls, sessions, polls } = kugouQrFixture
+      const sessionId = last ? JSON.parse(postData).sessionId : sessions.shift()
+      calls.push([last || 'create', sessionId])
+      if (!last) return [200, { platform, sessionId, status: 'waiting', qrCodeUrl: testQrCode,
+        expiresAt: new Date(Date.now() + 60_000).toISOString() }]
+      if (last === 'status') {
+        const result = polls.shift()
+        if (result === 'offline') return [0]
+        if (result === 'interrupted') return [502, { detail: { code: 'auth_poll_unavailable' } }]
+        if (result === 'mismatch') return [502, { detail: { code: 'auth_identity_invalid' } }]
+        if (result) return [200, { platform, ...result }]
+      }
+    }
     if (last === 'cancel') return [204]
     if (last === 'status') {
       if (platform === 'netease' && accountLibraryFixture?.authorize && JSON.parse(postData || '{}').sessionId === 'A'.repeat(43)) {
@@ -741,6 +757,11 @@ async function open(width, height, theme, profiles, imports = [playlist('kuwo', 
         return
       }
       const [responseCode, body] = await mockPlatform(request.method, new URL(request.url), request.headers, request.postData, accountAuth)
+      // 用浏览器的连接失败模拟 Axios 没有收到响应，保留真实的 HTTP 错误处理分支。
+      if (responseCode === 0) {
+        await call('Fetch.failRequest', { requestId, errorReason: 'ConnectionFailed' })
+        return
+      }
       await call('Fetch.fulfillRequest', {
         requestId, responseCode,
         responseHeaders: Object.entries({ 'access-control-allow-origin': '*',
@@ -1187,6 +1208,11 @@ try {
   else if (process.argv.includes('--profile-import-only')) await checkProfileImport()
   else if (process.argv.includes('--playlist-removal-only')) await checkPlaylistRemoval()
   else if (process.argv.includes('--account-availability-only')) await checkAccountAvailability()
+  else if (process.argv.includes('--kugou-qr-only')) {
+    await checkKugouQrRecovery()
+    await checkAccountAvailability()
+    await checkCatalogAccountLogin()
+  }
   else if (process.argv.includes('--catalog-accounts-only')) await checkCatalogAccountLogin()
   else if (process.argv.includes('--romanization-only')) await checkRomanization()
   else if (process.argv.includes('--public-share-only')) await checkPublicShareImport()
@@ -1224,6 +1250,7 @@ try {
       await checkPlatformConnections()
       await checkProfileImport()
       await checkPlaylistRemoval()
+      await checkKugouQrRecovery()
       await checkAccountAvailability()
       await checkAccountLibrary()
       await checkAvatarLogout()
@@ -1761,6 +1788,75 @@ async function checkPlatformConnections() {
   } finally {
     enablePublicMusicPlatforms = false
   }
+}
+
+// 公开资料扫码后丢失一次状态响应，确认原会话可继续，关闭或过期后不会再关联旧身份。
+async function checkKugouQrRecovery() {
+  const image = select('#platform-connection-dialog [data-platform-qr-image]')
+  const preview = select('[data-platform-qr-phase="scanned"] [data-platform-qr-scan-preview]')
+  const retry = control('重新获取二维码', platformConnectionDialog)
+  const favoriteMode = connectionMode('favorites')
+  const saved = "JSON.parse(localStorage.getItem('miraiMusic.publicPlatformProfiles.v1'))?.kugou"
+  const profile = { userId: '805', displayName: '酷狗扫码样本', avatarUrl: null }
+  const first = 'K'.repeat(43)
+  const expired = 'E'.repeat(43)
+  const fresh = 'F'.repeat(43)
+  for (const theme of ['frosted', 'liquid']) {
+    const accountAuth = [200, { platforms: [] }]
+    const page = await open(940, 680, theme, {}, [], 'catalog-accounts', accountAuth)
+    if (theme === 'liquid') await page.reduceMotion()
+    const calls = []
+    // 实际酷狗回执可以只有已扫码状态，预览存在时也须保留到确认。
+    const scanPreview = theme === 'liquid' ? { displayName: profile.displayName } : undefined
+    const polls = [{ status: 'scanned', scanPreview }, 'offline', 'interrupted', { status: 'authorized', profile }]
+    const expected = []
+    // 撤销请求独立发送，等浏览器交给拦截器后再核对每次创建、查询与唯一一次回收。
+    async function expectClosed(sessionId, checks) {
+      expected.push(['create', sessionId], ...Array(checks).fill(['status', sessionId]), ['cancel', sessionId])
+      for (const end = Date.now() + 2000; calls.length < expected.length && Date.now() < end;) await delay(25)
+      assert.deepEqual(calls, expected)
+    }
+    kugouQrFixture = { calls, polls, sessions: [first, expired, fresh] }
+    try {
+      await page.navigate('/connect')
+      await page.click(platformOptions('kugou'))
+      await page.wait('未开通桌面账号时能获取公开资料二维码', `${image}?.naturalWidth > 0 && !${favoriteMode}`)
+      await page.evaluate(`window.originalKugouQr = ${image}.src`)
+      const reconnecting = `${qrStatus}?.textContent.includes('已扫码，正在重新查询') && ${image}?.src === window.originalKugouQr &&
+        ${scanPreview ? `${preview}?.textContent.includes('酷狗扫码样本')` : `!${preview}`} && !(${saved}) && !(${retry})`
+      await page.wait('扫码后断线仍保留原二维码与已扫码预览', reconnecting)
+      if (process.env.MIRAI_CAPTURE_KUGOU_QR === '1') await page.screenshot('kugou-qr-reconnect-' + theme, reconnecting)
+      if (theme === 'frosted') {
+        await page.wait('同一会话恢复后只关联已确认的公开身份', `!${platformConnectionDialog} &&
+          (${saved})?.userId === '805' && ${platformOptions('kugou')}?.textContent.includes('酷狗扫码样本')`)
+        await expectClosed(first, 4)
+        continue
+      }
+
+      await page.key('Escape')
+      await page.wait('关闭重连中的扫码弹窗并恢复入口焦点', `!${platformConnectionDialog} && document.activeElement === ${platformOptions('kugou')}`)
+      await delay(2000)
+      await expectClosed(first, 2)
+      assert.equal(await page.evaluate(`!!(${saved})`), false, '关闭后不再查询和保存已扫码身份')
+      polls.splice(0, polls.length, { status: 'expired' }, 'mismatch')
+      await page.key('Enter')
+      await page.wait('过期后清除二维码并允许重新获取', `!${image} && ${qrStatus}?.textContent.includes('过期') && !!(${retry})`)
+      await expectClosed(expired, 1)
+      accountAuth[1].platforms.push('kugou')
+      await page.evaluate(`(${retry}).focus()`)
+      await page.key('Enter')
+      await page.wait('键盘重试后恢复播放与收藏入口，同时只生成新的公开资料码',
+        `${image}?.naturalWidth > 0 && !!${favoriteMode} && !(${retry}) && window.catalogAccountIpc.legacyBegins.length === 0`)
+      await page.wait('账号冲突立即终止，不自动重试或关联',
+        `!${image} && ${qrStatus}?.textContent.includes('未能确认有效账号') && !!(${retry}) && !(${saved})`)
+      await page.key('Escape')
+      await page.wait('关闭重试后生成的二维码', `!${platformConnectionDialog}`)
+      await expectClosed(fresh, 1)
+    } finally {
+      kugouQrFixture = undefined
+    }
+  }
+  console.log('通过酷狗扫码后断线重查、原会话确认、关闭撤销、过期键盘重试与账号能力恢复')
 }
 
 // 账号能力和公开曲库分别由网关声明。故障、待探测和未配置平台仍可从平台卡搜索。

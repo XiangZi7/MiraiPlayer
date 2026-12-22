@@ -30,6 +30,7 @@ import {
   neteaseCommentActions,
   platformAccountPlatforms,
   recentHistoryPlatforms,
+  refreshPlatformAccountPlatforms,
   useCatalogCapabilities,
 } from '@/composables/useCatalogCapabilities'
 import { isLinkedMusicPlatform } from '@/constants/music'
@@ -180,6 +181,7 @@ const {
   error: loginError,
   profile: loginProfile,
   scanPreview: loginScanPreview,
+  pollFailures: loginPollFailures,
   supported: loginSupported,
 } = login
 const accountHints = {
@@ -406,8 +408,16 @@ watch(kugouAccountPlaylistsAvailable, available => {
   if (!available) state.accountPlaylistsOpen = false
 })
 
-// 重试扫码前清除旧的主页错误，不改变已保存账号。
+// 重试酷狗扫码时一并更新桌面账号入口，不改变已保存账号。
 function refreshLogin(): void {
+  if (state.dialogPlatform === 'kugou') {
+    if (
+      !loginEnabled.value ||
+      !['error', 'expired'].includes(loginStatus.value)
+    )
+      return
+    void refreshPlatformAccountPlatforms()
+  }
   clearProfileError()
   login.refresh()
 }
@@ -895,7 +905,9 @@ onDeactivated(() => {
       :login-error="loginError"
       :login-profile="loginProfile"
       :login-scan-preview="loginScanPreview"
+      :login-reconnecting="loginPollFailures > 0"
       @mode-change="dialogMode = $event"
+      @retry="refreshLogin"
       @profile="submitProfile"
       @clear-error="clearProfileError"
     />

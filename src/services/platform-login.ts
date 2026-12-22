@@ -6,6 +6,7 @@ import type {
   QrScanPreview,
 } from '@/api/auth'
 import { publicAvatar } from '@/services/public-avatar'
+import { HttpError } from '@/utils/http'
 
 export type LoginViewStatus =
   | 'idle'
@@ -22,6 +23,7 @@ export interface PlatformLoginState {
   expiresAt: string
   profile: QrLoginProfile | null
   scanPreview: QrScanPreview | null
+  pollFailures: number
   error: string
 }
 
@@ -59,9 +61,20 @@ export function createPlatformLoginState(): PlatformLoginState {
     profile: null,
     // 当前二维码返回的昵称和头像预览，手机尚未确认登录。
     scanPreview: null,
+    // 同一二维码连续查询失败的次数，用于重连提示和控制重试间隔。
+    pollFailures: 0,
     // 本次扫码流程的可读错误提示。
     error: '',
   }
+}
+
+// 只重查暂时中断的酷狗扫码状态，限流、失效和身份校验错误沿用原有处理。
+function canRetryKugouPoll(error: unknown): boolean {
+  return (
+    error instanceof HttpError &&
+    (error.name === 'Error' || error.name === 'auth_poll_unavailable') &&
+    [0, 408, 500, 502, 503, 504].includes(error.status)
+  )
 }
 
 // 扫码预览只接受网关明确提供的公开字段，缺少昵称时继续等待确认。
@@ -111,8 +124,10 @@ export function createPlatformLoginFlow(
     void api.cancel(platform, id).catch(() => undefined)
   }
 
+  // 关闭、失效或重新取码时一并终止等待中的重连。
   function stop(): void {
     generation++
+    state.pollFailures = 0
     controller?.abort()
     controller = undefined
     if (timer !== undefined) clearTimeout(timer)
@@ -150,6 +165,7 @@ export function createPlatformLoginFlow(
       error instanceof Error ? error.message : '扫码登录失败，请重试。'
   }
 
+  // 断线时逐步延长查询间隔，任何重试都不能延长原码的有效期。
   function schedule(current: number): void {
     if (current !== generation || !session) return
     const remaining = session.deadline - now()
@@ -157,12 +173,15 @@ export function createPlatformLoginFlow(
       expire()
       return
     }
+    const delay = state.pollFailures
+      ? Math.min(1_500 * 2 ** (state.pollFailures - 1), 8_000)
+      : 1_500
     timer = setTimeout(
       () => {
         timer = undefined
         void poll(current)
       },
-      Math.min(1_500, remaining)
+      Math.min(delay, remaining)
     )
   }
 
@@ -178,6 +197,7 @@ export function createPlatformLoginFlow(
     try {
       const result = await api.check(active.platform, active.id, request.signal)
       if (current !== generation || request.signal.aborted) return
+      state.pollFailures = 0
       if (now() >= active.deadline) {
         expire()
         return
@@ -214,7 +234,13 @@ export function createPlatformLoginFlow(
         state.status = result.status
       schedule(current)
     } catch (error) {
-      if (current === generation && !request.signal.aborted) fail(error)
+      if (current !== generation || request.signal.aborted) return
+      if (active.platform === 'kugou' && canRetryKugouPoll(error)) {
+        state.pollFailures++
+        schedule(current)
+        return
+      }
+      fail(error)
     }
   }
 
