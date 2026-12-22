@@ -312,6 +312,71 @@ test('重扫按云歌单编号更新，缺失歌单、同名歌单和原生授�
   assert.equal(usePlayerStore(createPinia()).state.imported.length, 5)
 })
 
+// 模拟先勾选靠后的歌单，重启后再补选前面的歌单，目录以外和未勾选的副本保持不动。
+test('酷狗扫码逐张导入按目录补位，重选仅覆盖相同账号和编号的歌单', async t => {
+  const memory = useMemoryStorage(t)
+  const { usePlayerStore } = await loadPlayerStore()
+  const key = 'miraiMusic.publicPlaylists.v1'
+  const owner = { userId: '805', displayName: '扫码样本', syncedAt: 1 }
+  const first = cloudPlaylist('cloudlist:805:0:88')
+  const middle = cloudPlaylist('cloudlist:805:1:88', 2)
+  const last = cloudPlaylist('cloudlist:805:0:90', 3)
+  const outside = cloudPlaylist('cloudlist:805:0:99')
+  const other = cloudPlaylist('cloudlist:806:0:88')
+  const directory = Object.freeze([first.id, 'cloudlist:805:0:89', middle.id, last.id])
+  const player = usePlayerStore(createPinia())
+  player.setLinkedProfile('kugou', owner)
+  player.saveKugouQrPlaylists('805', [last], directory)
+  assert.deepEqual(JSON.parse(memory.get(key)).map(item => item.id), [last.id])
+  const pages = new Map()
+  addPlaylistPages(pages, 1)
+  player.saveImportedPlaylist(pages.get(1))
+  player.saveKugouQrPlaylists('805', [outside])
+  player.setLinkedProfile('kugou', { ...owner, userId: '806' })
+  player.saveKugouQrPlaylists('806', [other], [other.id])
+  const [previous, netease, absent, separate] = JSON.parse(memory.get(key))
+  player.setLinkedProfile('kugou', owner)
+  const restored = usePlayerStore(createPinia())
+  restored.saveKugouQrPlaylists('805', [middle], directory)
+  restored.saveKugouQrPlaylists('805', [first], directory)
+  restored.saveKugouQrPlaylists('805', [{ ...middle, title: '重选后更新' }], directory)
+  const saved = JSON.parse(memory.get(key))
+  assert.deepEqual(saved.map(item => item.id), [first.id, netease.id, outside.id, other.id, middle.id, last.id])
+  assert.deepEqual(saved.slice(1, 4), [netease, absent, separate])
+  assert.deepEqual(saved[5], previous)
+  assert.equal(saved[4].title, '重选后更新')
+  assert.deepEqual([0, 4, 5].map(i => saved[i].profilePosition.index), [0, 2, 3])
+  assert.deepEqual(restored.state.imported.map(list => list.id), saved.map(list => list.platform + ':' + list.id))
+  const before = memory.get(key)
+  for (const invalid of [[], [last.id], [first.id, first.id], [first.id, other.id]]) {
+    assert.throws(() => restored.saveKugouQrPlaylists('805', [first], invalid), /目录/)
+  }
+  assert.equal(memory.get(key), before)
+})
+
+// 旧扫码快照中的曲名可能来自文件名，同平台公开歌单和桌面版副本仍使用原始曲名。
+test('重启只清理酷狗扫码歌单的音频后缀，保留括号、其他来源和原始存储', async t => {
+  const memory = useMemoryStorage(t)
+  const { usePlayerStore } = await loadPlayerStore()
+  const key = 'miraiMusic.publicPlaylists.v1'
+  const qr = cloudPlaylist('cloudlist:805:0:88', 3)
+  qr.tracks[0].title = '歌曲（现场版）.mp3'
+  qr.tracks[1].title = '歌曲 (Live).FLAC'
+  qr.tracks[2].title = '歌曲.mp3（翻唱）'
+  const shared = cloudPlaylist('88', 1, 3)
+  const native = cloudPlaylist('concept:kugou:cloudlist:805:0:88', 1, 4)
+  const pages = new Map()
+  addPlaylistPages(pages, 1)
+  const others = [shared, native, pages.get(1)]
+  for (const list of others) list.tracks[0].title = '保留原名.mp3'
+  const before = JSON.stringify([qr, ...others])
+  memory.set(key, before)
+  const player = usePlayerStore(createPinia())
+  assert.deepEqual(player.tracks.map(track => track.title),
+    ['歌曲（现场版）', '歌曲 (Live)', '歌曲.mp3（翻唱）', ...others.map(() => '保留原名.mp3')])
+  assert.equal(memory.get(key), before)
+})
+
 test('收藏源屏蔽的歌曲按原位置保存，不生成曲目链接，也不能移用其他歌单的占位编号', async t => {
   useMemoryStorage(t)
   const { usePlayerStore } = await loadPlayerStore()

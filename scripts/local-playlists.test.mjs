@@ -64,6 +64,8 @@ const localId = 'a'.repeat(32)
 const otherLocalId = 'b'.repeat(32)
 const thirdLocalId = 'c'.repeat(32)
 const playlistsKey = 'miraiMusic.localPlaylists.v1'
+const sidebarKey = 'miraiMusic.sidebarPlaylistOrder.v1'
+const importedKey = 'miraiMusic.publicPlaylists.v1'
 const preferencesKey = 'miraiMusic.preferences.v1'
 
 function localRecord(id, title) {
@@ -439,6 +441,131 @@ test('自建歌单和歌单内曲目可重排并持久化顺序', async t => {
     ),
     ['第二首', '第一首']
   )
+  assert.equal((await second.moveSidebarPlaylist(1, 0)).moved, true)
+  assert.equal(memory.has(sidebarKey), false)
+  assert.deepEqual(
+    JSON.parse(memory.get(playlistsKey)).map(item => item.id),
+    [p1.id, p2.id]
+  )
+})
+
+// 只读取展示顺序，验证每项仍指向当前实际歌单。
+function sidebarIds(store) {
+  return store.sidebarPlaylists.map(list => list.id)
+}
+
+test('自建、同名导入和旧副本可混排，重启、更新、增删不更改导入顺序', async t => {
+  const memory = useMemoryStorage(t)
+  const { usePlayerStore } = await loadPlayerStore()
+  const copy = 'uni:94023973-8753-4401-a2ec-11961c20f292'
+  memory.set(
+    'miraiMusic.uniPlaylists.v1',
+    JSON.stringify([
+      {
+        id: copy,
+        document: {
+          format: 'tuneweave_uni_playlist_v1',
+          name: '旧副本',
+          items: [],
+        },
+      },
+    ])
+  )
+  const first = usePlayerStore(createPinia())
+  const own = (await first.createCustomPlaylist()).playlist.id
+  const album = { platform: 'netease', id: '81', title: '通勤', tracks: [] }
+  const a = first.saveImportedPlaylist(album).id
+  const b = first.saveImportedPlaylist({ ...album, platform: 'kugou' }).id
+  const local = memory.get(playlistsKey)
+  const imported = memory.get(importedKey)
+  assert.deepEqual(sidebarIds(first), [own, a, b, copy])
+  assert.deepEqual(await first.moveSidebarPlaylist(1, 2), {
+    moved: false,
+    saved: true,
+  })
+  assert.equal(memory.has(sidebarKey), false)
+  first.state.customPl = first.state.imported[1]
+  assert.deepEqual(await first.moveSidebarPlaylist(2, 0), {
+    moved: true,
+    saved: true,
+  })
+  assert.equal(first.sidebarPlaylists[0], first.state.customPl)
+  assert.equal((await first.moveSidebarPlaylist(2, 4)).moved, true)
+  assert.deepEqual(sidebarIds(first), [b, own, copy, a])
+  assert.deepEqual(JSON.parse(memory.get(sidebarKey)), [b, own, copy, a])
+  assert.equal(memory.get(playlistsKey), local)
+  assert.equal(memory.get(importedKey), imported)
+
+  const second = usePlayerStore(createPinia())
+  assert.deepEqual(sidebarIds(second), [b, own, copy, a])
+  second.saveImportedPlaylist({ ...album, title: '更新后的歌单' })
+  assert.equal(second.sidebarPlaylists[3].name, '更新后的歌单')
+  await second.renameCustomPlaylist(own, '自建改名')
+  assert.equal(second.sidebarPlaylists[1].name, '自建改名')
+  const next = (await second.createCustomPlaylist()).playlist.id
+  const added = second.saveImportedPlaylist({ ...album, id: '82' }).id
+  assert.deepEqual(sidebarIds(second), [b, own, copy, a, next, added])
+  assert.equal(second.removeImportedPlaylist(b), true)
+  assert.equal(second.removeImportedPlaylist(copy), true)
+  assert.equal((await second.removeCustomPlaylist(own)).removed, true)
+  assert.deepEqual(JSON.parse(memory.get(sidebarKey)), [a])
+  second.saveImportedPlaylist({ ...album, platform: 'kugou' })
+  assert.deepEqual(sidebarIds(usePlayerStore(createPinia())), [
+    a,
+    next,
+    added,
+    b,
+  ])
+})
+
+test('侧栏忽略缺失或重复编号，写满时保留原序，跨窗口按最新相邻项移动', async t => {
+  const memory = useMemoryStorage(t)
+  const { usePlayerStore } = await loadPlayerStore()
+  const a = 'netease:1'
+  const b = 'netease:2'
+  const c = 'netease:3'
+  const saved = JSON.stringify([b, null, b, '已删除', a])
+  memory.set(sidebarKey, saved)
+  memory.set(
+    importedKey,
+    JSON.stringify(
+      ['1', '2', '3'].map(id => ({
+        platform: 'netease',
+        id,
+        title: id,
+        tracks: [],
+      }))
+    )
+  )
+  const first = usePlayerStore(createPinia())
+  const second = usePlayerStore(createPinia())
+  assert.deepEqual(sidebarIds(first), [b, a, c])
+  assert.equal(memory.get(sidebarKey), saved)
+  const write = localStorage.setItem
+  localStorage.setItem = (key, value) => {
+    if (key === sidebarKey) throw new Error('quota')
+    write(key, value)
+  }
+  assert.deepEqual(await first.moveSidebarPlaylist(2, 0), {
+    moved: false,
+    saved: false,
+  })
+  assert.deepEqual(sidebarIds(first), [b, a, c])
+  assert.equal(memory.get(sidebarKey), saved)
+  localStorage.setItem = write
+  assert.equal((await first.moveSidebarPlaylist(2, 0)).moved, true)
+  assert.deepEqual(sidebarIds(first), [c, b, a])
+  // 第二个窗口尚未收到存储事件，将它看到的 a 放到 b 前，保留另一窗口已置顶的 c。
+  assert.equal((await second.moveSidebarPlaylist(1, 0)).moved, true)
+  assert.deepEqual(sidebarIds(second), [c, a, b])
+  assert.deepEqual(JSON.parse(memory.get(sidebarKey)), [c, a, b])
+
+  memory.set(sidebarKey, '[invalid')
+  const restored = usePlayerStore(createPinia())
+  assert.deepEqual(sidebarIds(restored), [a, b, c])
+  assert.equal(memory.get(sidebarKey), '[invalid')
+  assert.equal((await restored.moveSidebarPlaylist(1, 0)).moved, true)
+  assert.deepEqual(JSON.parse(memory.get(sidebarKey)), [b, a, c])
 })
 
 test('重命名、删除、移除与两种排序写入失败时均保持原列表和选中详情', async t => {

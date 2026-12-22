@@ -2641,9 +2641,6 @@ input[type='range']::-moz-range-thumb {
   .fs-side {
     display: none;
   }
-  .fs-specmono {
-    display: none;
-  }
   .fs-main {
     display: grid;
     grid-template-columns: min(138px, 30vw) minmax(0, 1fr);
@@ -4844,24 +4841,6 @@ kbd {
 
 .plist-row .plist {
   @apply w-[auto] min-w-[0] flex-1;
-}
-
-.glass-win .pl-act {
-  background: rgba(255, 255, 255, 0.1);
-  border: 1px solid rgba(255, 255, 255, 0.22);
-}
-
-.liquid-win .pl-act {
-  background: linear-gradient(
-    160deg,
-    rgba(255, 255, 255, 0.22),
-    rgba(255, 255, 255, 0.06)
-  );
-  border: 1px solid rgba(255, 255, 255, 0.36);
-}
-
-.pl-act svg {
-  @apply h-[13px] w-[13px];
 }
 
 .plist-edit input {

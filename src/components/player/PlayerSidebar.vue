@@ -11,6 +11,9 @@ import {
 } from 'vue'
 import { useRouter } from 'vue-router'
 import BaseChoiceMenu from '@/components/ui/BaseChoiceMenu.vue'
+import BaseContextMenu, {
+  type ContextMenuEntry,
+} from '@/components/ui/BaseContextMenu.vue'
 import { useEventListener, useMediaQuery } from '@vueuse/core'
 import type { Playlist } from '@/stores/player'
 import { usePlayerStore } from '@/stores/player'
@@ -54,12 +57,15 @@ if (catalogAccountDesktop)
   })
 const router = useRouter()
 const narrow = useMediaQuery('(max-width: 640px)')
+const sidebarPlaylists = computed(() => store.sidebarPlaylists)
+const importedIds = computed(() => new Set(state.imported.map(item => item.id)))
 // 窄窗按宽窗的顺序列出自建和导入歌单，用来源区分同名歌单。
 const compactPlaylists = computed(() => [
-  ...state.myLists.map(list => ({ value: list.id, label: list.name })),
-  ...state.imported.flatMap(list =>
-    list.id ? [{ value: list.id, label: list.name, detail: list.source }] : []
-  ),
+  ...sidebarPlaylists.value.map(list => ({
+    value: list.id,
+    label: list.name,
+    detail: importedIds.value.has(list.id) ? list.source : undefined,
+  })),
   { value: 'new', label: t('nav.newPlaylist') },
 ])
 
@@ -69,12 +75,12 @@ function choosePlaylist(id: string): void {
     void createPlaylist()
     return
   }
-  const item =
-    state.myLists.find(list => list.id === id) ??
-    state.imported.find(list => list.id === id)
+  const item = sidebarPlaylists.value.find(list => list.id === id)
   if (item) openCustom(item)
 }
 const sidebarRoot = useTemplateRef<HTMLElement>('sidebarRoot')
+const playlistMenu =
+  useTemplateRef<InstanceType<typeof BaseContextMenu>>('playlistMenu')
 const albums = computed(() => firstTrackIndices(tracks, 'album', true))
 const indexedPlaylist = computed(
   () =>
@@ -94,8 +100,7 @@ function openCustom(item: Playlist): void {
     router.currentRoute.value.path === '/playlist' &&
     router.currentRoute.value.query.playlist === id
   ) {
-    if (!item.localCopy && state.imported.some(list => list.id === id))
-      state.playlistReload++
+    if (!item.localCopy && importedIds.value.has(id)) state.playlistReload++
     return
   }
   const path = router.resolve({
@@ -144,6 +149,53 @@ function enableIncomingRow(element: Element): void {
   element.removeAttribute('inert')
 }
 
+// 侧栏右键和菜单键共用入口，按稳定编号区分本机自建歌单与已导入的副本。
+function openPlaylistMenu(
+  event: MouseEvent | KeyboardEvent,
+  item: Playlist
+): void {
+  const id = item.id
+  const trigger = (event.target as Element | null)?.closest('button')
+  if (
+    !id ||
+    !(trigger instanceof HTMLElement) ||
+    !playlistMenu.value?.handles(event)
+  )
+    return
+  const entries: ContextMenuEntry[] = []
+  if (importedIds.value.has(id)) {
+    if (!requestPlaylistRemoval) return
+    entries.push({
+      id: 'remove-playlist',
+      label: t('playlist.remove'),
+      iconName: 'trash-2',
+      danger: true,
+      action: () => requestPlaylistRemoval(id),
+    })
+  } else {
+    entries.push(
+      {
+        id: 'rename-playlist',
+        label: t('playlist.rename'),
+        iconName: 'pencil',
+        action: () => editPlaylist(id, item.name, 'rename'),
+      },
+      {
+        id: 'delete-playlist',
+        label: t('playlist.delete'),
+        iconName: 'trash-2',
+        danger: true,
+        action: () => editPlaylist(id, item.name, 'delete'),
+      }
+    )
+  }
+  playlistMenu.value.open(event, {
+    label: item.name,
+    trigger,
+    sections: [entries],
+  })
+}
+
 // 显示重命名或删除确认，默认聚焦输入框或安全的取消操作。
 async function editPlaylist(
   id: string,
@@ -178,7 +230,7 @@ async function finishEdit(id: string): Promise<void> {
 async function submitEdit(): Promise<void> {
   if (!editor.id || editor.saving) return
   const { id, mode, name } = editor
-  const index = state.myLists.findIndex(item => item.id === id)
+  const index = sidebarPlaylists.value.findIndex(item => item.id === id)
   if (index < 0 || (mode === 'rename' && !name.trim())) return
   editor.saving = true
   try {
@@ -202,7 +254,8 @@ async function submitEdit(): Promise<void> {
       router.currentRoute.value.query.playlist === id
     )
       controller()?.navigate('home')
-    const neighbor = state.myLists[index] ?? state.myLists[index - 1]
+    const neighbor =
+      sidebarPlaylists.value[index] ?? sidebarPlaylists.value[index - 1]
     await finishEdit(mode === 'rename' ? id : (neighbor?.id ?? ''))
   } finally {
     editor.saving = false
@@ -210,7 +263,7 @@ async function submitEdit(): Promise<void> {
 }
 
 const playlistDrag = reactive({
-  /** 当前拖动的自建歌单。 */
+  /** 正在调整显示顺序的本机歌单或已导入副本。 */
   source: '',
   /** 指针所在的目标歌单。 */
   over: '',
@@ -218,14 +271,29 @@ const playlistDrag = reactive({
   after: false,
 })
 
-// 拖动只在自建歌单间生效，传递稳定编号而非易变的行号。
+// 自建和导入歌单共用拖动入口，列表内按稳定编号解析位置。
 function startPlaylistDrag(event: DragEvent, id: string): void {
-  if (editor.id) return
+  if (editor.id || sidebarPlaylists.value.length < 2) {
+    event.preventDefault()
+    return
+  }
+  playlistMenu.value?.close()
   playlistDrag.source = id
   if (event.dataTransfer) {
     event.dataTransfer.effectAllowed = 'move'
     event.dataTransfer.setData('text/plain', id)
   }
+}
+
+// 指针跨过同一行的图标或标题时保留插入线。
+function leavePlaylist(event: DragEvent, id: string): void {
+  if (playlistDrag.over !== id) return
+  if (
+    event.relatedTarget instanceof Node &&
+    (event.currentTarget as HTMLElement).contains(event.relatedTarget)
+  )
+    return
+  playlistDrag.over = ''
 }
 
 // 以目标行中线为界指示插入位置。
@@ -247,10 +315,10 @@ function endPlaylistDrag(): void {
 
 // 方向键和指针共用移动逻辑，保存后继续聚焦同一歌单的手柄。
 async function movePlaylist(from: number, to: number): Promise<void> {
-  const id = state.myLists[from]?.id
-  if (!id || editor.id || to < 0 || to > state.myLists.length) return
+  const id = sidebarPlaylists.value[from]?.id
+  if (!id || editor.id || to < 0 || to > sidebarPlaylists.value.length) return
   const focus = document.activeElement
-  const result = await store.moveCustomPlaylist(from, to)
+  const result = await store.moveSidebarPlaylist(from, to)
   if (!result.saved) notifyPlaylistFailure()
   if (!result.moved) return
   await nextTick()
@@ -268,7 +336,7 @@ async function movePlaylist(from: number, to: number): Promise<void> {
 
 // 按最新顺序解析拖动来源和落点，已被移除的目标不再提交。
 function dropPlaylist(id: string, index: number): void {
-  const source = state.myLists.findIndex(
+  const source = sidebarPlaylists.value.findIndex(
     item => item.id === playlistDrag.source
   )
   if (playlistDrag.over === id && source !== index)
@@ -278,13 +346,9 @@ function dropPlaylist(id: string, index: number): void {
 
 // 跨窗口删除时取消已失效的编辑，重排和重命名后重新测量高亮位置。
 watch(
-  [
-    () => state.myLists.map(item => item.id).join(),
-    () => state.imported,
-    () => state.customPl?.id,
-    () => state.customPl?.name,
-  ],
+  [sidebarPlaylists, () => state.customPl?.id, () => state.customPl?.name],
   () => {
+    playlistMenu.value?.close()
     if (
       editor.id &&
       !editor.saving &&
@@ -296,7 +360,7 @@ watch(
   },
   { flush: 'post' }
 )
-const { page, customPl, playlistIdx, myLists, imported } = toRefs(state)
+const { page, customPl, playlistIdx } = toRefs(state)
 </script>
 
 <template>
@@ -384,10 +448,18 @@ const { page, customPl, playlistIdx, myLists, imported } = toRefs(state)
       @select="choosePlaylist"
     />
     <div
-      class="side-label side-mini-label flex items-center justify-between p-[12px_10px_6px] pr-[6px] text-[10.5px] font-extrabold tracking-[.12em] opacity-[.55]"
+      class="side-label side-mini-label playlist-heading flex items-center justify-between"
     >
-      <span>{{ t('nav.myPlaylists') }}</span><BaseButton
-        class="newpl-btn inline-flex min-h-[22px] items-center gap-1 rounded-full p-[3px_9px] text-[10.5px] font-extrabold [&>svg]:size-3"
+      <span class="flex min-w-0 items-baseline gap-1.5">
+        <span class="truncate">{{ t('nav.myPlaylists') }}</span>
+        <span
+          v-if="sidebarPlaylists.length"
+          class="playlist-total"
+          >{{ sidebarPlaylists.length }}</span
+        >
+      </span>
+      <BaseButton
+        class="newpl-btn inline-flex min-h-6 shrink-0 items-center gap-1 rounded-full px-2 text-[11px]/4 font-bold [&>svg]:size-3"
         :loading="editor.creating"
         data-newpl
         type="button"
@@ -396,32 +468,10 @@ const { page, customPl, playlistIdx, myLists, imported } = toRefs(state)
         >{{ t('nav.newPlaylist') }}</BaseButton
       >
     </div>
-    <div
-      data-sidebar-lists
-      :data-index-selection="indexedPlaylist || undefined"
-    >
-      <BaseButton
-        v-for="index in albums"
-        :key="index"
-        class="plist flex min-h-[40px] w-full items-center gap-[10px] rounded-[11px] border-none bg-transparent p-[7px_10px] text-left text-[13px] font-semibold text-inherit"
-        :class="{
-          on:
-            indexedPlaylist &&
-            tracks[playlistIdx]?.album === tracks[index]!.album,
-        }"
-        @click="openPlaylist(index)"
-        ><img
-          decoding="async"
-          loading="lazy"
-          :src="tracks[index]!.cover"
-          alt=""
-        /><span>{{ tracks[index]!.album }}</span></BaseButton
-      >
-    </div>
-    <div>
+    <div class="playlist-stack">
       <!-- 自建歌单的行内操作共享同一网格位置，切换时不挤动相邻歌单。 -->
       <div
-        v-for="(item, index) in myLists"
+        v-for="(item, index) in sidebarPlaylists"
         :key="item.id"
         :data-playlist-anchor="item.id"
         class="playlist-slot min-w-0"
@@ -436,7 +486,7 @@ const { page, customPl, playlistIdx, myLists, imported } = toRefs(state)
             v-if="editor.id === item.id"
             :key="editor.mode"
             :class="editor.mode === 'rename' ? 'plist-edit' : 'plist-confirm'"
-            class="z-2 flex min-h-10 min-w-0 items-center gap-1 rounded-xl px-1"
+            class="z-2 flex min-h-[42px] min-w-0 items-center gap-1 rounded-xl px-1"
             :data-edit-id="item.id"
             @submit.prevent="submitEdit"
             @keydown.esc.stop.prevent="!editor.saving && finishEdit(item.id)"
@@ -494,37 +544,28 @@ const { page, customPl, playlistIdx, myLists, imported } = toRefs(state)
           </form>
           <div
             v-else
-            class="plist-row flex min-w-0 items-center gap-0.5 rounded-xl"
+            class="plist-row relative flex min-w-0 items-center rounded-xl"
             :class="{
               dragging: playlistDrag.source === item.id,
               'drop-before':
                 playlistDrag.over === item.id && !playlistDrag.after,
               'drop-after': playlistDrag.over === item.id && playlistDrag.after,
             }"
-            :draggable="!editor.id"
+            :draggable="!editor.id && sidebarPlaylists.length > 1"
             @dragstart="startPlaylistDrag($event, item.id)"
             @dragover="overPlaylist($event, item.id)"
-            @dragleave="
-              playlistDrag.over === item.id && (playlistDrag.over = '')
-            "
+            @dragleave="leavePlaylist($event, item.id)"
             @dragend="endPlaylistDrag"
             @drop.prevent="dropPlaylist(item.id, index)"
+            @contextmenu="openPlaylistMenu($event, item)"
+            @keydown="openPlaylistMenu($event, item)"
           >
             <BaseButton
-              icon="grip-vertical"
-              class="pl-grip z-2 grid h-8 w-6 shrink-0 cursor-grab place-items-center rounded-lg text-white/55 hover:bg-white/10 hover:text-white active:cursor-grabbing"
-              :data-move-id="item.id"
-              :disabled="!!editor.id || myLists.length < 2"
-              :aria-label="t('playlist.moveList', { name: item.name })"
-              :title="t('playlist.moveHint')"
-              aria-keyshortcuts="ArrowUp ArrowDown"
-              @keydown.up.stop.prevent="movePlaylist(index, index - 1)"
-              @keydown.down.stop.prevent="movePlaylist(index, index + 2)"
-            />
-            <BaseButton
-              class="plist flex min-h-10 min-w-0 items-center gap-2 rounded-[11px] border-none bg-transparent px-1 py-[5px] text-left text-[13px]/5 font-semibold text-inherit"
+              class="plist flex min-h-[42px] min-w-0 items-center gap-2.5 rounded-[11px] border-none bg-transparent px-2.5 py-1.5 text-left text-[13px]/5 font-semibold text-inherit"
               :data-custom="item.id"
               :title="item.name"
+              aria-haspopup="menu"
+              aria-keyshortcuts="Shift+F10 ContextMenu"
               :class="{ on: page === 'playlist' && customPl?.id === item.id }"
               @click="openCustom(item)"
             >
@@ -534,71 +575,97 @@ const { page, customPl, playlistIdx, myLists, imported } = toRefs(state)
                 loading="lazy"
                 :src="
                   item.cover ||
-                  (item.count && tracks[item.trackIndices[0]!]?.cover) ||
+                  (item.count && tracks[item.trackIndices?.[0] ?? -1]?.cover) ||
                   defaultCover
                 "
                 alt=""
               />
               <span class="min-w-0 truncate">{{ item.name }}</span>
             </BaseButton>
-            <span class="pl-acts z-2 flex shrink-0 gap-0.5">
-              <BaseButton
-                class="pl-act"
-                :aria-label="t('playlist.renameNamed', { name: item.name })"
-                :title="t('playlist.rename')"
-                icon="pencil"
-                @click="editPlaylist(item.id, item.name, 'rename')"
-              />
-              <BaseButton
-                class="pl-act hover:text-rose-200"
-                :aria-label="t('playlist.deleteNamed', { name: item.name })"
-                :title="t('playlist.delete')"
-                icon="trash-2"
-                @click="editPlaylist(item.id, item.name, 'delete')"
-              />
-            </span>
+            <!-- 手柄覆盖在封面上，悬停或键盘聚焦时出现，歌单标题始终对齐。 -->
+            <BaseButton
+              icon="grip-vertical"
+              class="pl-grip absolute z-3 grid size-7 cursor-grab place-items-center rounded-lg text-white active:cursor-grabbing"
+              :data-move-id="item.id"
+              :disabled="!!editor.id || sidebarPlaylists.length < 2"
+              :aria-label="t('playlist.moveList', { name: item.name })"
+              :title="t('playlist.moveHint')"
+              aria-keyshortcuts="ArrowUp ArrowDown"
+              @click="openCustom(item)"
+              @keydown.up.stop.prevent="movePlaylist(index, index - 1)"
+              @keydown.down.stop.prevent="movePlaylist(index, index + 2)"
+            />
           </div>
         </Transition>
       </div>
-      <!-- 已导入歌单：移除按钮与打开按钮并列，键盘聚焦或触屏时也能操作。 -->
-      <div
-        v-for="item in imported"
-        :key="item.id"
-        :data-playlist-anchor="item.id || item.name"
-        class="plist-row flex items-center gap-0.5 max-[641px]:hidden"
-      >
-        <BaseButton
-          class="plist flex min-h-10 items-center gap-2.5 rounded-[11px] border-none bg-transparent px-2.5 py-1.75 text-left text-[13px] font-semibold text-inherit"
-          :data-custom="item.id"
-          :class="{ on: page === 'playlist' && customPl?.id === item.id }"
-          @click="openCustom(item)"
-        >
-          <img
-            decoding="async"
-            loading="lazy"
-            :src="item.cover || defaultCover"
-            alt=""
-          />
-          <span>{{ item.name }}</span>
-        </BaseButton>
-        <BaseButton
-          v-if="item.id && requestPlaylistRemoval"
-          class="pl-act z-2 mr-0.5 grid size-6.5 shrink-0 cursor-pointer place-items-center rounded-lg p-0 text-white hover:text-rose-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85"
-          icon="trash-2"
-          :aria-label="t('playlist.removeNamed', { name: item.name })"
-          :title="t('playlist.remove')"
-          aria-haspopup="dialog"
-          @click="requestPlaylistRemoval(item.id)"
-        />
-      </div>
     </div>
-    <!-- 桌面功能在系统托盘；账号头像与设置统一在右上标题栏。 -->
+    <!-- 本地专辑由曲库生成，与可排序的个人歌单分区。 -->
+    <div
+      v-if="albums.length"
+      class="side-label playlist-heading"
+    >
+      {{ t('nav.albums') }}
+    </div>
+    <div
+      data-sidebar-lists
+      :data-index-selection="indexedPlaylist || undefined"
+    >
+      <BaseButton
+        v-for="index in albums"
+        :key="index"
+        class="plist flex min-h-[40px] w-full items-center gap-[10px] rounded-[11px] border-none bg-transparent p-[7px_10px] text-left text-[13px] font-semibold text-inherit"
+        :class="{
+          on:
+            indexedPlaylist &&
+            tracks[playlistIdx]?.album === tracks[index]!.album,
+        }"
+        @click="openPlaylist(index)"
+        ><img
+          decoding="async"
+          loading="lazy"
+          :src="tracks[index]!.cover"
+          alt=""
+        /><span>{{ tracks[index]!.album }}</span></BaseButton
+      >
+    </div>
+    <!-- 歌单操作菜单挂到当前窗口玻璃根层，避免被侧栏滚动区裁切。 -->
+    <BaseContextMenu
+      ref="playlistMenu"
+      :motion="state.settings.motion"
+    />
   </aside>
 </template>
 
 <style scoped>
 .sidebar:not(.playlist-motion) > .side-pill {
   transition: none;
+}
+.playlist-heading {
+  margin: 8px 6px 2px;
+  padding: 12px 2px 2px 4px;
+  border-top: 1px solid rgb(255 255 255 / 13%);
+  color: rgb(255 255 255 / 78%);
+  font-size: 11.5px;
+  line-height: 18px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  gap: 4px;
+}
+.playlist-total {
+  color: rgb(255 255 255 / 62%);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+.playlist-heading .newpl-btn {
+  letter-spacing: 0;
+}
+.newpl-btn:hover:enabled {
+  background-color: rgb(255 255 255 / 22%);
+}
+.newpl-btn:focus-visible {
+  outline: 2px solid white;
+  outline-offset: 2px;
 }
 .playlist-slot {
   display: grid;
@@ -607,8 +674,7 @@ const { page, customPl, playlistIdx, myLists, imported } = toRefs(state)
 .playlist-slot > * {
   grid-area: 1 / 1;
 }
-.playlist-slot .pl-mini,
-.playlist-slot .pl-act {
+.playlist-slot .pl-mini {
   display: grid;
   place-items: center;
   min-height: 28px;
@@ -618,8 +684,6 @@ const { page, customPl, playlistIdx, myLists, imported } = toRefs(state)
   font-size: 12px;
   line-height: 20px;
   font-weight: 600;
-}
-.playlist-slot .pl-mini {
   padding-inline: 6px;
   flex: none;
 }
@@ -647,11 +711,11 @@ const { page, customPl, playlistIdx, myLists, imported } = toRefs(state)
   border-color: rgb(255 255 255 / 90%);
   outline: 1px solid rgb(255 255 255 / 26%);
 }
-.playlist-slot button:disabled {
+.playlist-slot button:disabled:not(.pl-grip) {
   cursor: default;
   opacity: 0.45;
 }
-.playlist-slot :is(.pl-mini, .pl-act):enabled:hover {
+.playlist-slot .pl-mini:enabled:hover {
   filter: brightness(1.25);
 }
 .playlist-edit-enter-from,
@@ -662,26 +726,33 @@ const { page, customPl, playlistIdx, myLists, imported } = toRefs(state)
 .playlist-edit-leave-active {
   pointer-events: none;
 }
-@media (max-width: 640px) {
-  .playlist-slot {
-    display: none;
-  }
+.pl-grip {
+  top: 50%;
+  transform: translateY(-50%);
+  left: 10px;
+  opacity: 0;
+  pointer-events: none;
+  background: rgb(9 11 20 / 74%);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 25%);
 }
-/* 精细指针按行显露操作，保留键盘可达性，触屏直接显示。 */
-@media (hover: hover) and (pointer: fine) {
-  .playlist-slot .pl-acts {
-    margin-left: -54px;
-    opacity: 0;
-    pointer-events: none;
-  }
-  .playlist-slot .plist-row:is(:hover, :focus-within) > .pl-acts {
-    margin-left: 0;
-    opacity: 1;
-    pointer-events: auto;
-  }
-  .plist-row:not(:hover, :focus-within) > .pl-act {
-    pointer-events: none;
-    opacity: 0;
+.liquid-win .pl-grip {
+  left: 11px;
+  background:
+    linear-gradient(160deg, rgb(255 255 255 / 22%), transparent),
+    rgb(8 14 25 / 72%);
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 32%),
+    inset 0 1px 1px rgb(255 255 255 / 28%);
+}
+.plist-row:hover .pl-grip:enabled,
+.pl-grip:enabled:focus-visible,
+.dragging .pl-grip:enabled {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (max-width: 640px) {
+  .playlist-stack {
+    display: none;
   }
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -692,7 +763,7 @@ const { page, customPl, playlistIdx, myLists, imported } = toRefs(state)
       transform 160ms ease;
   }
   .playlist-motion
-    :is(.pl-grip, .pl-acts, .pl-act, .pl-mini, .plist-edit button, .plist-row) {
+    :is(.pl-grip, .pl-mini, .plist-edit button, .plist-row, .newpl-btn) {
     transition:
       opacity 150ms ease,
       color 150ms ease,
@@ -702,10 +773,20 @@ const { page, customPl, playlistIdx, myLists, imported } = toRefs(state)
 .plist-row.dragging {
   opacity: 0.35;
 }
-.plist-row.drop-before {
-  box-shadow: inset 0 2px 0 rgb(255 255 255 / 85%);
+.plist-row:is(.drop-before, .drop-after)::after {
+  content: '';
+  position: absolute;
+  z-index: 4;
+  inset-inline: 7px;
+  height: 2px;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 90%);
+  pointer-events: none;
 }
-.plist-row.drop-after {
-  box-shadow: inset 0 -2px 0 rgb(255 255 255 / 85%);
+.plist-row.drop-before::after {
+  top: -1px;
+}
+.plist-row.drop-after::after {
+  bottom: -1px;
 }
 </style>

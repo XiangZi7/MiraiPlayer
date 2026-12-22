@@ -56,6 +56,7 @@ import {
 } from '@/services/player/saved-playlist-copies'
 import {
   isKugouQrPlaylist,
+  kugouQrTrackTitle,
   savedKugouQrPlaylist,
 } from '@/services/player/saved-kugou-playlists'
 import {
@@ -66,6 +67,7 @@ import {
   useLocalPlaylistStorage,
   type SavedLocalPlaylist,
 } from '@/services/player/local-playlists'
+import { useSidebarPlaylists } from '@/services/player/sidebar-playlists'
 
 export interface Playlist {
   id?: string
@@ -145,18 +147,26 @@ function readLinkedProfiles(): LinkedProfiles {
   }
 }
 
-// 恢复播放器自己保存的导入歌单，旧版本或损坏的缓存不会影响启动。
+// 恢复导入歌单时只在内存中清理旧酷狗扫码曲名的音频后缀，保留其他来源的原始标题。
 function readImportedPlaylists(): SavedPlaylist[] {
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(importedKey) || '[]')
     if (!Array.isArray(saved)) return []
-    return saved.filter(
+    const playlists: SavedPlaylist[] = saved.filter(
       item =>
         item &&
         Object.prototype.hasOwnProperty.call(platformNames, item.platform) &&
         typeof item.id === 'string' &&
         Array.isArray(item.tracks)
     )
+    for (const playlist of playlists) {
+      if (!isKugouQrPlaylist(playlist)) continue
+      for (const track of playlist.tracks) {
+        if (typeof track?.title === 'string')
+          track.title = kugouQrTrackTitle(track.title)
+      }
+    }
+    return playlists
   } catch {
     return []
   }
@@ -374,7 +384,7 @@ export const usePlayerStore = defineStore('player', () => {
     },
     /** 已关联的公开资料，搜索或链接导入不会创建关联。 */
     linkedProfiles,
-    /** 导入和自建歌单。 */ imported: [] as Playlist[],
+    /** 按导入顺序保留的平台歌单和本机副本。 */ imported: [] as Playlist[],
     /** 按本机保存顺序展示的自建歌单。 */ myLists: [] as LocalPlaylist[],
     customPl: null as Playlist | null,
     /** 重选当前导入歌单时触发一次平台刷新。 */
@@ -776,23 +786,39 @@ export const usePlayerStore = defineStore('player', () => {
     return state.imported.find(list => list.id === id)!
   }
 
-  // 扫码授权只在本轮同步有效。按账号和云歌单编号原位替换完整副本，未取到的歌单保留原内容。
+  // 逐张导入时用本轮目录核对归属和位置，仅保存勾选的完整副本。未传目录时沿用整批顺序。
   function saveKugouQrPlaylists(
     userId: string,
-    playlists: CatalogPlaylist[]
+    playlists: CatalogPlaylist[],
+    directoryIds?: readonly string[]
   ): void {
     if (state.linkedProfiles.kugou?.userId !== userId)
       throw new Error('酷狗关联账号已切换，请重新扫码同步歌单。')
     if (!playlists.length) return
+    const directory = new Map<string, number>()
+    for (const [index, id] of (directoryIds ?? []).entries()) {
+      if (
+        typeof id !== 'string' ||
+        !id.startsWith(`cloudlist:${userId}:`) ||
+        !/^cloudlist:\d+:[01]:[1-9]\d{0,19}$/.test(id)
+      )
+        throw new Error('酷狗歌单目录与当前账号不一致，请重新扫码。')
+      const key = catalogKey({ platform: 'kugou', id })
+      if (directory.has(key)) throw new Error('酷狗歌单目录包含重复编号。')
+      directory.set(key, index)
+    }
     const next = [...savedPlaylists.value]
     const positions = new Map(next.map((item, i) => [catalogKey(item), i]))
-    const order = new Set<string>()
-    const updates = playlists.map((item, index) => {
+    const selected = new Set<string>()
+    const updates = playlists.map((item, offset) => {
       const snapshot = savedKugouQrPlaylist(userId, item)
       const id = catalogKey(snapshot)
-      if (order.has(id))
+      const index = directoryIds ? directory.get(id) : offset
+      if (index === undefined)
+        throw new Error('所选歌单不在本次酷狗扫码目录中，请重新扫码。')
+      if (selected.has(id))
         throw new Error('酷狗返回了重复的歌单编号，请重新同步。')
-      order.add(id)
+      selected.add(id)
       const position = positions.get(id) ?? next.length
       const saved = {
         ...keepSavedTrackDetails(snapshot, next[position]),
@@ -802,7 +828,8 @@ export const usePlayerStore = defineStore('player', () => {
       return saved
     })
     try {
-      commitPlaylists(next, [...order], updates)
+      const order = directoryIds ? [...directory.keys()] : [...selected]
+      commitPlaylists(next, order, updates)
     } catch (error) {
       if (error instanceof DOMException && error.name === 'QuotaExceededError')
         throw new Error('本机存储空间不足，未更新酷狗歌单。')
@@ -822,6 +849,7 @@ export const usePlayerStore = defineStore('player', () => {
       if (next.length !== savedPlaylists.value.length - 1) return false
       commitPlaylists(next, [])
     }
+    sidebar.forget(id)
     if (state.customPl?.id === id) state.customPl = null
     return true
   }
@@ -1041,6 +1069,10 @@ export const usePlayerStore = defineStore('player', () => {
     applyLocalPlaylists(next)
   }
   const playlistStorage = useLocalPlaylistStorage(restoreLocalPlaylists)
+  const sidebar = useSidebarPlaylists(() => [
+    ...state.myLists,
+    ...state.imported,
+  ])
   tracks.forEach((track, index) =>
     restoredIndices.set(playbackPreferenceKey(track), index)
   )
@@ -1258,6 +1290,7 @@ export const usePlayerStore = defineStore('player', () => {
         if (lists.length === state.myLists.length)
           return { removed: false, saved: true }
         const saved = commitLocalPlaylists(lists)
+        if (saved) sidebar.forget(id)
         return { removed: saved, saved }
       },
       { removed: false, saved: false }
@@ -1390,6 +1423,25 @@ export const usePlayerStore = defineStore('player', () => {
     )
   }
 
+  // 侧栏跨来源移动按稳定编号和插入间隙定位；纯自建且没有混排记录时兼容旧版顺序。
+  function moveSidebarPlaylist(from: number, to: number) {
+    const original = sidebar.items.value.map(item => item.id)
+    const failure = { moved: false, saved: false }
+    return playlistStorage.edit(() => {
+      if (!sidebar.refresh()) return failure
+      const latest = sidebar.items.value.map(item => item.id)
+      const ids = reordered(original, latest, from, to)
+      if (!ids) return { moved: false, saved: true }
+      if (!state.imported.length && !sidebar.order.value.length) {
+        const local = new Map(state.myLists.map(item => [item.id, item]))
+        const saved = commitLocalPlaylists(ids.map(id => local.get(id)!))
+        return { moved: saved, saved }
+      }
+      const saved = sidebar.write(ids)
+      return { moved: saved, saved }
+    }, failure)
+  }
+
   return {
     state,
     tracks,
@@ -1417,6 +1469,8 @@ export const usePlayerStore = defineStore('player', () => {
     removeTrackFromCustomPlaylist,
     moveCustomPlaylistTrack,
     moveCustomPlaylist,
+    sidebarPlaylists: sidebar.items,
+    moveSidebarPlaylist,
   }
 })
 

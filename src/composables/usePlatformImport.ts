@@ -4,10 +4,17 @@ import {
   getPublicUserPlaylists,
   type LinkedMusicPlatform,
   type PublicProfilePlatform,
+  type PublicPlaylistSummary,
   type PublicUserPlaylists,
 } from '@/api'
 import { notify } from '@/services/notification'
-import type { KugouQrSync, QrLoginProfile } from '@/api/auth'
+import {
+  cancelQrLogin,
+  readKugouDirectory,
+  readKugouPlaylist,
+  type QrLoginProfile,
+} from '@/api/auth'
+import { HttpError } from '@/utils/http'
 import { publicAvatar } from '@/services/public-avatar'
 import {
   fetchLinkedPlaylist,
@@ -61,6 +68,15 @@ function readUid(input: string, platform: PublicProfilePlatform): string {
   return /^[1-9]\d{0,19}$/.test(uid) ? uid : ''
 }
 
+type KugouSession = { id: string; deadline: number }
+type PlaylistPage =
+  | PublicUserPlaylists
+  | (Omit<PublicUserPlaylists, 'platform'> & {
+      platform: 'kugou'
+      total: number
+    })
+const playlistPageSize = 20
+
 type ImportTask =
   | { kind: 'link'; text: string; position: number }
   | {
@@ -90,7 +106,7 @@ export function readPlaylistLinks(text: string): string[] {
   return result
 }
 
-// 维护公开资料关联、歌单选择和手动分享链接导入的状态。
+// 维护公开主页与酷狗扫码目录的歌单选择，以及手动分享链接导入。
 export function usePlatformImport() {
   const player = usePlayerStore()
   const router = useRouter()
@@ -98,8 +114,12 @@ export function usePlatformImport() {
   const state = reactive({
     // 当前展示歌单的平台。
     active: null as LinkedMusicPlatform | null,
-    // 当前浏览的公开主页，可能来自其他用户，独立于登录账号。
-    page: null as PublicUserPlaylists | null,
+    // 当前公开主页或已核验的酷狗目录页，仅包含歌单摘要。
+    page: null as PlaylistPage | null,
+    // 酷狗临时授权失效时在选择窗口提供重新扫码入口。
+    kugouExpired: false,
+    // 扫码中途过期时保留本批实际保存结果，便于用户判断是否需要补选。
+    kugouExpirySummary: '',
     // 已勾选的歌单 ID，跨分页保留选择。
     selected: [] as string[],
     // 独立的公开歌单分享链接。
@@ -118,8 +138,29 @@ export function usePlatformImport() {
     retryTasks: [] as ImportTask[],
   })
   let pending: AbortController | undefined
+  // 扫码会话仅在本次选择期间有效，不放在响应式状态、重试队列或本地存储中。
+  let kugou:
+    | (KugouSession & {
+        userId: string
+        items: PublicPlaylistSummary[]
+        ids: string[]
+      })
+    | undefined
+  let expiryTimer: ReturnType<typeof setTimeout> | undefined
   let linkKeys: string[] = []
   let linkInput = ''
+  // 重试入口和执行共用当前账号仍勾选的项目，切换平台或取消选择后不会误导入。
+  const retryableTasks = computed(() => {
+    if (state.retryTasks[0]?.kind === 'link') return state.retryTasks
+    const selected = new Set(state.selected)
+    return state.retryTasks.filter(
+      task =>
+        task.kind === 'selection' &&
+        task.platform === state.page?.platform &&
+        task.userId === state.page.userId &&
+        selected.has(task.id)
+    )
+  })
   const importedCount = computed(() =>
     player.state.imported.reduce((sum, item) => sum + item.count, 0)
   )
@@ -161,7 +202,12 @@ export function usePlatformImport() {
   // 只有正在查看已关联的主页时，选择弹窗才能提供解除关联操作。
   const linkedPageProfile = computed(() => {
     const page = state.page
-    if (!page || !canLinkProfile(page.platform, page.userId)) return
+    if (!page) return
+    if (page.platform === 'kugou') {
+      const linked = player.state.linkedProfiles.kugou
+      return linked?.userId === page.userId ? linked : undefined
+    }
+    if (!canLinkProfile(page.platform, page.userId)) return
     return player.state.linkedProfiles[page.platform]
   })
 
@@ -184,7 +230,7 @@ export function usePlatformImport() {
         platform,
         uid,
         pageNum,
-        20,
+        playlistPageSize,
         request.signal
       )
       if (request.signal.aborted || pending !== request) return false
@@ -264,11 +310,52 @@ export function usePlatformImport() {
     return loadProfile(platform, uid, 1, 'connect')
   }
 
-  // 只提交同次扫码完整读取的歌单。资料关联成功后，目录或存储失败可单独重试。
+  // 关闭、过期和切换账号都释放同一会话，终止尚未完成的导入，不保留跨会话重试任务。
+  function closeKugouSelection(expired = false): void {
+    const current = kugou
+    state.kugouExpirySummary =
+      expired && state.loading === 'selection'
+        ? `已保存 ${state.importTotal - state.retryTasks.length} 份，剩余 ${state.retryTasks.length} 份需重新勾选。`
+        : ''
+    if (current) {
+      kugou = undefined
+      clearTimeout(expiryTimer)
+      expiryTimer = undefined
+      cancelPending()
+      void cancelQrLogin('kugou', current.id).catch(() => undefined)
+      state.page = null
+      state.selected = []
+      if (
+        state.retryTasks.some(
+          task => task.kind === 'selection' && task.platform === 'kugou'
+        )
+      )
+        state.retryTasks = []
+    }
+    state.kugouExpired = expired
+  }
+
+  // 酷狗一次取回全部目录，翻页时不请求任何曲目，跨页保留选择。
+  function showKugouPage(pageNum: number): void {
+    if (!kugou || pageNum < 1) return
+    const offset = (pageNum - 1) * playlistPageSize
+    state.page = {
+      platform: 'kugou',
+      userId: kugou.userId,
+      displayName: player.state.linkedProfiles.kugou?.displayName ?? null,
+      pageNum,
+      pageSize: playlistPageSize,
+      total: kugou.items.length,
+      hasMore: offset + playlistPageSize < kugou.items.length,
+      playlists: kugou.items.slice(offset, offset + playlistPageSize),
+    }
+  }
+
+  // 确认后只关联头像和昵称、加载目录。用户点击导入前不读取歌单曲目。
   async function connectQrProfile(
     platform: LinkedMusicPlatform,
     profile: QrLoginProfile,
-    sync?: KugouQrSync | null
+    takeKugouSession: (userId: string) => KugouSession | undefined
   ): Promise<boolean> {
     if (
       state.loading ||
@@ -294,43 +381,66 @@ export function usePlatformImport() {
       state.profileError = '无法保存公开关联资料，请重试。'
       return false
     }
-    if (sync === undefined) {
+    const session = takeKugouSession(profile.userId)
+    if (!session) {
       notify(
         '酷狗资料已关联。当前音乐服务未提供歌单同步，请更新后端后重新扫码。'
       )
-    } else if (!sync) {
-      notify('酷狗资料已关联，歌单目录读取失败，请重新扫码同步。', 'error')
-    } else if (!sync.total) {
-      notify('酷狗资料已关联，账号中没有可同步的歌单。')
-    } else {
-      const count = sync.playlists.length
-      try {
-        if (count) player.saveKugouQrPlaylists(profile.userId, sync.playlists)
-        if (count === sync.total) {
-          const unavailable = sync.playlists.reduce(
-            (sum, item) =>
-              sum +
-              item.tracks.filter(track => track.metadataUnavailable).length,
-            0
-          )
-          notify(
-            `已同步 ${count} 张酷狗歌单到「我的歌单」。` +
-              (unavailable ? `其中 ${unavailable} 首暂不可用。` : '')
-          )
-        } else
-          notify(
-            `已同步 ${count} 张酷狗歌单，${sync.total - count} 张未完成，可重新扫码重试。`,
-            'error'
-          )
-      } catch (error) {
-        const reason =
-          error instanceof Error && error.message.includes('酷狗')
-            ? error.message
-            : '歌单未能保存，请重试。'
-        notify(`酷狗资料已关联。${reason}`, 'error')
+      return true
+    }
+    const request = new AbortController()
+    const current = {
+      ...session,
+      userId: profile.userId,
+      items: [] as PublicPlaylistSummary[],
+      ids: [] as string[],
+    }
+    kugou = current
+    pending = request
+    state.loading = 'profile'
+    state.kugouExpired = false
+    try {
+      // 目录是只读请求，临时断线时在原会话内再试一次，校验错误直接终止。
+      const readDirectory = () =>
+        readKugouDirectory(session.id, profile.userId, request.signal)
+      const items = await readDirectory().catch(error => {
+        if (
+          request.signal.aborted ||
+          Date.now() >= session.deadline ||
+          !(error instanceof HttpError) ||
+          ![0, 408, 502, 503, 504].includes(error.status)
+        )
+          throw error
+        return readDirectory()
+      })
+      if (request.signal.aborted || pending !== request || kugou !== current)
+        return false
+      if (!items) {
+        notify('酷狗资料已关联。请更新音乐服务并重新扫码，以选择要导入的歌单。')
+        closeKugouSelection()
+        return true
+      }
+      current.items = items
+      current.ids = items.map(item => item.id)
+      showKugouPage(1)
+      expiryTimer = setTimeout(
+        () => {
+          if (kugou === current) closeKugouSelection(true)
+        },
+        Math.max(0, session.deadline - Date.now())
+      )
+      return true
+    } catch {
+      if (request.signal.aborted || pending !== request) return false
+      closeKugouSelection()
+      notify('酷狗资料已关联，歌单目录读取失败，请重新扫码。', 'error')
+      return true
+    } finally {
+      if (pending === request) {
+        pending = undefined
+        state.loading = null
       }
     }
-    return true
   }
 
   function clearProfileError(): void {
@@ -340,6 +450,7 @@ export function usePlatformImport() {
   // 关闭弹窗立即取消读取，旧请求的 finally 不得清除新请求的 loading。
   function cancelProfileConnection(): void {
     if (state.loading === 'profile') {
+      if (kugou) closeKugouSelection()
       pending?.abort()
       pending = undefined
       state.loading = null
@@ -350,7 +461,9 @@ export function usePlatformImport() {
   // 刷新和翻页始终沿用当前歌单来源，避免跳回自己的主页。
   function changePage(pageNum: number): void {
     const page = state.page
-    if (page) void loadProfile(page.platform, page.userId, pageNum, 'browse')
+    if (!page || state.loading) return
+    if (page.platform === 'kugou') showKugouPage(pageNum)
+    else void loadProfile(page.platform, page.userId, pageNum, 'browse')
   }
 
   // 仅解除当前主页对应的公开关联，浏览他人的歌单时保留自己的账号。
@@ -375,7 +488,39 @@ export function usePlatformImport() {
       : [...new Set([...state.selected, ...ids])]
   }
 
-  // 固定本次任务快照，逐份完整保存；失败不中断后续项，取消保留未完成项。
+  // 每次仅请求勾选且属于当前授权目录的酷狗歌单，过期后禁止退回公开歌单接口。
+  async function importKugouPlaylist(
+    id: string,
+    userId: string | undefined,
+    signal: AbortSignal
+  ) {
+    const current = kugou
+    const summary = current?.items.find(item => item.id === id)
+    if (
+      !current ||
+      !summary ||
+      current.userId !== userId ||
+      player.state.linkedProfiles.kugou?.userId !== userId
+    )
+      throw new Error('酷狗账号或歌单目录已切换，请重新扫码。')
+    if (Date.now() >= current.deadline) {
+      closeKugouSelection(true)
+      return
+    }
+    const item = await readKugouPlaylist(current.id, userId, summary, signal)
+    signal.throwIfAborted()
+    if (current !== kugou) return
+    if (Date.now() >= current.deadline) {
+      closeKugouSelection(true)
+      return
+    }
+    if (player.state.linkedProfiles.kugou?.userId !== userId)
+      throw new Error('酷狗账号已切换，请重新扫码。')
+    player.saveKugouQrPlaylists(userId, [item], current.ids)
+    return item
+  }
+
+  // 固定用户确认的任务，逐份完整保存，失败不中断后续项，取消保留未完成项。
   async function importPlaylists(
     mode: 'link' | 'selection' | 'retry'
   ): Promise<void> {
@@ -384,7 +529,7 @@ export function usePlatformImport() {
     try {
       tasks =
         mode === 'retry'
-          ? [...state.retryTasks]
+          ? [...retryableTasks.value]
           : mode === 'link'
             ? readPlaylistLinks(state.link).map((text, position) => ({
                 kind: 'link' as const,
@@ -396,8 +541,9 @@ export function usePlatformImport() {
                   kind: 'selection' as const,
                   platform: state.active!,
                   id,
-                  title: state.page?.playlists.find(item => item.id === id)
-                    ?.title,
+                  title: (kugou?.items ?? state.page?.playlists)?.find(
+                    item => item.id === id
+                  )?.title,
                   userId: state.page?.userId,
                 }))
               : []
@@ -439,23 +585,28 @@ export function usePlatformImport() {
           const playlist =
             task.kind === 'link'
               ? await fetchPublicPlaylist(task.text, request.signal, progress)
-              : await fetchLinkedPlaylist(
-                  task.platform,
-                  task.id,
-                  request.signal,
-                  progress
-                )
-          if (request.signal.aborted || pending !== request) return
+              : task.platform === 'kugou'
+                ? await importKugouPlaylist(
+                    task.id,
+                    task.userId,
+                    request.signal
+                  )
+                : await fetchLinkedPlaylist(
+                    task.platform,
+                    task.id,
+                    request.signal,
+                    progress
+                  )
+          if (!playlist || request.signal.aborted || pending !== request) return
           const key = `${playlist.platform}:${playlist.id}`
           if (!identities.has(key)) {
-            if (task.kind === 'link') linkKeys[task.position] = key
-            const item =
-              task.kind === 'link'
-                ? player.saveImportedPlaylist(playlist, undefined, [
-                    ...new Set(linkKeys.filter(Boolean)),
-                  ])
-                : player.saveImportedPlaylist(playlist, task.userId)
-            firstSavedId = item.id
+            if (task.kind === 'link') {
+              linkKeys[task.position] = key
+              firstSavedId = player.saveImportedPlaylist(playlist, undefined, [
+                ...new Set(linkKeys.filter(Boolean)),
+              ]).id
+            } else if (task.platform !== 'kugou')
+              player.saveImportedPlaylist(playlist, task.userId)
             identities.add(key)
             saved++
             unavailable += playlist.tracks.filter(
@@ -467,6 +618,15 @@ export function usePlatformImport() {
             state.selected = state.selected.filter(id => id !== task.id)
         } catch (error) {
           if (request.signal.aborted || pending !== request) return
+          if (
+            task.kind === 'selection' &&
+            task.platform === 'kugou' &&
+            error instanceof HttpError &&
+            [401, 403].includes(error.status)
+          ) {
+            closeKugouSelection(true)
+            return
+          }
           if (!failureMessage) {
             const label =
               task.kind === 'link'
@@ -529,11 +689,17 @@ export function usePlatformImport() {
     state.loading = null
     request?.abort()
   }
-  onBeforeUnmount(cancelPending)
-  onDeactivated(cancelPending)
+  // 路由切换与组件卸载时也释放尚未关闭的酷狗选择会话。
+  function leaveImport(): void {
+    closeKugouSelection()
+    cancelPending()
+  }
+  onBeforeUnmount(leaveImport)
+  onDeactivated(leaveImport)
   const { linkedProfiles, imported } = toRefs(player.state)
   return {
     ...toRefs(state),
+    retryableTasks,
     linkedProfiles,
     linkedPageProfile,
     imported,
@@ -544,6 +710,7 @@ export function usePlatformImport() {
     connectQrProfile,
     clearProfileError,
     cancelProfileConnection,
+    closeKugouSelection,
     changePage,
     disconnect,
     importPlaylists,

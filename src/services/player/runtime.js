@@ -1458,9 +1458,15 @@ export function mountSourcePlayer(root, options = {}) {
           ' / ' +
           String(TRACKS.length).padStart(2, '0')
       })
+      // 封面旁只显示实际存在的专辑、来源和时长，缺少专辑时不留占位符。
       p.querySelectorAll('[data-fs-spec]').forEach(function (el) {
-        el.textContent =
-          tr.album.toUpperCase() + ' · ' + tr.q + ' · ' + fmt(tr.dur)
+        el.textContent = [
+          tr.album === '—' ? '' : tr.album.toUpperCase(),
+          tr.q,
+          fmt(tr.dur),
+        ]
+          .filter(Boolean)
+          .join(' · ')
       })
       p.querySelectorAll('.feat').forEach(function (it) {
         var ti = it.getAttribute('data-ti')

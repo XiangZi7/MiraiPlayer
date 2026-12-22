@@ -14,6 +14,7 @@ import heart from '@iconify-icons/lucide/heart'
 import house from '@iconify-icons/lucide/house'
 import link from '@iconify-icons/lucide/link'
 import list from '@iconify-icons/lucide/list'
+import listChecks from '@iconify-icons/lucide/list-checks'
 import listPlus from '@iconify-icons/lucide/list-plus'
 import loaderCircle from '@iconify-icons/lucide/loader-circle'
 import logOut from '@iconify-icons/lucide/log-out'
@@ -57,6 +58,7 @@ export const uiIcons = {
   heart,
   house,
   link,
+  'list-checks': listChecks,
   'list-plus': listPlus,
   list,
   'loader-circle': loaderCircle,

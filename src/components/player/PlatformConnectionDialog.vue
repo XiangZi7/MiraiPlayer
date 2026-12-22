@@ -35,7 +35,6 @@ const props = withDefaults(
     accountSupported?: boolean
     loginSupported?: boolean
     loginStatus?: LoginViewStatus
-    loginSyncProgress?: string
     loginQrCodeUrl?: string
     loginError?: string
     loginProfile?: QrLoginProfile | null
@@ -124,7 +123,7 @@ const methodDescription = computed(() => {
   if (props.platform === 'kugou')
     return favoritePlatform.value && state.mode === 'favorites'
       ? '在「播放与收藏」中选择酷狗标准版或概念版。'
-      : '扫码会把头像和歌单保存到本机，不会修改云端歌单。'
+      : '扫码后选择要导入的歌单，只保存你勾选的内容。'
   if (favoritePlatform.value) return '选择收藏同步，或关联平台公开资料。'
   if (!props.loginSupported) return '通过个人主页关联公开资料与歌单。'
   return profileSupported.value
@@ -334,7 +333,6 @@ function focusProfile(element: Element): void {
           <PlatformQrLogin
             :platform="platform"
             :status="loginStatus"
-            :sync-progress="loginSyncProgress"
             :qr-code-url="loginQrCodeUrl"
             :error="loginError || error"
             :profile="loginProfile"

@@ -55,10 +55,13 @@ const totalTime = computed(() =>
         <b>曲库还是空的</b>
         <p>去「内容导入」关联平台歌单或登记本地曲目，歌曲会出现在这里。</p>
       </div>
-      <template v-else>
-        <div
-          class="mt-3 flex flex-none flex-wrap items-center justify-between gap-2"
-        >
+      <!-- 排序和多选共用工具行，曲目统计在窄窗仍可从页头查看。 -->
+      <SelectableTrackList
+        v-else
+        :indices="indices"
+        list-key="lib"
+      >
+        <template #tools>
           <!-- 歌曲排序：复用播放器排序按钮。 -->
           <PlayerTabs
             kind="segment"
@@ -73,17 +76,12 @@ const totalTime = computed(() =>
               { label: t('table.duration'), value: 'lib:dur' },
             ]"
           />
-          <span class="text-xs opacity-70"
-            >{{ t('charts.trackCount', { count: indices.length }) }} ·
-            {{ totalTime }}</span
-          >
-        </div>
-        <!-- 音乐库批量操作与自适应分页列表。 -->
-        <SelectableTrackList
-          :indices="indices"
-          list-key="lib"
-        />
-      </template>
+        </template>
+        <template #summary>
+          {{ t('charts.trackCount', { count: indices.length }) }} ·
+          {{ totalTime }}
+        </template>
+      </SelectableTrackList>
     </div>
   </div>
 </template>

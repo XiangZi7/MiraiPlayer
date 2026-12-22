@@ -11,7 +11,6 @@ import PlatformLoginQr from '@/components/player/PlatformLoginQr.vue'
 const props = defineProps<{
   platform: MusicPlatform | null
   status: LoginViewStatus
-  syncProgress?: string
   qrCodeUrl: string
   error: string
   profile: QrLoginProfile | null
@@ -27,7 +26,7 @@ const platformLabel = computed(() =>
   props.platform ? platformNames[props.platform] : '音乐平台'
 )
 const compact = computed(() => props.platform === 'netease')
-// 显示当前扫码和逐张同步进度，尚未读取完毕时不提示保存成功。
+// 确认后只获取歌单目录，用户在下一步勾选需要导入的歌单。
 const message = computed(() => {
   if (props.reconnecting)
     return props.status === 'scanned'
@@ -44,13 +43,11 @@ const message = computed(() => {
     case 'scanned':
       if (props.platform === 'kugou') return '已扫码，请在手机上确认登录。'
       return `已扫码，请在${platformLabel.value} App 内确认登录。`
-    case 'syncing':
-      return props.syncProgress
-        ? `正在同步酷狗歌单 ${props.syncProgress}`
-        : '正在同步酷狗歌单…'
     case 'authorized':
       return props.platform === 'kugou'
-        ? '酷狗账号已确认，正在保存资料。'
+        ? props.busy
+          ? '正在读取酷狗歌单目录…'
+          : '酷狗账号已确认。'
         : props.busy
           ? '账号已确认，正在读取公开歌单…'
           : '账号已确认。'
@@ -81,7 +78,9 @@ const showQr = computed(
       :alt="'使用' + platformLabel + ' App 扫描此登录二维码'"
       :message="message"
       :loading="
-        status === 'idle' || status === 'creating' || status === 'syncing'
+        status === 'idle' ||
+        status === 'creating' ||
+        (status === 'authorized' && !compact && busy)
       "
       :scanned="status === 'scanned'"
       :scan-preview="status === 'scanned' ? scanPreview : null"
@@ -117,7 +116,7 @@ const showQr = computed(
       {{ error }}
     </p>
     <BaseButton
-      v-if="status === 'authorized' && profile"
+      v-if="status === 'authorized' && profile && (compact || !busy)"
       class="mt-2 min-h-11 rounded-full bg-white px-5 text-[12px] font-extrabold text-[#121218]"
       :loading="busy"
       @click="emit('profile', profile.userId)"
@@ -133,11 +132,7 @@ const showQr = computed(
       v-if="!compact"
       class="mt-4 mb-0 text-[11px] leading-relaxed text-white/55"
     >
-      {{
-        status === 'syncing'
-          ? '关闭窗口将取消本次同步。'
-          : '自建和收藏的歌单将显示在「我的歌单」。'
-      }}
+      扫码会关联头像和昵称，不会修改酷狗云端歌单。
     </p>
   </section>
 </template>

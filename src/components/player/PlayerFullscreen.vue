@@ -466,8 +466,9 @@ const dust = [
         }"
       />
     </div>
+    <!-- 顶栏左侧标明播放页，主题胶囊始终以窗口为中心，右侧保留歌词工具和队列。 -->
     <div
-      class="fs-top relative z-3 flex items-center justify-between p-[16px_20px_2px]"
+      class="fs-top relative z-3 grid shrink-0 items-center gap-x-3 px-5 pt-4 pb-0.5"
       data-tauri-drag-region
     >
       <div
@@ -487,18 +488,31 @@ const dust = [
           >
             <path d="M6 9l6 6 6-6" /></svg></BaseButton
         ><span
-          class="fs-specmono overflow-hidden font-mono text-[10.5px] font-bold tracking-widest text-ellipsis whitespace-nowrap opacity-[.6]"
-          data-fs-spec
+          class="fs-toptitle truncate text-[11px] leading-4 font-extrabold tracking-[.16em] opacity-[.65]"
           data-tauri-drag-region
-        ></span>
+          >正在播放<span
+            class="fs-title-en"
+            data-tauri-drag-region
+          >
+            · NOW PLAYING</span
+          ></span
+        >
       </div>
-      <span
-        class="fs-toptitle text-[11px] font-extrabold tracking-[.16em] opacity-[.65]"
-        data-tauri-drag-region
-        >正在播放 · NOW PLAYING</span
-      >
+      <!-- 使用已有滑动指示器和舞台切换动画，保留方向键操作。 -->
+      <div class="fs-themebar flex justify-center">
+        <SlidingTabs
+          class="set-seg fs-theme-seg flex flex-none"
+          role="group"
+          aria-label="全屏舞台主题"
+          kind="segment"
+          :model-value="theme"
+          :options="themes"
+          @update:model-value="selectLyricsTheme"
+          @keydown="focusTheme"
+        />
+      </div>
       <div
-        class="fs-topright flex flex-none items-center gap-2"
+        class="fs-topright flex min-w-0 items-center justify-end gap-2"
         data-tauri-drag-region
       >
         <!-- 译文与阅读操作收进顶栏，歌词列留给对话与定位。 -->
@@ -589,20 +603,6 @@ const dust = [
             /></svg
         ></BaseButton>
       </div>
-    </div>
-    <div
-      class="fs-themebar relative z-3 flex flex-none justify-center px-5 pt-2.5 max-sm:pt-1.75"
-    >
-      <SlidingTabs
-        class="set-seg fs-theme-seg flex flex-none"
-        role="group"
-        aria-label="全屏舞台主题"
-        kind="segment"
-        :model-value="theme"
-        :options="themes"
-        @update:model-value="selectLyricsTheme"
-        @keydown="focusTheme"
-      />
     </div>
     <div
       class="fs-giant pointer-events-none absolute top-[9%] -left-3 z-1 text-[clamp(96px,13.5vw,172px)] leading-none font-extrabold tracking-[-.02em] whitespace-nowrap text-transparent opacity-[.29]"
@@ -1020,6 +1020,44 @@ const dust = [
   font-display: swap;
 }
 
+/* 左右等宽，显示罗马音或切换天气时，主题按钮的位置保持不变。 */
+.fs-top {
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+}
+.fs-topright :deep(.fs-weather) {
+  min-width: 0;
+}
+@media (max-width: 1030px) {
+  .fs-topright {
+    gap: 5px;
+  }
+  .fs-topright :deep(.weather-place) {
+    max-width: 5em;
+  }
+}
+/* 小窗优先保留全部工具，主题胶囊换行后仍居中。 */
+@media (max-width: 859px) {
+  .fs-top {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 8px;
+    padding: 12px 14px 2px;
+  }
+  .fs-themebar {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 579px) {
+  .fs-title-en,
+  .fs-topright :deep(.weather-place) {
+    display: none;
+  }
+}
+@media (max-width: 439px) {
+  .fs-toptitle {
+    display: none;
+  }
+}
 /* 歌词工具只在需要时突出，避免和当前歌词竞争注意力。 */
 .fs-tool {
   cursor: pointer;

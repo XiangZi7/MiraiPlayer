@@ -69,13 +69,16 @@ const {
   active,
   page,
   linkedPageProfile,
+  kugouExpired,
+  kugouExpirySummary,
+  closeKugouSelection,
   selected,
   link,
   loading,
   loaded,
   importTotal,
   importDone,
-  retryTasks,
+  retryableTasks: retryTasks,
   togglePageSelection,
   cancelImport,
   profileError,
@@ -302,7 +305,7 @@ function openPlatformCard(platform: MusicPlatform): void {
   )
 }
 
-// 账号核验后保存本次酷狗扫码的歌单副本，网易云和公开关联进入相应目录。
+// 账号核验后进入对应的歌单选择窗口，独立授权则打开指定目录。
 async function submitProfile(input: string): Promise<void> {
   const platform = state.dialogPlatform
   if (!platform || !isLinkedMusicPlatform(platform) || !state.dialogOpen) return
@@ -334,7 +337,7 @@ async function submitProfile(input: string): Promise<void> {
     ? await importer.connectQrProfile(
         platform,
         verifiedProfile,
-        login.kugouSync()
+        login.takeKugouSession
       )
     : await connectProfile(platform, input)
   if (!connected || !state.dialogOpen || state.dialogPlatform !== platform)
@@ -343,7 +346,7 @@ async function submitProfile(input: string): Promise<void> {
   state.dialogOpen = false
   await nextTick()
   if (!state.dialogOpen && state.dialogPlatform === platform)
-    state.selectionOpen = platform !== 'kugou'
+    state.selectionOpen = !!page.value
 }
 
 // 普通扫码直接进入歌单选择时，用通知呈现本次申请的权限结果。
@@ -432,11 +435,12 @@ watch(
     if (!visible) cancelProfileConnection()
   }
 )
-// 选择弹窗关闭时停止本次加载或导入，已经完整保存的歌单不回滚。
+// 关闭选择弹窗释放临时扫码权限，已完成的导入保留，公开歌单仍可继续重试。
 watch(
   () => state.selectionOpen,
   visible => {
     if (!visible) {
+      if (active.value === 'kugou') closeKugouSelection()
       cancelProfileConnection()
       if (importer.loading.value === 'selection') cancelImport()
     }
@@ -627,10 +631,21 @@ onDeactivated(() => {
           </h2>
           <p
             id="playlist-selection-help"
-            class="mt-[5px] mb-0 text-[12px] leading-[1.5] text-white/55"
+            class="mt-[5px] mb-0 text-[12px] leading-[1.5] wrap-anywhere text-white/55"
           >
-            {{ playlistSourceName }} ·
-            可全选本页或勾选部分，已导入的歌单可更新。
+            <template v-if="kugouExpired"
+              >酷狗音乐 · 扫码授权已过期 {{ kugouExpirySummary }}</template
+            >
+            <template v-else>
+              {{ playlistSourceName }} ·
+              <template v-if="page?.platform === 'kugou'"
+                >共
+                {{ page.total }} 份，可跨页勾选，未选歌单保持不变。</template
+              >
+              <template v-else
+                >可全选本页或勾选部分，已导入的歌单可更新。</template
+              >
+            </template>
           </p>
         </div>
         <!-- 歌单选择弹窗：关闭按钮保留已导入结果并取消未完成请求。 -->
@@ -646,17 +661,24 @@ onDeactivated(() => {
       >
         <!-- 歌单选择工具栏：刷新当前来源，跨页保留选择。 -->
         <BaseButton
+          v-if="active !== 'kugou'"
           class="imp-pick rounded-full px-[11px] py-[6px] text-[12px]"
           :disabled="!!loading"
           @click="changePage(1)"
           >刷新歌单</BaseButton
         >
-        <!-- 更换公开主页无需重新扫码登录。 -->
+        <!-- 酷狗仅在本次扫码内可选，重新扫码可切换账号或恢复过期授权。 -->
         <BaseButton
           class="imp-pick rounded-full px-[11px] py-[6px] text-[12px]"
           :disabled="!!loading"
-          @click="active && openConnectionDialog(active, 'profile')"
-          >更换主页</BaseButton
+          @click="
+            active &&
+            openConnectionDialog(
+              active,
+              active === 'kugou' ? 'login' : 'profile'
+            )
+          "
+          >{{ active === 'kugou' ? '重新扫码' : '更换主页' }}</BaseButton
         >
         <!-- 临时浏览他人歌单时隐藏本机账号的解绑操作。 -->
         <BaseButton
@@ -671,9 +693,12 @@ onDeactivated(() => {
         >
       </div>
       <section
+        :key="page?.pageNum"
         class="panel-scroll relative max-h-[430px] min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-[16px] py-[12px]"
         tabindex="0"
-        aria-label="可选择的公开歌单"
+        :aria-label="
+          active === 'kugou' ? '可选择的酷狗歌单' : '可选择的公开歌单'
+        "
         :aria-busy="loading === 'profile'"
       >
         <!-- 歌单选择内容：加载居中，原有数据不使用固定演示列表替代。 -->
@@ -692,7 +717,13 @@ onDeactivated(() => {
             v-if="!page?.playlists.length"
             class="min-h-[180px]"
             icon="playlist"
-            label="没有可展示的公开歌单，可尝试刷新"
+            :label="
+              kugouExpired
+                ? '请重新扫码后选择歌单'
+                : active === 'kugou'
+                  ? '没有可选择的酷狗歌单'
+                  : '没有可展示的公开歌单，可尝试刷新'
+            "
           />
           <!-- 歌单选择列表：整行可点击，清晰区分已导入状态与选择状态。 -->
           <label
@@ -704,6 +735,7 @@ onDeactivated(() => {
             <img
               decoding="async"
               :src="item.coverUrl || defaultCover"
+              referrerpolicy="no-referrer"
               alt=""
               loading="lazy"
               class="size-[38px] flex-none rounded-[9px] object-cover"
@@ -781,8 +813,11 @@ onDeactivated(() => {
           v-if="loading === 'selection'"
           class="w-full text-[11px] text-white/55"
           role="status"
-          >已处理 {{ importDone }} / {{ importTotal }} 项 · 当前歌单
-          {{ loaded }} 首</span
+          >已处理 {{ importDone }} / {{ importTotal }} 项<template
+            v-if="active !== 'kugou'"
+          >
+            · 当前歌单 {{ loaded }} 首</template
+          ></span
         >
       </footer>
     </BaseDialog>
@@ -905,7 +940,6 @@ onDeactivated(() => {
       :account-supported="dialogAccountSupported"
       :login-supported="loginSupported"
       :login-status="loginStatus"
-      :login-sync-progress="login.syncProgress.value"
       :login-qr-code-url="loginQrCodeUrl"
       :login-error="loginError"
       :login-profile="loginProfile"

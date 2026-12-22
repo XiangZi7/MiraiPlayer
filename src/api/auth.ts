@@ -1,6 +1,13 @@
-import type { CatalogPlaylist, MusicPlatform } from '@/api'
-import { isCompleteKugouQrPlaylist } from '@/services/player/saved-kugou-playlists'
-import { HttpError, httpPost } from '@/utils/http'
+import type {
+  CatalogPlaylist,
+  MusicPlatform,
+  PublicPlaylistSummary,
+} from '@/api'
+import {
+  isCompleteKugouQrPlaylist,
+  kugouQrCover,
+} from '@/services/player/saved-kugou-playlists'
+import { httpPost } from '@/utils/http'
 import {
   acceptPlaybackGrant,
   previousPlaybackToken,
@@ -104,23 +111,17 @@ export function cancelQrLogin(platform: MusicPlatform, sessionId: string) {
   )
 }
 
-export interface KugouQrSync {
-  total: number
-  playlists: CatalogPlaylist[]
-}
-
-// 仅在同一次授权内读取服务端确认的目录。单张失败不替换本地副本，取消则丢弃整批。
-async function readKugouLibrary(
+// 只读取酷狗目录摘要。旧服务只给出 ID 时不能逐张预读曲目来猜测歌单名称。
+export async function readKugouDirectory(
   sessionId: string,
   userId: string,
-  signal: AbortSignal,
-  progress: (index: number, total: number) => void
-): Promise<KugouQrSync> {
-  const directory = await httpPost<{ userId: string; playlistIds: string[] }>(
-    '/kugou/auth/qr/playlists',
-    { sessionId },
-    { signal }
-  )
+  signal: AbortSignal
+): Promise<PublicPlaylistSummary[] | undefined> {
+  const directory = await httpPost<{
+    userId: string
+    playlistIds: string[]
+    playlists?: PublicPlaylistSummary[]
+  }>('/kugou/auth/qr/playlists', { sessionId }, { signal })
   signal.throwIfAborted()
   const ids = directory.playlistIds
   if (
@@ -136,32 +137,55 @@ async function readKugouLibrary(
     )
   )
     throw new Error('酷狗歌单目录校验失败。')
-  const playlists: CatalogPlaylist[] = []
-  for (const [index, playlistId] of ids.entries()) {
-    signal.throwIfAborted()
-    progress(index + 1, ids.length)
-    try {
-      const item = await httpPost<CatalogPlaylist>(
-        '/kugou/auth/qr/playlist',
-        { sessionId, playlistId },
-        { signal }
-      )
-      if (item.id === playlistId && isCompleteKugouQrPlaylist(userId, item))
-        playlists.push(item)
-    } catch (error) {
-      signal.throwIfAborted()
-      if (
-        error instanceof HttpError &&
-        [0, 401, 403, 429, 503].includes(error.status)
-      )
-        break
-    }
-  }
-  return { total: ids.length, playlists }
+  const items = directory.playlists
+  if (items === undefined) return
+  if (
+    !Array.isArray(items) ||
+    items.length !== ids.length ||
+    items.some(
+      (item, i) =>
+        !item ||
+        item.id !== ids[i] ||
+        typeof item.title !== 'string' ||
+        !item.title.trim() ||
+        item.trackCount === null ||
+        !Number.isSafeInteger(item.trackCount) ||
+        item.trackCount < 0 ||
+        (item.coverUrl !== null && typeof item.coverUrl !== 'string')
+    )
+  )
+    throw new Error('酷狗歌单目录校验失败。')
+  return items.map(({ id, title, trackCount, coverUrl }) => ({
+    id,
+    title,
+    trackCount,
+    coverUrl: kugouQrCover(coverUrl),
+  }))
+}
+
+// 只在用户确认导入后读取指定歌单，核对本次扫码的账号、歌单和完整曲目数。
+export async function readKugouPlaylist(
+  sessionId: string,
+  userId: string,
+  summary: PublicPlaylistSummary,
+  signal: AbortSignal
+): Promise<CatalogPlaylist> {
+  const item = await httpPost<CatalogPlaylist>(
+    '/kugou/auth/qr/playlist',
+    { sessionId, playlistId: summary.id },
+    { signal }
+  )
+  signal.throwIfAborted()
+  if (
+    !isCompleteKugouQrPlaylist(userId, item) ||
+    item.id !== summary.id ||
+    item.total !== summary.trackCount
+  )
+    throw new Error('酷狗歌单与目录不一致，请重新扫码后再试。')
+  return item
 }
 
 export const qrLoginApi = {
-  readKugouLibrary,
   authorized: acceptPlaybackGrant,
   create: createQrLogin,
   check: checkQrLogin,

@@ -58,6 +58,6 @@ export function usePlatformQrLogin(
     supported,
     refresh,
     cancel: flow.cancel,
-    kugouSync: flow.kugouSync,
+    takeKugouSession: flow.takeKugouSession,
   }
 }

@@ -305,7 +305,7 @@ export function useAppTooltip(
     if (
       element?.matches('[aria-haspopup="menu"]') &&
       event.relatedTarget instanceof Element &&
-      event.relatedTarget.closest('.context-menu')
+      event.relatedTarget.closest('.context-menu, .choice-panel')
     ) {
       hide()
       return

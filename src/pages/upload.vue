@@ -326,36 +326,6 @@ onActivated(() => refreshLocalFiles())
         </BaseButton>
       </div>
       <div
-        v-if="uploadedIndices.length"
-        class="local-library-search mb-2 flex max-w-sm items-center gap-2 rounded-[11px] px-3"
-        role="search"
-        aria-label="本机曲库搜索"
-      >
-        <Icon
-          :icon="uiIcons.search"
-          class="size-4 shrink-0 text-white/65"
-          aria-hidden="true"
-        />
-        <input
-          ref="librarySearch"
-          v-model="view.query"
-          data-local-library-search
-          class="min-h-9 min-w-0 flex-1 bg-transparent text-[13px] leading-5 placeholder:text-white/65"
-          type="search"
-          placeholder="搜索歌名、歌手或专辑"
-          aria-label="搜索本机曲库中的歌名、歌手或专辑"
-          autocomplete="off"
-        />
-        <BaseButton
-          v-if="view.query"
-          icon="x"
-          class="local-search-clear -mr-1.5 grid size-7 shrink-0 place-items-center rounded-full text-white/75 hover:bg-white/10 hover:text-white"
-          data-local-library-search-clear
-          aria-label="清空本机曲库搜索"
-          @click="clearLibrarySearch"
-        />
-      </div>
-      <div
         v-if="view.reading && !uploadedIndices.length"
         class="local-library-empty flex min-h-20 items-center justify-center gap-2 rounded-[13px] p-3 text-xs text-white/75"
         role="status"
@@ -367,23 +337,56 @@ onActivated(() => refreshLocalFiles())
         />
         正在读取本机曲库…
       </div>
-      <!-- 本机曲库批量操作与搜索结果列表。 -->
+      <!-- 搜索与多选共用工具行，无匹配结果时保留搜索框与输入焦点。 -->
       <SelectableTrackList
-        v-else-if="matchingIndices.length"
+        v-else-if="uploadedIndices.length"
         :indices="matchingIndices"
         list-key="up"
-      />
-      <div
-        v-else-if="uploadedIndices.length"
-        class="local-library-empty local-library-no-results rounded-[13px] px-3 py-4"
-        data-empty-state
-        role="status"
       >
-        <p class="text-[13px] leading-5 font-semibold">没有匹配的曲目</p>
-        <p class="text-xs leading-[18px] text-white/70">
-          换个关键词，或清空搜索查看全部曲目。
-        </p>
-      </div>
+        <template #tools>
+          <div
+            class="local-library-search flex max-w-sm min-w-0 flex-1 items-center gap-2 rounded-[11px] px-3"
+            role="search"
+            aria-label="本机曲库搜索"
+          >
+            <Icon
+              :icon="uiIcons.search"
+              class="size-4 shrink-0 text-white/65"
+              aria-hidden="true"
+            />
+            <input
+              ref="librarySearch"
+              v-model="view.query"
+              data-local-library-search
+              class="min-h-9 min-w-0 flex-1 bg-transparent text-[13px] leading-5 placeholder:text-white/65"
+              type="search"
+              placeholder="搜索歌名、歌手或专辑"
+              aria-label="搜索本机曲库中的歌名、歌手或专辑"
+              autocomplete="off"
+            />
+            <BaseButton
+              v-if="view.query"
+              icon="x"
+              class="local-search-clear -mr-1.5 grid size-7 shrink-0 place-items-center rounded-full text-white/75 hover:bg-white/10 hover:text-white"
+              data-local-library-search-clear
+              aria-label="清空本机曲库搜索"
+              @click="clearLibrarySearch"
+            />
+          </div>
+        </template>
+        <template #empty>
+          <div
+            class="local-library-empty local-library-no-results rounded-[13px] px-3 py-4"
+            data-empty-state
+            role="status"
+          >
+            <p class="text-[13px] leading-5 font-semibold">没有匹配的曲目</p>
+            <p class="text-xs leading-[18px] text-white/70">
+              换个关键词，或清空搜索查看全部曲目。
+            </p>
+          </div>
+        </template>
+      </SelectableTrackList>
       <div
         v-else
         class="local-library-empty flex items-center gap-3 rounded-[13px] p-3"

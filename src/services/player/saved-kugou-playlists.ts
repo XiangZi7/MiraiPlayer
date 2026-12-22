@@ -5,13 +5,25 @@ const cloudListId = /^cloudlist:([1-9]\d{0,19}):[01]:[1-9]\d{0,19}$/
 const numericId = /^[1-9]\d{0,19}$/
 const invalidPlaylist = '酷狗账号歌单信息不完整，已保留原歌单。'
 
+// 酷狗云歌单的 name 可能是文件名，只去掉末尾音频扩展名，保留版本、括号和标题内的点。
+export function kugouQrTrackTitle(title: string): string {
+  return (
+    title
+      .replace(
+        /\.(?:mp3|flac|wav|m4a|aac|ogg|opus|ape|wma|alac|aiff|kgma?|vpr)\s*$/i,
+        ''
+      )
+      .trimEnd() || title
+  )
+}
+
 // 扫码副本和桌面授权的带版本号副本使用不同编号，前者不能通过公开接口刷新。
 export function isKugouQrPlaylist(item: CatalogPlaylist): boolean {
   return item.platform === 'kugou' && item.id.startsWith('cloudlist:')
 }
 
 // 只保存静态封面，丢弃可能包含临时授权的查询参数链接和非图片来源。
-function savedCover(value: string | null): string | null {
+export function kugouQrCover(value: string | null): string | null {
   if (typeof value !== 'string' || value.length > 2048) return null
   try {
     const url = new URL(value)
@@ -84,7 +96,7 @@ function savedTrack(track: CatalogTrack): CatalogTrack {
     id: track.id,
     kugouAlbumAudioId: track.kugouAlbumAudioId,
     mvId: catalogMvId(track),
-    title: track.title,
+    title: kugouQrTrackTitle(track.title),
     artists: [...track.artists],
     artistRefs: Array.isArray(track.artistRefs)
       ? track.artistRefs.map(savedRef).filter(ref => !!ref)
@@ -95,7 +107,7 @@ function savedTrack(track: CatalogTrack): CatalogTrack {
     durationMs: Number.isSafeInteger(track.durationMs)
       ? track.durationMs
       : null,
-    coverUrl: savedCover(track.coverUrl),
+    coverUrl: kugouQrCover(track.coverUrl),
     sourceUrl: 'https://www.kugou.com/song/#hash=' + track.id,
     metadataUnavailable: track.metadataUnavailable === true || undefined,
   }
@@ -129,7 +141,7 @@ export function savedKugouQrPlaylist(
     platform: 'kugou',
     id: item.id,
     title: typeof item.title === 'string' ? item.title : null,
-    coverUrl: savedCover(item.coverUrl),
+    coverUrl: kugouQrCover(item.coverUrl),
     sourceUrl: '',
     favoriteOwnerId: item.favoriteOwnerId === userId ? userId : undefined,
     pageNum: 1,

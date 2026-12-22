@@ -66,7 +66,9 @@ Windows 10 阴影留白通过原生鼠标命中计算切换穿透，点击交给
 
 网易云与酷狗扫码使用 MiraiMusic-Server 的短期身份接口。平台确认 UID 后才接受公开资料。网易云继续读取同一 UID 的公开歌单，读取失败可在已确认身份面板重试。酷狗和酷我的桌面收藏授权通过 MiraiMusic-Server 的平台账号网关，原生进程只保留当前授权标识。验证账号切换和收藏写回的步骤见[平台连接说明](platforms.md#桌面版连接酷狗或酷我的收藏账号)。
 
-酷狗「资料与歌单」用 `POST /api/v1/kugou/auth/qr?library=true` 申请本次扫码的只读同步。确认响应含 `kugouLibrary: true` 后，向同一流程的 `/playlists` 和 `/playlist` 提交请求，读取目录及完整歌单，随后调用 `/cancel`。旧服务仍可关联资料。已保存的 `cloudlist` 副本只能重新扫码更新，不能作为公开歌单 ID 访问。运行 `node --test scripts/public-avatar.test.mjs scripts/playlist-import.test.mjs` 检查头像、批量保存及重启恢复。运行 `node scripts/library-playlists.browser.mjs --kugou-qr-only` 用模拟账号验证两种材质下的扫码、取消和侧栏。
+酷狗「资料与歌单」用 `POST /api/v1/kugou/auth/qr?library=true` 申请本次扫码的只读授权。确认响应含 `kugouLibrary: true` 后，向同一流程的 `/playlists` 请求歌单摘要。翻页和勾选只用目录数据。确认导入时只为勾选的歌单请求 `/playlist`，关闭或过期时调用 `/cancel`。旧服务缺少摘要时仍可关联资料，不会自动导入全部歌单。已保存的 `cloudlist` 副本只能重新扫码更新，不能作为公开歌单 ID 访问。
+
+运行 `node --test scripts/public-avatar.test.mjs scripts/playlist-import.test.mjs` 检查头像、导入顺序及旧歌单的曲名显示。运行 `node scripts/library-playlists.browser.mjs --playlist-selection-only` 检查两种材质下的多选、酷狗与网易云模拟账号勾选导入、侧栏右键菜单和全屏顶栏。
 
 顶栏账号气泡的头像优先使用当前网易云登录资料，其次使用最近关联的公开资料。气泡分别显示网易云、酷狗和酷我的登录、收藏连接或公开资料关联状态，并为已登录的网易云账号提供退出操作。悬停、点击或方向键可打开气泡，Home/End 可跳至首尾，Escape 将焦点交回头像。设置入口在头像旁。
 
