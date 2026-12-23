@@ -28,6 +28,8 @@ interface DownloadTask {
   phase: DownloadPhase
   /** 收到启动进度后，原生下载已经注册并可取消。 */
   ready: boolean
+  /** 原生端当前的超时重试次数，开始接收音频后恢复为普通进度。 */
+  retryAttempt: 1 | 2 | null
   /** 原生端已接收和写入的字节数。 */
   received: number
   /** 只有原生端能确认总量时才显示百分比。 */
@@ -81,7 +83,7 @@ export function createDownloadQueue(
   )
   let current: RunningDownload | undefined
 
-  // 只有当前任务的进度回调可以更新 UI，完成后的旧消息不影响其他行。
+  // 初始请求重试时保持任务可取消，普通进度到达后立即移除重试提示。
   function update(item: DownloadTask, progress: DownloadProgress): void {
     if (
       !Number.isSafeInteger(progress.receivedBytes) ||
@@ -90,6 +92,11 @@ export function createDownloadQueue(
       return
     item.ready = true
     item.received = progress.receivedBytes
+    item.retryAttempt =
+      item.received === 0 &&
+      (progress.retryAttempt === 1 || progress.retryAttempt === 2)
+        ? progress.retryAttempt
+        : null
     const total = progress.totalBytes
     item.total =
       total !== null &&
@@ -100,7 +107,7 @@ export function createDownloadQueue(
         : null
   }
 
-  // 只在前一个原生任务完整结束后启动下一首，取消已被拒绝时保留实际完成结果。
+  // 由原生端在同一任务内处理超时重试，完整结束后才清除状态并启动下一首。
   async function runNext(): Promise<void> {
     if (current || state.paused) return
     const item = state.tasks.find(task => task.phase === 'queued')
@@ -131,6 +138,7 @@ export function createDownloadQueue(
           lastFailure.value = { taskId: run.taskId, message: item.error }
       }
     } finally {
+      item.retryAttempt = null
       current = undefined
       void runNext()
     }
@@ -149,7 +157,7 @@ export function createDownloadQueue(
     )
   }
 
-  // 保存点击当时的来源和音质，只有实际入队才向菜单报告成功。
+  // 保存点击当时的来源和音质，初始状态不展示尚未发生的重试。
   function enqueue(track: SourceTrack, quality?: string): boolean {
     const catalog = track.catalog
     if (!catalog || contains(track, quality)) return false
@@ -167,6 +175,7 @@ export function createDownloadQueue(
       quality,
       phase: 'queued',
       ready: false,
+      retryAttempt: null,
       received: 0,
       total: null,
       error: '',

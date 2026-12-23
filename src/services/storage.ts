@@ -49,6 +49,8 @@ export interface CacheClearResult {
 export interface DownloadProgress {
   receivedBytes: number
   totalBytes: number | null
+  /** 仅原生端重试初始请求时携带，正常进度可省略。 */
+  retryAttempt?: 1 | 2 | null
 }
 
 // 浏览器预览不具备原生文件系统，调用方可据此禁用目录与下载入口。

@@ -112,6 +112,9 @@ struct DownloadPlayback {
 pub(crate) struct DownloadProgress {
     received_bytes: u64,
     total_bytes: Option<u64>,
+    // 仅在超时退避时通知前端即将进行的重试序号，常规字节进度省略该字段。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    retry_attempt: Option<u8>,
 }
 
 #[derive(Serialize)]
@@ -640,15 +643,16 @@ async fn download_track(
         *active = Some(job.clone());
         DownloadGuard(app.clone())
     };
-    let report = |received_bytes, total_bytes| {
+    let report = |received_bytes, total_bytes, retry_attempt| {
         if let Some(channel) = &progress {
             let _ = channel.send(DownloadProgress {
                 received_bytes,
                 total_bytes,
+                retry_attempt,
             });
         }
     };
-    report(0, None);
+    report(0, None, None);
     let result = match config_for(app) {
         Ok(config) => fetch_download(&access, &config, input, &job, report).await,
         Err(error) => Err(error),
@@ -657,17 +661,15 @@ async fn download_track(
     result
 }
 
-// 只接受服务端已授权的下载响应，并在发布前复核授权和完整字节。
-async fn fetch_download(
-    access: &download_access::Access<'_>,
-    config: &StorageConfig,
-    mut input: DownloadInput,
-    job: &DownloadJob,
-    report: impl Fn(u64, Option<u64>),
-) -> Result<DownloadedTrack, String> {
-    let mut response = access.audio(&input, job).await?;
-    // 收到响应即释放临时授权，后续传输和元数据写入只使用曲目信息。
-    drop(input.playback.take());
+#[derive(Debug)]
+struct AudioMetadata {
+    expected: Option<u64>,
+    status: String,
+    quality: Option<String>,
+}
+
+// 在读取首块数据前验证响应，记录原始长度，避免将剩余长度误当作完整文件大小。
+fn audio_metadata(response: &reqwest::Response) -> Result<AudioMetadata, String> {
     if response.headers().contains_key("content-range") {
         return Err("音频响应不是完整文件，未保存下载。".into());
     }
@@ -695,9 +697,6 @@ async fn fetch_download(
     if expected.is_some_and(|size| !(1024..=MAX_AUDIO_BYTES).contains(&size)) {
         return Err("音频文件为空、过小或超过 512MB 限制。".into());
     }
-    if expected.is_some() {
-        report(0, expected);
-    }
     // 专用下载接口必须明确标注上游音频范围，不能从请求档位推断整曲。
     let status = response
         .headers()
@@ -712,6 +711,24 @@ async fn fetch_download(
         .and_then(|value| value.to_str().ok())
         .filter(|value| valid_quality(Some(value)))
         .map(str::to_owned);
+    Ok(AudioMetadata { expected, status, quality })
+}
+
+// 首块数据到达后才创建暂存文件；传输中断不重发请求，也不把两次响应拼接到一起。
+async fn fetch_download(
+    access: &download_access::Access<'_>,
+    config: &StorageConfig,
+    mut input: DownloadInput,
+    job: &DownloadJob,
+    report: impl Fn(u64, Option<u64>, Option<u8>),
+) -> Result<DownloadedTrack, String> {
+    let (mut response, first, AudioMetadata { expected, status, quality }) =
+        access.audio(&input, job, |retry| report(0, None, Some(retry))).await?;
+    // 收到响应即释放临时授权，后续传输和元数据写入只使用曲目信息。
+    drop(input.playback.take());
+    if expected.is_some() {
+        report(0, expected, None);
+    }
     let root = directory(Path::new(&config.download_directory))?;
     let records = owned_directory(&root, DOWNLOAD_FOLDER)?;
     let token = nonce();
@@ -729,9 +746,8 @@ async fn fetch_download(
         let mut total = 0u64;
         let mut prefix = Vec::new();
         let mut reported: Option<Instant> = None;
-        while let Some(chunk) =
-            download_request(job, response.chunk(), "音频下载中断，未标记完成。").await?
-        {
+        // 首块和后续字节使用相同的边界检查、文件头识别与进度节流。
+        let mut append = |chunk: &[u8]| -> Result<(), String> {
             total += chunk.len() as u64;
             if total > MAX_AUDIO_BYTES {
                 return Err("音频超过 512MB 限制，已停止下载。".into());
@@ -742,18 +758,26 @@ async fn fetch_download(
             if prefix.len() < 64 {
                 prefix.extend_from_slice(&chunk[..chunk.len().min(64 - prefix.len())]);
             }
-            file.write_all(&chunk)
+            file.write_all(chunk)
                 .map_err(|_| "下载目录写入失败，请检查剩余空间。")?;
             if reported.is_none_or(|sent| sent.elapsed() >= Duration::from_millis(100)) {
-                report(total, expected);
+                report(total, expected, None);
                 reported = Some(Instant::now());
             }
+            Ok(())
+        };
+        append(&first)?;
+        drop(first);
+        while let Some(chunk) =
+            download_request(job, response.chunk(), "音频下载中断，未标记完成。").await?
+        {
+            append(&chunk)?;
         }
         if total < 1024 || expected.is_some_and(|expected| expected != total) {
             return Err("下载字节数不完整，未标记完成。".into());
         }
         let extension = audio_extension(&prefix).ok_or("无法识别有效音频文件头，未标记完成。")?;
-        report(total, expected);
+        report(total, expected, None);
         file.sync_all().map_err(|_| "无法同步音频文件。")?;
         drop(file);
         let name = format!(

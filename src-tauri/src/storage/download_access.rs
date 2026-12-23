@@ -1,5 +1,6 @@
 use super::{
-    DownloadInput, DownloadJob, StorageState, download_request, playback_cache, timestamp,
+    AudioMetadata, DOWNLOAD_CANCELLED_MESSAGE, DownloadInput, DownloadJob, StorageState,
+    audio_metadata, playback_cache, timestamp,
 };
 use reqwest::{Client, Response, StatusCode, Url, header::HeaderValue, redirect::Policy};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -9,8 +10,12 @@ use std::{
     time::Duration,
 };
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
+use tokio::time::{Instant, sleep, timeout_at};
 
 const MAX_LIFETIME: u64 = 30 * 24 * 60 * 60;
+const DOWNLOAD_BUDGET: Duration = Duration::from_secs(180);
+const FIRST_BYTE_TIMEOUT: Duration = Duration::from_secs(50);
+const MAX_RETRIES: u8 = 2;
 // 只给恢复凭据时的系统时钟回拨留出余量，不延长服务端规定的过期时间。
 const CLOCK_SKEW: u64 = 5 * 60;
 const LOCKED: &str = "下载权限已失效，请在设置中重新解锁。";
@@ -82,6 +87,8 @@ pub(super) struct Session {
 pub(super) struct Access<'a> {
     state: &'a StorageState,
     base: Url,
+    // 单次请求只给首字节设较短期限，正文传输使用剩余总预算。
+    pub(super) first_byte_timeout: Duration,
     #[cfg(windows)]
     target: Option<String>,
     notify: Box<dyn Fn(bool) + Send + Sync + 'a>,
@@ -164,12 +171,12 @@ async fn read_audio_error(mut response: Response) -> Option<serde_json::Value> {
     serde_json::from_slice(&body).ok()
 }
 
-// 仅按约定的错误码选择本地文案；旧服务没有细分原因时只说明已知的 HTTP 结果。
-async fn audio_error(response: Response, job: &DownloadJob) -> String {
+// 只从已知错误码生成提示及超时标记，兼容旧服务把音源超时包装成 HTTP 502。
+async fn audio_error(response: Response, job: &DownloadJob) -> (String, bool) {
     let status = response.status().as_u16();
     let reply = tokio::select! {
         biased;
-        _ = job.wait_cancelled() => return super::DOWNLOAD_CANCELLED_MESSAGE.into(),
+        _ = job.wait_cancelled() => return (DOWNLOAD_CANCELLED_MESSAGE.into(), false),
         result = tokio::time::timeout(Duration::from_secs(2), read_audio_error(response)) => {
             result.ok().flatten().unwrap_or_default()
         }
@@ -183,6 +190,9 @@ async fn audio_error(response: Response, job: &DownloadJob) -> String {
         "download_no_source" => "平台未提供可下载音源，请尝试其他音质。",
         "download_account_required" => "未取得可下载文件，请扫码登录网易云后重试。",
         "download_license_denied" => "网易云没有提供该音质的下载文件，请检查下载权益或切换音质。",
+        "download_quality_denied" => "网易云当前账号未开放该下载音质，请选择允许下载的音质。",
+        "download_preview_only" => "平台仅提供试听，未保存音频。",
+        "download_permission_unverified" => "无法确认该曲的下载权限，未保存音频。",
         "download_source_mismatch" => "音源与所选曲目不匹配，已停止下载。",
         "download_media_host" => "平台返回的音频地址不受信任，已停止下载。",
         "download_media_redirect" => "音频地址发生跳转，已停止下载，请稍后重试。",
@@ -209,10 +219,14 @@ async fn audio_error(response: Response, job: &DownloadJob) -> String {
             _ => "下载请求未完成，请稍后重试。",
         },
     };
-    if code == "download_media_status"
+    let timed_out = matches!(status, 408 | 504);
+    if (code == "download_media_status" || (status == 504 && code == "upstream_timeout"))
         && let Some(upstream @ 100..=599) = detail["upstreamStatus"].as_u64()
     {
-        return format!("{message}（HTTP {status}，音源 HTTP {upstream}）");
+        return (
+            format!("{message}（HTTP {status}，音源 HTTP {upstream}）"),
+            timed_out || (status == 502 && matches!(upstream, 408 | 504)),
+        );
     }
     if status == 409
         && matches!(
@@ -221,9 +235,27 @@ async fn audio_error(response: Response, job: &DownloadJob) -> String {
         )
         && let Some(platform @ -999999..=999999) = detail["platformCode"].as_i64()
     {
-        return format!("{message}（HTTP {status}，网易云返回码 {platform}）");
+        return (format!("{message}（HTTP {status}，网易云返回码 {platform}）"), false);
     }
-    format!("{message}（HTTP {status}）")
+    (format!("{message}（HTTP {status}）"), timed_out)
+}
+
+// 等待响应头和首块共用同一个截止时间。仅超时返回 None，取消及其他网络错误立即结束。
+async fn wait_for_start<T>(
+    job: &DownloadJob,
+    deadline: Instant,
+    request: impl Future<Output = Result<T, reqwest::Error>>,
+) -> Result<Option<T>, String> {
+    tokio::select! {
+        biased;
+        _ = job.wait_cancelled() => Err(DOWNLOAD_CANCELLED_MESSAGE.into()),
+        result = timeout_at(deadline, request) => match result {
+            Err(_) => Ok(None),
+            Ok(Err(error)) if error.is_timeout() => Ok(None),
+            Ok(Err(_)) => Err("下载请求失败，请检查网络连接后重试。".into()),
+            Ok(Ok(value)) => Ok(Some(value)),
+        },
+    }
 }
 
 impl<'a> Access<'a> {
@@ -237,6 +269,7 @@ impl<'a> Access<'a> {
         Self {
             state,
             base: download_base(origin).unwrap(),
+            first_byte_timeout: FIRST_BYTE_TIMEOUT,
             #[cfg(windows)]
             target: None,
             notify: Box::new(move |value| events.lock().unwrap().push(value)),
@@ -248,6 +281,7 @@ impl<'a> Access<'a> {
         let base = download_base(playback_cache::configured_backend())?;
         Ok(Self {
             state,
+            first_byte_timeout: FIRST_BYTE_TIMEOUT,
             #[cfg(windows)]
             target: Some(credential_target(&app.config().identifier, &base)),
             base,
@@ -261,6 +295,7 @@ impl<'a> Access<'a> {
     fn client(&self) -> Result<Client, String> {
         let mut builder = Client::builder()
             .redirect(Policy::none())
+            .retry(reqwest::retry::never())
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(20));
         if self.base.scheme() == "http" {
@@ -442,12 +477,13 @@ impl<'a> Access<'a> {
         }
     }
 
-    // 仅受保护的音频请求可以附加同服务网易云会话，失败不回退匿名播放。
+    // 只在接收首块音频前重试超时；每次都使用同一授权，并共享包含退避和正文的总时间。
     pub(super) async fn audio(
         &self,
         input: &DownloadInput,
         job: &DownloadJob,
-    ) -> Result<Response, String> {
+        report_retry: impl Fn(u8),
+    ) -> Result<(Response, Vec<u8>, AudioMetadata), String> {
         let grant = self.current()?.ok_or(LOCKED)?;
         let playback = playback_header(input, &self.base)?;
         let mut url = self.base.clone();
@@ -458,25 +494,60 @@ impl<'a> Access<'a> {
         if let Some(quality) = &input.quality {
             url.query_pairs_mut().append_pair("quality", quality);
         }
-        let mut request = self
-            .client()?
-            .get(url)
-            .bearer_auth(&grant.token)
-            .timeout(Duration::from_secs(180))
-            .header("Cache-Control", "no-store")
-            .header("Accept-Encoding", "identity");
-        if let Some(header) = playback {
-            request = request.header("X-Mirai-Playback-Token", header);
-        }
-        let response = download_request(job, request.send(), "下载音频请求失败或超时。").await?;
-        match response.status() {
-            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
-                job.close()?;
-                self.invalidate(&grant)?;
-                Err(format!("{LOCKED}（HTTP {}）", response.status().as_u16()))
+        let client = self.client()?;
+        let deadline = Instant::now() + DOWNLOAD_BUDGET;
+        let mut retries = 0;
+        loop {
+            if !self.current()?.is_some_and(|active| Arc::ptr_eq(&grant, &active)) {
+                return Err(LOCKED.into());
             }
-            StatusCode::OK => Ok(response),
-            _ => Err(audio_error(response, job).await),
+            let now = Instant::now();
+            if now >= deadline {
+                return Err(format!("下载超时，已自动重试 {retries} 次。"));
+            }
+            let mut request = client.get(url.clone()).bearer_auth(&grant.token)
+                .timeout(deadline - now)
+                .header("Cache-Control", "no-store")
+                .header("Accept-Encoding", "identity");
+            if let Some(header) = &playback {
+                request = request.header("X-Mirai-Playback-Token", header.clone());
+            }
+            let first_deadline = deadline.min(now + self.first_byte_timeout);
+            let reason = match wait_for_start(job, first_deadline, request.send()).await? {
+                None => "下载服务响应超时，请稍后重试。".to_owned(),
+                Some(mut response) => match response.status() {
+                    StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+                        job.close()?;
+                        self.invalidate(&grant)?;
+                        return Err(format!("{LOCKED}（HTTP {}）", response.status().as_u16()));
+                    }
+                    StatusCode::OK => {
+                        let metadata = audio_metadata(&response)?;
+                        if let Some(chunk) = wait_for_start(job, first_deadline, response.chunk()).await? {
+                            let first = chunk.ok_or("下载服务返回了空文件。")?;
+                            return Ok((response, first.to_vec(), metadata));
+                        }
+                        "等待音频数据超时，请稍后重试。".to_owned()
+                    }
+                    _ => {
+                        let (message, timed_out) = audio_error(response, job).await;
+                        if !timed_out {
+                            return Err(message);
+                        }
+                        message
+                    }
+                },
+            };
+            if retries == MAX_RETRIES {
+                return Err(format!("{reason} 已自动重试 {retries} 次。"));
+            }
+            retries += 1;
+            report_retry(retries);
+            tokio::select! {
+                biased;
+                _ = job.wait_cancelled() => return Err(DOWNLOAD_CANCELLED_MESSAGE.into()),
+                _ = sleep(Duration::from_millis(350 * u64::from(retries))) => {}
+            }
         }
     }
 }

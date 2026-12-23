@@ -131,6 +131,60 @@ test('登录恢复失败保留可重试错误，恢复中锁定再解锁不会�
   assert.equal(queue.lastSaved.value, undefined)
 })
 
+test('原生超时重试共用一个任务，可在重试中取消，恢复传输或失败后清除次数', async () => {
+  const calls = []
+  const queue = createDownloadQueue((_track, options) => {
+    const result = Promise.withResolvers()
+    calls.push({ ...options, result })
+    return result.promise
+  }, async id => {
+    assert.equal(id, calls[0].taskId)
+    calls[0].result.reject(new Error('原生已取消'))
+    return true
+  })
+  queue.enqueue(track('31'))
+  const item = queue.state.tasks[0]
+  const start = { receivedBytes: 0, totalBytes: null }
+  assert.equal(item.retryAttempt, null)
+  for (const retryAttempt of [1, 2]) {
+    calls[0].onProgress({ ...start, retryAttempt })
+    assert.equal(item.retryAttempt, retryAttempt)
+    assert.equal(item.phase, 'running')
+    assert.equal(item.ready, true)
+    assert.equal(item.total, null)
+  }
+  assert.equal(calls.length, 1)
+  await queue.cancelTask(item)
+  await wait()
+  assert.equal(item.phase, 'cancelled')
+  assert.equal(item.retryAttempt, null)
+  assert.equal(queue.lastFailure.value, undefined)
+
+  queue.retry(item)
+  calls[0].onProgress({ ...start, retryAttempt: 2 })
+  assert.equal(item.retryAttempt, null)
+  calls[1].onProgress({ ...start, retryAttempt: 1 })
+  calls[1].onProgress({ ...start, retryAttempt: null })
+  assert.equal(item.retryAttempt, null)
+  calls[1].onProgress({ ...start, retryAttempt: 2 })
+  calls[1].onProgress({ receivedBytes: 128, totalBytes: 512 })
+  assert.equal(item.retryAttempt, null)
+  assert.equal(item.received, 128)
+  assert.equal(item.total, 512)
+  calls[1].result.resolve({ key: 'completed-after-timeout' })
+  await wait()
+  assert.equal(queue.lastSaved.value.key, 'completed-after-timeout')
+
+  queue.enqueue(track('32'))
+  calls[2].onProgress({ ...start, retryAttempt: 2 })
+  calls[2].result.reject(new Error('重试后仍然超时'))
+  await wait()
+  assert.equal(queue.state.tasks[0].phase, 'failed')
+  assert.equal(queue.state.tasks[0].retryAttempt, null)
+  assert.equal(queue.lastFailure.value.message, '重试后仍然超时')
+  assert.equal(calls.length, 3)
+})
+
 test('串行队列保留真实进度，活动取消后暂停下一首，重新下载从零开始', async () => {
   const calls = []
   const controls = []

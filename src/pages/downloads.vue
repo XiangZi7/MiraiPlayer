@@ -67,14 +67,14 @@ const canDownload = computed(() => canDownloadTrack(current.value))
 const currentQueued = computed(() =>
   queue.contains(current.value, requestedQuality.value)
 )
-// 在操作旁边说明当前曲目的来源限制或本次请求设置。
+// 网易云沿用播放接口取源，同时说明实际保存仍需平台允许。
 const currentHint = computed(() => {
   if (!supported) return '请在桌面客户端保存音频到本机。'
   if (!current.value)
     return '播放网易云、酷狗或酷我的歌曲后，即可在这里发起下载。'
   if (currentQueued.value) return '可在下方队列查看进度。'
   if (canDownload.value && requestedQuality.value) {
-    return `请求音质：${playbackQualityLabel('netease', requestedQuality.value)} · 文件以平台实际提供为准`
+    return `请求音质：${playbackQualityLabel('netease', requestedQuality.value)} · 播放接口取源 · 仅保存平台允许下载的音频`
   }
   if (canDownload.value) return '文件以平台实际提供为准。'
   if (current.value.localAudio) return '这首歌已在本机，可在本地曲目中管理。'
@@ -370,8 +370,13 @@ onActivated(refresh)
                 >
                   <span
                     class="download-badge"
+                    role="status"
                     :data-phase="task.phase"
-                    >{{ phaseName[task.phase] }}</span
+                    >{{
+                      task.phase === 'running' && task.retryAttempt
+                        ? `超时重试 ${task.retryAttempt}/2`
+                        : phaseName[task.phase]
+                    }}</span
                   >
                   <span
                     v-if="task.phase === 'failed' && task.track.catalog"
