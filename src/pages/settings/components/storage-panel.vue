@@ -8,6 +8,7 @@ import BaseDialog from '@/components/ui/BaseDialog.vue'
 import { usePlayer } from '@/composables/usePlayer'
 import { neteaseDownloadQualities } from '@/constants/music'
 import { notify } from '@/services/notification'
+import { downloadAccess } from '@/services/player/download-access'
 import {
   getStorageInfo,
   chooseStorageDirectory,
@@ -25,6 +26,10 @@ const directories = [
   { kind: 'download', key: 'downloadDirectory', label: '下载保存目录' },
   { kind: 'cache', key: 'cacheDirectory', label: '音频缓存目录' },
 ] as const
+// 只列出当前设备有权配置的目录，浏览器预览保留缓存目录说明。
+const visibleDirectories = computed(() =>
+  directories.filter(item => item.kind === 'cache' || downloadAccess.allowed)
+)
 // 响应式状态
 const state = reactive({
   // 真实原生统计，浏览器预览不使用演示目录代替。
@@ -36,9 +41,12 @@ const state = reactive({
 })
 const { info, pending, confirmClear } = toRefs(state)
 const busy = computed(() => state.pending !== null)
-// 统计仅覆盖已识别的音频缓存和已登记下载，缺少原生数据时不显示虚构占用。
+// 合计和环图只统计当前显示的条目，未解锁时不计入下载占用。
 const totalBytes = computed(() =>
-  state.info ? state.info.cacheBytes + state.info.downloadBytes : null
+  state.info
+    ? state.info.cacheBytes +
+      (downloadAccess.allowed ? state.info.downloadBytes : 0)
+    : null
 )
 // 用两类文件的实际字节占比绘制环图，空目录和未读取状态共用无分段底环。
 const cacheShare = computed(() =>
@@ -71,7 +79,7 @@ async function refresh(): Promise<void> {
     state.info = await getStorageInfo()
     if (!player.state.settings.cacheDirectory)
       player.setSetting('cacheDirectory', state.info.cacheDirectory)
-    if (!player.state.settings.downloadDirectory)
+    if (downloadAccess.allowed && !player.state.settings.downloadDirectory)
       player.setSetting('downloadDirectory', state.info.downloadDirectory)
   } catch (error) {
     notify(
@@ -83,13 +91,13 @@ async function refresh(): Promise<void> {
   }
 }
 
-// 系统选择器只更新草稿，点击设置底栏应用/保存后才提交目录配置。
+// 文件选择结束后再核验授权，防止锁定期间返回的旧结果写入草稿。
 async function choose(kind: StorageDirectoryKind): Promise<void> {
   if (!supported || busy.value) return
   state.pending = kind
   try {
     const directory = await chooseStorageDirectory(kind)
-    if (directory)
+    if (directory && (kind === 'cache' || downloadAccess.allowed))
       player.setSetting(
         kind === 'cache' ? 'cacheDirectory' : 'downloadDirectory',
         directory
@@ -166,7 +174,10 @@ onMounted(refresh)
               </dt>
               <dd>{{ cacheUsage }}</dd>
             </div>
-            <div class="storage-stat">
+            <div
+              v-if="downloadAccess.allowed"
+              class="storage-stat"
+            >
               <dt>
                 已登记下载
                 <small v-if="info">{{ info.downloadCount }} 份</small>
@@ -204,7 +215,7 @@ onMounted(refresh)
 
       <!-- 文件夹图标打开已应用的路径，右侧选择按钮仅修改当前草稿。 -->
       <div
-        v-for="directory in directories"
+        v-for="directory in visibleDirectories"
         :key="directory.kind"
         class="storage-directory grid items-center gap-x-2 gap-y-1 border-t border-white/10 py-2"
       >
@@ -256,14 +267,17 @@ onMounted(refresh)
         {{
           supported
             ? '选择的目录在应用或保存后生效，更换目录不会迁移或删除旧文件。'
-            : '浏览器预览不具备原生目录与下载功能，请在桌面版设置。'
+            : '请在桌面版设置本机目录。'
         }}
       </p>
     </div>
 
     <!-- 下载音质与播放进度仍由设置底部的应用或保存操作统一提交。 -->
     <div class="set-card rounded-2xl border border-transparent px-4 py-1">
-      <div class="set-row flex flex-wrap items-center gap-3 py-3">
+      <div
+        v-if="downloadAccess.allowed"
+        class="set-row flex flex-wrap items-center gap-3 py-3"
+      >
         <div class="set-txt min-w-0 flex-1 basis-44">
           <b>网易云音乐下载音质</b>
           <span id="download-quality-help"
@@ -303,7 +317,7 @@ onMounted(refresh)
       </div>
     </div>
     <p class="mx-1 mb-0 text-xs leading-5 text-white/60">
-      桌面版会在后台保存符合条件的完整音频。再次播放时，确认当前来源仍允许整曲播放后才使用缓存。清理仅针对音频缓存，不影响已登记下载。
+      桌面版会在后台保存符合条件的完整音频。再次播放时，确认当前来源仍允许整曲播放后才使用缓存。清理仅针对音频缓存，不影响其他本机文件。
     </p>
 
     <!-- 清理前明确区分两类文件，操作区始终在可滚动的说明下方。 -->
@@ -324,7 +338,7 @@ onMounted(refresh)
           id="cache-clear-help"
           class="mt-2.5 mb-0 text-xs leading-relaxed text-white/75"
         >
-          只删除本应用专有目录中已识别的音频缓存。下载歌曲、账号关联、导入歌单、EQ
+          只删除本应用专有目录中已识别的音频缓存。本机歌曲、账号关联、导入歌单、EQ
           预设和播放偏好均保留。
         </p>
       </div>

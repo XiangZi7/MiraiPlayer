@@ -15,16 +15,16 @@ import ContentImportHeader from '@/components/player/ContentImportHeader.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import { uiIcons } from '@/components/ui/icon-data'
 import { usePlayer } from '@/composables/usePlayer'
-import {
-  isLinkedMusicPlatform,
-  normalizeDownloadQuality,
-  playbackQualityLabel,
-} from '@/constants/music'
+import { playbackQualityLabel } from '@/constants/music'
 import { notify } from '@/services/notification'
 import { platformNames } from '@/services/player/catalog'
 import { registerDownloadedLocalAudio } from '@/services/player/local-audio'
-import { downloadQueue } from '@/services/player/download-queue'
-import { catalogPlaybackKey } from '@/services/player/preferences'
+import { downloadAccess } from '@/services/player/download-access'
+import {
+  canDownloadTrack,
+  downloadQueue,
+  requestedDownloadQuality,
+} from '@/services/player/download-queue'
 import { usePlayerStore } from '@/stores/player'
 import { openSettingsWindow } from '@/services/desktop'
 import {
@@ -43,15 +43,9 @@ const current = computed(() => {
   const track = player.tracks[player.state.idx]
   return track?.catalog || track?.localAudio ? track : undefined
 })
-// 为下载请求读取已经应用的网易云音质偏好。
-const downloadQuality = computed(() =>
-  normalizeDownloadQuality(player.state.settings.downloadQuality)
-)
-// 与下载队列使用同一档位识别当前请求。
+// 下载管理和曲目菜单按同一档位识别当前请求。
 const requestedQuality = computed(() =>
-  current.value?.catalog?.platform === 'netease'
-    ? downloadQuality.value
-    : undefined
+  requestedDownloadQuality(current.value, player.state.settings.downloadQuality)
 )
 // 响应式状态
 const state = reactive({
@@ -68,28 +62,18 @@ const { records, loading, query } = toRefs(state)
 const recordSearch = useTemplateRef<HTMLInputElement>('recordSearch')
 const queue = downloadQueue
 // 下载按钮与实际原生支持和已接通平台保持一致。
-const canDownload = computed(
-  () => supported && isLinkedMusicPlatform(current.value?.catalog?.platform)
-)
+const canDownload = computed(() => canDownloadTrack(current.value))
 // 只有相同曲目、相同档位的未结束请求会占用当前歌曲的下载按钮。
-const currentQueued = computed(() => {
-  const catalog = current.value?.catalog
-  if (!catalog) return false
-  const resource = `${catalogPlaybackKey(catalog)}:${requestedQuality.value ?? 'auto'}`
-  return queue.state.tasks.some(
-    task =>
-      task.resource === resource &&
-      task.phase !== 'failed' &&
-      task.phase !== 'cancelled'
-  )
-})
+const currentQueued = computed(() =>
+  queue.contains(current.value, requestedQuality.value)
+)
 // 在操作旁边说明当前曲目的来源限制或本次请求设置。
 const currentHint = computed(() => {
   if (!supported) return '请在桌面客户端保存音频到本机。'
   if (!current.value)
     return '播放网易云、酷狗或酷我的歌曲后，即可在这里发起下载。'
   if (currentQueued.value) return '可在下方队列查看进度。'
-  if (requestedQuality.value) {
+  if (canDownload.value && requestedQuality.value) {
     return `请求音质：${playbackQualityLabel('netease', requestedQuality.value)} · 文件以平台实际提供为准`
   }
   if (canDownload.value) return '文件以平台实际提供为准。'
@@ -123,13 +107,14 @@ function formatBytes(value: number): string {
   return `${(value / 1024 ** 2).toFixed(1)} MiB`
 }
 
-// 刷新真实完成记录；浏览器不调用原生存储接口。
+// 只在已授权的桌面端刷新完成记录。
 async function refresh(): Promise<void> {
-  if (!supported || state.loading) return
+  if (!downloadAccess.allowed || state.loading) return
   state.loading = true
   const prior = queue.lastSaved.value
   try {
     const records = await listDownloads()
+    if (!downloadAccess.allowed) return
     const latest = queue.lastSaved.value
     state.records =
       latest && latest !== prior
@@ -221,6 +206,7 @@ onActivated(refresh)
 
 <template>
   <div
+    v-if="downloadAccess.allowed"
     class="page-panel import-files hidden"
     :class="{ 'downloads-motion': player.state.settings.motion }"
     data-panel="downloads"

@@ -2,7 +2,7 @@ import { Channel, invoke, isTauri } from '@tauri-apps/api/core'
 import type { MusicPlatform } from '@/api'
 import type { SourceTrack } from '@/types/prototype'
 import { isLinkedMusicPlatform } from '@/constants/music'
-import { apiBaseUrl } from '@/utils/http'
+import { downloadAccess } from '@/services/player/download-access'
 
 export type StorageDirectoryKind = 'cache' | 'download'
 
@@ -102,7 +102,7 @@ export function listDownloads(): Promise<DownloadedTrack[]> {
   return storageCommand('list_downloads')
 }
 
-// 使用当前配置后端下载平台实际允许的音频。
+// 原生端固定服务地址并单独校验设备授权，页面只提交曲目与请求音质。
 export function downloadCatalogTrack(
   track: SourceTrack,
   options: {
@@ -111,6 +111,8 @@ export function downloadCatalogTrack(
     onProgress?: (progress: DownloadProgress) => void
   } = {}
 ): Promise<DownloadedTrack> {
+  if (!downloadAccess.allowed)
+    return Promise.reject(new Error('此设备尚未获得下载授权。'))
   if (!track.catalog || !isLinkedMusicPlatform(track.catalog.platform))
     return Promise.reject(new Error('此曲目没有可下载的音源。'))
   return storageCommand('download_catalog_track', {
@@ -119,7 +121,6 @@ export function downloadCatalogTrack(
       ? new Channel(options.onProgress)
       : undefined,
     input: {
-      apiBaseUrl,
       platform: track.catalog.platform,
       id: track.catalog.id,
       title: track.title,

@@ -19,6 +19,7 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 use tokio::sync::watch;
 
+pub(crate) mod download_access;
 #[cfg(test)]
 mod download_tests;
 pub(crate) mod local_audio;
@@ -28,7 +29,6 @@ const CACHE_FOLDER: &str = ".mirai-music-audio-cache-v1";
 const DOWNLOAD_FOLDER: &str = ".mirai-music-downloads-v1";
 const OWNER_FILE: &str = ".owner";
 const MAX_AUDIO_BYTES: u64 = 512 * 1024 * 1024;
-const MAX_PERMISSION_BYTES: usize = 256 * 1024;
 const DOWNLOAD_RUNNING: u8 = 0;
 const DOWNLOAD_CANCELLED: u8 = 1;
 const DOWNLOAD_CLOSED: u8 = 2;
@@ -38,6 +38,7 @@ static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 #[derive(Default)]
 pub(crate) struct StorageState {
     mutation: Mutex<()>,
+    download_session: Mutex<download_access::Session>,
     downloading: Mutex<Option<Arc<DownloadJob>>>,
     playback_cache: playback_cache::PlaybackCache,
 }
@@ -89,7 +90,6 @@ pub(crate) struct DownloadedTrack {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct DownloadInput {
-    api_base_url: String,
     platform: String,
     id: String,
     title: String,
@@ -110,13 +110,6 @@ pub(crate) struct DownloadProgress {
 pub(crate) struct CacheClearResult {
     removed_files: u64,
     removed_bytes: u64,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PlaybackResponse {
-    status: String,
-    url: Option<String>,
 }
 
 struct DownloadJob {
@@ -516,28 +509,6 @@ fn info_for(config: &StorageConfig) -> Result<StorageInfo, String> {
     })
 }
 
-// 接收配置中的 HTTP(S) 后端，不带凭据、不跟随跳转，不接收音频直链。
-fn backend_url(base: &str, input: &DownloadInput, endpoint: &str) -> Result<reqwest::Url, String> {
-    let mut url = reqwest::Url::parse(base).map_err(|_| "后端地址无效。")?;
-    if !matches!(url.scheme(), "http" | "https")
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-        || !url.path().trim_end_matches('/').ends_with("/api/v1")
-    {
-        return Err("下载只能使用不含凭据的配置后端 /api/v1 地址。".into());
-    }
-    url.path_segments_mut()
-        .map_err(|_| "后端地址无效。")?
-        .pop_if_empty()
-        .extend([&input.platform, "tracks", &input.id, endpoint]);
-    if let Some(quality) = &input.quality {
-        url.query_pairs_mut().append_pair("quality", quality);
-    }
-    Ok(url)
-}
-
 // 支持的请求音质只表达愿望，不代表会员权限或实际音质。
 fn valid_quality(value: Option<&str>) -> bool {
     value.is_none_or(|quality| {
@@ -648,6 +619,8 @@ async fn download_track(
         return Err("下载任务标识无效。".into());
     }
     let state = app.state::<StorageState>();
+    let access = download_access::Access::for_app(app, &state)?;
+    access.require_grant()?;
     let job = Arc::new(DownloadJob::new(task_id));
     let _download = {
         let _lock = state.mutation.lock().map_err(|_| "存储状态异常。")?;
@@ -668,69 +641,23 @@ async fn download_track(
     };
     report(0, None);
     let result = match config_for(app) {
-        Ok(config) => fetch_download(&config, input, &job, report).await,
+        Ok(config) => fetch_download(&access, &config, input, &job, report).await,
         Err(error) => Err(error),
     };
     job.close()?;
     result
 }
 
-// 用原有平台权限和代理响应下载音频，并在发布前验证完整字节。
+// 只接受服务端已授权的下载响应，并在发布前复核授权和完整字节。
 async fn fetch_download(
+    access: &download_access::Access<'_>,
     config: &StorageConfig,
     input: DownloadInput,
     job: &DownloadJob,
     report: impl Fn(u64, Option<u64>),
 ) -> Result<DownloadedTrack, String> {
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(Duration::from_secs(15))
-        .timeout(Duration::from_secs(180))
-        .build()
-        .map_err(|_| "无法建立下载连接。")?;
-    let mut permission = download_request(
-        job,
-        client
-            .get(backend_url(&input.api_base_url, &input, "playback")?)
-            .header("Accept", "application/json")
-            .send(),
-        "无法读取平台当前播放权限。",
-    )
-    .await?;
-    if !permission.status().is_success() {
-        return Err(format!(
-            "平台拒绝下载权限检查（HTTP {}）。",
-            permission.status().as_u16()
-        ));
-    }
-    let mut permission_bytes = Vec::new();
-    while let Some(chunk) =
-        download_request(job, permission.chunk(), "无法读取播放权限响应。").await?
-    {
-        if chunk.len() > MAX_PERMISSION_BYTES - permission_bytes.len() {
-            return Err("播放权限响应过大。".into());
-        }
-        permission_bytes.extend_from_slice(&chunk);
-    }
-    let playback: PlaybackResponse =
-        serde_json::from_slice(&permission_bytes).map_err(|_| "平台没有返回有效播放权限。")?;
-    if !matches!(playback.status.as_str(), "full" | "preview" | "unknown")
-        || playback.url.as_deref().is_none_or(str::is_empty)
-    {
-        return Err("平台当前不提供可下载的音频，不会绕过会员或版权限制。".into());
-    }
-    let mut response = download_request(
-        job,
-        client
-            .get(backend_url(&input.api_base_url, &input, "audio")?)
-            .header("Accept-Encoding", "identity")
-            .send(),
-        "下载音频请求失败或超时。",
-    )
-    .await?;
-    if response.status() != reqwest::StatusCode::OK
-        || response.headers().contains_key("content-range")
-    {
+    let mut response = access.audio(&input, job).await?;
+    if response.headers().contains_key("content-range") {
         return Err("音频响应不是完整文件，未保存下载。".into());
     }
     let content_type = response
@@ -760,18 +687,14 @@ async fn fetch_download(
     if expected.is_some() {
         report(0, expected);
     }
-    // 旧后端的 /audio 未回传权限状态；未知不能冒充已验证的整曲，已知试听仍标为试听。
-    let status = if playback.status == "preview" {
-        "preview".to_string()
-    } else {
-        response
-            .headers()
-            .get("x-mirai-playback-status")
-            .and_then(|value| value.to_str().ok())
-            .filter(|value| matches!(*value, "full" | "preview"))
-            .unwrap_or("unknown")
-            .to_owned()
-    };
+    // 专用下载接口必须明确标注上游音频范围，不能从请求档位推断整曲。
+    let status = response
+        .headers()
+        .get("x-mirai-playback-status")
+        .and_then(|value| value.to_str().ok())
+        .filter(|value| matches!(*value, "full" | "preview" | "unknown"))
+        .ok_or("下载服务没有返回有效的音频范围。")?
+        .to_owned();
     let quality = response
         .headers()
         .get("x-mirai-quality")
@@ -856,6 +779,7 @@ async fn fetch_download(
             .and_then(|_| metadata.sync_all())
             .map_err(|_| "无法保存下载记录。")?;
         drop(metadata);
+        access.require_grant()?;
         job.close()?;
         publish_part(&part, &destination)?;
         publish_part(&record_part, &records.join(format!("{token}.json")))
@@ -1001,7 +925,7 @@ pub(crate) async fn list_downloads(app: AppHandle) -> Result<Vec<DownloadedTrack
         .map_err(|_| "读取下载列表失败。".to_string())?
 }
 
-// 在后台线程执行文件写入，用异步 HTTP 响应支持取消网络等待。
+// 仅主窗口可启动后台下载，异步 HTTP 响应允许取消网络等待。
 #[tauri::command]
 pub(crate) async fn download_catalog_track(
     app: AppHandle,
@@ -1010,6 +934,9 @@ pub(crate) async fn download_catalog_track(
     task_id: Option<String>,
     on_progress: Option<JavaScriptChannelId>,
 ) -> Result<DownloadedTrack, String> {
+    if webview.label() != "main" {
+        return Err("仅主窗口可下载歌曲。".into());
+    }
     let on_progress = on_progress.map(|id| id.channel_on(webview));
     tauri::async_runtime::spawn_blocking(move || {
         tauri::async_runtime::block_on(download_track(&app, input, task_id, on_progress))

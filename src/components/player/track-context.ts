@@ -8,6 +8,11 @@ import { catalogMvCapabilities } from '@/composables/useCatalogCapabilities'
 import { usePlayer } from '@/composables/usePlayer'
 import { notify } from '@/services/notification'
 import { catalogMvId } from '@/services/player/catalog'
+import {
+  canDownloadTrack,
+  downloadQueue,
+  requestedDownloadQuality,
+} from '@/services/player/download-queue'
 import { catalogPlaybackKey } from '@/services/player/preferences'
 import { isPlayableTrack } from '@/services/player/local-audio'
 import { usePlayerStore } from '@/stores/player'
@@ -237,7 +242,7 @@ export function useTrackContext() {
     ]
   }
 
-  // 有 MV 编号时提供观看入口，其他可查询的在线曲目在用户选择后才发起查找。
+  // 列表和队列都操作用户选中的这一首，下载和 MV 查询不会改变当前播放。
   function sections(
     track: SourceTrack,
     play: () => void,
@@ -299,6 +304,34 @@ export function useTrackContext() {
         },
       },
     ]
+    if (canDownloadTrack(track)) {
+      // 菜单打开后可能发生锁定、音质变更或另一入口提交，点击时重新取值。
+      const quality = () =>
+        requestedDownloadQuality(track, state.settings.downloadQuality)
+      info.push({
+        id: 'download',
+        iconName: 'download',
+        get label() {
+          return t(
+            downloadQueue.contains(track, quality())
+              ? 'trackMenu.queued'
+              : 'trackMenu.download'
+          )
+        },
+        get disabled() {
+          return (
+            !canDownloadTrack(track) || downloadQueue.contains(track, quality())
+          )
+        },
+        action: () => {
+          if (
+            canDownloadTrack(track) &&
+            downloadQueue.enqueue(track, quality())
+          )
+            notify(t('trackMenu.added', { name: track.title }))
+        },
+      })
+    }
     const knownMv = source && catalogMvId(source)
     const canLookUpMv =
       source &&

@@ -29,6 +29,7 @@ import {
   type PlayerSettings,
 } from '@/stores/player'
 import { notify } from '@/services/notification'
+import { downloadAccess } from '@/services/player/download-access'
 import { sleepDeadlineFor } from '@/services/player/sleep-timer'
 import {
   audioOutputSupport,
@@ -152,9 +153,15 @@ const section = computed(() => state.history[state.historyIndex]!)
 const heading = computed(() =>
   sections.find(item => item.key === section.value)!
 )
-const sectionTitle = computed(() => t(`settings.groups.${section.value}.title`))
+// 未解锁时保留原分类和前进后退历史，标题只介绍可用的缓存功能。
+function groupName(key: SettingsSection): string {
+  return key === 'storage' && !downloadAccess.allowed ? 'cache' : key
+}
+const sectionTitle = computed(() =>
+  t(`settings.groups.${groupName(section.value)}.title`)
+)
 const sectionDescription = computed(() =>
-  t(`settings.groups.${section.value}.description`)
+  t(`settings.groups.${groupName(section.value)}.description`)
 )
 const canBack = computed(() => state.historyIndex > 0)
 const canForward = computed(() => state.historyIndex < state.history.length - 1)
@@ -218,9 +225,24 @@ function setNowPlaying(open: boolean): void {
   playerState.npOpen = open
 }
 
-// 重置仅修改草稿，取消时不会覆盖主窗口当前设置。
+// 授权失效或主动锁定时丢弃隐藏的下载草稿，其他设置仍可正常提交。
+function restoreDownloadSettings(): void {
+  playerState.settings.downloadDirectory = state.baseline.downloadDirectory
+  playerState.settings.downloadQuality = state.baseline.downloadQuality
+}
+
+// 锁定本设备不改变已保存的目录与音质。
+watch(
+  () => downloadAccess.allowed,
+  allowed => {
+    if (!allowed) restoreDownloadSettings()
+  }
+)
+
+// 重置仅修改可见草稿，取消时不会覆盖主窗口当前设置。
 function resetSettings(): void {
   Object.assign(playerState.settings, createDefaultSettings())
+  if (!downloadAccess.allowed) restoreDownloadSettings()
   playerState.npOpen = true
   if (state.autostart.status === 'ready') state.autostart.selected = false
 }
@@ -451,9 +473,10 @@ watch(
   value => document.body.classList.toggle('calm', !value),
   { immediate: true }
 )
-// Escape 与底栏取消执行相同的关闭逻辑。
+// 弹窗提交时按钮可能暂时失焦，Escape 仍交给对话框，避免连设置窗一起关闭。
 useEventListener('keydown', event => {
-  if (event.key === 'Escape') void closeSettings()
+  if (event.key === 'Escape' && !document.querySelector('dialog[open]'))
+    void closeSettings()
 })
 
 let outputScan = 0
@@ -571,7 +594,7 @@ onUnmounted(() => {
             class="navitem flex min-h-[38px] w-full items-center gap-[10px] rounded-[11px] border-none bg-transparent p-[9px_10px] text-left text-[13.5px] font-bold text-inherit"
             :class="{ on: section === item.key }"
             :data-slide-value="item.key"
-            :title="t(`settings.groups.${item.key}.label`)"
+            :title="t(`settings.groups.${groupName(item.key)}.label`)"
             :aria-current="section === item.key ? 'page' : undefined"
             @click="selectSection(item.key)"
           >
@@ -592,7 +615,7 @@ onUnmounted(() => {
                 <path :d="item.icon" />
               </svg>
             </span>
-            {{ t(`settings.groups.${item.key}.label`) }}
+            {{ t(`settings.groups.${groupName(item.key)}.label`) }}
           </BaseButton>
           <span
             class="side-pill pointer-events-none absolute top-0 left-0 z-[1] opacity-0"
@@ -624,7 +647,7 @@ onUnmounted(() => {
                 class="m-0 flex items-center gap-2 font-extrabold"
                 :aria-label="sectionTitle"
               >
-                {{ t(`settings.groups.${section}.label`) }}
+                {{ t(`settings.groups.${groupName(section)}.label`) }}
                 <span
                   v-if="playerState.settings.language === 'zh-CN'"
                   class="settings-caption"

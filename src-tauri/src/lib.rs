@@ -1,4 +1,6 @@
 mod app;
+#[cfg(windows)]
+mod credential_vault;
 mod desktop;
 mod netease_mv;
 mod playback_credential;

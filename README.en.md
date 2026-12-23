@@ -43,7 +43,7 @@ MiraiPlayer is a desktop player for online catalogs and local music, with synchr
 | 🎤 [Synchronized lyrics](docs/lyrics.md) | Follow word-by-word lyrics, translations, and romanization where available across four fullscreen layouts (Fashion, Handwritten, Subtitles, and Dialogue) |
 | 🎨 [Appearance](docs/appearance.md) | Switch between frosted glass and Liquid Glass with album-based colors and a live audio visualizer |
 | 🖥️ [Desktop windows](docs/desktop.md) | Open desktop lyrics, the desktop island, the mini player, and the media card. Windows supports system media controls and global shortcuts |
-| 💾 [Downloads and cache](docs/storage.md) | Download audio made available by the source and manage desktop playback cache and download folders |
+| 💾 [Cache and local files](docs/storage.md) | Manage playback cache, import local audio and check disk usage |
 
 ## 📷 Interface preview
 

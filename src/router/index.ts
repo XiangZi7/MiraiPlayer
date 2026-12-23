@@ -1,4 +1,5 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
+import { checkDownloadAccess } from '@/services/player/download-access'
 // 首页和每日推荐详情复用同一组件实例，切换视图时保留当前账号的完整歌单。
 const homeDiscovery = () => import('@/pages/index/index.vue')
 export const router = createRouter({
@@ -110,6 +111,9 @@ export const router = createRouter({
         },
         {
           path: 'downloads',
+          // 深链接和历史导航同样核验设备权限，锁定时回到本地曲目。
+          beforeEnter: async () =>
+            (await checkDownloadAccess()) || { path: '/upload', replace: true },
           component: () => import('@/pages/downloads.vue'),
           meta: { playerPage: 'downloads' },
         },

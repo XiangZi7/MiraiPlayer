@@ -82,6 +82,9 @@ export const i18n = createI18n({
         actions: '《{name}》的操作',
         play: '立即播放',
         next: '下一首播放',
+        download: '下载歌曲',
+        queued: '已加入下载队列',
+        added: '《{name}》已加入下载队列，可在「内容导入」查看进度。',
         favorite: '收藏',
         unfavorite: '取消收藏',
         relocate: '重新定位文件',
@@ -241,6 +244,11 @@ export const i18n = createI18n({
             title: '音质设置',
             description: '播放音质、输出设备与预设音效。',
           },
+          cache: {
+            label: '缓存',
+            title: '缓存设置',
+            description: '缓存目录、空间占用与安全清理。',
+          },
           storage: {
             label: '缓存与下载',
             title: '缓存与下载',
@@ -346,6 +354,9 @@ export const i18n = createI18n({
         actions: 'Actions for “{name}”',
         play: 'Play now',
         next: 'Play next',
+        download: 'Download song',
+        queued: 'Already queued',
+        added: '“{name}” queued for download. Check progress under Import.',
         favorite: 'Add to favorites',
         unfavorite: 'Remove from favorites',
         relocate: 'Locate file',
@@ -509,6 +520,11 @@ export const i18n = createI18n({
             label: 'Audio',
             title: 'Audio settings',
             description: 'Audio quality, output devices and equalizer presets.',
+          },
+          cache: {
+            label: 'Cache',
+            title: 'Cache settings',
+            description: 'Cache folder, disk usage and cleanup.',
           },
           storage: {
             label: 'Storage',

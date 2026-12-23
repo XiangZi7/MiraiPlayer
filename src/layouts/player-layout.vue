@@ -60,6 +60,8 @@ import {
   setTrayMini,
 } from '@/services/desktop'
 import { notify } from '@/services/notification'
+import { downloadAccess } from '@/services/player/download-access'
+import { downloadQueue } from '@/services/player/download-queue'
 import {
   createSleepTimer,
   sleepDeadlineFor,
@@ -967,6 +969,23 @@ async function syncRoute(): Promise<void> {
 }
 
 watch(router.currentRoute, syncRoute, { flush: 'post' })
+
+// 设置窗锁定或服务端收回权限时，中止本次队列并让旧地址退回本地曲目。
+watch(
+  () => downloadAccess.allowed,
+  allowed => {
+    if (allowed) return
+    downloadQueue.reset()
+    if (route.path === '/downloads') void router.replace('/upload')
+  },
+  { flush: 'sync' }
+)
+
+// 从歌曲菜单提交的任务在后台失败时给出反馈，下载页已在任务行显示具体错误。
+watch(downloadQueue.lastFailure, failure => {
+  if (failure && route.path !== '/downloads')
+    notify(failure.message || '下载失败，请在下载管理中重试。', 'error')
+})
 
 // 进入视频页时先暂停主音轨，保留曲目、进度和队列供用户返回。
 watch(

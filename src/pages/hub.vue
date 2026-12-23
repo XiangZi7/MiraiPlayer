@@ -1,4 +1,6 @@
-<script setup lang="ts"></script>
+<script setup lang="ts">
+import { downloadAccess } from '@/services/player/download-access'
+</script>
 
 <template>
   <!-- hub 页面：保留原稿内容区域与交互顺序。 -->
@@ -65,7 +67,7 @@
           <li>点歌时读取平台提供的音频与歌词</li>
           <li>本地曲目资料登记：文件选择、拖放或手动填写</li>
           <li>新建歌单（侧边栏「我的歌单」）</li>
-          <li>下载管理页：队列暂停 / 继续</li>
+          <li v-if="downloadAccess.allowed">下载管理页：队列暂停 / 继续</li>
           <li>均衡器预设 + 睡眠定时器（设置）</li>
           <li>本页：功能全景与缺口清单</li>
           <li>侧边栏收纳：曲库 / 内容导入标签页</li>
@@ -87,7 +89,7 @@
           <li>本地音频文件导入与文件夹扫描</li>
           <li>账号体系与多设备云同步</li>
           <li>版权曲库与会员音质的授权校验</li>
-          <li>离线缓存加密与下载断点续传</li>
+          <li>离线缓存加密</li>
           <li>歌词 / 封面自动匹配与纠错</li>
           <li>评论、分享与关注歌手动态</li>
           <li>排行榜、每日推荐的真实数据源</li>

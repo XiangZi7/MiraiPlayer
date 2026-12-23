@@ -99,3 +99,36 @@ test('已在提交阶段的文件仍可完成，等待中的取消不发送原�
   assert.equal(queue.lastSaved.value.key, 'saved-complete')
   assert.equal(queue.state.tasks[0].phase, 'cancelled')
 })
+
+test('设备锁定丢弃排队项，晚到的原生结果不会重新填充下载页', async () => {
+  const calls = []
+  const stopped = []
+  const queue = createDownloadQueue((item, options) => {
+    const result = Promise.withResolvers()
+    calls.push({ item, options, result })
+    options.onProgress({ receivedBytes: 0, totalBytes: null })
+    return result.promise
+  }, async id => {
+    stopped.push(id)
+    return false
+  })
+  assert.equal(queue.enqueue(track('5'), 'exhigh'), true)
+  assert.equal(queue.enqueue(track('5'), 'exhigh'), false)
+  assert.equal(queue.contains(track('5'), 'standard'), false)
+  queue.enqueue(track('6'))
+  queue.togglePause()
+  queue.reset()
+  assert.deepEqual(stopped, [calls[0].options.taskId])
+  assert.equal(queue.waiting.value, 0)
+  assert.equal(queue.state.paused, false)
+  calls[0].result.resolve({ key: 'completed-before-lock' })
+  await wait()
+  assert.equal(calls.length, 1)
+  assert.deepEqual(queue.state.tasks, [])
+  assert.equal(queue.lastSaved.value, undefined)
+  assert.equal(queue.enqueue(track('7')), true)
+  assert.equal(calls[1].item.catalog.id, '7')
+  calls[1].result.reject(new Error('后台下载失败'))
+  await wait()
+  assert.equal(queue.lastFailure.value.message, '后台下载失败')
+})

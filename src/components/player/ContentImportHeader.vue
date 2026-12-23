@@ -1,13 +1,17 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import PlayerTabs from '@/components/player/PlayerTabs.vue'
+import { downloadAccess } from '@/services/player/download-access'
 
 defineProps<{ title: string }>()
 
-const options = [
+const options = computed(() => [
   { label: '平台对接', value: 'connect' },
   { label: '本地曲目', value: 'upload' },
-  { label: '下载管理', value: 'downloads' },
-]
+  ...(downloadAccess.allowed
+    ? [{ label: '下载管理', value: 'downloads' }]
+    : []),
+])
 
 // 用方向键定位分类，按 Enter 或空格确认后再加载对应页面。
 function focusTab(event: KeyboardEvent): void {

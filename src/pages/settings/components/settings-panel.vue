@@ -15,6 +15,7 @@ import { playbackQualityKeys, playbackQualityOptions } from '@/constants/music'
 import { platformNames } from '@/services/player/catalog'
 import PlayerTabs from '@/components/player/PlayerTabs.vue'
 import DeferredSettingsPanel from '@/pages/settings/components/deferred-settings-panel.vue'
+import DownloadAccess from '@/pages/settings/components/download-access.vue'
 import AppUpdatePanel from '@/pages/settings/components/app-update-panel.vue'
 import GlobalShortcutsPanel from '@/pages/settings/components/global-shortcuts-panel.vue'
 import { computed, reactive, toRefs, useId, useTemplateRef } from 'vue'
@@ -875,11 +876,8 @@ function pickBannerCharacter(value: string): void {
                 />Mirai Player</b
               ><span>{{ appInfo.description }}</span>
             </div>
-            <span
-              class="about-val flex-none text-right font-mono text-[11.5px] font-bold opacity-[.72]"
-              :aria-label="'版本 ' + appInfo.version"
-              >v{{ appInfo.version }}</span
-            >
+            <!-- 桌面设置窗在版本号上接收连续操作，授权独立于设置草稿。 -->
+            <DownloadAccess />
           </div>
           <div
             class="set-row flex flex-wrap items-center gap-[14px] p-[12px_0]"

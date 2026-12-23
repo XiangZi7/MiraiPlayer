@@ -120,18 +120,34 @@ pnpm tauri build --debug --no-bundle
 - EQ 应用后接入真实 Web Audio 图，参数用 20–80ms 斜坡平滑。自动余量根据相邻滤波器的叠加响应估算并降低前级，不是砖墙 Limiter 或硬件校准。无 CORS、音频权限/Context 失败时明确报告并保持原声，不伪造 EQ 生效；只有一个活动媒体时钟。
 - 主窗口缓存已应用偏好、音量、静音、稳定曲目键、队列、收藏、最近播放和公开曲目元数据。恢复位置但不自动播放；设置窗口未应用草稿不覆盖缓存。临时音频 URL、Cookie/token 不进入偏好文件，Windows 的网易云设备授权由系统凭据管理器保管。
 - 桌面版可选择/打开缓存与下载目录，目录先作为草稿、应用/保存后生效。配置落盘，切换目录不迁移或删除旧文件。清理只处理带所有权标记的应用专有音频缓存子目录，不递归删除用户选的目录，也不删除下载、歌单、账号或 EQ。
-- 下载页面不再显示固定演示任务与完成统计。可下载当前真实平台歌曲，先检查权限再通过后端音频路由获取、校验音频类型/文件头/长度，原子写入且不覆盖既有文件。单次串行、512MiB/180秒预算；已知试听明确标记，旧后端未确认最终范围/音质时保守标记 unknown，不回显请求音质冒充实际音质。
+- 下载默认关闭。设置窗直接调用原生命令验证口令，不经过设置快照。Windows 凭据管理器按应用标识和服务地址独立存储授权，其他平台仅在当前进程保留。授权最长 30 天，锁定、改密或停用后不得发起新下载。此授权与音乐账号无关，知道口令的人都可以授权设备。
+- 桌面端使用编译时的 `VITE_APP_BASE_API`，只接受 HTTPS 或回环 HTTP。服务端须先支持 `/api/v1/downloads` 并在对应的数据库中启用下载。没有凭据或授权被拒绝时，下载任务不能回退到公开播放路由。公开播放仍然可用，该限制不控制旧版或第三方客户端对播放音频的使用。
+- 歌曲列表、队列和下载管理共用串行队列。原生端校验音频类型、文件头和长度后原子写入，不覆盖既有文件。单次限制为 512 MiB 和 180 秒。试听与范围未知的文件保留标记，实际音质以服务端响应为准。
 
 桌面端对符合条件的整曲音源使用持久缓存。浏览器可验证歌词缓存和在线播放，原生音频缓存、目录与下载在桌面端验收。[下载、缓存与本机数据](storage.md)
 
 - `node --test scripts/playback-cache.test.mjs` 模拟音频服务和 Tauri 调用，验证点播、缓存命中、授权变化、EQ 路径和读取失败回退。
 - `node scripts/lyrics-cache.browser.mjs` 用同一独立测试配置重启 Chromium，验证歌词实际落盘、到期、容量与请求取消。
-- `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib storage::playback_cache::tests` 检查 Rust 文件和媒体响应逻辑。桌面实测可从「设置 → 缓存与下载」查看占用，重启后用同一曲目验证命中与进度拖动。
+- `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib storage::playback_cache::tests` 检查 Rust 文件和媒体响应逻辑。桌面实测可从「设置 → 缓存」查看占用，重启后用同一曲目验证命中与进度拖动。
+- `node scripts/library-playlists.browser.mjs --download-only` 在真实 Chromium 中模拟原生命令，验证设置解锁与锁定、双材质、键盘操作、未授权路由、队列、下载进度和取消。用 `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib storage::download` 在回环服务上检查授权及文件处理。
+- `node scripts/download-access.native.mjs` 使用隔离的 Windows 应用标识、原生主窗与设置窗、临时目录和模拟服务，检查命令来源限制、凭据管理器、音频写入与本机锁定。测试无需真实下载口令。
 - `node scripts/playback-cache.native.mjs` 使用带真实原生命令的独立 Windows WebView2，首次从公开接口缓存一首明确许可的整曲，重启后恢复所选目录，并读取 Range、解码和拖动。首次运行需要联网。
 - `node scripts/global-shortcuts.native.mjs` 验证原生注册成功后，独立窗口收到 `WM_HOTKEY` 并将播放／暂停事件发给最小化 WebView2。物理按键到系统消息的链路仍待在交互式 Windows 实机上验收。
 - `node scripts/single-instance.native.mjs` 用两种真实的 Windows 启动模式检查并行运行、配置路径隔离，以及同类重复启动恢复已有的最小化窗口。桌面开发版应用标识带 `.dev`，正式版沿用原标识。开发版首次使用自己的默认下载目录 `MiraiPlayer Dev`。
 
-这些原生检查共用 `.tmp` 内的 Cargo 构建缓存，请顺序运行。每次使用专属应用标识和独立 WebView 数据目录。缓存、下载及测试二进制均在 `.tmp`，缓存检查的初始目录配置写入专属测试标识的 Windows 应用数据目录。已安装应用的配置、账号和歌单不参与测试。
+这些原生检查共用 `.tmp` 内的 Cargo 构建缓存，请顺序运行。每次使用专属应用标识和独立 WebView 数据目录。缓存、下载及测试二进制均在 `.tmp`，缓存与下载检查的初始目录配置写入专属测试标识的 Windows 应用数据目录。已安装应用的配置、账号和歌单不参与测试。
+
+若 Windows MSVC 下的 Rust 测试程序启动时报 `0xc0000139`，并确认缺少 `TaskDialogIndirect`，可仅在本次 PowerShell 测试期间为测试程序嵌入 Common Controls v6 清单。单独指定本包的调试信息级别可以避免复用旧测试程序。
+
+```powershell
+$previousLink = $env:_LINK_
+try {
+  $env:_LINK_ = "$previousLink /MANIFEST:EMBED /MANIFESTDEPENDENCY:`"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'`""
+  cargo test --locked --manifest-path src-tauri/Cargo.toml --config 'profile.test.package.miraiplayer.debug=1' --lib
+} finally {
+  $env:_LINK_ = $previousLink
+}
+```
 
 睡眠定时应用后计时，到期暂停当前曲目并取消待播。浏览器回归使用 `node scripts/sleep-timer.browser.mjs`。本机 WAV 解码、拖动和恢复使用 `node scripts/library-playlists.browser.mjs --local-only`，原生文件选择和媒体票据由 IPC 夹具提供。带 ReplayGain 和峰值标签的 FLAC 音量标准化使用 `--replay-gain-only` 验证实际响度。下载队列回归使用 `node --test scripts/download-queue.test.mjs`。断点续传等续验内容记录在路线图。[功能路线图](ROADMAP.md)
 

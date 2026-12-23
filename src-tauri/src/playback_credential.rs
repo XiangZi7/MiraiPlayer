@@ -24,7 +24,7 @@ pub fn read_playback_credential(
 ) -> Result<Option<PlaybackCredential>, String> {
     let target = credential_target(&window, &server)?;
     #[cfg(windows)]
-    return vault::read(&target);
+    return crate::credential_vault::read(&target);
     #[cfg(not(windows))]
     {
         let _ = target;
@@ -41,93 +41,25 @@ pub fn write_playback_credential(
 ) -> Result<(), String> {
     let target = credential_target(&window, &server)?;
     #[cfg(windows)]
-    return vault::write(&target, credential.as_ref());
+    {
+        if let Some(credential) = &credential {
+            if credential.user_id.is_empty()
+                || credential.user_id.len() > 20
+                || !credential.user_id.bytes().all(|c| c.is_ascii_digit())
+                || credential.token.len() != 43
+                || !credential
+                    .token
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+            {
+                return Err("播放授权格式无效".into());
+            }
+        }
+        return crate::credential_vault::write(&target, credential.as_ref());
+    }
     #[cfg(not(windows))]
     {
         let _ = (target, credential);
         Err("当前系统不支持保存桌面播放授权".into())
-    }
-}
-
-#[cfg(windows)]
-mod vault {
-    use super::PlaybackCredential;
-    use windows_sys::Win32::{
-        Foundation::{ERROR_NOT_FOUND, GetLastError},
-        Security::Credentials::{
-            CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW, CredFree,
-            CredReadW, CredWriteW,
-        },
-    };
-
-    // 复制凭据内容后立即归还 Windows 分配的缓冲区，不输出原始数据。
-    pub(super) fn read(target: &str) -> Result<Option<PlaybackCredential>, String> {
-        let target: Vec<u16> = target.encode_utf16().chain([0]).collect();
-        let mut ptr = std::ptr::null_mut();
-        unsafe {
-            if CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut ptr) == 0 {
-                return if GetLastError() == ERROR_NOT_FOUND {
-                    Ok(None)
-                } else {
-                    Err("读取 Windows 凭据管理器失败".into())
-                };
-            }
-            let item = &*ptr;
-            let result = if item.CredentialBlob.is_null() || item.CredentialBlobSize > 2560 {
-                Err("保存的播放授权无效".into())
-            } else {
-                serde_json::from_slice(std::slice::from_raw_parts(
-                    item.CredentialBlob,
-                    item.CredentialBlobSize as usize,
-                ))
-                .map(Some)
-                .map_err(|_| "保存的播放授权无效".into())
-            };
-            CredFree(ptr.cast());
-            result
-        }
-    }
-
-    // 凭据由当前 Windows 用户保管，只在本机保存。
-    pub(super) fn write(
-        target: &str,
-        credential: Option<&PlaybackCredential>,
-    ) -> Result<(), String> {
-        let mut target: Vec<u16> = target.encode_utf16().chain([0]).collect();
-        let Some(credential) = credential else {
-            return unsafe {
-                if CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) != 0
-                    || GetLastError() == ERROR_NOT_FOUND
-                {
-                    Ok(())
-                } else {
-                    Err("移除 Windows 播放凭据失败".into())
-                }
-            };
-        };
-        if credential.user_id.is_empty()
-            || credential.user_id.len() > 20
-            || !credential.user_id.bytes().all(|c| c.is_ascii_digit())
-            || credential.token.len() != 43
-            || !credential
-                .token
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
-        {
-            return Err("播放授权格式无效".into());
-        }
-        let mut blob = serde_json::to_vec(credential).map_err(|_| "播放授权格式无效")?;
-        let item = CREDENTIALW {
-            Type: CRED_TYPE_GENERIC,
-            TargetName: target.as_mut_ptr(),
-            CredentialBlobSize: blob.len() as u32,
-            CredentialBlob: blob.as_mut_ptr(),
-            Persist: CRED_PERSIST_LOCAL_MACHINE,
-            ..Default::default()
-        };
-        if unsafe { CredWriteW(&item, 0) } == 0 {
-            return Err("保存 Windows 播放凭据失败".into());
-        }
-        Ok(())
     }
 }

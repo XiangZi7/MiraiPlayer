@@ -220,7 +220,7 @@ impl CacheInput {
 }
 
 // 与前端保持相同的构建环境变量和默认后端。
-fn configured_backend() -> &'static str {
+pub(super) fn configured_backend() -> &'static str {
     option_env!("VITE_APP_BASE_API")
         .filter(|value| !value.is_empty())
         .unwrap_or(DEFAULT_BACKEND_ORIGIN)

@@ -14,6 +14,7 @@ import { renderSVG } from 'uqr'
 // --fullscreen-header-only 检查全屏顶栏和舞台切换，MIRAI_CAPTURE_MULTISELECT=1 保存宽窄截图。
 // --sidebar-order-only 检查侧栏歌单混排，MIRAI_CAPTURE_MULTISELECT=1 保存两种材质下的默认与悬停截图。
 // --content-import-ui-only 检查本地曲目与下载管理，MIRAI_CAPTURE_CONTENT_IMPORT=1 会保存页面截图。
+// --download-only 同一浏览器进程覆盖独立设置窗验证、下载菜单、队列与锁定。
 // MIRAI_TEST_BROWSER 可指定 Chromium 浏览器，MIRAI_TEST_OUTPUT_DIR 可指定截图目录。
 // MIRAI_TEST_ISOLATED=1 时在临时端口运行，避免开发服务器的热更新干扰验证。
 const platforms = { netease: '网易云音乐', kugou: '酷狗音乐', kuwo: '酷我音乐' }
@@ -434,7 +435,8 @@ function installReplayGainProbe() {
   }
 }
 
-function installLocalAudioIpc(format = 'wav', transition = false) {
+// 真实浏览器只使用隔离的本机文件与授权回调，既不接触系统凭据也不提交真实口令。
+function installLocalAudioIpc(format = 'wav', transition = false, mode = 'local') {
   const track = { id: 'a'.repeat(32), title: '本机测试 ' + format.toUpperCase(), artist: null, album: null, fileName: 'test.' + format,
     format, bytes: 480044, available: true, status: null }
   const current = () => ({ ...track, available: !sessionStorage.getItem('test-local-moved'),
@@ -448,12 +450,12 @@ function installLocalAudioIpc(format = 'wav', transition = false) {
   const callbacks = new Map()
   let callbackId = 0
   window.isTauri = true
-  window.localAudioIpc = { opens: [], picks: [], localReads: 0, downloads: [], downloadReads: 0, storageOpens: [],
+  const label = mode === 'download-settings' ? 'settings' : 'main'
+  window.localAudioIpc = { allowed: mode === 'local', attempts: 0, opens: [], picks: [], localReads: 0, downloads: [], downloadReads: 0, storageOpens: [],
     relocations: [], mediaUpdates: [], emptyDownloads: false, cancelRelocation: true, moveBeforeNextOpen: false }
   window.__TAURI_INTERNALS__ = {
-    metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
+    metadata: { currentWindow: { label }, currentWebview: { label } },
     transformCallback(callback) {
-      if (format !== 'flac' && !transition) return 1
       callbacks.set(++callbackId, callback)
       return callbackId
     },
@@ -463,6 +465,13 @@ function installLocalAudioIpc(format = 'wav', transition = false) {
     },
     async invoke(command, args) {
       if (command === 'plugin:event|listen') {
+        if (args.event === 'download-access-changed')
+          window.localAudioIpc.accessChanged = payload => callbacks.get(args.handler)?.({ payload })
+        if (args.event === 'settings-snapshot')
+          window.localAudioIpc.publish = () => callbacks.get(args.handler)?.({ payload: {
+            settings: { ...JSON.parse(localStorage.getItem('miraiMusic.preferences.v1')).settings, output: '' },
+            npOpen: false, track: { cover: '', title: '测试歌曲', artist: '测试歌手' },
+          } })
         if ((format === 'flac' || transition) && args.event === 'settings-change') {
           window.localAudioIpc.setNormalize = value => callbacks.get(args.handler)?.({
             payload: { kind: 'setting', key: 'normalize', value },
@@ -472,6 +481,24 @@ function installLocalAudioIpc(format = 'wav', transition = false) {
           })
         }
         return args.handler
+      }
+      if (command === 'plugin:event|emit_to' && args.event === 'settings-ready') window.localAudioIpc.publish()
+      if (command === 'download_access_status') return window.localAudioIpc.allowed
+      if (command === 'get_storage_info') return {
+        supported: true, cacheDirectory: 'cache', downloadDirectory: 'saved', audioCacheDirectory: 'cache',
+        cacheBytes: 0, cacheFiles: 0, downloadBytes: 1024, downloadCount: 1,
+      }
+      if (command === 'unlock_downloads' || command === 'lock_downloads') {
+        if (label !== 'settings') throw new Error('仅允许设置窗口验证')
+        const unlocking = command === 'unlock_downloads'
+        if (unlocking) {
+          window.localAudioIpc.attempts++
+          if (args.passphrase !== 'only-for-browser-fixture') throw '口令不正确。'
+          await new Promise(resolve => { window.localAudioIpc.finishUnlock = resolve })
+        }
+        window.localAudioIpc.allowed = unlocking
+        window.localAudioIpc.accessChanged(unlocking)
+        return null
       }
       if (command === 'list_local_audio_tracks') {
         window.localAudioIpc.localReads++
@@ -504,6 +531,7 @@ function installLocalAudioIpc(format = 'wav', transition = false) {
         return null
       }
       if (command === 'download_catalog_track') {
+        if (!window.localAudioIpc.allowed) throw '仅允许已授权的设备下载。'
         const ticket = Promise.withResolvers()
         window.localAudioIpc.downloads.push({ id: args.taskId, ticket, input: args.input })
         args.onProgress.onmessage({ receivedBytes: 0, totalBytes: null })
@@ -825,6 +853,7 @@ async function open(width, height, theme, profiles, imports = [playlist('kuwo', 
     source: source + (native.startsWith('local-replaygain')
       ? `\n(${installLocalAudioIpc})('flac');\n(${installReplayGainProbe})()`
       : native === 'local-transition' ? `\n(${installLocalAudioIpc})('wav', true);\n(${installLocalTransitionProbe})()`
+        : native.startsWith('download-') ? `\n(${installLocalAudioIpc})('wav', false, ${JSON.stringify(native)})`
         : native === 'catalog-accounts' ? `\n(${installCatalogAccountIpc})(${JSON.stringify(testQrCode)})`
           : native === 'playback' ? `\n(${installPlaybackIpc})()`
             : native ? '\n(' + (native === 'local' ? installLocalAudioIpc : installKugouPlaylistIpc).toString() + ')()' : ''),
@@ -833,7 +862,7 @@ async function open(width, height, theme, profiles, imports = [playlist('kuwo', 
   function navigate(path) {
     return call('Page.navigate', { url: origin + '/#' + path })
   }
-  await navigate('/')
+  await navigate(native === 'download-settings' ? '/settings' : '/')
 
   // 页面断言使用已挂载的真实应用，测试点击通过浏览器输入协议派发。
   async function evaluate(expression) {
@@ -1282,7 +1311,11 @@ try {
   else if (process.argv.includes('--account-library-only')) await checkAccountLibrary()
   else if (process.argv.includes('--account-menu-only')) await checkAvatarLogout()
   else if (process.argv.includes('--content-import-ui-only')) await checkContentImportUi()
-  else if (process.argv.includes('--download-only')) await checkDownloadQueue()
+  else if (process.argv.includes('--download-only')) {
+    await checkDownloadAccess()
+    await checkDownloadQueue()
+    await checkContentImportUi()
+  }
   else if (process.argv.includes('--library-playlists-only')) {
     await checkLibraryPlaylists()
     await checkLibraryMultiSelect()
@@ -1313,6 +1346,7 @@ try {
       await checkLocalTransition()
       await checkReplayGain()
       await checkContentImportUi()
+      await checkDownloadAccess()
       await checkDownloadQueue()
       await checkLanguage()
       await checkTooltips()
@@ -3131,10 +3165,8 @@ async function checkContentImportUi() {
   await web.wait('快速收起和展开后保留最后一次操作与键盘焦点', `${manualTitle}?.getClientRects().length &&
     ${manualToggle}.getAttribute('aria-expanded') === 'true' && document.activeElement === ${manualToggle}`)
   await web.navigate('/downloads')
-  await web.wait('浏览器下载页明确提示桌面端能力', `${downloadEmpty}?.textContent.includes('仅桌面端支持下载')`)
-  assert.equal(await web.evaluate(`!!(${control('刷新记录', downloads)})`), false)
-  await web.click(control('查看本地曲目', downloadEmpty))
-  await web.wait('网页下载空态提供可用的本地播放入口', `!!${localEmpty} && !!${importCard}`)
+  await web.wait('网页版无下载入口，旧地址仍能访问本地播放', `location.hash === '#/upload' && !${tab('downloads')} &&
+    !${downloads} && !!${localEmpty} && !!${importCard}`)
   console.log('通过本地曲目和下载管理双玻璃材质、窄窗操作、空态、键盘切换和减少动效')
 }
 
@@ -3258,8 +3290,7 @@ async function checkBrowserLocalAudio() {
   await page.wait('下一首进入同一播放器并释放前一地址', `(${second}).getAttribute('aria-current') === 'true' && ${media}?.src.startsWith('blob:') && ${media}.src !== ${JSON.stringify(source)} && ${media}.currentTime > 0.15`)
   assert.equal(await page.evaluate(`fetch(${JSON.stringify(source)}).then(() => false, () => true)`), true)
   await page.navigate('/downloads')
-  await page.wait('网页下载页无刷新空操作', `${select('[data-panel="downloads"]')}?.getClientRects().length`)
-  assert.equal(await page.evaluate(`!!(${control('刷新记录', select('[data-panel="downloads"]'))})`), false)
+  await page.wait('网页下载旧地址回到本地曲目', `location.hash === '#/upload' && !${select('[data-panel="downloads"]')}`)
   await page.navigate('/upload')
   await page.wait('路由往返保持本机曲库和当前会话播放', `!!(${second}) && ${media}?.currentTime > 0.15`)
   assert.equal(await page.evaluate(`!/blob:|local:browser-|网页第一首|网页子目录/.test(${saved})`), true)
@@ -3551,6 +3582,93 @@ async function checkLanguage() {
   await page.wait('重载恢复语言并保留本机曲库', `document.documentElement.lang === 'en' &&
     ${homeTitle}?.textContent.trim() === 'Home' && document.body.innerText.includes('本地导入样本')`)
   console.log('通过语言切换、取消草稿、保存和重载后保持本机曲库')
+}
+
+// 同一浏览器中用隔离上下文验证设置窗的键盘/鼠标入口及主窗的权限收回。
+async function checkDownloadAccess() {
+  const version = select('[data-about-version]')
+  const modal = select('[data-download-access][open]')
+  const input = select('#download-passphrase')
+  const submit = select('[data-download-access-submit]')
+  const about = select('[data-slide-value="about"]')
+  const storage = select('[data-slide-value="storage"]')
+  const action = select('.context-menu:not(.context-menu-leave-active) [data-action="download"]')
+  const materials = []
+  for (const theme of ['frosted', 'liquid']) {
+    const settings = await open(720, 550, theme, {}, [], 'download-settings')
+    if (theme === 'liquid') await settings.reduceMotion()
+    await settings.click(storage)
+    await settings.wait('未授权时只显示缓存设置', `document.body.innerText.includes('音频缓存目录') &&
+      !document.body.innerText.includes('下载保存目录') && !document.body.innerText.includes('下载音质')`)
+    await settings.click(about)
+    await settings.click(version)
+    for (let i = 0; i < 3; i++) await settings.key('Enter')
+    assert.equal(await settings.evaluate(`!!${modal}`), false)
+    await settings.key('Enter')
+    await settings.wait('第 5 次打开授权框并聚焦口令', `!!${modal} && document.activeElement === ${input}`)
+    materials.push(await settings.evaluate(`getComputedStyle(${modal}).backdropFilter`))
+    if (theme === 'liquid') assert.equal(await settings.evaluate(`${modal}.getAnimations().length`), 0)
+    if (process.env.MIRAI_CAPTURE_CONTENT_IMPORT === '1')
+      await settings.screenshot('access-' + theme, `!!${modal}`)
+    await settings.evaluate(`${input}.value = 'cancel-me'`)
+    await settings.key('Escape')
+    await settings.wait('取消后清空输入并恢复版本号焦点', `!${modal} && !${input}?.value && document.activeElement === ${version}`)
+    for (let i = 0; i < 5; i++) await settings.key('Enter')
+    await settings.wait('允许再次打开', `!!${modal} && document.activeElement === ${input}`)
+    await settings.evaluate(`${input}.value = 'incorrect-fixture'`)
+    await settings.key('Enter')
+    await settings.wait('错误口令留在弹窗中并清空输入', `window.localAudioIpc.attempts === 1 &&
+      document.activeElement === ${input} && !${input}.value && document.body.innerText.includes('口令不正确')`)
+    await settings.evaluate(`${input}.value = 'only-for-browser-fixture'`)
+    await settings.key('Enter')
+    await settings.key('Enter')
+    await settings.key('Escape')
+    await settings.wait('验证期间拒绝重复提交，不泄漏输入', `!!window.localAudioIpc.finishUnlock && !!${modal} &&
+      window.localAudioIpc.attempts === 2 && ${submit}.disabled && !${input}.value &&
+      !JSON.stringify(localStorage).includes('only-for-browser-fixture')`)
+    await settings.evaluate('window.localAudioIpc.finishUnlock()')
+    await settings.wait('授权后关闭并显示下载设置', `!${modal} && ${storage}.innerText.includes('缓存与下载')`)
+    await settings.click(storage)
+    await settings.wait('授权后可配置下载目录和音质', "document.body.innerText.includes('下载保存目录') && document.body.innerText.includes('网易云音乐下载音质')")
+    await settings.click(about)
+    for (let i = 0; i < 5; i++) await settings.click(version)
+    await settings.wait('已解锁时提供锁定确认', `!!${modal} && !${input} && ${submit}.innerText.includes('锁定')`)
+    await settings.click(submit)
+    await settings.wait('锁定本设备立即生效', `!${modal} && !window.localAudioIpc.allowed && ${storage}.innerText.trim() === '缓存'`)
+  }
+  assert.notEqual(materials[0], materials[1])
+  const page = await open(980, 710, 'liquid', {}, [
+    playlist('netease', '80191', '当前曲目'), playlist('netease', '80192', '指定曲目'),
+  ], 'download-locked')
+  await page.navigate('/downloads')
+  await page.wait('未授权拒绝旧地址及页签', `location.hash === '#/upload' && !!${select('[data-content-import-tabs]')} &&
+    !${select('[data-slide-value="downloads"]')} && !window.localAudioIpc.downloadReads`)
+  await page.navigate('/library')
+  const more = control('《歌曲 指定曲目》的更多操作')
+  await page.click(control('播放《歌曲 当前曲目》'))
+  await page.evaluate('window.localAudioIpc.accessChanged(true)')
+  await page.click(more)
+  await page.wait('事件本身不能授予权限', `!!${select('[data-action="play-next"]')} && !${action}`)
+  await page.key('Escape')
+  await page.evaluate('window.localAudioIpc.allowed = true; window.localAudioIpc.accessChanged(true)')
+  await page.click(more)
+  await page.click(action)
+  await page.wait('菜单下载指定曲目，不切歌且不向原生传入服务地址', `window.localAudioIpc.downloads.length === 1 &&
+    window.localAudioIpc.downloads[0].input.id === '801921' && window.localAudioIpc.downloads[0].input.quality === 'exhigh' &&
+    !('apiBaseUrl' in window.localAudioIpc.downloads[0].input) && (${control('播放《歌曲 当前曲目》')})?.getAttribute('aria-current') === 'true'`)
+  await page.click(more)
+  await page.wait('同一档位不重复提交', `${action}?.disabled`)
+  await page.key('Escape')
+  await page.click(select('[data-bottom-queue-toggle]'))
+  await page.click(select('.main-queue [data-queue-more]'))
+  await page.wait('播放队列使用相同下载菜单', `!!${action}`)
+  await page.key('Escape')
+  await page.key('Escape')
+  await page.navigate('/downloads')
+  await page.wait('下载管理与歌曲菜单共用任务', `!!${select('[data-download-phase="running"]')}`)
+  await page.evaluate('window.localAudioIpc.allowed = false; window.localAudioIpc.accessChanged(false)')
+  await page.wait('撤销后离开下载管理并隐藏旧入口', `location.hash === '#/upload' && !${select('[data-slide-value="downloads"]')}`)
+  console.log('通过口令验证、双材质、权限收回、指定曲目与队列快捷操作')
 }
 
 // 使用原生回调夹具验证实际下载按钮、字节进度与取消后的任务行。

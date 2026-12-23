@@ -6,6 +6,11 @@ import {
   type DownloadProgress,
 } from '@/services/storage'
 import { catalogPlaybackKey } from '@/services/player/preferences'
+import {
+  isLinkedMusicPlatform,
+  normalizeDownloadQuality,
+} from '@/constants/music'
+import { downloadAccess } from '@/services/player/download-access'
 import type { SourceTrack } from '@/types/prototype'
 
 type DownloadPhase =
@@ -37,6 +42,26 @@ interface RunningDownload {
   cancelling?: Promise<boolean>
 }
 
+// 只接受已授权设备上有真实编号、资料可用的在线歌曲。
+export function canDownloadTrack(track?: SourceTrack): boolean {
+  return Boolean(
+    downloadAccess.allowed &&
+    track?.catalog?.id &&
+    !track.catalog.metadataUnavailable &&
+    isLinkedMusicPlatform(track.catalog.platform)
+  )
+}
+
+// 歌曲菜单与下载页共用当前已应用的音质偏好，其他平台沿用默认音质。
+export function requestedDownloadQuality(
+  track: SourceTrack | undefined,
+  preference: string
+): string | undefined {
+  return track?.catalog?.platform === 'netease'
+    ? normalizeDownloadQuality(preference)
+    : undefined
+}
+
 // 所有下载页面共用串行任务，切换路由不会丢弃正在写入的文件。
 export function createDownloadQueue(
   download = downloadCatalogTrack,
@@ -49,6 +74,8 @@ export function createDownloadQueue(
     paused: false,
   })
   const lastSaved = shallowRef<DownloadedTrack>()
+  // 以本次任务标识区分重复失败，供下载页之外的菜单显示反馈。
+  const lastFailure = shallowRef<{ taskId: string; message: string }>()
   const waiting = computed(
     () => state.tasks.filter(task => task.phase === 'queued').length
   )
@@ -93,37 +120,45 @@ export function createDownloadQueue(
           if (current === run) update(item, progress)
         },
       })
-      lastSaved.value = result
+      if (state.tasks.includes(item)) lastSaved.value = result
       state.tasks = state.tasks.filter(task => task.id !== item.id)
     } catch (error) {
       const cancelled = await run.cancelling
       item.phase = cancelled ? 'cancelled' : 'failed'
-      if (!cancelled)
+      if (!cancelled) {
         item.error = error instanceof Error ? error.message : String(error)
+        if (state.tasks.includes(item))
+          lastFailure.value = { taskId: run.taskId, message: item.error }
+      }
     } finally {
       current = undefined
       void runNext()
     }
   }
 
-  // 保存点击当时的来源和音质，阻止重复提交仍在执行的同一曲目。
-  function enqueue(track: SourceTrack, quality?: string): void {
-    const catalog = track.catalog
-    if (!catalog) return
+  // 各入口用同一资源标识判断按钮是否已被队列占用。
+  function contains(track?: SourceTrack, quality?: string): boolean {
+    const catalog = track?.catalog
+    if (!catalog) return false
     const resource = catalogPlaybackKey(catalog) + ':' + (quality ?? 'auto')
-    if (
-      state.tasks.some(
-        task =>
-          task.resource === resource &&
-          task.phase !== 'cancelled' &&
-          task.phase !== 'failed'
-      )
+    return state.tasks.some(
+      task =>
+        task.resource === resource &&
+        task.phase !== 'cancelled' &&
+        task.phase !== 'failed'
     )
-      return
+  }
+
+  // 保存点击当时的来源和音质，只有实际入队才向菜单报告成功。
+  function enqueue(track: SourceTrack, quality?: string): boolean {
+    const catalog = track.catalog
+    if (!catalog || contains(track, quality)) return false
+    const resource = catalogPlaybackKey(catalog) + ':' + (quality ?? 'auto')
     const existing = state.tasks.find(task => task.resource === resource)
     if (existing) {
+      existing.track = { ...track, catalog: { ...catalog } }
       retry(existing)
-      return
+      return true
     }
     state.tasks.push({
       id: crypto.randomUUID(),
@@ -137,6 +172,17 @@ export function createDownloadQueue(
       error: '',
     })
     void runNext()
+    return true
+  }
+
+  // 权限收回后丢弃等待项并停止当前请求，重新解锁也不自动接续旧任务。
+  function reset(): void {
+    const active = current?.item
+    state.tasks = []
+    state.paused = false
+    lastSaved.value = undefined
+    lastFailure.value = undefined
+    if (active) void cancelTask(active)
   }
 
   // 取消等待中的任务无需访问上游，活动任务只有原生确认后才显示已取消。
@@ -196,8 +242,11 @@ export function createDownloadQueue(
   return {
     state,
     lastSaved,
+    lastFailure,
     waiting,
+    contains,
     enqueue,
+    reset,
     cancelTask,
     retry,
     togglePause,
