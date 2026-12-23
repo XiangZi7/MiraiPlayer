@@ -991,12 +991,6 @@ const dust = [
   opacity: 0.85;
   cursor: default;
 }
-@font-face {
-  font-family: 'Ma Shan Zheng';
-  src: url('/fonts/ma-shan-zheng.woff2') format('woff2');
-  font-weight: 400;
-  font-display: swap;
-}
 
 /* 左右等宽，显示罗马音或切换天气时，主题按钮的位置保持不变。 */
 .fs-top {
@@ -1293,7 +1287,7 @@ const dust = [
   --lyric-unsung: rgb(255 228 200 / 46%);
 }
 .fs[data-lyric-theme='ink'] .fs-lyrics:not(.lyrics-unavailable) :deep(.fl-o) {
-  font-family: 'Ma Shan Zheng', 'KaiTi', 'Segoe Print', sans-serif;
+  font-family: 'LXGW WenKai GB Screen', var(--font-sans);
   font-weight: 400;
   line-height: 1.38;
   letter-spacing: 0.015em;
@@ -1362,8 +1356,9 @@ const dust = [
 .fs[data-lyric-theme='cinema']
   .fs-lyrics:not(.lyrics-unavailable)
   :deep(.fl-o) {
+  font-family: var(--font-serif);
   font-size: clamp(23px, 3.8vw, 56px);
-  letter-spacing: -0.04em;
+  letter-spacing: -0.01em;
   text-wrap: balance;
 }
 

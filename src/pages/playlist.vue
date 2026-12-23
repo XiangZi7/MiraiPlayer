@@ -200,16 +200,19 @@ async function movePlaylistTrack(
       @play="playAll"
       @shuffle="playShuffled"
     >
-      <template #sync-status>
+      <template #actions>
         <!-- 歌单详情：窄窗隐藏侧栏后，仍可移除当前导入的本机副本。 -->
         <BaseButton
           v-if="importedPlaylist && requestPlaylistRemoval"
-          class="imp-pick inline-flex min-h-9.5 items-center gap-1.5 rounded-full px-3 text-xs leading-5 font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85 [&>svg]:size-4"
+          class="hover:text-rose-200 focus-visible:text-rose-200"
           icon="trash-2"
+          :aria-label="t('playlist.remove')"
+          :data-tooltip="t('playlist.remove')"
           aria-haspopup="dialog"
           @click="requestPlaylistRemoval(openId)"
-          >{{ t('playlist.remove') }}</BaseButton
-        >
+        />
+      </template>
+      <template #sync-status>
         <span
           v-if="sync.pending || sync.error"
           role="status"

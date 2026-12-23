@@ -1,4 +1,5 @@
 @import 'tailwindcss' source(none);
+@import './fonts.css';
 @import './theme.css';
 @import './player-effects.css';
 @source '../';

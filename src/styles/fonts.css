@@ -1,0 +1,48 @@
+/* 所有窗口共享本地字库，拉丁字体保留字重和光学尺寸轴。 */
+@import '@fontsource-variable/dm-sans/standard.css';
+@import '@fontsource-variable/fraunces/standard.css';
+@import '@fontsource-variable/fraunces/standard-italic.css';
+@import '@fontsource-variable/noto-serif-sc';
+@import '@fontsource-variable/geist-mono';
+
+/* 未来荧黑按真实的常规、中等和粗体字形匹配界面字重。 */
+@font-face {
+  font-family: 'Glow Sans SC';
+  src: url('/fonts/glow-sans-sc-regular.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Glow Sans SC';
+  src: url('/fonts/glow-sans-sc-medium.woff2') format('woff2');
+  font-weight: 600;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Glow Sans SC';
+  src: url('/fonts/glow-sans-sc-bold.woff2') format('woff2');
+  font-weight: 700 900;
+  font-display: swap;
+}
+
+/* 手书只在对应舞台使用，其他窗口无需加载这份字库。 */
+@font-face {
+  font-family: 'LXGW WenKai GB Screen';
+  src: url('/fonts/wenkai-gb-screen.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+
+/* DM Sans 的数字宽度不同，混排计数仅让数字复用 Geist Mono 的本地文件。 */
+@font-face {
+  font-family: 'Geist Digits';
+  src: url('@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+  unicode-range: U+0030-0039;
+}
+@layer base {
+  :where(.tabular-nums) {
+    font-family: 'Geist Digits', var(--font-sans);
+  }
+}

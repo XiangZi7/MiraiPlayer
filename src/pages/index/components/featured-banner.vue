@@ -493,15 +493,13 @@ function onPlay(): void {
   color: rgb(255 255 255 / 55%);
   text-transform: uppercase;
 }
-/* 大标题对齐参照 hero：约 40px 无衬线 800 粗的歌单名。参照里拉丁部分是斜体，中文歌单名
-   用伪斜体会糊字形，这里保持正体，只借它的字重与字号气质。 */
+/* 主打歌单沿用详情页的衬线标题，中英文都使用正体。 */
 .home-topbar .banner-content h2 {
   margin: 12px 0 0;
-  font-family: inherit;
   font-style: normal;
   font-size: clamp(34px, 4.6cqw, 44px);
-  font-weight: 800;
-  line-height: 1.15;
+  font-weight: 700;
+  line-height: 1.2;
   letter-spacing: 0.01em;
 }
 /* 摘要行对齐参照 hero 的 meta：14px、白 75%，与大标题拉开约 10px。 */

@@ -185,7 +185,7 @@ watch(
       />
       <div class="pl-info min-w-0">
         <div
-          class="pl-kicker flex items-center gap-2 font-mono text-[11px] font-bold tracking-[.08em] opacity-75"
+          class="pl-kicker flex items-center gap-2 text-[11px] leading-4 font-bold tracking-[.1em]"
         >
           <slot name="kicker">{{ t('playlist.kicker') }}</slot>
         </div>
@@ -206,40 +206,45 @@ watch(
           class="pl-actions mt-[14px] flex flex-wrap items-center gap-x-3 gap-y-2"
         >
           <BaseButton
-            class="banner-play inline-flex min-h-[38px] items-center gap-2 rounded-full border-none p-[9px_18px] text-[13px] font-extrabold"
+            class="banner-play inline-flex min-h-9.5 items-center gap-2 rounded-full border-none px-4.5 py-2 text-[13px] leading-5 font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85"
             icon="play"
             :disabled="!canPlayMatches"
             @click="emit('play', matches, !!keyword)"
           >
             {{ t(keyword ? 'playlist.playResults' : 'playlist.playAll') }}
           </BaseButton>
-          <span data-pl-meta>{{ meta }}</span>
-          <!-- 随机播放：幽灵小圆钮，排在歌曲数之后，打乱顺序后从第一首开始播。 -->
-          <BaseButton
-            class="pl-shuffle grid h-[38px] w-[38px] flex-none place-items-center rounded-full p-0"
-            :disabled="!playable"
-            icon="shuffle"
-            :aria-label="t('playlist.shuffle')"
-            :title="t('playlist.shuffleHint')"
-            @click="emit('shuffle')"
-          />
-          <!-- 评论入口使用当前歌单的独立编号，歌单加载后按平台能力显示。 -->
-          <BaseButton
-            v-if="canOpenComments"
-            class="pl-shuffle inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/80"
-            data-playlist-comments-trigger
-            aria-haspopup="dialog"
-            :aria-expanded="commentsOpen"
-            :aria-controls="
-              commentsOpen ? 'playlist-comments-panel' : undefined
-            "
-            icon="message-square-text"
-            @click="toggleComments"
+          <span
+            data-pl-meta
+            class="tabular-nums"
+            >{{ meta }}</span
           >
-            {{ t('playlist.comments') }}
-          </BaseButton>
+          <!-- 次要操作整组换行，窄窗下仍保持相同的按钮尺寸和焦点顺序。 -->
+          <div class="pl-tools flex items-center gap-2">
+            <BaseButton
+              :disabled="!playable"
+              icon="shuffle"
+              :aria-label="t('playlist.shuffle')"
+              :data-tooltip="t('playlist.shuffleHint')"
+              @click="emit('shuffle')"
+            />
+            <BaseButton
+              v-if="canOpenComments"
+              data-playlist-comments-trigger
+              aria-haspopup="dialog"
+              :aria-label="t('playlist.comments')"
+              :data-tooltip="t('playlist.comments')"
+              :aria-expanded="commentsOpen"
+              :aria-controls="
+                commentsOpen ? 'playlist-comments-panel' : undefined
+              "
+              icon="message-square-text"
+              @click="toggleComments"
+            />
+            <slot name="actions" />
+          </div>
           <slot name="sync-status" />
           <span
+            :class="{ 'sr-only': !keyword }"
             aria-live="polite"
             aria-atomic="true"
             >{{
@@ -254,7 +259,7 @@ watch(
         class="sortbar m-[16px_2px_2px] flex flex-wrap items-center gap-[9px]"
       >
         <span
-          class="sort-lab text-[11px] font-extrabold tracking-[.08em] opacity-[.65]"
+          class="sort-lab text-xs leading-4 font-medium tracking-[.04em] opacity-70"
           >{{ t('playlist.sortLabel') }}</span
         >
         <PlayerTabs
@@ -398,11 +403,10 @@ watch(
 .pl-info h3:focus {
   outline: none;
 }
-/* 歌曲数文案：与播放按钮同行，字重与透明度压低一档，主次分明。 */
 .pl-actions [data-pl-meta] {
-  font-size: 12.5px;
-  font-weight: 600;
-  opacity: 0.68;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
 }
 .banner-play:disabled {
   opacity: 0.45;
@@ -464,34 +468,50 @@ watch(
     margin-inline-start: 0;
   }
 }
-/* 随机播放幽灵圆钮：透明底细边，与实心播放全部拉开主次；悬停提亮、按下轻缩，150ms。 */
-.pl-shuffle {
+/* 随机、评论与页面传入的移除按钮共用同一组圆形操作。 */
+.pl-tools :deep(button) {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
   border: 1px solid rgb(255 255 255 / 22%);
-  background: rgb(255 255 255 / 6%);
-  color: inherit;
+  background-color: rgb(255 255 255 / 6%);
 }
-.pl-shuffle svg {
+.liquid-win .pl-tools :deep(button) {
+  border-color: rgb(255 255 255 / 34%);
+  background-image: linear-gradient(
+    160deg,
+    rgb(255 255 255 / 16%),
+    transparent
+  );
+  box-shadow: inset 0 1px rgb(255 255 255 / 32%);
+}
+.pl-tools :deep(svg) {
   width: 17px;
   height: 17px;
 }
-.pl-shuffle:disabled {
+.pl-tools :deep(button:disabled) {
   opacity: 0.45;
 }
-.pl-shuffle[aria-expanded='true'] {
-  background: rgb(255 255 255 / 15%);
+.pl-tools :deep(button:focus-visible) {
+  outline: 2px solid rgb(255 255 255 / 85%);
+  outline-offset: 2px;
+}
+.pl-tools :deep(button:enabled:hover),
+.pl-tools :deep(button[aria-expanded='true']) {
+  background-color: rgb(255 255 255 / 16%);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .pl-head-in .pl-shuffle {
+  .pl-head-in .pl-tools :deep(button) {
     transition:
-      filter 150ms ease,
+      background-color 150ms ease,
+      color 150ms ease,
       transform 150ms ease;
   }
-}
-.pl-shuffle:hover:not(:disabled) {
-  filter: brightness(1.25);
-}
-.pl-shuffle:active:not(:disabled) {
-  transform: scale(0.94);
+  .pl-head-in .pl-tools :deep(button:enabled:active) {
+    transform: scale(0.94);
+  }
 }
 /* 半调第二层：22px 蓝点与第一层错位，只在最右 40% 出现，给点田加一层色彩深度。 */
 .pl-head-dots-accent {
