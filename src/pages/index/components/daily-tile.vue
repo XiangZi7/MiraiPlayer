@@ -281,51 +281,66 @@ function onPlay(): void {
                 <path d="m9 5 7 7-7 7" />
               </svg>
             </BaseButton>
+            <!-- 账号推荐操作沿用次级按钮，只有平台声明且设备已授权时可见。 -->
+            <Transition
+              name="daily-fm"
+              :css="playerState.settings.motion"
+            >
+              <div
+                v-if="canPlayPrivateFm"
+                class="daily-fm-actions"
+                :class="{ 'daily-fm-static': !playerState.settings.motion }"
+              >
+                <BaseButton
+                  :icon="
+                    firstFmBatchLoading
+                      ? 'loader-circle'
+                      : playerState.radioOn
+                        ? 'square'
+                        : 'radio'
+                  "
+                  class="daily-ghost"
+                  :aria-label="
+                    playerState.radioOn ? undefined : t('privateFm.play')
+                  "
+                  :aria-busy="firstFmBatchLoading || undefined"
+                  :aria-disabled="firstFmBatchLoading || undefined"
+                  @click="togglePrivateFm"
+                >
+                  <template v-if="playerState.radioOn">{{
+                    t('privateFm.stop')
+                  }}</template>
+                  <template v-else>
+                    <span class="@max-[350px]:hidden">{{
+                      t('privateFm.play')
+                    }}</span>
+                    <span class="@min-[350px]:hidden">{{
+                      t('privateFm.short')
+                    }}</span>
+                  </template>
+                </BaseButton>
+                <Transition
+                  name="daily-fm"
+                  :css="playerState.settings.motion"
+                >
+                  <BaseButton
+                    v-if="playerState.radioOn"
+                    :icon="fmLoading ? 'loader-circle' : 'refresh-cw'"
+                    class="daily-ghost daily-fm-refresh"
+                    :aria-label="t('privateFm.refresh')"
+                    :title="t('privateFm.refresh')"
+                    :aria-busy="fmLoading || undefined"
+                    :aria-disabled="fmLoading || undefined"
+                    @click="playPrivateFm"
+                  >
+                    <span>{{ t('privateFm.refresh') }}</span>
+                  </BaseButton>
+                </Transition>
+              </div>
+            </Transition>
           </div>
         </div>
       </div>
-      <!-- 账号推荐操作沿用次级按钮，只有平台声明且设备已授权时可见。 -->
-      <Transition
-        name="daily-fm"
-        :css="playerState.settings.motion"
-      >
-        <div
-          v-if="canPlayPrivateFm"
-          class="daily-actions daily-fm-actions"
-          :class="{ 'daily-fm-static': !playerState.settings.motion }"
-        >
-          <BaseButton
-            :icon="
-              firstFmBatchLoading
-                ? 'loader-circle'
-                : playerState.radioOn
-                  ? 'square'
-                  : 'radio'
-            "
-            class="daily-ghost"
-            :aria-busy="firstFmBatchLoading || undefined"
-            :aria-disabled="firstFmBatchLoading || undefined"
-            @click="togglePrivateFm"
-          >
-            {{ t(playerState.radioOn ? 'privateFm.stop' : 'privateFm.play') }}
-          </BaseButton>
-          <Transition
-            name="daily-fm"
-            :css="playerState.settings.motion"
-          >
-            <BaseButton
-              v-if="playerState.radioOn"
-              :icon="fmLoading ? 'loader-circle' : 'refresh-cw'"
-              class="daily-ghost"
-              :aria-busy="fmLoading || undefined"
-              :aria-disabled="fmLoading || undefined"
-              @click="playPrivateFm"
-            >
-              {{ t('privateFm.refresh') }}
-            </BaseButton>
-          </Transition>
-        </div>
-      </Transition>
       <!-- 前六首迷你行：两列三行，点行按位起播整份日推，与顶部条主按钮共用同一队列顺序。 -->
       <div
         v-if="preview.length"
@@ -493,6 +508,7 @@ function onPlay(): void {
     0 18px 38px rgb(0 0 0 / 36%);
 }
 .daily-info {
+  width: 100%;
   min-width: 0;
 }
 .daily-info h3 {
@@ -514,14 +530,31 @@ function onPlay(): void {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.daily-actions {
+.daily-actions,
+.daily-fm-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+.daily-actions {
+  container: daily-actions / inline-size;
   margin-top: 16px;
 }
-.daily-fm-actions {
-  flex-wrap: wrap;
+/* 优先把 FM 操作留在歌单按钮旁，空间不足时整组换行。 */
+@container daily-actions (max-width: 400px) {
+  .daily-actions:has(.daily-fm-actions) button {
+    padding-inline: 8px;
+  }
+}
+@container daily-actions (max-width: 510px) {
+  .daily-fm-actions .daily-fm-refresh {
+    width: 40px;
+    padding: 0;
+  }
+  .daily-fm-refresh span {
+    display: none;
+  }
 }
 .daily-fm-actions .daily-ghost {
   max-width: 100%;

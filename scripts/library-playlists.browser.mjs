@@ -257,7 +257,9 @@ async function mockPlatform(method, url, headers, postData, accountAuth) {
       titles.set(`${platform}:${id}`, title)
       return { id, title, coverUrl: `${origin}/images/${covers[index]}.webp`, trackCount: index === 3 ? null : 24 + index * 9 }
     })
-    return [200, { platform, pageNum, pageSize, total: filtered ? 1 : null, hasMore: !filtered && pageNum === 1, playlists }]
+    // 网易云覆盖带总数的七槽页码，其他平台保留只有前后页的分支。
+    const total = filtered ? 1 : platform === 'netease' ? 680 : null
+    return [200, { platform, pageNum, pageSize, total, hasMore: total === null ? pageNum === 1 : pageNum * pageSize < total, playlists }]
   }
   if (platform === 'netease' && api === 'playlists' && first === 'recommended') {
     // 旧服务把推荐入口当作需要数字编号的普通歌单路由。
@@ -957,6 +959,18 @@ const option = value => select(`[role="listbox"]:not([inert]) [data-choice="${va
 const reset = control('重置筛选', panel)
 const noOverflow = panel + '.scrollWidth <= ' + panel + '.clientWidth + 1'
 const list = select('[data-panel="playlists"] [aria-label="歌单列表"]')
+// 用列表下沿和播放栏上沿测量实际可见的分页空间，避免漏掉父容器的底部留白。
+const playlistPagerCentered = `(() => {
+  const pager = ${panel}?.querySelector('.playlist-pagination nav')
+  if (!pager) return false
+  const box = pager.getBoundingClientRect()
+  const region = ${list}.getBoundingClientRect()
+  const bottom = document.querySelector('.win-bottom').getBoundingClientRect().top
+  const above = box.top - region.bottom
+  const below = bottom - box.bottom
+  return Math.abs(box.left + box.right - region.left - region.right) <= 2 &&
+    Math.abs(above - below) <= 1 && below >= 8 && below <= 16
+})()`
 const home = select('[data-nav="home"]')
 const dailyTile = select('.home-content .daily-tile')
 const dailyTitle = select('.daily-tile #daily-tile-title')
@@ -1357,7 +1371,7 @@ async function checkSidebarOrder() {
     const local = select(`.sidebar [data-custom="${id}"]`)
     const original = [id, ocean, rain]
     const mixed = [ocean, id, rain]
-    // 歌单按钮铺满行，手柄在封面上方，切换显隐不应推动任何标题或图片。
+    // 排序热区贴合封面，鼠标和键盘操作时均不遮盖图片或挤压标题。
     const aligned = `(() => {
       const items = ${rows}
       if (items.length !== 3) return false
@@ -1374,8 +1388,8 @@ async function checkSidebarOrder() {
         const rect = button.getBoundingClientRect()
         return image.naturalWidth && Math.abs(row.getBoundingClientRect().width - rect.width) < 2 &&
           Math.abs(cover.left - coverLeft) < 1 && Math.abs(text.left - titleLeft) < 1 && text.right <= rect.right + 1 &&
-          handle.left <= cover.left + cover.width / 2 && handle.right >= cover.left + cover.width / 2 &&
-          handle.top <= cover.top + cover.height / 2 && handle.bottom >= cover.top + cover.height / 2
+          !grip.querySelector('svg') && getComputedStyle(grip).backgroundColor === 'rgba(0, 0, 0, 0)' &&
+          ['left', 'right', 'top', 'bottom'].every(edge => Math.abs(handle[edge] - cover[edge]) < 1)
       })
     })()`
     // 选中项的位置在其他歌单移动时也要同步，不能依赖固定行号。
@@ -1388,28 +1402,27 @@ async function checkSidebarOrder() {
     })()`
     await view.navigate('/playlist?playlist=' + encodeURIComponent(id))
     await view.hover(select('.sidebar .brand'))
-    const resting = `${inOrder(original)} && ${aligned} &&
-      [...document.querySelectorAll('.sidebar .pl-grip')].every(grip => Number(getComputedStyle(grip).opacity) === 0)`
+    const resting = `${inOrder(original)} && ${aligned}`
     await view.wait('默认不占位且自建、导入行封面和文字左对齐', resting)
     if (capture) await view.screenshot('sidebar-order-default-' + theme, resting)
     const before = await view.evaluate(sources)
     await view.hover(firstImport)
+    assert.equal(await view.evaluate(`getComputedStyle(${firstImport}).cursor`), 'pointer')
+    assert.equal(await view.evaluate(`!!document.querySelector('.app-tooltip[role="tooltip"]')`), false, '可完整展示的歌单不弹同名提示')
+    await view.hover(importGrip)
     const hovering = `${aligned} && (() => {
       const grip = ${importGrip}
-      const rect = grip.getBoundingClientRect()
-      return Number(getComputedStyle(grip).opacity) > 0 &&
-        grip.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))
+      return grip.matches(':hover') && getComputedStyle(grip).cursor === 'grab'
     })()`
-    await view.wait('悬停导入歌单后手柄可操作且不挤压标题', hovering)
+    await view.wait('悬停封面只显示抓手光标且不挤压标题', hovering)
     if (capture) await view.screenshot('sidebar-order-hover-' + theme, hovering)
-    assert.equal(await view.evaluate(`!!document.querySelector('.app-tooltip[role="tooltip"]')`), false, '可完整展示的歌单不弹同名提示')
     await view.hover(`${rows}[2]`)
     await view.wait('被截断的歌单显示完整名称', `${select('.app-tooltip[role="tooltip"]')}?.textContent.trim() === ${rows}[2].textContent.trim()`)
     await view.hover(select('.sidebar .brand'))
     await view.evaluate(`${firstImport}.focus()`)
     await view.key('Tab')
-    await view.wait('Tab 聚焦导入歌单手柄后可见', `document.activeElement === ${importGrip} &&
-      Number(getComputedStyle(${importGrip}).opacity) > 0`)
+    await view.wait('Tab 聚焦封面时可见焦点框', `${importGrip}.matches(':focus-visible') &&
+      getComputedStyle(${importGrip}).outlineStyle === 'solid' && ${aligned}`)
     await view.key('ArrowUp')
     await view.wait('导入歌单上移越过自建歌单并保持焦点', `${inOrder(mixed)} && document.activeElement === ${importGrip}`)
     await view.key('ArrowDown')
@@ -1436,7 +1449,7 @@ async function checkSidebarOrder() {
       .map(item => item.dataset.choice).slice(0, 3).join() === '${mixed.join()}'`)
     await view.key('Escape')
   }
-  console.log('通过双材质侧栏手柄显隐、统一对齐、键盘混排、模拟拖放、选中高亮、重载与窄窗顺序')
+  console.log('通过双材质侧栏封面抓手、统一对齐、键盘混排、模拟拖放、选中高亮、重载与窄窗顺序')
 }
 
 // 两个真实标签页同时保存，验证右键修改后的跨窗口同步与重新打开。
@@ -1590,6 +1603,14 @@ async function checkLibraryMultiSelect() {
     await view.navigate('/library')
     await view.wait('曲目默认浏览时没有选择列', `${inactive} && !!${select('[data-panel="library"] .track-table-row')} &&
       !${select('[data-panel="library"] .table-head.has-selection')}`)
+    // 全部歌曲与其他分类共用顶部位置，切换时不因额外的横幅上下跳动。
+    const tabs = select('.pg-tabs[aria-label="音乐库分类"]')
+    const top = await view.evaluate(`${tabs}.getBoundingClientRect().top`)
+    for (const target of ['albums', 'artists', 'playlists', 'liked', 'recent', 'smart', 'library']) {
+      await view.click(select(`.pg-tabs [data-slide-value="${target}"]`))
+      await view.wait('音乐库分类位置一致：' + target, `!!${select(`[data-panel="${target}"] .pg-tabs`)} &&
+        Math.abs(${tabs}.getBoundingClientRect().top - ${top}) < 1`)
+    }
     if (capture) await view.screenshot('multiselect-default-' + theme, inactive)
     const before = requests.length
     await enterTrackSelection(view, 'library', true)
@@ -2699,8 +2720,11 @@ async function checkLibraryPlaylists() {
   await guest.click(more)
   await guest.wait('进入音乐库歌单页', `location.hash.startsWith("#/playlists") && ${hasPlaylist('netease')}`)
   await guest.wait('网易云提供分类条件', `${categoryTrigger}?.disabled === false && !${orderTrigger}`)
+  await guest.wait('完整页码在列表和播放栏之间居中', playlistPagerCentered)
   assert.equal(await guest.evaluate(noOverflow), true)
   await guest.screenshot('frosted')
+  await guest.click(control('下一页', panel))
+  await guest.wait('翻页后仍居中', `${hasCard('网易云音乐热门歌单 2-1')} && ${playlistPagerCentered}`)
   await guest.click(categoryTrigger)
   await guest.screenshot('frosted-menu')
   const frostedMenuPaint = await guest.evaluate(`getComputedStyle(${popup}).backgroundImage`)
@@ -2778,6 +2802,7 @@ async function checkLibraryPlaylists() {
   assert.equal(await member.evaluate(`!!${dailyTitle} && ${homeCardsAreUnique} && !${recommendationRail}`), true)
   await member.click(more)
   await member.wait('酷我热门歌单第一页', hasPlaylist('kuwo'))
+  await member.wait('未返回总数的前后页操作居中', playlistPagerCentered)
   await member.evaluate(`${list}.scrollTop = ${list}.scrollHeight`)
   await member.wait('窄窗列表末行可滚到', `(() => {
     const viewport = ${list}; const last = ${cards}.at(-1)
@@ -2816,6 +2841,7 @@ async function checkLibraryPlaylists() {
   }
   await member.click(more)
   await member.wait('更多歌单保留主动登录平台', hasPlaylist('netease', 1))
+  await member.wait('液态玻璃窄窗的完整页码居中', playlistPagerCentered)
   await member.wait('窄窗分类可用', `${categoryTrigger}?.disabled === false`)
   await member.click(categoryTrigger)
   await member.wait('窄窗菜单在视口内', `!!${popup} && (() => {
@@ -2896,13 +2922,29 @@ async function checkLibraryPlaylists() {
   const privateFm = control('播放网易云私人 FM')
   const refreshPrivateFm = control('换一批私人 FM')
   await heartbeat.wait('首页可进入已授权的私人 FM', '!!' + privateFm)
+  for (const width of [1660, 1440]) {
+    await heartbeat.resize(width, 900)
+    await heartbeat.wait('私人 FM 紧跟查看歌单且不另占一行', `(() => {
+      const detail = ${dailyDetail}.getBoundingClientRect()
+      const fm = (${privateFm}).getBoundingClientRect()
+      return Math.abs(detail.top - fm.top) < 1 && fm.left > detail.right &&
+        fm.right <= ${dailyTile}.getBoundingClientRect().right
+    })()`)
+  }
+  await heartbeat.resize(900, 620)
   const shuffle = select('.win-bottom [data-shuffle]')
   await heartbeat.click(shuffle)
   await heartbeat.click(privateFm)
   await heartbeat.wait('网易云私人 FM 点播当批节目原序', queueMatches(['710071', '710061']))
   await heartbeat.wait('FM 按节目顺序播放，暂时停用随机', `${shuffle}.disabled && ${shuffle}.getAttribute('aria-pressed') === 'false'`)
+  await heartbeat.wait('窄窗私人 FM 操作均在卡片内', `${dailyTile}.querySelectorAll('.daily-actions button').length === 4 &&
+    ${dailyTile}.scrollWidth <= ${dailyTile}.clientWidth + 1`)
+  // 等滚动触发的海报收展和刷新按钮入场结束，再按实际位置点击。
+  await heartbeat.wait('换一批按钮已就位', `!${dailyTile}.querySelector('.daily-fm-enter-active') &&
+    !document.querySelector('.home-topbar').getAnimations().some(animation => animation.transitionProperty === 'height')`)
   delayPrivateFm = true
   await heartbeat.click(refreshPrivateFm)
+  await heartbeat.wait('换一批按钮显示等待状态', `(${refreshPrivateFm})?.getAttribute('aria-busy') === 'true'`)
   for (const end = Date.now() + 8000; requests.filter(request => request.mode === 'private-fm').length < 2 && Date.now() < end;)
     await delay(25)
   await heartbeat.evaluate(`(async () => {

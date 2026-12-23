@@ -583,14 +583,13 @@ const { page, customPl, playlistIdx } = toRefs(state)
               />
               <span class="min-w-0 truncate">{{ item.name }}</span>
             </BaseButton>
-            <!-- 手柄覆盖在封面上，悬停或键盘聚焦时出现，歌单标题始终对齐。 -->
+            <!-- 封面上的透明按钮用抓手光标提示拖动，键盘聚焦时保留焦点框。 -->
             <BaseButton
-              icon="grip-vertical"
-              class="pl-grip absolute z-3 grid size-7 cursor-grab place-items-center rounded-lg text-white active:cursor-grabbing"
+              class="pl-grip absolute left-2.5 z-3 size-7 cursor-grab rounded-lg bg-transparent active:cursor-grabbing disabled:pointer-events-none"
               :data-move-id="item.id"
               :disabled="!!editor.id || sidebarPlaylists.length < 2"
               :aria-label="t('playlist.moveList', { name: item.name })"
-              :title="t('playlist.moveHint')"
+              :aria-description="t('playlist.moveHint')"
               aria-keyshortcuts="ArrowUp ArrowDown"
               @click="openCustom(item)"
               @keydown.up.stop.prevent="movePlaylist(index, index - 1)"
@@ -712,7 +711,7 @@ const { page, customPl, playlistIdx } = toRefs(state)
   border-color: rgb(255 255 255 / 90%);
   outline: 1px solid rgb(255 255 255 / 26%);
 }
-.playlist-slot button:disabled:not(.pl-grip) {
+.playlist-slot button:disabled {
   cursor: default;
   opacity: 0.45;
 }
@@ -727,30 +726,6 @@ const { page, customPl, playlistIdx } = toRefs(state)
 .playlist-edit-leave-active {
   pointer-events: none;
 }
-.pl-grip {
-  top: 50%;
-  transform: translateY(-50%);
-  left: 10px;
-  opacity: 0;
-  pointer-events: none;
-  background: rgb(9 11 20 / 74%);
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 25%);
-}
-.liquid-win .pl-grip {
-  left: 11px;
-  background:
-    linear-gradient(160deg, rgb(255 255 255 / 22%), transparent),
-    rgb(8 14 25 / 72%);
-  box-shadow:
-    inset 0 0 0 1px rgb(255 255 255 / 32%),
-    inset 0 1px 1px rgb(255 255 255 / 28%);
-}
-.plist-row:hover .pl-grip:enabled,
-.pl-grip:enabled:focus-visible,
-.dragging .pl-grip:enabled {
-  opacity: 1;
-  pointer-events: auto;
-}
 @media (max-width: 640px) {
   .playlist-stack {
     display: none;
@@ -763,8 +738,7 @@ const { page, customPl, playlistIdx } = toRefs(state)
       opacity 160ms ease,
       transform 160ms ease;
   }
-  .playlist-motion
-    :is(.pl-grip, .pl-mini, .plist-edit button, .plist-row, .newpl-btn) {
+  .playlist-motion :is(.pl-mini, .plist-edit button, .plist-row, .newpl-btn) {
     transition:
       opacity 150ms ease,
       color 150ms ease,

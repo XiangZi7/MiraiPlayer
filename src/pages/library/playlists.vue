@@ -560,9 +560,12 @@ function enableEnteringResults(element: Element): void {
 .playlist-reset:enabled:hover {
   background: rgb(255 255 255 / 12%);
 }
+/* 显示分页时由操作栏提供上下留白，避免主内容区再叠加底部间距。 */
+:global(.main:has(> [data-panel='playlists'] .playlist-pagination)) {
+  padding-bottom: 0;
+}
 .playlist-pagination {
-  padding: 6px 4px 0;
-  min-height: 50px;
+  padding-inline: 4px;
 }
 .playlist-pagination :deep(.pager) {
   margin: 0;

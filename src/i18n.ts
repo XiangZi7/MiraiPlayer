@@ -212,6 +212,7 @@ export const i18n = createI18n({
       },
       privateFm: {
         play: '播放网易云私人 FM',
+        short: '私人 FM',
         refresh: '换一批私人 FM',
         stop: '停止私人 FM',
         empty: '网易云私人 FM 暂无新节目',
@@ -478,6 +479,7 @@ export const i18n = createI18n({
       },
       privateFm: {
         play: 'Play NetEase Private FM',
+        short: 'Private FM',
         refresh: 'Refresh Private FM',
         stop: 'Stop Private FM',
         empty: 'NetEase Private FM has no new tracks',

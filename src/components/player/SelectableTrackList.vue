@@ -91,10 +91,10 @@ async function submit(value: string): Promise<void> {
     :tabindex="mode.selecting ? -1 : undefined"
     @keydown.esc="exitSelection"
   >
-    <!-- 浏览时仅保留右侧入口；窄窗省略页头已有的曲目统计。 -->
+    <!-- 曲目统计与多选入口靠右排列，窄窗空间不足时一起换行。 -->
     <div
       ref="tools"
-      class="@container flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2"
+      class="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2"
       :class="{ 'mb-2': !library }"
     >
       <slot name="tools" />
@@ -104,7 +104,7 @@ async function submit(value: string): Promise<void> {
       >
         <span
           v-if="$slots.summary"
-          class="hidden text-xs/5 text-white/70 tabular-nums @min-[460px]:block"
+          class="text-xs/5 text-white/70 tabular-nums"
         >
           <slot name="summary" />
         </span>
