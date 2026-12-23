@@ -297,8 +297,8 @@ async function mockPlatform(method, url, headers, postData, accountAuth) {
     return [200, [related, related]]
   }
   if (api === 'tracks' && last === 'playback') {
-    if (platform === 'netease' && first === '984201')
-      return [200, { status: 'full', url: origin + '/mirai-test-local-audio/header.wav',
+    if (platform === 'netease' && ['984201', '984202'].includes(first))
+      return [200, { status: 'full', url: origin + '/mirai-test-local-audio/header-' + first + '.wav',
         accountPlayback: true, quality: 'standard', bitrateKbps: 128 }]
     return [200, { status: 'unavailable', url: null, quality: null,
       sourceUrl: 'https://music.163.com/song?id=' + first }]
@@ -1516,6 +1516,9 @@ async function checkFullscreenHeader() {
     title: '沿海公路', artists: ['微风乐队'], album: '海岸线', durationMs: 30000,
     coverUrl: origin + '/images/pop-stage.webp',
   })
+  sample.tracks.push({ ...sample.tracks[0], id: '984202', title: '夜航 Night Voyage', album: '月光来信',
+    coverUrl: origin + '/images/pop-library.webp' })
+  sample.total = sample.tracks.length
   const page = await open(1280, 800, 'frosted', {}, [sample])
   const stage = select('.fs-open [data-fs]')
   const bar = select('.fs-top .fs-themebar')
@@ -1525,8 +1528,22 @@ async function checkFullscreenHeader() {
   await page.navigate('/library')
   await page.click(control('播放《沿海公路》'))
   await page.wait('模拟歌曲开始播放', `${select('audio[src]')}?.currentTime > 0`)
+  await page.click(control('《夜航 Night Voyage》的更多操作'))
+  await page.click(select('.context-menu:not(.context-menu-leave-active) [data-action="play-next"]'))
+  await page.wait('全屏切歌队列就绪', queueMatches(['984201', '984202']))
   await page.click(select('.win-bottom [data-stage-toggle]'))
   await page.wait('打开全屏并载入歌曲封面', `!!${stage} && ${stage}.querySelector('.fs-cover')?.naturalWidth > 0`)
+  // 歌名直接作为标题区首行，歌手和专辑仅在下方出现一次，收藏只在底栏提供。
+  const titleBlock = select('.fs-titleblock')
+  const title = select('.fs-titleblock [data-title]')
+  const artist = select('.fs-titleblock [data-artist]')
+  const dockLike = select('.fs-dock [data-like]')
+  const cleanTitle = `${titleBlock}?.firstElementChild === ${title} && getComputedStyle(${title}).marginTop === '0px' &&
+    !${stage}.querySelector('[data-fs-spec], .fs-kicker, .fs-titleactions') &&
+    ${stage}.querySelectorAll('[data-like]').length === 1 && ${dockLike}?.matches(':enabled') && ${dockLike}.offsetWidth > 0`
+  const firstTrack = `${title}.textContent === '沿海公路' && ${artist}.textContent === '微风乐队 · 海岸线'`
+  const secondTrack = `${title}.textContent === '夜航 Night Voyage' && ${artist}.textContent === '微风乐队 · 月光来信'`
+  await page.wait('全屏标题无重复信息，底栏保留唯一的收藏按钮', `${cleanTitle} && ${firstTrack}`)
   // 各宽度检查实际可见控件矩形，窄窗允许舞台切换器自动换行。
   const aligned = `(() => {
     const header = document.querySelector('.fs-top')
@@ -1534,7 +1551,7 @@ async function checkFullscreenHeader() {
     const left = ${back}
     const tabs = ${bar}?.querySelector('.fs-theme-seg')
     const tools = [...(header?.querySelectorAll('.fs-topright button') ?? [])].filter(el => el.getClientRects().length)
-    if (!left || !tabs || !label || header.querySelector('[data-fs-spec]') || tools.length < 3 ||
+    if (!left || !tabs || !label || !(${cleanTitle}) || tools.length < 3 ||
         label.textContent.trim() !== '正在播放 · NOW PLAYING' || tabs.querySelectorAll('button').length !== 4) return false
     const frame = header.getBoundingClientRect()
     const segment = tabs.getBoundingClientRect()
@@ -1558,6 +1575,15 @@ async function checkFullscreenHeader() {
   await page.wait('方向键只切换主题焦点', `document.activeElement === ${magazine} && ${stage}.dataset.lyricTheme === 'ink'`)
   await page.key('Enter')
   await page.wait('回车切回时尚主题', `${stage}?.dataset.lyricTheme === 'magazine' && ${aligned}`)
+  const next = select('.fs-dock [data-next]')
+  await page.click(next)
+  await page.wait('切歌时仅更新歌名和下方信息', `${cleanTitle} && ${secondTrack}`)
+  await page.click(select('.fs-dock [data-prev]'))
+  await page.wait('快速切回后无残留叠图或标题动画', `${cleanTitle} && ${firstTrack} &&
+    !${stage}.querySelector('.fs-xghost') && !${title}.getAnimations().length`)
+  await page.reduceMotion()
+  await page.click(next)
+  await page.wait('减动模式直接切换曲目信息', `${cleanTitle} && ${secondTrack} && !${title}.getAnimations().length`)
   await page.click(back)
   await page.wait('返回按钮退出全屏', `!${stage} && !!${select('[data-panel="library"].active')}`)
   console.log('通过全屏顶栏宽窄布局、舞台主题点击与键盘切换和返回')

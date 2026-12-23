@@ -618,7 +618,7 @@ const dust = [
     <div
       class="fs-main relative z-3 flex min-h-0 flex-1 items-center p-[6px_46px_4px_58px]"
     >
-      <!-- 封面、倒影、曲目信息和收藏操作共用浮动层，内层继续负责入场与切歌。 -->
+      <!-- 封面、倒影和曲目信息共用浮动层，内层继续负责入场与切歌。 -->
       <div
         class="fs-artwork flex min-w-0 items-center"
         :class="{ 'fs-artwork-floating': stage && settings.motion && !reading }"
@@ -694,10 +694,6 @@ const dust = [
         <div
           class="fs-titleblock pointer-events-none relative z-4 -ml-14.5 max-w-100 min-w-0"
         >
-          <div
-            class="fs-kicker overflow-hidden font-mono text-[10.5px] font-bold tracking-[.14em] text-ellipsis whitespace-nowrap opacity-[.62]"
-            data-fs-spec
-          ></div>
           <h4 data-title></h4>
           <p data-artist></p>
           <small
@@ -705,24 +701,6 @@ const dust = [
             data-track-subtitle
             hidden
           ></small>
-          <div
-            class="fs-titleactions pointer-events-auto mt-3.5 flex items-center gap-1.5"
-          >
-            <BaseButton
-              class="heart grid h-9 w-9 flex-none place-items-center rounded-full border-none bg-transparent text-inherit"
-              data-like
-              aria-label="收藏"
-              ><svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-              >
-                <path
-                  d="M12 20.7C6.4 17 3 13.6 3 9.9 3 7.2 5 5 7.6 5c1.7 0 3.4 1 4.4 2.6C13 6 14.7 5 16.4 5 19 5 21 7.2 21 9.9c0 3.7-3.4 7.1-9 10.8z"
-                /></svg></BaseButton
-            ><span>收藏到音乐库</span>
-          </div>
         </div>
       </div>
       <div class="fs-lyrcol">
@@ -1361,7 +1339,6 @@ const dust = [
   max-width: 100%;
 }
 .fs[data-lyric-theme='cinema'] .fs-titleblock h4 {
-  margin-top: 0;
   font-size: clamp(19px, 2vw, 26px);
   -webkit-line-clamp: 2;
 }
@@ -1369,8 +1346,7 @@ const dust = [
   margin-top: 4px;
   font-size: 12px;
 }
-.fs[data-lyric-theme='cinema']
-  :is(.fs-reflect, .fs-kicker, .fs-titleactions, .fs-side, .fs-index) {
+.fs[data-lyric-theme='cinema'] :is(.fs-reflect, .fs-side, .fs-index) {
   display: none;
 }
 .fs[data-lyric-theme='cinema'] .fs-main .fs-lyrcol {

@@ -143,13 +143,6 @@ export function createFullscreenMotion({
       var tb = fs.querySelector('.fs-titleblock')
       if (tb) {
         go(
-          tb.querySelector('.fs-kicker'),
-          { transform: 'translateY(10px)', opacity: 0 },
-          { transform: 'translateY(0)', opacity: 0.62 },
-          460,
-          300
-        )
-        go(
           tb.querySelector('h4'),
           { transform: 'translateY(18px)', opacity: 0, filter: 'blur(7px)' },
           { transform: 'translateY(0)', opacity: 1, filter: 'blur(0px)' },
@@ -162,13 +155,6 @@ export function createFullscreenMotion({
           { transform: 'translateY(0)', opacity: 0.72 },
           500,
           460
-        )
-        go(
-          tb.querySelector('.fs-titleactions'),
-          { transform: 'translateY(9px)', opacity: 0 },
-          { transform: 'translateY(0)', opacity: 1 },
-          460,
-          540
         )
       }
       go(
@@ -489,16 +475,9 @@ export function createFullscreenMotion({
             )
           )
       }
-      /* title block: staggered — kicker, then the big title, artist, actions */
+      // 保留歌名和歌手各自的切歌时序。
       var tb = fs.querySelector('.fs-titleblock')
       if (tb) {
-        slide(
-          tb.querySelector('.fs-kicker'),
-          { transform: 'translate(' + dir * 14 + 'px,4px)', opacity: 0 },
-          { transform: 'translate(0,0)', opacity: 1 },
-          460,
-          50
-        )
         slide(
           tb.querySelector('h4'),
           {
@@ -516,13 +495,6 @@ export function createFullscreenMotion({
           { transform: 'translate(0,0)', opacity: 1 },
           500,
           175
-        )
-        slide(
-          tb.querySelector('.fs-titleactions'),
-          { transform: 'translateY(7px)', opacity: 0 },
-          { transform: 'translateY(0)', opacity: 1 },
-          440,
-          235
         )
       }
       /* giant outline artist drifts in from the opposite side, lyrics + index follow.
