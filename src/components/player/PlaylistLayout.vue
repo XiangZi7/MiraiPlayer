@@ -185,7 +185,7 @@ watch(
       />
       <div class="pl-info min-w-0">
         <div
-          class="pl-kicker flex items-center gap-2 text-[11px] leading-4 font-bold tracking-[.1em]"
+          class="pl-kicker flex items-center gap-2 font-mono text-[11px] font-bold tracking-[.08em] opacity-75"
         >
           <slot name="kicker">{{ t('playlist.kicker') }}</slot>
         </div>
@@ -206,18 +206,14 @@ watch(
           class="pl-actions mt-[14px] flex flex-wrap items-center gap-x-3 gap-y-2"
         >
           <BaseButton
-            class="banner-play inline-flex min-h-9.5 items-center gap-2 rounded-full border-none px-4.5 py-2 text-sm leading-5 font-semibold tracking-[.02em] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85"
+            class="banner-play inline-flex min-h-[38px] items-center gap-2 rounded-full border-none p-[9px_18px] text-[13px] font-extrabold"
             icon="play"
             :disabled="!canPlayMatches"
             @click="emit('play', matches, !!keyword)"
           >
             {{ t(keyword ? 'playlist.playResults' : 'playlist.playAll') }}
           </BaseButton>
-          <span
-            data-pl-meta
-            class="tabular-nums"
-            >{{ meta }}</span
-          >
+          <span data-pl-meta>{{ meta }}</span>
           <!-- 次要操作整组换行，窄窗下仍保持相同的按钮尺寸和焦点顺序。 -->
           <div class="pl-tools flex items-center gap-2">
             <BaseButton
@@ -259,7 +255,7 @@ watch(
         class="sortbar m-[16px_2px_2px] flex flex-wrap items-center gap-[9px]"
       >
         <span
-          class="sort-lab text-[13px] leading-4 font-medium tracking-[.015em] opacity-70"
+          class="sort-lab text-[11px] font-extrabold tracking-[.08em] opacity-[.65]"
           >{{ t('playlist.sortLabel') }}</span
         >
         <PlayerTabs
@@ -403,11 +399,11 @@ watch(
 .pl-info h3:focus {
   outline: none;
 }
+/* 歌曲数文案：与播放按钮同行，字重与透明度压低一档，主次分明。 */
 .pl-actions [data-pl-meta] {
-  font-size: 13px;
-  font-weight: 500;
-  letter-spacing: 0.02em;
-  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 600;
+  opacity: 0.68;
 }
 .banner-play:disabled {
   opacity: 0.45;
@@ -428,13 +424,7 @@ watch(
 .playlist-filter input {
   width: 100%;
   min-height: 32px;
-  font-size: 14px;
-  font-weight: 400;
-  letter-spacing: 0.02em;
   background: transparent;
-}
-.playlist-filter input::placeholder {
-  color: rgb(255 255 255 / 56%);
 }
 .playlist-filter input::-webkit-search-cancel-button {
   display: none;

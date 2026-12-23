@@ -503,10 +503,9 @@ function enableEnteringResults(element: Element): void {
 }
 .playlist-heading h2 {
   margin: 0;
-  font-family: var(--font-serif);
   font-size: 25px;
-  font-weight: 700;
-  letter-spacing: 0.01em;
+  font-weight: 800;
+  letter-spacing: -0.035em;
   line-height: 1.25;
 }
 .playlist-toolbar {

@@ -355,8 +355,10 @@ watch(
   { immediate: true }
 )
 useResizeObserver(() => (stage.value ? lyrics.value : null), alignLyrics)
-// 四种舞台的字体会按需加载，换行变化后沿用歌词跟随逻辑，手动浏览期间不抢滚动。
-useEventListener(document.fonts, 'loadingdone', alignLyrics)
+// 本地手书字体加载后行宽可能改变，重新居中当前唱句。
+useEventListener(document.fonts, 'loadingdone', () => {
+  if (state.theme === 'ink') alignLyrics()
+})
 
 // 在线封面复用频谱的取色缓存；切歌、退出或图片无 CORS 时不沿用上一首颜色。
 watch(
@@ -989,6 +991,12 @@ const dust = [
   opacity: 0.85;
   cursor: default;
 }
+@font-face {
+  font-family: 'Ma Shan Zheng';
+  src: url('/fonts/ma-shan-zheng.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
 
 /* 左右等宽，显示罗马音或切换天气时，主题按钮的位置保持不变。 */
 .fs-top {
@@ -1285,7 +1293,7 @@ const dust = [
   --lyric-unsung: rgb(255 228 200 / 46%);
 }
 .fs[data-lyric-theme='ink'] .fs-lyrics:not(.lyrics-unavailable) :deep(.fl-o) {
-  font-family: 'LXGW WenKai GB Screen', var(--font-sans);
+  font-family: 'Ma Shan Zheng', 'KaiTi', 'Segoe Print', sans-serif;
   font-weight: 400;
   line-height: 1.38;
   letter-spacing: 0.015em;
@@ -1354,9 +1362,8 @@ const dust = [
 .fs[data-lyric-theme='cinema']
   .fs-lyrics:not(.lyrics-unavailable)
   :deep(.fl-o) {
-  font-family: var(--font-serif);
   font-size: clamp(23px, 3.8vw, 56px);
-  letter-spacing: -0.01em;
+  letter-spacing: -0.04em;
   text-wrap: balance;
 }
 

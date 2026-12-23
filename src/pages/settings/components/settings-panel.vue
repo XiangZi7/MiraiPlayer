@@ -1086,7 +1086,7 @@ kbd.direction-key {
   text-shadow: 0 2px 12px rgb(48 12 27 / 70%);
 }
 .about-signature span {
-  font: italic 400 clamp(48px, 8.2vw, 88px)/1.04 var(--font-serif);
+  font: italic 400 clamp(48px, 8.2vw, 88px)/1.04 var(--serif);
   letter-spacing: -0.055em;
   padding-right: 0.08em;
 }

@@ -257,7 +257,7 @@ h1 .thin {
 }
 
 .brand b {
-  @apply block font-serif text-base leading-[1.2] font-bold whitespace-nowrap;
+  @apply block text-[15px] leading-[1.2] whitespace-nowrap;
 }
 
 .brand span {
@@ -600,7 +600,7 @@ h1 .thin {
   margin: 9px 0 2px -0.035em;
   padding-inline: 0.03em 0.1em;
   overflow: hidden;
-  font-family: var(--font-serif);
+  font-family: Georgia, 'Songti SC', SimSun, var(--font-sans);
   font-style: italic;
   font-size: clamp(44px, 7.2cqw, 92px);
   line-height: 1.13;
@@ -966,7 +966,7 @@ h1 .thin {
 }
 
 .trow .num {
-  @apply font-mono text-xs font-medium opacity-[.55];
+  @apply font-mono text-[11.5px] opacity-[.55];
 }
 .trow.on .num {
   opacity: 0;
@@ -988,15 +988,15 @@ h1 .thin {
 }
 
 .trow .tt b {
-  @apply font-track block overflow-hidden text-sm leading-5 font-semibold text-ellipsis whitespace-nowrap;
+  @apply block overflow-hidden text-[13.5px] text-ellipsis whitespace-nowrap;
 }
 
 .trow .track-row-artists {
-  @apply font-track text-xs leading-[17px] font-[450] text-white/65;
+  @apply text-[11.5px] text-white/[.58];
 }
 
 .trow .alb {
-  @apply overflow-hidden font-[450] text-ellipsis whitespace-nowrap text-white/[.62];
+  @apply overflow-hidden text-ellipsis whitespace-nowrap text-white/[.62];
 }
 
 .track-subtitle:not([hidden]) {
@@ -1009,7 +1009,7 @@ h1 .thin {
 }
 
 .trow .dur {
-  @apply text-right font-mono text-xs font-medium opacity-[.6];
+  @apply text-right font-mono text-[11.5px] opacity-[.6];
 }
 
 .glass-win {
@@ -2315,7 +2315,6 @@ input[type='range']::-moz-range-thumb {
 }
 
 .fs-giant {
-  font-family: var(--font-serif);
   -webkit-text-stroke: 1.5px rgba(255, 255, 255, 0.2);
   animation: fsDrift 38s ease-in-out infinite alternate;
 }
@@ -2349,17 +2348,14 @@ input[type='range']::-moz-range-thumb {
 }
 
 .fs-titleblock h4 {
-  @apply m-0 font-serif text-[clamp(44px,4.6vw,64px)] font-bold tracking-[-.015em];
+  @apply m-0 text-[clamp(44px,4.6vw,64px)] font-extrabold tracking-[-.03em];
   /* 为字体的上下伸笔画留出行内空间，避免被标题的行数限制裁切。 */
   line-height: 1.3;
-  text-shadow:
-    0 1px 4px rgb(0 0 0 / 54%),
-    0 6px 30px rgb(0 0 0 / 45%);
+  text-shadow: 0 6px 30px rgba(0, 0, 0, 0.45);
 }
 
 .fs-titleblock p {
-  @apply m-[14px_0_0] overflow-hidden text-[15px] font-semibold text-ellipsis whitespace-nowrap text-white/80;
-  text-shadow: 0 1px 4px rgb(0 0 0 / 85%);
+  @apply m-[14px_0_0] overflow-hidden text-[15px] font-semibold text-ellipsis whitespace-nowrap opacity-[.72];
 }
 
 .fs-main .fs-lyrcol {
@@ -2785,7 +2781,7 @@ input[type='range']::-moz-range-thumb {
 }
 
 .pg-head h3 {
-  @apply m-0 font-serif text-[22px] font-bold;
+  @apply m-0 text-[22px] font-extrabold tracking-[-.01em];
 }
 
 .pg-head p {
@@ -2896,15 +2892,15 @@ input[type='range']::-moz-range-thumb {
 }
 
 .pl-info h3 {
-  @apply m-[8px_0_0] overflow-hidden font-serif text-[28px] leading-9.5 font-bold tracking-[.01em] text-ellipsis whitespace-nowrap;
+  @apply m-[8px_0_0] overflow-hidden text-[26px] font-extrabold tracking-[-.02em] text-ellipsis whitespace-nowrap;
 }
 
 .pl-info p {
-  @apply m-[8px_0_0] text-[13px] leading-5 font-[450] opacity-[.65];
+  @apply m-[8px_0_0] text-[13px] leading-[1.6] opacity-[.65];
 }
 
 .pl-actions > span {
-  @apply text-xs leading-5 opacity-[.7];
+  @apply font-mono text-[10.5px] whitespace-nowrap opacity-[.7];
 }
 
 @media (max-width: 640px) {
@@ -4447,7 +4443,7 @@ body.calm .fs-giant {
 }
 
 .sort-seg button {
-  @apply min-h-[27px] rounded-full border-none bg-transparent p-[5px_12px] text-[13px] leading-4 font-medium tracking-[.015em] text-inherit opacity-[.72];
+  @apply min-h-[27px] rounded-full border-none bg-transparent p-[5px_12px] text-[11.5px] font-extrabold text-inherit opacity-[.68];
 }
 
 .sort-seg button:hover {
@@ -4455,7 +4451,7 @@ body.calm .fs-giant {
 }
 
 .sort-seg button.on {
-  @apply font-semibold opacity-[1];
+  @apply opacity-[1];
 }
 
 .glass-win .sort-seg button.on {

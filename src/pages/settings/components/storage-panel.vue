@@ -408,7 +408,7 @@ onMounted(refresh)
 }
 .storage-stat dd {
   margin: 0;
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 .storage-directory {
   grid-template-columns: 6.5em 32px minmax(0, 1fr) auto;

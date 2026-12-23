@@ -621,7 +621,7 @@ onUnmounted(() => {
               :data-heading="section"
             >
               <h2
-                class="m-0 flex items-center gap-2 font-serif font-bold"
+                class="m-0 flex items-center gap-2 font-extrabold"
                 :aria-label="sectionTitle"
               >
                 {{ t(`settings.groups.${section}.label`) }}
@@ -739,6 +739,7 @@ onUnmounted(() => {
 .settings-window {
   --rail: 190px;
   --gutter: clamp(18px, 3vw, 32px);
+  --serif: Georgia, 'Times New Roman', serif;
 }
 .settings-sidebar {
   width: var(--rail);
@@ -768,7 +769,7 @@ onUnmounted(() => {
 }
 .settings-caption {
   margin-left: 3px;
-  font: italic 400 0.94em/1 var(--font-serif);
+  font: italic 400 0.94em/1 var(--serif);
   color: rgb(255 255 255 / 72%);
 }
 [data-heading='audio'] .settings-caption,

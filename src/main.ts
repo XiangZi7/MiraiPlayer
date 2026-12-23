@@ -3,6 +3,9 @@ import { createPinia } from 'pinia'
 import App from '@/App.vue'
 import { router } from '@/router'
 import { i18n } from '@/i18n'
+import '@fontsource-variable/manrope'
+import '@fontsource-variable/noto-sans-sc'
+import '@fontsource-variable/jetbrains-mono'
 import '@/styles/main.css'
 
 // 原生版本检测结果在首屏挂载前生效，透明区域只为 Windows 10 主窗口启用。

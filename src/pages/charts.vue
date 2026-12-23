@@ -376,7 +376,7 @@ function disableLeavingRows(element: Element): void {
       <header class="flex min-w-0 flex-wrap items-center justify-between gap-3">
         <h2
           id="charts-title"
-          class="m-0 font-serif text-2xl font-bold"
+          class="m-0 text-2xl font-extrabold"
         >
           {{ t('nav.charts') }}
         </h2>

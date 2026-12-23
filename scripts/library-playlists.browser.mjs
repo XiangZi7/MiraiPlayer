@@ -1525,13 +1525,6 @@ async function checkFullscreenHeader() {
   const back = select('.fs-topleft [data-stage-toggle]')
   const ink = select('.fs-themebar [data-slide-value="ink"]')
   const magazine = select('.fs-themebar [data-slide-value="magazine"]')
-  // 主题切换后等字库实际载入，避免仅声明了字体栈却一直使用系统回退字体。
-  async function checkLyricFont(theme, family) {
-    const line = select('[data-fs-lyrics] .fl-line.on .fl-o')
-    await page.wait(theme + ' 歌词字体载入并显示', `${stage}?.dataset.lyricTheme === '${theme}' &&
-      ${line}?.getBoundingClientRect().height > 0 && getComputedStyle(${line}).fontFamily.includes('${family}') &&
-      [...document.fonts].some(face => face.family.includes('${family}') && face.status === 'loaded')`)
-  }
   await page.navigate('/library')
   await page.click(control('播放《沿海公路》'))
   await page.wait('模拟歌曲开始播放', `${select('audio[src]')}?.currentTime > 0`)
@@ -1578,18 +1571,10 @@ async function checkFullscreenHeader() {
   }
   await page.click(ink)
   await page.wait('手书主题生效', `${stage}?.dataset.lyricTheme === 'ink' && ${ink}?.getAttribute('aria-pressed') === 'true'`)
-  await checkLyricFont('ink', 'LXGW WenKai GB Screen')
   await page.key('ArrowLeft')
   await page.wait('方向键只切换主题焦点', `document.activeElement === ${magazine} && ${stage}.dataset.lyricTheme === 'ink'`)
   await page.key('Enter')
   await page.wait('回车切回时尚主题', `${stage}?.dataset.lyricTheme === 'magazine' && ${aligned}`)
-  await checkLyricFont('magazine', 'Swei Curve Leg SC')
-  await page.click(select('.fs-themebar [data-slide-value="cinema"]'))
-  await checkLyricFont('cinema', 'Noto Serif SC Variable')
-  await page.click(select('.fs-themebar [data-slide-value="chat"]'))
-  await checkLyricFont('chat', 'Swei Curve Leg SC')
-  await page.click(magazine)
-  await checkLyricFont('magazine', 'Swei Curve Leg SC')
   const next = select('.fs-dock [data-next]')
   await page.click(next)
   await page.wait('切歌时仅更新歌名和下方信息', `${cleanTitle} && ${secondTrack}`)
