@@ -14,9 +14,11 @@
   --color-pop-mint: var(--pop-mint);
   --color-pop-coral: var(--pop-coral);
   --color-pop-ink: var(--pop-ink);
-  --font-sans: 'DM Sans Variable', 'Glow Sans SC', system-ui, sans-serif;
+  --font-sans: 'DM Sans Variable', 'Swei Curve Leg SC', system-ui, sans-serif;
+  --font-track: 'DM Sans Variable', 'Swei Track SC', system-ui, sans-serif;
   --font-serif: 'Fraunces Variable', 'Noto Serif SC Variable', var(--font-sans);
-  --font-mono: 'Geist Mono Variable', 'Glow Sans SC', ui-monospace, monospace;
+  --font-mono:
+    'Geist Mono Variable', 'Swei Curve Leg SC', ui-monospace, monospace;
 }
 
 :root {

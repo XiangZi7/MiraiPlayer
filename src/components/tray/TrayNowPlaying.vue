@@ -238,7 +238,7 @@ function changeVolume(event: Event): void {
   color: rgb(255 255 255 / 70%);
   font-size: 10px;
   line-height: 1.4;
-  font-variant-numeric: tabular-nums;
+  font-family: var(--font-mono);
   text-align: right;
 }
 :global([data-tray-motion='off'] .tray-transport) {

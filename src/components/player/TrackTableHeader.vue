@@ -7,7 +7,7 @@ const { t } = useI18n()
 
 <template>
   <div
-    class="table-head track-table-columns mb-1 shrink-0 items-center pt-3 pb-2 text-xs leading-4 font-semibold tracking-[.04em] text-white/60"
+    class="table-head track-table-columns mb-1 shrink-0 items-center pt-3 pb-2 text-[13px] leading-4 font-medium tracking-[.015em] text-white/65"
     :class="{
       'has-selection': selectable,
       'has-reorder': reorderable,

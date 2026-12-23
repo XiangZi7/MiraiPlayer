@@ -206,7 +206,7 @@ watch(
           class="pl-actions mt-[14px] flex flex-wrap items-center gap-x-3 gap-y-2"
         >
           <BaseButton
-            class="banner-play inline-flex min-h-9.5 items-center gap-2 rounded-full border-none px-4.5 py-2 text-[13px] leading-5 font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85"
+            class="banner-play inline-flex min-h-9.5 items-center gap-2 rounded-full border-none px-4.5 py-2 text-sm leading-5 font-semibold tracking-[.02em] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85"
             icon="play"
             :disabled="!canPlayMatches"
             @click="emit('play', matches, !!keyword)"
@@ -259,7 +259,7 @@ watch(
         class="sortbar m-[16px_2px_2px] flex flex-wrap items-center gap-[9px]"
       >
         <span
-          class="sort-lab text-xs leading-4 font-medium tracking-[.04em] opacity-70"
+          class="sort-lab text-[13px] leading-4 font-medium tracking-[.015em] opacity-70"
           >{{ t('playlist.sortLabel') }}</span
         >
         <PlayerTabs
@@ -406,6 +406,7 @@ watch(
 .pl-actions [data-pl-meta] {
   font-size: 13px;
   font-weight: 500;
+  letter-spacing: 0.02em;
   white-space: nowrap;
 }
 .banner-play:disabled {
@@ -427,7 +428,13 @@ watch(
 .playlist-filter input {
   width: 100%;
   min-height: 32px;
+  font-size: 14px;
+  font-weight: 400;
+  letter-spacing: 0.02em;
   background: transparent;
+}
+.playlist-filter input::placeholder {
+  color: rgb(255 255 255 / 56%);
 }
 .playlist-filter input::-webkit-search-cancel-button {
   display: none;

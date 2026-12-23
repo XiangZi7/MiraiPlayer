@@ -654,7 +654,7 @@ const { page, customPl, playlistIdx } = toRefs(state)
 .playlist-total {
   color: rgb(255 255 255 / 62%);
   font-size: 11px;
-  font-variant-numeric: tabular-nums;
+  font-family: var(--font-mono);
   letter-spacing: 0;
 }
 .playlist-heading .newpl-btn {

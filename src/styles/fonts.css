@@ -5,23 +5,39 @@
 @import '@fontsource-variable/noto-serif-sc';
 @import '@fontsource-variable/geist-mono';
 
-/* 未来荧黑按真实的常规、中等和粗体字形匹配界面字重。 */
+/* 狮尾弯腿黑体的小字采用常规和中等字重，保留笔画间的空隙。 */
 @font-face {
-  font-family: 'Glow Sans SC';
-  src: url('/fonts/glow-sans-sc-regular.woff2') format('woff2');
-  font-weight: 400;
+  font-family: 'Swei Curve Leg SC';
+  src: url('/fonts/swei-curve-sc-regular.woff2') format('woff2');
+  font-weight: 400 500;
   font-display: swap;
 }
 @font-face {
-  font-family: 'Glow Sans SC';
-  src: url('/fonts/glow-sans-sc-medium.woff2') format('woff2');
-  font-weight: 600;
+  font-family: 'Swei Curve Leg SC';
+  src: url('/fonts/swei-curve-sc-medium.woff2') format('woff2');
+  font-weight: 550 650;
   font-display: swap;
 }
 @font-face {
-  font-family: 'Glow Sans SC';
-  src: url('/fonts/glow-sans-sc-bold.woff2') format('woff2');
+  font-family: 'Swei Curve Leg SC';
+  src: url('/fonts/swei-curve-sc-bold.woff2') format('woff2');
   font-weight: 700 900;
+  font-display: swap;
+}
+
+/* 曲目两行复用同一份字库，仅将中文的 14px / 12px 放大到约 15px / 13px。 */
+@font-face {
+  font-family: 'Swei Track SC';
+  src: url('/fonts/swei-curve-sc-regular.woff2') format('woff2');
+  font-weight: 400 500;
+  size-adjust: 107%;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Swei Track SC';
+  src: url('/fonts/swei-curve-sc-medium.woff2') format('woff2');
+  font-weight: 550 650;
+  size-adjust: 107%;
   font-display: swap;
 }
 
@@ -36,7 +52,8 @@
 /* DM Sans 的数字宽度不同，混排计数仅让数字复用 Geist Mono 的本地文件。 */
 @font-face {
   font-family: 'Geist Digits';
-  src: url('@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2') format('woff2');
+  src: url('@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2')
+    format('woff2');
   font-weight: 100 900;
   font-display: swap;
   unicode-range: U+0030-0039;

@@ -355,10 +355,8 @@ watch(
   { immediate: true }
 )
 useResizeObserver(() => (stage.value ? lyrics.value : null), alignLyrics)
-// 本地手书字体加载后行宽可能改变，重新居中当前唱句。
-useEventListener(document.fonts, 'loadingdone', () => {
-  if (state.theme === 'ink') alignLyrics()
-})
+// 四种舞台的字体会按需加载，换行变化后沿用歌词跟随逻辑，手动浏览期间不抢滚动。
+useEventListener(document.fonts, 'loadingdone', alignLyrics)
 
 // 在线封面复用频谱的取色缓存；切歌、退出或图片无 CORS 时不沿用上一首颜色。
 watch(
