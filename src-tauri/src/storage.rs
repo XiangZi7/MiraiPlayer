@@ -96,6 +96,15 @@ pub(crate) struct DownloadInput {
     artist: String,
     album: String,
     quality: Option<String>,
+    // 本次网易云请求可选的播放会话，不能写入下载记录或保存到授权凭据。
+    playback: Option<DownloadPlayback>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DownloadPlayback {
+    server: String,
+    token: String,
 }
 
 #[derive(Serialize)]
@@ -652,11 +661,13 @@ async fn download_track(
 async fn fetch_download(
     access: &download_access::Access<'_>,
     config: &StorageConfig,
-    input: DownloadInput,
+    mut input: DownloadInput,
     job: &DownloadJob,
     report: impl Fn(u64, Option<u64>),
 ) -> Result<DownloadedTrack, String> {
     let mut response = access.audio(&input, job).await?;
+    // 收到响应即释放临时授权，后续传输和元数据写入只使用曲目信息。
+    drop(input.playback.take());
     if response.headers().contains_key("content-range") {
         return Err("音频响应不是完整文件，未保存下载。".into());
     }

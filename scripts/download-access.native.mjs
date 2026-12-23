@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { isAbsolute, resolve } from 'node:path'
 import { buildNativeFixture, createNativeFixture, exec, withNativeFixture } from './native-webview-fixture.mjs'
@@ -75,20 +75,33 @@ public static class MiraiFixtureGrant {
   return stdout.trim() === 'True'
 }
 
-// 只在测试进程中生成伪口令与伪令牌。测试页面不会嵌入或收到令牌。
+// 两种凭据互相独立，下载令牌只交给原生端，模拟播放会话单独构造。
 const passphrase = 'fixture-' + randomBytes(24).toString('hex')
 const token = randomBytes(32).toString('base64url')
+const playbackToken = 'P'.repeat(43)
 const expiresAt = Math.floor(Date.now() / 1000) + 3600
 const media = Buffer.alloc(4096)
 media.write('fLaC')
 const requests = []
+const anonymousAudio = 'GET /api/v1/downloads/netease/tracks/123/audio?quality=exhigh'
+const deniedAudio = 'GET /api/v1/downloads/netease/tracks/456/audio?quality=exhigh'
+const licensedAudio = 'GET /api/v1/downloads/netease/tracks/789/audio?quality=exhigh'
+const expectedRequests = [
+  'POST /api/v1/downloads/unlock', 'GET /api/v1/downloads/status', 'GET /api/v1/downloads/status',
+  deniedAudio, 'GET /api/v1/downloads/status', licensedAudio, anonymousAudio, 'POST /api/v1/downloads/lock',
+]
 let granted = false
 let serviceFailure
 
 // 仅允许预期的授权与下载路径，匿名音频请求或泄露凭据的请求立即使测试失败。
 async function mockRequest(request, response) {
   const path = request.method + ' ' + request.url
+  // 只记录已核对的固定路径，异常时不把包含未知参数的请求写入日志。
+  assert.ok(path === expectedRequests[requests.length], '出现非预期请求或下载凭据进入了 URL')
   requests.push(path)
+  const hasPlayback = path === deniedAudio || path === licensedAudio
+  assert.ok(request.headers['x-mirai-playback-token'] === (hasPlayback ? playbackToken : undefined),
+    '网易云播放授权缺失、格式不正确或出现在无关请求中')
   response.setHeader('Cache-Control', 'no-store')
   response.setHeader('Content-Type', 'application/json')
   assert.equal(request.headers['cache-control'], 'no-store')
@@ -108,17 +121,23 @@ async function mockRequest(request, response) {
     response.statusCode = 204
     return response.end()
   }
-  assert.equal(path, 'GET /api/v1/downloads/netease/tracks/123/audio?quality=exhigh')
-  assert.ok(await fixtureCredential(), '下载授权未写入隔离凭据')
+  if (path === deniedAudio) {
+    response.statusCode = 409
+    return response.end(JSON.stringify({ detail: {
+      code: 'download_license_denied', platformCode: -120,
+      message: 'private-fixture-data', url: 'https://example.invalid/private', playbackToken,
+    } }))
+  }
+  if (path === licensedAudio) assert.ok(await fixtureCredential(), '下载授权未写入隔离凭据或被 409 清除')
   response.writeHead(200, {
     'Content-Type': 'audio/flac', 'Content-Length': media.length,
-    'X-Mirai-Playback-Status': 'preview', 'X-Mirai-Quality': 'standard',
+    'X-Mirai-Playback-Status': hasPlayback ? 'full' : 'preview', 'X-Mirai-Quality': 'standard',
   })
   response.end(media)
 }
 
 // 两个原生窗口执行同一页面，通过独立频道协调测试，状态事件必须来自实际 IPC。
-async function runPage({ passphrase, prefix, seed, identifier }) {
+async function runPage({ passphrase, prefix, seed, identifier, origin }) {
   const bridge = window.__TAURI_INTERNALS__
   const label = bridge?.metadata?.currentWindow?.label
   if (!['main', 'settings'].includes(label)) return
@@ -126,7 +145,9 @@ async function runPage({ passphrase, prefix, seed, identifier }) {
   const channel = new BroadcastChannel(identifier)
   const status = value => invoke('plugin:window|set_title', { label: 'main', value: prefix + value })
   const input = { platform: 'netease', id: '123', quality: 'exhigh', title: 'fixture', artist: 'test', album: '' }
-  const download = () => invoke('download_catalog_track', { input, taskId: 'isolated-download' })
+  const download = (changes = {}) => invoke('download_catalog_track', {
+    input: { ...input, ...changes }, taskId: 'isolated-download',
+  })
   const check = (condition, message) => { if (!condition) throw new Error(message) }
   // 验证命令确实被原生窗口或权限检查拒绝。
   async function denied(action) {
@@ -185,8 +206,22 @@ async function runPage({ passphrase, prefix, seed, identifier }) {
     await until(() => messages.includes('ready') && events[0] === true, 'settings-unlock')
     let downloadError
     try {
-      phase = 'download'
+      phase = 'playback'
       check(await invoke('download_access_status') === true, 'main-status')
+      const playback = { server: origin + '/api/v1', token: 'P'.repeat(43) }
+      await denied(() => download({ playback: { ...playback, server: origin + '/other/api/v1' } }))
+      let message = ''
+      try {
+        await download({ id: '456', playback })
+      } catch (error) { message = String(error) }
+      check(message.includes('下载权益') && message.includes('HTTP 409，网易云返回码 -120'), 'license-error')
+      check(!['private-fixture-data', 'example.invalid', playback.token].some(value => message.includes(value)), 'leaked-error')
+      check(await invoke('download_access_status') === true && events.length === 1, 'grant-lost')
+      check((await invoke('list_downloads')).length === 0, 'failed-download-written')
+      const licensed = await download({ id: '789', playback })
+      check(licensed.id === '789' && licensed.bytes === 4096 && licensed.status === 'full', 'wrong-licensed-download')
+      check(!JSON.stringify(licensed).includes(playback.token), 'leaked-playback')
+      phase = 'download'
       const record = await download()
       check(record.bytes === 4096 && record.status === 'preview' && record.quality === 'standard', 'wrong-download')
     } catch (error) { downloadError = error }
@@ -196,7 +231,7 @@ async function runPage({ passphrase, prefix, seed, identifier }) {
     phase = 'locked'
     check(await invoke('download_access_status') === false, 'main-still-enabled')
     await denied(download)
-    check((await invoke('list_downloads')).length === 1 && events.length === 2, 'records-or-events')
+    check((await invoke('list_downloads')).length === 2 && events.length === 2, 'records-or-events')
     await status('ok')
   } catch (error) {
     channel.postMessage('finish')
@@ -215,7 +250,7 @@ await once(service, 'listening')
 const origin = 'http://127.0.0.1:' + service.address().port
 const previous = process.env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
 try {
-  const options = JSON.stringify({ prefix, passphrase, seed, identifier: fixture.identifier }).replaceAll('<', '\\u003c')
+  const options = JSON.stringify({ prefix, passphrase, seed, identifier: fixture.identifier, origin }).replaceAll('<', '\\u003c')
   const page = '<!doctype html><meta charset="utf-8"><title>下载权限验证</title><script>(' + runPage + ')(' + options + ')</script>'
   await buildNativeFixture(fixture, page, ['core:window:allow-set-title'], { VITE_APP_BASE_API: origin })
   assert.equal(await fixtureCredential(), false, '已有同名测试凭据，拒绝覆盖')
@@ -229,12 +264,16 @@ try {
     assert.equal(leftover, false, '原生锁定没有清除本次测试授权')
   }
   assert.equal(granted, false)
-  assert.deepEqual(requests, [
-    'POST /api/v1/downloads/unlock', 'GET /api/v1/downloads/status', 'GET /api/v1/downloads/status',
-    'GET /api/v1/downloads/netease/tracks/123/audio?quality=exhigh', 'POST /api/v1/downloads/lock',
-  ])
-  assert.ok(!(await readFile(resolve(configDir, 'storage-v1.json'), 'utf8')).includes(token))
-  console.log('Windows 原生下载权限通过。设置窗解锁和锁定，主窗授权下载，跨窗事件、试听标记与独立凭据清除均正确。')
+  assert.deepEqual(requests, expectedRequests)
+  const recordsDir = resolve(seed.downloadDirectory, '.mirai-music-downloads-v1')
+  const records = (await readdir(recordsDir)).filter(name => name.endsWith('.json'))
+  assert.equal(records.length, 2)
+  for (const file of [resolve(configDir, 'storage-v1.json'), ...records.map(name => resolve(recordsDir, name))]) {
+    const contents = await readFile(file, 'utf8')
+    assert.ok(![token, playbackToken, passphrase, origin, 'private-fixture-data'].some(value => contents.includes(value)),
+      '测试授权或私密响应被写入目录配置或下载记录')
+  }
+  console.log('Windows 原生下载权限通过。网易云会话限单次请求，409 显示平台返回码并保留授权，整曲与试听分开记录，锁定清除专用凭据。')
 } finally {
   if (previous === undefined) delete process.env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
   else process.env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = previous

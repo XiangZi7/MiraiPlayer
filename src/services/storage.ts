@@ -1,8 +1,14 @@
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core'
+import { watch } from 'vue'
 import type { MusicPlatform } from '@/api'
 import type { SourceTrack } from '@/types/prototype'
 import { isLinkedMusicPlatform } from '@/constants/music'
 import { downloadAccess } from '@/services/player/download-access'
+import {
+  playbackBearer,
+  restorePlaybackGrant,
+} from '@/services/player/playback-session'
+import { apiBaseUrl } from '@/utils/http'
 
 export type StorageDirectoryKind = 'cache' | 'download'
 
@@ -102,8 +108,8 @@ export function listDownloads(): Promise<DownloadedTrack[]> {
   return storageCommand('list_downloads')
 }
 
-// 原生端固定服务地址并单独校验设备授权，页面只提交曲目与请求音质。
-export function downloadCatalogTrack(
+// 网易云任务开始时才读取当前播放会话，设备下载授权仍由原生端独立校验。
+export async function downloadCatalogTrack(
   track: SourceTrack,
   options: {
     quality?: string
@@ -111,18 +117,38 @@ export function downloadCatalogTrack(
     onProgress?: (progress: DownloadProgress) => void
   } = {}
 ): Promise<DownloadedTrack> {
-  if (!downloadAccess.allowed)
-    return Promise.reject(new Error('此设备尚未获得下载授权。'))
-  if (!track.catalog || !isLinkedMusicPlatform(track.catalog.platform))
-    return Promise.reject(new Error('此曲目没有可下载的音源。'))
+  if (!downloadAccess.allowed) throw new Error('此设备尚未获得下载授权。')
+  const { catalog } = track
+  if (!catalog || !isLinkedMusicPlatform(catalog.platform))
+    throw new Error('此曲目没有可下载的音源。')
+  let token = ''
+  if (catalog.platform === 'netease') {
+    // 恢复期间若设备被锁定，即使随后重新解锁也不启动已被清空的旧任务。
+    let revoked = false
+    const stop = watch(
+      () => downloadAccess.allowed,
+      () => {
+        revoked = true
+      },
+      { flush: 'sync', once: true }
+    )
+    try {
+      await restorePlaybackGrant()
+    } finally {
+      stop()
+    }
+    if (revoked) throw new Error('此设备尚未获得下载授权。')
+    token = playbackBearer()
+  }
   return storageCommand('download_catalog_track', {
     taskId: options.taskId,
     onProgress: options.onProgress
       ? new Channel(options.onProgress)
       : undefined,
     input: {
-      platform: track.catalog.platform,
-      id: track.catalog.id,
+      platform: catalog.platform,
+      id: catalog.id,
+      ...(token ? { playback: { server: apiBaseUrl, token } } : {}),
       title: track.title,
       artist: track.artist,
       album: track.album,

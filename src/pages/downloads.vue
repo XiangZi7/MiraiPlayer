@@ -374,6 +374,21 @@ onActivated(refresh)
                     >{{ phaseName[task.phase] }}</span
                   >
                   <span
+                    v-if="task.phase === 'failed' && task.track.catalog"
+                    class="text-white/72"
+                  >
+                    {{ platformNames[task.track.catalog.platform] }}
+                    <template v-if="task.quality">
+                      · 请求音质
+                      {{
+                        playbackQualityLabel(
+                          task.track.catalog.platform,
+                          task.quality
+                        )
+                      }}</template
+                    >
+                  </span>
+                  <span
                     v-if="
                       task.phase === 'running' || task.phase === 'cancelling'
                     "

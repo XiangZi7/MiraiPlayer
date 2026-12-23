@@ -2,24 +2,133 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { setImmediate as wait } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { build } from 'vite'
+import { build, normalizePath } from 'vite'
 
 // node --test scripts/download-queue.test.mjs 用受控原生回调验证队列逻辑。
 const src = fileURLToPath(new URL('../src/', import.meta.url))
-const entry = fileURLToPath(new URL('../src/services/player/download-queue.ts', import.meta.url))
+const entry = normalizePath(fileURLToPath(import.meta.url))
+const mocks = 'virtual:download-queue-mocks'
 const [bundle] = await build({
   configFile: false,
   logLevel: 'silent',
-  resolve: { alias: { '@': src } },
+  resolve: { alias: {
+    '@/services/player/playback-session': mocks,
+    '@/services/player/download-access': mocks,
+    '@/utils/http': mocks,
+    '@tauri-apps/api/core': mocks,
+    '@': src,
+  } },
+  plugins: [{
+    name: 'download-queue-fixtures',
+    // 只替换平台登录、设备权限与 IPC，实际打包队列和存储请求。
+    resolveId(id) {
+      if (normalizePath(id) === entry) return entry
+      if (id === mocks) return id
+    },
+    // 使用虚拟模块控制异步恢复顺序，不访问真实凭据、服务器或文件。
+    load(id) {
+      if (id === entry) return `
+        export { createDownloadQueue } from '@/services/player/download-queue'
+        export { fixture, downloadAccess } from '${mocks}'
+      `
+      if (id === mocks) return `
+        import { reactive } from 'vue'
+        export const fixture = {}
+        export const downloadAccess = reactive({ allowed: true })
+        export const apiBaseUrl = 'https://music.example.test/api/v1'
+        export const isTauri = () => true
+        export class Channel {}
+        export const convertFileSrc = () => ''
+        export const invoke = (...args) => fixture.invoke(...args)
+        export const restorePlaybackGrant = () => fixture.restore()
+        export const playbackBearer = () => fixture.bearer()
+      `
+    },
+  }],
   build: { lib: { entry, formats: ['es'] }, write: false },
 })
 const code = bundle.output.find(item => item.type === 'chunk' && item.isEntry).code
-const { createDownloadQueue } = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'))
+const { createDownloadQueue, fixture, downloadAccess } = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'))
 
 // 创建只含公开标题与来源的测试曲目，下载操作由各用例决定何时结束。
 const track = id => ({
   title: '曲目 ' + id, artist: '测试歌手', album: '测试专辑',
   catalog: { platform: 'netease', id, sourceUrl: 'https://example.test/song/' + id },
+})
+
+test('网易云开始下载前恢复当前登录，凭证只随该次请求发送，其他平台与匿名请求不带凭证', async () => {
+  const restored = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const calls = []
+  const token = 'a'.repeat(43)
+  let active = ''
+  let restores = 0
+  let reads = 0
+  fixture.restore = async () => {
+    restores++
+    await restored.promise
+  }
+  fixture.bearer = () => {
+    reads++
+    return active
+  }
+  fixture.invoke = async (command, args) => {
+    calls.push({ command, args })
+    await release.promise
+    return { key: args.input.id }
+  }
+  const queue = createDownloadQueue()
+  queue.enqueue(track('11'), 'exhigh')
+  for (const platform of ['kugou', 'kuwo']) {
+    const song = track('12')
+    song.catalog.platform = platform
+    queue.enqueue(song)
+  }
+  await wait()
+  assert.equal(calls.length, 0)
+  assert.equal(reads, 0)
+  active = token
+  restored.resolve()
+  await wait()
+  assert.equal(calls.length, 1)
+  assert.equal(queue.state.tasks[0].phase, 'running')
+  assert.equal(JSON.stringify(queue.state).includes(token), false)
+  release.resolve()
+  await wait()
+  assert.equal(calls.length, 3)
+  assert.equal(restores, 1)
+  assert.equal(reads, 1)
+  assert.equal(calls[0].command, 'download_catalog_track')
+  assert.deepEqual(calls[0].args.input.playback, { server: 'https://music.example.test/api/v1', token })
+  assert.equal(calls[0].args.input.quality, 'exhigh')
+  active = ''
+  queue.enqueue(track('13'))
+  await wait()
+  assert.equal(calls.length, 4)
+  for (const { args } of calls.slice(1)) assert.equal('playback' in args.input, false)
+})
+
+test('登录恢复失败保留可重试错误，恢复中锁定再解锁不会发起旧下载', async () => {
+  const restored = Promise.withResolvers()
+  const calls = []
+  fixture.invoke = async command => calls.push(command)
+  fixture.restore = async () => { throw new Error('登录已失效') }
+  fixture.bearer = () => ''
+  const queue = createDownloadQueue()
+  queue.enqueue(track('21'))
+  await wait()
+  assert.equal(queue.lastFailure.value.message, '登录已失效')
+  assert.equal(queue.state.tasks[0].phase, 'failed')
+  fixture.restore = () => restored.promise
+  queue.retry(queue.state.tasks[0])
+  downloadAccess.allowed = false
+  queue.reset()
+  downloadAccess.allowed = true
+  restored.resolve()
+  await wait()
+  assert.deepEqual(calls, [])
+  assert.equal(queue.lastFailure.value, undefined)
+  assert.equal(queue.lastSaved.value, undefined)
 })
 
 test('串行队列保留真实进度，活动取消后暂停下一首，重新下载从零开始', async () => {

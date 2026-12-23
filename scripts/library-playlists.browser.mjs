@@ -3584,7 +3584,7 @@ async function checkLanguage() {
   console.log('通过语言切换、取消草稿、保存和重载后保持本机曲库')
 }
 
-// 同一浏览器中用隔离上下文验证设置窗的键盘/鼠标入口及主窗的权限收回。
+// 在隔离上下文中验证口令入口、网易云会话、队列错误与主窗权限收回。
 async function checkDownloadAccess() {
   const version = select('[data-about-version]')
   const modal = select('[data-download-access][open]')
@@ -3651,10 +3651,19 @@ async function checkDownloadAccess() {
   await page.wait('事件本身不能授予权限', `!!${select('[data-action="play-next"]')} && !${action}`)
   await page.key('Escape')
   await page.evaluate('window.localAudioIpc.allowed = true; window.localAudioIpc.accessChanged(true)')
+  await page.evaluate(`(async () => {
+    const { acceptPlaybackGrant } = await ${loadPlaybackSession}
+    await acceptPlaybackGrant({ userId: '801', displayName: '下载验证账号', avatarUrl: null }, {
+      token: 'P'.repeat(43), expiresAt: new Date(Date.now() + 120000).toISOString(), isVip: true,
+    })
+  })()`)
   await page.click(more)
   await page.click(action)
-  await page.wait('菜单下载指定曲目，不切歌且不向原生传入服务地址', `window.localAudioIpc.downloads.length === 1 &&
+  await page.wait('菜单下载指定曲目，绑定当前网易云会话且不切歌', `window.localAudioIpc.downloads.length === 1 &&
     window.localAudioIpc.downloads[0].input.id === '801921' && window.localAudioIpc.downloads[0].input.quality === 'exhigh' &&
+    window.localAudioIpc.downloads[0].input.playback?.token === 'P'.repeat(43) &&
+    window.localAudioIpc.downloads[0].input.playback.server.endsWith('/api/v1') &&
+    !JSON.stringify(localStorage).includes('P'.repeat(43)) && !JSON.stringify(sessionStorage).includes('P'.repeat(43)) &&
     !('apiBaseUrl' in window.localAudioIpc.downloads[0].input) && (${control('播放《歌曲 当前曲目》')})?.getAttribute('aria-current') === 'true'`)
   await page.click(more)
   await page.wait('同一档位不重复提交', `${action}?.disabled`)
@@ -3666,9 +3675,22 @@ async function checkDownloadAccess() {
   await page.key('Escape')
   await page.navigate('/downloads')
   await page.wait('下载管理与歌曲菜单共用任务', `!!${select('[data-download-phase="running"]')}`)
+  const failure = '网易云没有提供该音质的下载文件，请检查下载权益或切换音质。（HTTP 409，网易云返回码 -120）'
+  await page.evaluate(`window.localAudioIpc.downloads[0].ticket.reject(${JSON.stringify(failure)})`)
+  const failed = select('[data-download-phase="failed"]')
+  await page.wait('队列行内显示具体原因与平台返回码，不重复弹出相同错误', `
+    ${failed}?.innerText.includes(${JSON.stringify(failure)}) &&
+    ${failed}.innerText.includes('网易云音乐') && ${failed}.innerText.includes('极高') &&
+    !${select('.notification-toast')}?.innerText.includes('网易云返回码') &&
+    ${failed}.scrollWidth <= ${failed}.clientWidth`)
+  if (process.env.MIRAI_CAPTURE_CONTENT_IMPORT === '1')
+    await page.screenshot('download-failure', `!!${failed} && !${select('.notification-toast')}`)
+  await page.click(control('重新下载《歌曲 指定曲目》'))
+  await page.wait('平台拒绝不撤销下载授权，重试清除旧错误', `window.localAudioIpc.downloads.length === 2 &&
+    !!${select('[data-download-phase="running"]')} && !document.body.innerText.includes('网易云返回码')`)
   await page.evaluate('window.localAudioIpc.allowed = false; window.localAudioIpc.accessChanged(false)')
   await page.wait('撤销后离开下载管理并隐藏旧入口', `location.hash === '#/upload' && !${select('[data-slide-value="downloads"]')}`)
-  console.log('通过口令验证、双材质、权限收回、指定曲目与队列快捷操作')
+  console.log('通过口令验证、双材质、权限收回、网易云会话、错误详情与队列重试')
 }
 
 // 使用原生回调夹具验证实际下载按钮、字节进度与取消后的任务行。
@@ -3683,6 +3705,7 @@ async function checkDownloadQueue() {
   await native.wait('进度来自原生实际写入回调', `${task}?.querySelector('progress')?.value === 512 &&
     ${task}?.querySelector('progress')?.max === 1024 && !!${running} &&
     ${task}.innerText.includes('50%') && ${task}.innerText.includes('512 B')`)
+  assert.equal(await native.evaluate("'playback' in window.localAudioIpc.downloads[0].input"), false)
   if (process.env.MIRAI_CAPTURE_CONTENT_IMPORT === '1') {
     await native.screenshot('content-downloads-running', `!!${running} && !${select('.notification-toast')}`)
   }
@@ -3717,6 +3740,17 @@ async function checkDownloadQueue() {
   await native.wait('离开下载页', `${select('[data-panel="connect"]')}?.getClientRects().length`)
   await native.evaluate('location.hash = "/downloads"')
   await native.wait('重新进入下载页读取当前记录', 'window.localAudioIpc.downloadReads === 2')
+  await native.resize(510, 700)
+  await native.click(control('下载当前歌曲'))
+  await native.wait('窄窗重新发起匿名下载', 'window.localAudioIpc.downloads.length === 3')
+  await native.evaluate("window.localAudioIpc.downloads[2].ticket.reject('音源未返回可保存的文件，请稍后重试。（HTTP 502，音源 HTTP 403）')")
+  await native.wait('窄窗完整展示音源失败原因和请求档位', `${task}?.innerText.includes('音源 HTTP 403') &&
+    ${task}.innerText.includes('极高') && ${task}.scrollWidth <= ${task}.clientWidth`)
+  await native.evaluate(`${task}.scrollIntoView({ block: 'center', behavior: 'instant' })`)
+  if (process.env.MIRAI_CAPTURE_CONTENT_IMPORT === '1')
+    await native.screenshot('download-failure-narrow', `!!${task}`)
+  await native.click(control('移除任务《歌曲 队列测试》'))
+  await native.wait('移除失败行仍保留重新进入时读取的本机记录', `!${task} && !!(${preview})`)
   console.log('通过下载队列真实回调字节显示、取消、暂停接续、重试、完成记录与重入刷新')
 }
 

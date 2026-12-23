@@ -67,8 +67,17 @@ fn local_service(serve: impl FnOnce(TcpListener) + Send + 'static) -> (String, J
     (origin, std::thread::spawn(move || serve(listener)))
 }
 
-// 验证请求路径、缓存策略、口令以及 Bearer 凭据不会出现在错误的请求中。
+// 普通下载请求、解锁、锁定和状态检查都不能带上网易云的播放会话。
 fn receive(listener: &TcpListener, endpoint: &str) -> TcpStream {
+    receive_with_playback(listener, endpoint, None)
+}
+
+// 验证请求路径、缓存策略以及两种独立凭据，不输出播放会话内容。
+fn receive_with_playback(
+    listener: &TcpListener,
+    endpoint: &str,
+    playback: Option<&str>,
+) -> TcpStream {
     let (connection, _) = listener.accept().unwrap();
     connection
         .set_read_timeout(Some(Duration::from_secs(10)))
@@ -89,6 +98,7 @@ fn receive(listener: &TcpListener, endpoint: &str) -> TcpStream {
         headers.insert(key.to_ascii_lowercase(), value.to_owned());
     }
     assert_eq!(headers["cache-control"], "no-store");
+    assert!(headers.get("x-mirai-playback-token").map(String::as_str) == playback);
     if endpoint.ends_with("/unlock") {
         assert!(!headers.contains_key("authorization"));
         let mut body = vec![0; headers["content-length"].parse().unwrap()];
@@ -142,7 +152,61 @@ fn track() -> DownloadInput {
         artist: "fixture".into(),
         album: "fixture".into(),
         quality: Some("exhigh".into()),
+        playback: None,
     }
+}
+
+#[tokio::test]
+// 两份凭据只在同一服务的下载请求中同时出现；重定向不携带凭据，也不写入记录。
+async fn account_download_scopes_playback_to_one_request_and_refuses_redirects() {
+    let (origin, service) = local_service(|listener| {
+        accept_unlock(&listener);
+        let token = "b".repeat(43);
+        let mut redirect = receive_with_playback(&listener, AUDIO_REQUEST, Some(&token));
+        redirect.write_all(b"HTTP/1.1 302 Found\r\nLocation: /elsewhere\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+        let mut audio = receive_with_playback(&listener, AUDIO_REQUEST, Some(&token));
+        audio.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2048\r\nContent-Type: audio/flac\r\nX-Mirai-Playback-Status: full\r\nConnection: close\r\n\r\n").unwrap();
+        let mut bytes = [0; 2048];
+        bytes[..4].copy_from_slice(b"fLaC");
+        audio.write_all(&bytes).unwrap();
+        respond(receive(&listener, AUDIO_REQUEST), 404, "{}");
+        respond(receive(&listener, "POST /api/v1/downloads/lock"), 204, "");
+    });
+    let state = StorageState::default();
+    let events = Mutex::new(vec![]);
+    let access = Access::mock(&origin, &state, &events);
+    let fixture = DownloadFixture::new();
+    access.unlock(TEST_SECRET.into()).await.unwrap();
+    let token = "b".repeat(43);
+    let input: DownloadInput = serde_json::from_value(serde_json::json!({
+        "platform":"netease","id":"123","title":"fixture","artist":"","album":"","quality":"exhigh",
+        "playback": { "server": format!("{origin}/api/v1/"), "token": token }
+    }))
+    .unwrap();
+    let error = access
+        .audio(&input, &DownloadJob::new(None))
+        .await
+        .unwrap_err();
+    assert!(error.contains("HTTP 302") && !error.contains(&token));
+    let record = fetch_download(
+        &access,
+        &fixture.config,
+        input,
+        &DownloadJob::new(None),
+        |_, _| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(record.status, "full");
+    let saved = serde_json::to_string(&downloads_for(&fixture.config).unwrap()).unwrap();
+    assert!(!saved.contains(&token) && !saved.contains(&origin));
+    let error = access
+        .audio(&track(), &DownloadJob::new(None))
+        .await
+        .unwrap_err();
+    assert!(error.contains("HTTP 404"));
+    access.lock().await.unwrap();
+    service.join().unwrap();
 }
 
 // 测试服务提供完整或停在半途的音频传输。
@@ -370,6 +434,7 @@ async fn audio_refusals_do_not_fall_back_or_write_files() {
             .await
             .err()
             .unwrap();
+        assert!(error.contains(&format!("HTTP {code}")));
         assert!(!error.contains(TEST_SECRET));
         assert_eq!(fs::read_dir(&fixture.root).unwrap().count(), 0);
         let revoked = matches!(code, 401 | 403);
@@ -380,6 +445,185 @@ async fn audio_refusals_do_not_fall_back_or_write_files() {
         }
         service.join().unwrap();
     }
+}
+
+#[tokio::test]
+// 区分平台会话、音源策略和传输错误；即便音源返回 403，也不能撤销独立下载授权。
+async fn audio_errors_explain_known_causes_without_disclosing_server_text() {
+    let cases = [
+        (400, "download_unsupported", "不支持下载"),
+        (404, "download_no_source", "可下载音源"),
+        (409, "download_account_required", "扫码登录网易云"),
+        (409, "download_license_denied", "检查下载权益或切换音质"),
+        (502, "download_source_mismatch", "曲目不匹配"),
+        (502, "download_media_host", "不受信任"),
+        (502, "download_media_redirect", "跳转"),
+        (502, "download_media_network", "无法连接音源"),
+        (502, "download_media_status", "音源 HTTP 403"),
+        (502, "download_media_type", "不是音频"),
+        (502, "download_media_partial", "部分音频"),
+        (502, "download_media_encoding", "传输编码"),
+        (502, "download_media_no_store", "禁止保存"),
+        (409, "download_playback_expired", "重新登录网易云"),
+        (429, "upstream_rate_limited", "音乐平台请求过于频繁"),
+        (504, "upstream_timeout", "超时"),
+        (502, "upstream_error", "音乐平台返回错误"),
+        (503, "download_store_unavailable", "授权存储"),
+        (404, "not_found", "未找到下载资源"),
+    ];
+    let (origin, service) = local_service(move |listener| {
+        accept_unlock(&listener);
+        for (status, code, _) in cases {
+            let body = serde_json::json!({
+                "detail": {
+                    "code": code,
+                    "upstreamStatus": 403,
+                    "platformCode": -120,
+                    "message": TEST_SECRET,
+                    "url": "https://example.invalid/private",
+                    "authorization": "Bearer secret"
+                }
+            });
+            respond(receive(&listener, AUDIO_REQUEST), status, &body.to_string());
+        }
+    });
+    let state = StorageState::default();
+    let events = Mutex::new(vec![]);
+    let access = Access::mock(&origin, &state, &events);
+    access.unlock(TEST_SECRET.into()).await.unwrap();
+    for (status, code, expected) in cases {
+        let error = access
+            .audio(&track(), &DownloadJob::new(None))
+            .await
+            .unwrap_err();
+        assert!(error.contains(expected), "{code}: {error}");
+        assert!(error.contains(&format!("HTTP {status}")));
+        assert_eq!(error.contains("音源 HTTP"), code == "download_media_status");
+        assert_eq!(
+            error.contains("HTTP 409，网易云返回码 -120"),
+            matches!(
+                code,
+                "download_account_required" | "download_license_denied"
+            )
+        );
+        for secret in [TEST_SECRET, "example.invalid", "Bearer", "secret", code] {
+            assert!(!error.contains(secret));
+        }
+    }
+    service.join().unwrap();
+    assert!(access.require_grant().is_ok());
+    assert_eq!(*events.lock().unwrap(), [true]);
+}
+
+#[tokio::test]
+// 无法识别的错误和超限 JSON 只按 HTTP 状态解释，不猜测上游拒绝原因或回显输入。
+async fn malformed_or_oversized_audio_errors_use_safe_status_fallbacks() {
+    let cases = [
+        (404, r#"{"detail":"Not Found"}"#, "未找到下载资源"),
+        (422, r#"{"detail":[{"input":"secret"}]}"#, "参数无效"),
+        (
+            500,
+            r#"{"detail":{"code":"https://example.invalid/secret"}}"#,
+            "内部出错",
+        ),
+        (
+            502,
+            r#"{"detail":{"code":"unrecognized","message":"secret"}}"#,
+            "网关返回错误",
+        ),
+        (503, "<html>secret</html>", "暂不可用"),
+        (
+            409,
+            r#"{"detail":{"code":"download_license_denied","platformCode":-1000000}}"#,
+            "下载权益",
+        ),
+        (
+            409,
+            r#"{"detail":{"code":"download_account_required","platformCode":"secret"}}"#,
+            "扫码登录网易云",
+        ),
+        (
+            502,
+            r#"{"detail":{"code":"download_media_status","upstreamStatus":9999}}"#,
+            "音源未返回",
+        ),
+        (
+            502,
+            r#"{"detail":{"code":"download_media_status","upstreamStatus":"secret"}}"#,
+            "音源未返回",
+        ),
+        (502, "oversized", "网关返回错误"),
+    ];
+    let (origin, service) = local_service(move |listener| {
+        accept_unlock(&listener);
+        for (status, body, _) in cases {
+            let socket = receive(&listener, AUDIO_REQUEST);
+            if body == "oversized" {
+                let oversized = serde_json::json!({
+                    "detail": { "code": "download_media_no_store", "message": "x".repeat(4096) }
+                });
+                respond(socket, status, &oversized.to_string());
+            } else {
+                respond(socket, status, body);
+            }
+        }
+    });
+    let state = StorageState::default();
+    let events = Mutex::new(vec![]);
+    let access = Access::mock(&origin, &state, &events);
+    access.unlock(TEST_SECRET.into()).await.unwrap();
+    for (status, _, expected) in cases {
+        let error = access
+            .audio(&track(), &DownloadJob::new(None))
+            .await
+            .unwrap_err();
+        assert!(error.contains(expected), "{error}");
+        assert!(error.ends_with(&format!("（HTTP {status}）")));
+        for secret in [
+            "secret",
+            "example.invalid",
+            "unrecognized",
+            "9999",
+            "禁止保存",
+        ] {
+            assert!(!error.contains(secret));
+        }
+    }
+    service.join().unwrap();
+}
+
+#[tokio::test]
+// 错误正文迟迟不结束时仍可立即取消，取消结果优先于网关错误提示。
+async fn cancelling_while_reading_audio_error_stops_the_wait() {
+    let (started, receiving) = tokio::sync::oneshot::channel();
+    let (finish, signal) = mpsc::channel();
+    let (origin, service) = local_service(move |listener| {
+        accept_unlock(&listener);
+        let mut socket = receive(&listener, AUDIO_REQUEST);
+        socket.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Type: application/json\r\nContent-Length: 50\r\n\r\n{").unwrap();
+        started.send(()).unwrap();
+        let _ = signal.recv_timeout(Duration::from_secs(5));
+    });
+    let state = StorageState::default();
+    let events = Mutex::new(vec![]);
+    let access = Access::mock(&origin, &state, &events);
+    access.unlock(TEST_SECRET.into()).await.unwrap();
+    let job = DownloadJob::new(None);
+    let cancel = async {
+        receiving.await.unwrap();
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        assert!(job.cancel());
+    };
+    let input = track();
+    let (result, ()) = tokio::time::timeout(Duration::from_secs(1), async {
+        tokio::join!(access.audio(&input, &job), cancel)
+    })
+    .await
+    .unwrap();
+    finish.send(()).unwrap();
+    service.join().unwrap();
+    assert_eq!(result.unwrap_err(), DOWNLOAD_CANCELLED_MESSAGE);
+    assert!(access.require_grant().is_ok());
 }
 
 #[tokio::test]

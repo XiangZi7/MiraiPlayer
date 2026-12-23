@@ -53,6 +53,12 @@ async function loadLookup() {
     '@/composables/usePlayer': dataModule(`export const usePlayer = () => ${fixture}.player`),
     '@/services/notification': dataModule(`export const notify = (...args) => ${fixture}.notices.push(args)`),
     '@/services/player/catalog': dataModule('export const catalogMvId = ({ mvId }) => /^[1-9]\\d{0,19}$/.test(mvId) ? mvId : undefined'),
+    // MV 菜单测试模拟未解锁的设备，授权下载由独立队列和浏览器测试覆盖。
+    '@/services/player/download-queue': dataModule(`
+      export const canDownloadTrack = () => false
+      export const downloadQueue = {}
+      export const requestedDownloadQuality = () => undefined
+    `),
     '@/services/player/local-audio': dataModule('export const isPlayableTrack = track => !!track?.catalog || track?.localAudio?.available === true'),
     '@/services/player/preferences': dataModule('export const catalogPlaybackKey = song => [song.platform, song.id, song.kugouAlbumAudioId].join(":")'),
     '@/stores/player': dataModule(
