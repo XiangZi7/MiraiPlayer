@@ -711,7 +711,11 @@ fn audio_metadata(response: &reqwest::Response) -> Result<AudioMetadata, String>
         .and_then(|value| value.to_str().ok())
         .filter(|value| valid_quality(Some(value)))
         .map(str::to_owned);
-    Ok(AudioMetadata { expected, status, quality })
+    Ok(AudioMetadata {
+        expected,
+        status,
+        quality,
+    })
 }
 
 // 首块数据到达后才创建暂存文件；传输中断不重发请求，也不把两次响应拼接到一起。
@@ -722,8 +726,17 @@ async fn fetch_download(
     job: &DownloadJob,
     report: impl Fn(u64, Option<u64>, Option<u8>),
 ) -> Result<DownloadedTrack, String> {
-    let (mut response, first, AudioMetadata { expected, status, quality }) =
-        access.audio(&input, job, |retry| report(0, None, Some(retry))).await?;
+    let (
+        mut response,
+        first,
+        AudioMetadata {
+            expected,
+            status,
+            quality,
+        },
+    ) = access
+        .audio(&input, job, |retry| report(0, None, Some(retry)))
+        .await?;
     // 收到响应即释放临时授权，后续传输和元数据写入只使用曲目信息。
     drop(input.playback.take());
     if expected.is_some() {

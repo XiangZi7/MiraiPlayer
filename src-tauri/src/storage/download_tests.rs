@@ -60,6 +60,11 @@ impl Drop for DownloadFixture {
 const TEST_SECRET: &str = " 测试口令 ";
 const AUDIO_REQUEST: &str = "GET /api/v1/downloads/netease/tracks/123/audio?quality=exhigh";
 
+// 非超时错误不得触发第二次请求，也不得发出重试进度。
+fn no_retry(_: u8) {
+    panic!("不应重试此请求");
+}
+
 // 只用本机随机端口，测试授权请求和真实流式音频传输。
 fn local_service(serve: impl FnOnce(TcpListener) + Send + 'static) -> (String, JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -156,6 +161,206 @@ fn track() -> DownloadInput {
     }
 }
 
+// 返回完整音频或仅发送头部，后者用于验证首个数据块的超时处理。
+fn full_audio(socket: &mut TcpStream, send_body: bool) {
+    socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2048\r\nContent-Type: audio/flac\r\nX-Mirai-Playback-Status: full\r\nConnection: close\r\n\r\n").unwrap();
+    if send_body {
+        let mut bytes = [0; 2048];
+        bytes[..4].copy_from_slice(b"fLaC");
+        socket.write_all(&bytes).unwrap();
+    }
+}
+
+// 模拟真实网关在音乐服务超时后直接返回 HTML，不能向前端暴露正文。
+fn gateway_timeout(mut socket: TcpStream) {
+    socket.write_all(b"HTTP/1.1 504 Gateway Timeout\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n<html>private</html>").unwrap();
+}
+
+#[tokio::test]
+// HTML 网关超时与旧服务包装的音源超时都可恢复，重试保留原音质、两份授权和独立进度。
+async fn retry_timeout_preserves_grant_and_progress_until_only_one_file_is_published() {
+    let (origin, service) = local_service(|listener| {
+        accept_unlock(&listener);
+        let token = "b".repeat(43);
+        let next = || receive_with_playback(&listener, AUDIO_REQUEST, Some(&token));
+        gateway_timeout(next());
+        respond(
+            next(),
+            502,
+            r#"{"detail":{"code":"download_media_status","upstreamStatus":504}}"#,
+        );
+        full_audio(&mut next(), true);
+    });
+    let fixture = DownloadFixture::new();
+    let state = StorageState::default();
+    let events = Mutex::new(vec![]);
+    let access = Access::mock(&origin, &state, &events);
+    access.unlock(TEST_SECRET.into()).await.unwrap();
+    let mut input = track();
+    input.playback = Some(DownloadPlayback {
+        server: format!("{origin}/api/v1"),
+        token: "b".repeat(43),
+    });
+    let progress = RefCell::new(Vec::new());
+    let result = fetch_download(
+        &access,
+        &fixture.config,
+        input,
+        &DownloadJob::new(None),
+        |received_bytes, total_bytes, retry_attempt| {
+            progress.borrow_mut().push(
+                serde_json::to_value(DownloadProgress {
+                    received_bytes,
+                    total_bytes,
+                    retry_attempt,
+                })
+                .unwrap(),
+            );
+        },
+    )
+    .await
+    .unwrap();
+    service.join().unwrap();
+    let progress = progress.into_inner();
+    assert_eq!(
+        progress[0],
+        serde_json::json!({"receivedBytes":0,"totalBytes":null,"retryAttempt":1})
+    );
+    assert_eq!(
+        progress[1],
+        serde_json::json!({"receivedBytes":0,"totalBytes":null,"retryAttempt":2})
+    );
+    assert!(
+        progress[2..]
+            .iter()
+            .all(|event| event.get("retryAttempt").is_none())
+    );
+    assert_eq!(progress.last().unwrap()["receivedBytes"], 2048);
+    assert_eq!(result.bytes, 2048);
+    assert_eq!(downloads_for(&fixture.config).unwrap().len(), 1);
+    assert!(!fixture.has_staged_file());
+}
+
+#[tokio::test]
+// 响应头迟到和已返回 200 但没有首字节的请求都计入三次尝试，只有最后一份正文可写入。
+async fn retry_timeouts_before_headers_and_first_audio_chunk() {
+    let (origin, service) = local_service(|listener| {
+        accept_unlock(&listener);
+        let _no_headers = receive(&listener, AUDIO_REQUEST);
+        let mut no_data = receive(&listener, AUDIO_REQUEST);
+        full_audio(&mut no_data, false);
+        full_audio(&mut receive(&listener, AUDIO_REQUEST), true);
+    });
+    let state = StorageState::default();
+    let events = Mutex::new(vec![]);
+    let mut access = Access::mock(&origin, &state, &events);
+    access.first_byte_timeout = Duration::from_millis(350);
+    access.unlock(TEST_SECRET.into()).await.unwrap();
+    let retries = RefCell::new(Vec::new());
+    let fixture = DownloadFixture::new();
+    let record = fetch_download(
+        &access,
+        &fixture.config,
+        track(),
+        &DownloadJob::new(None),
+        |_, _, attempt| {
+            if let Some(attempt) = attempt {
+                assert!(!fixture.has_staged_file());
+                retries.borrow_mut().push(attempt);
+            }
+        },
+    )
+    .await
+    .unwrap();
+    service.join().unwrap();
+    assert_eq!(record.bytes, 2048);
+    assert_eq!(retries.into_inner(), [1, 2]);
+}
+
+#[tokio::test]
+// 第三次超时保留最终原因和次数，不允许第四次请求或写入失败记录。
+async fn retry_exhaustion_keeps_last_gateway_and_upstream_status() {
+    let (origin, service) = local_service(|listener| {
+        accept_unlock(&listener);
+        respond(receive(&listener, AUDIO_REQUEST), 408, "{}");
+        gateway_timeout(receive(&listener, AUDIO_REQUEST));
+        respond(
+            receive(&listener, AUDIO_REQUEST),
+            504,
+            r#"{"detail":{"code":"upstream_timeout","upstreamStatus":408}}"#,
+        );
+    });
+    let state = StorageState::default();
+    let events = Mutex::new(vec![]);
+    let access = Access::mock(&origin, &state, &events);
+    access.unlock(TEST_SECRET.into()).await.unwrap();
+    let retries = RefCell::new(Vec::new());
+    let error = access
+        .audio(&track(), &DownloadJob::new(None), |attempt| {
+            retries.borrow_mut().push(attempt)
+        })
+        .await
+        .unwrap_err();
+    service.join().unwrap();
+    assert!(
+        error.contains("超时")
+            && error.contains("HTTP 504，音源 HTTP 408")
+            && error.contains("重试 2 次")
+    );
+    assert_eq!(retries.into_inner(), [1, 2]);
+    assert!(access.require_grant().is_ok());
+}
+
+#[tokio::test]
+// 退避期间取消立即释放任务，不再发起第二个下载请求。
+async fn retry_backoff_can_be_cancelled() {
+    let (origin, service) = local_service(|listener| {
+        accept_unlock(&listener);
+        gateway_timeout(receive(&listener, AUDIO_REQUEST));
+        respond(receive(&listener, "POST /api/v1/downloads/lock"), 204, "");
+    });
+    let state = StorageState::default();
+    let events = Mutex::new(vec![]);
+    let access = Access::mock(&origin, &state, &events);
+    access.unlock(TEST_SECRET.into()).await.unwrap();
+    let job = DownloadJob::new(None);
+    let error = access
+        .audio(&track(), &job, |attempt| {
+            assert_eq!(attempt, 1);
+            assert!(job.cancel());
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error, DOWNLOAD_CANCELLED_MESSAGE);
+    access.lock().await.unwrap();
+    service.join().unwrap();
+}
+
+#[tokio::test]
+// 旧任务即使错过取消信号，也不能借用换发的授权继续重试。
+async fn retry_requires_the_same_grant_after_backoff() {
+    let (origin, service) = local_service(|listener| {
+        accept_unlock(&listener);
+        gateway_timeout(receive(&listener, AUDIO_REQUEST));
+        accept_unlock(&listener);
+    });
+    let state = StorageState::default();
+    let events = Mutex::new(vec![]);
+    let access = Access::mock(&origin, &state, &events);
+    access.unlock(TEST_SECRET.into()).await.unwrap();
+    let retry = tokio::sync::Notify::new();
+    let renew = async {
+        retry.notified().await;
+        access.unlock(TEST_SECRET.into()).await.unwrap();
+    };
+    let input = track();
+    let job = DownloadJob::new(None);
+    let (result, ()) = tokio::join!(access.audio(&input, &job, |_| retry.notify_one()), renew);
+    service.join().unwrap();
+    assert!(result.unwrap_err().contains("下载权限已失效"));
+    assert!(access.require_grant().is_ok());
+}
+
 #[tokio::test]
 // 两份凭据只在同一服务的下载请求中同时出现；重定向不携带凭据，也不写入记录。
 async fn account_download_scopes_playback_to_one_request_and_refuses_redirects() {
@@ -164,11 +369,10 @@ async fn account_download_scopes_playback_to_one_request_and_refuses_redirects()
         let token = "b".repeat(43);
         let mut redirect = receive_with_playback(&listener, AUDIO_REQUEST, Some(&token));
         redirect.write_all(b"HTTP/1.1 302 Found\r\nLocation: /elsewhere\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
-        let mut audio = receive_with_playback(&listener, AUDIO_REQUEST, Some(&token));
-        audio.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2048\r\nContent-Type: audio/flac\r\nX-Mirai-Playback-Status: full\r\nConnection: close\r\n\r\n").unwrap();
-        let mut bytes = [0; 2048];
-        bytes[..4].copy_from_slice(b"fLaC");
-        audio.write_all(&bytes).unwrap();
+        full_audio(
+            &mut receive_with_playback(&listener, AUDIO_REQUEST, Some(&token)),
+            true,
+        );
         respond(receive(&listener, AUDIO_REQUEST), 404, "{}");
         respond(receive(&listener, "POST /api/v1/downloads/lock"), 204, "");
     });
@@ -184,7 +388,7 @@ async fn account_download_scopes_playback_to_one_request_and_refuses_redirects()
     }))
     .unwrap();
     let error = access
-        .audio(&input, &DownloadJob::new(None))
+        .audio(&input, &DownloadJob::new(None), no_retry)
         .await
         .unwrap_err();
     assert!(error.contains("HTTP 302") && !error.contains(&token));
@@ -193,7 +397,7 @@ async fn account_download_scopes_playback_to_one_request_and_refuses_redirects()
         &fixture.config,
         input,
         &DownloadJob::new(None),
-        |_, _| {},
+        |_, _, retry| assert!(retry.is_none()),
     )
     .await
     .unwrap();
@@ -201,7 +405,7 @@ async fn account_download_scopes_playback_to_one_request_and_refuses_redirects()
     let saved = serde_json::to_string(&downloads_for(&fixture.config).unwrap()).unwrap();
     assert!(!saved.contains(&token) && !saved.contains(&origin));
     let error = access
-        .audio(&track(), &DownloadJob::new(None))
+        .audio(&track(), &DownloadJob::new(None), no_retry)
         .await
         .unwrap_err();
     assert!(error.contains("HTTP 404"));
@@ -252,7 +456,7 @@ async fn received_bytes_match_completed_file_with_known_or_unknown_length() {
                 &fixture.config,
                 track(),
                 &job,
-                |received, total| {
+                |received, total, _| {
                     events.borrow_mut().push((received, total));
                 },
             ),
@@ -302,8 +506,9 @@ async fn stalled_body_cancellation_cannot_publish_audio_or_metadata() {
     };
     let (result, ()) = tokio::time::timeout(Duration::from_secs(10), async {
         tokio::join!(
-            fetch_download(&access, &fixture.config, track(), &job, |bytes, _| received
-                .set(bytes)),
+            fetch_download(&access, &fixture.config, track(), &job, |bytes, _, _| {
+                received.set(bytes)
+            }),
             cancel
         )
     })
@@ -354,7 +559,7 @@ async fn access_is_checked_and_revoked_without_rebroadcasting_on_status() {
     assert!(!access.status().await.unwrap());
     assert!(
         access
-            .audio(&track(), &DownloadJob::new(None))
+            .audio(&track(), &DownloadJob::new(None), no_retry)
             .await
             .is_err()
     );
@@ -369,7 +574,7 @@ async fn access_is_checked_and_revoked_without_rebroadcasting_on_status() {
     assert!(!access.status().await.unwrap());
     assert!(
         access
-            .audio(&track(), &DownloadJob::new(None))
+            .audio(&track(), &DownloadJob::new(None), no_retry)
             .await
             .is_err()
     );
@@ -430,10 +635,12 @@ async fn audio_refusals_do_not_fall_back_or_write_files() {
         access.unlock(TEST_SECRET.into()).await.unwrap();
         let job = Arc::new(DownloadJob::new(None));
         *state.downloading.lock().unwrap() = Some(job.clone());
-        let error = fetch_download(&access, &fixture.config, track(), &job, |_, _| {})
-            .await
-            .err()
-            .unwrap();
+        let error = fetch_download(&access, &fixture.config, track(), &job, |_, _, retry| {
+            assert!(retry.is_none())
+        })
+        .await
+        .err()
+        .unwrap();
         assert!(error.contains(&format!("HTTP {code}")));
         assert!(!error.contains(TEST_SECRET));
         assert_eq!(fs::read_dir(&fixture.root).unwrap().count(), 0);
@@ -455,6 +662,13 @@ async fn audio_errors_explain_known_causes_without_disclosing_server_text() {
         (404, "download_no_source", "可下载音源"),
         (409, "download_account_required", "扫码登录网易云"),
         (409, "download_license_denied", "检查下载权益或切换音质"),
+        (409, "download_quality_denied", "允许下载的音质"),
+        (409, "download_preview_only", "仅提供试听"),
+        (
+            409,
+            "download_permission_unverified",
+            "无法确认该曲的下载权限",
+        ),
         (502, "download_source_mismatch", "曲目不匹配"),
         (502, "download_media_host", "不受信任"),
         (502, "download_media_redirect", "跳转"),
@@ -466,7 +680,6 @@ async fn audio_errors_explain_known_causes_without_disclosing_server_text() {
         (502, "download_media_no_store", "禁止保存"),
         (409, "download_playback_expired", "重新登录网易云"),
         (429, "upstream_rate_limited", "音乐平台请求过于频繁"),
-        (504, "upstream_timeout", "超时"),
         (502, "upstream_error", "音乐平台返回错误"),
         (503, "download_store_unavailable", "授权存储"),
         (404, "not_found", "未找到下载资源"),
@@ -493,7 +706,7 @@ async fn audio_errors_explain_known_causes_without_disclosing_server_text() {
     access.unlock(TEST_SECRET.into()).await.unwrap();
     for (status, code, expected) in cases {
         let error = access
-            .audio(&track(), &DownloadJob::new(None))
+            .audio(&track(), &DownloadJob::new(None), no_retry)
             .await
             .unwrap_err();
         assert!(error.contains(expected), "{code}: {error}");
@@ -574,7 +787,7 @@ async fn malformed_or_oversized_audio_errors_use_safe_status_fallbacks() {
     access.unlock(TEST_SECRET.into()).await.unwrap();
     for (status, _, expected) in cases {
         let error = access
-            .audio(&track(), &DownloadJob::new(None))
+            .audio(&track(), &DownloadJob::new(None), no_retry)
             .await
             .unwrap_err();
         assert!(error.contains(expected), "{error}");
@@ -616,7 +829,7 @@ async fn cancelling_while_reading_audio_error_stops_the_wait() {
     };
     let input = track();
     let (result, ()) = tokio::time::timeout(Duration::from_secs(1), async {
-        tokio::join!(access.audio(&input, &job), cancel)
+        tokio::join!(access.audio(&input, &job, no_retry), cancel)
     })
     .await
     .unwrap();
@@ -707,7 +920,7 @@ async fn locking_interrupts_an_active_download_even_when_revoke_fails() {
     };
     let (result, ()) = tokio::time::timeout(Duration::from_secs(5), async {
         tokio::join!(
-            fetch_download(&access, &fixture.config, track(), &job, |bytes, _| {
+            fetch_download(&access, &fixture.config, track(), &job, |bytes, _, _| {
                 if bytes > 0 {
                     receiving.notify_one();
                 }

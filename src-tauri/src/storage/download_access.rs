@@ -235,7 +235,10 @@ async fn audio_error(response: Response, job: &DownloadJob) -> (String, bool) {
         )
         && let Some(platform @ -999999..=999999) = detail["platformCode"].as_i64()
     {
-        return (format!("{message}（HTTP {status}，网易云返回码 {platform}）"), false);
+        return (
+            format!("{message}（HTTP {status}，网易云返回码 {platform}）"),
+            false,
+        );
     }
     (format!("{message}（HTTP {status}）"), timed_out)
 }
@@ -498,14 +501,19 @@ impl<'a> Access<'a> {
         let deadline = Instant::now() + DOWNLOAD_BUDGET;
         let mut retries = 0;
         loop {
-            if !self.current()?.is_some_and(|active| Arc::ptr_eq(&grant, &active)) {
+            if !self
+                .current()?
+                .is_some_and(|active| Arc::ptr_eq(&grant, &active))
+            {
                 return Err(LOCKED.into());
             }
             let now = Instant::now();
             if now >= deadline {
                 return Err(format!("下载超时，已自动重试 {retries} 次。"));
             }
-            let mut request = client.get(url.clone()).bearer_auth(&grant.token)
+            let mut request = client
+                .get(url.clone())
+                .bearer_auth(&grant.token)
                 .timeout(deadline - now)
                 .header("Cache-Control", "no-store")
                 .header("Accept-Encoding", "identity");
@@ -523,7 +531,9 @@ impl<'a> Access<'a> {
                     }
                     StatusCode::OK => {
                         let metadata = audio_metadata(&response)?;
-                        if let Some(chunk) = wait_for_start(job, first_deadline, response.chunk()).await? {
+                        if let Some(chunk) =
+                            wait_for_start(job, first_deadline, response.chunk()).await?
+                        {
                             let first = chunk.ok_or("下载服务返回了空文件。")?;
                             return Ok((response, first.to_vec(), metadata));
                         }

@@ -533,9 +533,12 @@ function installLocalAudioIpc(format = 'wav', transition = false, mode = 'local'
       if (command === 'download_catalog_track') {
         if (!window.localAudioIpc.allowed) throw '仅允许已授权的设备下载。'
         const ticket = Promise.withResolvers()
-        window.localAudioIpc.downloads.push({ id: args.taskId, ticket, input: args.input })
+        window.localAudioIpc.downloads.push({
+          id: args.taskId, ticket, input: args.input, progress: args.onProgress,
+        })
         args.onProgress.onmessage({ receivedBytes: 0, totalBytes: null })
-        args.onProgress.onmessage({ receivedBytes: 512, totalBytes: 1024 })
+        if (!window.localAudioIpc.deferDownload)
+          args.onProgress.onmessage({ receivedBytes: 512, totalBytes: 1024 })
         return ticket.promise
       }
       if (command === 'cancel_catalog_download') {
@@ -3693,17 +3696,37 @@ async function checkDownloadAccess() {
   console.log('通过口令验证、双材质、权限收回、网易云会话、错误详情与队列重试')
 }
 
-// 使用原生回调夹具验证实际下载按钮、字节进度与取消后的任务行。
+// 模拟原生请求超时、自动重试、恢复传输与取消，不能重复入队或继承旧进度。
 async function checkDownloadQueue() {
   const native = await open(980, 720, 'frosted', {}, [playlist('netease', '80191', '队列测试')], 'local')
   await native.evaluate('location.hash = "/library"')
   await native.click(control('播放《歌曲 队列测试》'))
   await native.evaluate('location.hash = "/downloads"')
+  await native.wait('显示按网易云播放接口取源和保存条件', `
+    ${select('#download-current-hint')}?.innerText.includes('播放接口取源') &&
+    ${select('#download-current-hint')}.innerText.includes('极高')`)
+  await native.evaluate('window.localAudioIpc.deferDownload = true')
   await native.click(control('下载当前歌曲'))
   const task = select('[data-download-task]')
   const running = select('[data-download-phase="running"]')
+  await native.wait('启动同一首歌的单个任务', 'window.localAudioIpc.downloads.length === 1')
+  for (const attempt of [1, 2]) {
+    await native.evaluate(`window.localAudioIpc.downloads[0].progress.onmessage({
+      receivedBytes: 0, totalBytes: null, retryAttempt: ${attempt}
+    })`)
+    await native.wait('超时后显示本次重试次数且允许取消', `${running}?.innerText.includes('超时重试 ${attempt}/2') &&
+      (${control('取消下载《歌曲 队列测试》')})?.disabled === false &&
+      document.querySelectorAll('[data-download-task]').length === 1 && window.localAudioIpc.downloads.length === 1`)
+  }
+  if (process.env.MIRAI_CAPTURE_CONTENT_IMPORT === '1')
+    await native.screenshot('download-retrying', `!!${running} && !${select('.notification-toast')}`)
+  await native.evaluate(`{
+    window.localAudioIpc.deferDownload = false
+    window.localAudioIpc.downloads[0].progress.onmessage({ receivedBytes: 512, totalBytes: 1024 })
+  }`)
   await native.wait('进度来自原生实际写入回调', `${task}?.querySelector('progress')?.value === 512 &&
     ${task}?.querySelector('progress')?.max === 1024 && !!${running} &&
+    !${task}.innerText.includes('超时重试') &&
     ${task}.innerText.includes('50%') && ${task}.innerText.includes('512 B')`)
   assert.equal(await native.evaluate("'playback' in window.localAudioIpc.downloads[0].input"), false)
   if (process.env.MIRAI_CAPTURE_CONTENT_IMPORT === '1') {
@@ -3751,7 +3774,7 @@ async function checkDownloadQueue() {
     await native.screenshot('download-failure-narrow', `!!${task}`)
   await native.click(control('移除任务《歌曲 队列测试》'))
   await native.wait('移除失败行仍保留重新进入时读取的本机记录', `!${task} && !!(${preview})`)
-  console.log('通过下载队列真实回调字节显示、取消、暂停接续、重试、完成记录与重入刷新')
+  console.log('通过播放接口提示、超时重试、恢复传输、取消、暂停接续、下载记录与重入刷新')
 }
 
 // 在真实首页验证浮层交互，再用贴边的长文本按钮覆盖旧 title 和位置边界。
