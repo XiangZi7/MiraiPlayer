@@ -542,6 +542,7 @@ function installLocalAudioIpc(format = 'wav', transition = false, mode = 'local'
       }
       if (command === 'list_downloads') {
         window.localAudioIpc.downloadReads++
+        if (window.localAudioIpc.historyRows) return window.localAudioIpc.historyRows
         if (window.localAudioIpc.legacyCovers) return [downloaded, ...[1, 2].map(i => ({
           ...downloaded, key: 'missing-' + i, id: '912345', title: '旧下载 ' + i, coverUrl: null,
         }))]
@@ -549,6 +550,7 @@ function installLocalAudioIpc(format = 'wav', transition = false, mode = 'local'
       }
       if (command === 'cache_download_cover') {
         window.localAudioIpc.covers.push(args)
+        if (window.localAudioIpc.cacheUnavailable) return null
         return preview.coverUrl
       }
       if (command === 'download_catalog_qualities') {
@@ -3235,7 +3237,8 @@ async function checkContentImportUi() {
     const { left, right, width, height } = control.getBoundingClientRect()
     return width > 0 && height >= 32 && left >= 0 && right <= innerWidth && control.scrollWidth <= control.clientWidth + 1
   })`
-  const tabsFit = controlsFit(tab('connect'), tab('upload'), tab('downloads'))
+  const tabsFit = controlsFit(tab('connect'), tab('upload'), tab('downloads')) +
+    ' && !document.querySelector(".content-import-header .pg-head, .content-import-header h3")'
   const filters = (...cards) => `[${cards.join(', ')}].map(card => getComputedStyle(card).backdropFilter)`
   const material = []
 
@@ -3811,8 +3814,9 @@ async function checkDownloadAccess() {
     !window.localAudioIpc.downloads.length && ${qualityRadio('exhigh')}?.checked &&
     ${picker}.querySelectorAll('input').length === 4 && !${qualityRadio('hires')} &&
     ${picker}.innerText.includes('320 kbps') && ${picker}.innerText.includes('8.8 MiB')`)
-  if (process.env.MIRAI_CAPTURE_CONTENT_IMPORT === '1') await page.screenshot('download-qualities-liquid', `!!${picker}`)
-  await page.evaluate('window.localAudioIpc.legacyCovers = true')
+  if (process.env.MIRAI_CAPTURE_CONTENT_IMPORT === '1')
+    await page.screenshot('download-qualities-liquid', `!!${picker} && !${select('.notification-toast')}`)
+  await page.evaluate('window.localAudioIpc.legacyCovers = true; window.localAudioIpc.cacheUnavailable = true')
   await page.click(confirmDownload)
   await page.wait('菜单下载指定曲目，绑定当前网易云会话且不切歌', `window.localAudioIpc.downloads.length === 1 &&
     window.localAudioIpc.downloads[0].input.id === '801921' && window.localAudioIpc.downloads[0].input.quality === 'exhigh' &&
@@ -3839,16 +3843,25 @@ async function checkDownloadAccess() {
   await page.wait('下载记录显示本地缩略图和专辑', `${offline}?.innerText.includes('测试歌手 · 本地测试专辑') &&
     ${offline}.querySelector('img')?.src.startsWith('data:image/jpeg;base64,') &&
     ${offline}.querySelector('img').naturalWidth === 96`)
-  await page.wait('两份同曲目的旧记录只补图一次并共享离线缩略图', `
+  await page.wait('同曲目的两份旧记录首次补图失败时共用公开封面', `
     window.localAudioIpc.covers.length === 1 && window.localAudioIpc.covers[0].coverUrl.endsWith('pop-boombox.webp') &&
+    [...document.querySelectorAll('[data-download-key^="missing-"] img')].filter(img => img.src.endsWith('pop-boombox.webp')).length === 2`)
+  await page.evaluate('window.localAudioIpc.cacheUnavailable = false')
+  await page.click(control('刷新记录'))
+  await page.wait('刷新相同记录只补图一次并共享离线缩略图', `
+    window.localAudioIpc.covers.length === 2 &&
     [...document.querySelectorAll('[data-download-key^="missing-"] img')].filter(img => img.naturalWidth === 96).length === 2`)
   await page.evaluate('window.localAudioIpc.legacyCovers = false')
   await page.evaluate('history.back()')
   await page.wait('从下载管理可返回原歌曲列表', `location.hash === '#/library' && !!(${more})`)
   await page.hover(more)
   await page.click(more)
-  await page.wait('同一档位不重复提交', `${action}?.disabled`)
+  await page.wait('还有可选音质时仍能打开菜单', `${action}?.disabled === false`)
+  await page.click(action)
+  await page.wait('只禁用已排队的档位，关闭后不会重复提交', `${qualityRadio('exhigh')}?.disabled &&
+    ${qualityRadio('higher')}?.checked && !${qualityRadio('standard')}.disabled`)
   await page.key('Escape')
+  await page.wait('退出选档不提交', `!${picker} && window.localAudioIpc.downloads.length === 1`)
   await page.click(select('[data-bottom-queue-toggle]'))
   await page.click(select('.main-queue [data-queue-more]'))
   await page.wait('播放队列使用相同下载菜单', `!!${action}`)
@@ -3878,7 +3891,7 @@ async function checkDownloadAccess() {
   const choices = '[role="menu"][aria-label="重试音质《歌曲 指定曲目》"]:not([inert])'
   await page.click(retryQuality)
   await page.wait('失败行单独提供较高及标准音质', `!!${select(choices + ' [data-choice="higher"]')} &&
-    !!${select(choices + ' [data-choice="standard"]')}`)
+    !!${select(choices + ' [data-choice="standard"]')} && !${select(choices + ' [data-choice="hires"]')}`)
   await page.key('Escape')
   await page.wait('取消选档恢复焦点，不触发下载', `document.activeElement === ${retryQuality} &&
     ${retryQuality}.getAttribute('aria-label').endsWith('，极高') && window.localAudioIpc.downloads.length === 1`)
@@ -3898,6 +3911,7 @@ async function checkDownloadAccess() {
   })`)
   await page.wait('授权通过后按实际音质入库，同一任务只留一份记录', `!${select('[data-download-task]')} &&
     ${offline}?.innerText.includes('下载测试专辑') && ${offline}.innerText.includes('标准')`)
+  await checkDownloadRecords(page, 'liquid')
   await page.evaluate('window.localAudioIpc.allowed = false; window.localAudioIpc.accessChanged(false)')
   await page.wait('撤销后离开下载管理并隐藏旧入口', `location.hash === '#/upload' && !${select('[data-slide-value="downloads"]')}`)
   const longName = '雾中车站 · ' + 'Rain on the Platform (Original Instrumental Edition) '.repeat(3).trim()
@@ -3925,11 +3939,66 @@ async function checkDownloadAccess() {
   await keyboard.wait('长标题不会挤掉状态、操作或原因', `!!${failed} && ${failed}.scrollWidth <= ${failed}.clientWidth &&
     ${failed}.querySelector('strong').textContent === ${JSON.stringify(longName)} &&
     ${failed}.querySelector('strong').scrollWidth > ${failed}.querySelector('strong').clientWidth &&
-    ${failed}.innerText.includes('网易云返回码 -120')`)
+    ${failed}.innerText.includes('网易云返回码 -120') && ${retryQuality}.getAttribute('aria-label').endsWith('，无损')`)
   await keyboard.evaluate(`${failed}.scrollIntoView({ block: 'center', behavior: 'instant' })`)
   if (process.env.MIRAI_CAPTURE_CONTENT_IMPORT === '1')
     await keyboard.screenshot('download-failure-long', `!!${failed}`)
   console.log('通过口令验证、双材质、权限收回、网易云会话、进度链接、封面专辑、错误详情与队列重试')
+}
+
+// 用本地插图和模拟文件核对两种材质下的长标题、列对齐、试听标记和窄窗操作。
+async function checkDownloadRecords(page, theme) {
+  const rows = [
+    ['夜航列车', '弦月', '沿海公路', 'stage', 'lossless', 44.1],
+    ['Sunset Boulevard (Original Instrumental Version)', 'Arcade', 'A Long Way Home · Original Soundtrack', 'hero-pinkwave', 'exhigh', 8.8],
+    ['从明天起', '白露', '春日限定', 'radio', 'high', 6.5],
+    ['After the Rain', 'Faye', 'After the Rain', 'hero-tealtwin', 'hires', 82.7],
+    ['透明色', '弦月', '浅色海岸', 'library', 'standard', 3.2],
+    ['玻璃花房', '远山', '浅色海岸', 'boombox', null, 1.1],
+  ].map(([title, artist, album, art, quality, size], index) => ({
+    key: 'fixture-' + index, id: String(90000 + index), platform: index === 2 ? 'kugou' : 'netease',
+    title, artist, album, fileName: 'fixture-' + index + '.wav', bytes: Math.round(size * 1024 ** 2),
+    coverUrl: '/images/pop-' + art + '.webp', status: index === 5 ? 'preview' : 'full', quality,
+  }))
+  await page.evaluate('window.localAudioIpc.historyRows = ' + JSON.stringify(rows))
+  await page.click(control('刷新记录'))
+  const panel = select('[data-panel="downloads"]')
+  const list = select('[data-download-records]')
+  const first = select('[data-download-key="fixture-0"]')
+  await page.wait('刷新后汇总所有文件和容量', `${list}?.innerText.includes('6 个文件') &&
+    ${list}.innerText.includes('146.4 MiB') && ${first}?.querySelector('img').naturalWidth > 0 &&
+    !!(${control('播放试听《玻璃花房》')})`)
+  for (const width of [1500, 1230, 460]) {
+    await page.resize(width, 820)
+    await page.evaluate(`${panel}.closest('.main').scrollTo({ top: 0, behavior: 'instant' })`)
+    await page.wait('封面、音质与播放键对齐，长名称不撑宽下载页', `(() => {
+      const panel = ${panel}
+      const rows = [...panel.querySelectorAll('[data-download-key]')]
+      const anchor = rows[0].querySelector('.download-play').getBoundingClientRect()
+      const album = rows[0].querySelector('.download-album')
+      return (album.clientWidth > 0) === (${width} === 1500) &&
+        panel.scrollWidth <= panel.clientWidth + 1 && rows.every(row => {
+        const button = row.querySelector('.download-play').getBoundingClientRect()
+        const art = row.querySelector('img').getBoundingClientRect()
+        return Math.abs(button.left - anchor.left) < 1 && button.right <= innerWidth &&
+          Math.abs((button.top + button.bottom) - (art.top + art.bottom)) < 2 && row.scrollWidth <= row.clientWidth + 1
+      })
+    })()`)
+    if (process.env.MIRAI_CAPTURE_CONTENT_IMPORT === '1')
+      await page.screenshot('download-records-' + theme + '-' + width, `!!${first} && !${select('.notification-toast')}`)
+  }
+  const search = select('[aria-label="搜索下载记录"]')
+  await page.evaluate(`{
+    const input = ${search}
+    input.focus()
+    input.value = '没有这首歌'
+    input.dispatchEvent(new InputEvent('input', { bubbles: true }))
+  }`)
+  await page.wait('未命中时保留清空操作并重算数量', `!!${select('[data-download-no-results]')} &&
+    ${list}.innerText.includes('0 个文件') && !${list}.innerText.includes('146.4 MiB')`)
+  await page.key('Escape')
+  await page.wait('退出搜索恢复记录数量和容量', `!!${first} && document.activeElement === ${search} &&
+    ${list}.innerText.includes('146.4 MiB')`)
 }
 
 // 模拟原生请求超时、自动重试、恢复传输与取消，不能重复入队或继承旧进度。
@@ -4013,7 +4082,8 @@ async function checkDownloadQueue() {
   await native.wait('清空搜索恢复全部记录与搜索焦点', `!!(${preview}) && ${search}.value === '' && document.activeElement === ${search}`)
   assert.equal(await native.evaluate('window.localAudioIpc.downloadReads'), 1)
   await native.evaluate('location.hash = "/connect"')
-  await native.wait('离开下载页', `${select('[data-panel="connect"]')}?.getClientRects().length`)
+  await native.wait('平台对接直接显示标签栏', `${select('[data-panel="connect"]')}?.getClientRects().length &&
+    !!${select('[data-content-import-tabs]')} && !${select('.content-import-header h3')}`)
   await native.evaluate('location.hash = "/downloads"')
   await native.wait('重新进入下载页读取当前记录', 'window.localAudioIpc.downloadReads === 2')
   await native.resize(510, 700)
@@ -4037,7 +4107,8 @@ async function checkDownloadQueue() {
     await native.screenshot('download-failure-narrow', `!!${task}`)
   await native.click(control('移除任务《歌曲 队列测试》'))
   await native.wait('移除失败行仍保留重新进入时读取的本机记录', `!${task} && !!(${preview})`)
-  console.log('通过播放接口提示、超时重试、恢复传输、取消、暂停接续、下载记录与重入刷新')
+  await checkDownloadRecords(native, 'frosted')
+  console.log('通过确认选档、旧服务兼容、超时重试、恢复传输、取消、暂停接续、下载记录与重入刷新')
 }
 
 // 在真实首页验证浮层交互，再用贴边的长文本按钮覆盖旧 title 和位置边界。

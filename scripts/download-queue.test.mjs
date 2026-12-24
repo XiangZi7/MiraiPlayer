@@ -56,6 +56,76 @@ const track = id => ({
   catalog: { platform: 'netease', id, sourceUrl: 'https://example.test/song/' + id },
 })
 
+// 选择音质期间切歌不改动原请求，关闭、替换选择或撤销授权均不应启动下载。
+test('选档冻结曲目和偏好，取消与重置不入队也不通知', () => {
+  const calls = []
+  const queue = createDownloadQueue(async () => calls.push('下载'))
+  const song = track('81')
+  queue.choose(song, 'standard', () => calls.push('通知'))
+  const first = queue.choice.value
+  song.title = '另一首歌'
+  song.catalog.id = '82'
+  assert.equal(first.track.title, '曲目 81')
+  assert.equal(first.track.catalog.id, '81')
+  assert.equal(first.preferred, 'standard')
+  queue.choose(song, 'exhigh')
+  assert.equal(queue.choice.value.track.catalog.id, '82')
+  assert.equal(queue.choice.value.preferred, 'exhigh')
+  queue.choice.value = undefined
+  assert.equal(queue.waiting.value, 0)
+  queue.choose(song, 'higher', () => calls.push('通知'))
+  queue.reset()
+  assert.equal(queue.choice.value, undefined)
+  assert.deepEqual(queue.state.tasks, [])
+  assert.deepEqual(calls, [])
+})
+
+// 歌曲菜单与下载页按全曲可选档位判断，弹窗和重试仍按具体档位去重。
+test('偏好音质已入队仍可选择其他音质，取消或失败重新开放相应档位', async () => {
+  const queue = createDownloadQueue(async () => { throw new Error('中断') })
+  const song = track('83')
+  const levels = ['standard', 'exhigh']
+  queue.togglePause()
+  assert.equal(queue.enqueue(song, 'exhigh', levels), true)
+  assert.equal(queue.contains(song, 'exhigh'), true)
+  assert.equal(queue.allQueued(song, 'exhigh'), false)
+  assert.equal(queue.enqueue(song, 'exhigh', levels), false)
+  assert.equal(queue.enqueue(song, 'standard', levels), true)
+  assert.equal(queue.allQueued(track('83'), 'exhigh'), true)
+  assert.equal(queue.allQueued(song, 'hires'), true)
+  assert.equal(queue.allQueued(track('84'), 'exhigh'), false)
+  const standard = queue.state.tasks[1]
+  await queue.cancelTask(standard)
+  assert.equal(queue.allQueued(song, 'exhigh'), false)
+  assert.equal(queue.contains(song, 'standard'), false)
+  assert.equal(queue.retry(standard), true)
+  assert.equal(queue.allQueued(song, 'exhigh'), true)
+  queue.togglePause()
+  await wait()
+  assert.equal(queue.allQueued(song, 'exhigh'), false)
+  assert.equal(queue.retry(standard, 'hires'), false)
+  assert.equal(standard.phase, 'failed')
+})
+
+// 单档曲目不受全局偏好影响；无档位信息的旧任务和平台默认请求保留原去重行为。
+test('单档、旧任务及平台默认音质按各自来源判断是否已入队', () => {
+  const queue = createDownloadQueue()
+  queue.togglePause()
+  queue.enqueue(track('85'), 'standard', ['standard'])
+  assert.equal(queue.allQueued(track('85'), 'exhigh'), true)
+  queue.enqueue(track('86'), 'standard')
+  assert.equal(queue.allQueued(track('86'), 'standard'), true)
+  assert.equal(queue.allQueued(track('86'), 'exhigh'), false)
+  const other = track('85')
+  other.catalog.platform = 'kuwo'
+  assert.equal(queue.allQueued(other), false)
+  queue.enqueue(other)
+  assert.equal(queue.allQueued(other), true)
+  queue.reset()
+  assert.equal(queue.allQueued(track('85'), 'standard'), false)
+  assert.equal(queue.allQueued(other), false)
+})
+
 // 从选中的曲目传递真实专辑与适合内嵌的封面，缺资料时不下载应用占位图。
 test('下载请求携带曲名、歌手、专辑和封面，缺省专辑使用目录引用', async () => {
   const calls = []

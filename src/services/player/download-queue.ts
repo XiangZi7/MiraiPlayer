@@ -97,13 +97,17 @@ export function createDownloadQueue(
   const waiting = computed(
     () => state.tasks.filter(task => task.phase === 'queued').length
   )
-  // 多个失败行同时检查重试音质时，共用一次活动任务扫描。
-  const activeResources = computed(() => {
+  // 入口、选档面板与失败行共用活动任务索引，结束的任务不再占用任何档位。
+  const activeDownloads = computed(() => {
     const resources = new Set<string>()
-    for (const task of state.tasks)
-      if (task.phase !== 'cancelled' && task.phase !== 'failed')
-        resources.add(task.resource)
-    return resources
+    const choices = new Map<string, string[]>()
+    for (const task of state.tasks) {
+      if (task.phase === 'cancelled' || task.phase === 'failed') continue
+      resources.add(task.resource)
+      if (task.choices?.length && task.track.catalog)
+        choices.set(catalogPlaybackKey(task.track.catalog), task.choices)
+    }
+    return { resources, choices }
   })
   let current: RunningDownload | undefined
 
@@ -168,11 +172,25 @@ export function createDownloadQueue(
     }
   }
 
-  // 各入口只判断仍待处理的资源，失败和已取消的行可以手动重试。
+  // 选档面板和手动重试只检查目标档位，允许同一首歌选择其他音质。
   function contains(track?: SourceTrack, quality?: string): boolean {
     const catalog = track?.catalog
     if (!catalog) return false
-    return activeResources.value.has(downloadResource(catalog, quality))
+    return activeDownloads.value.resources.has(
+      downloadResource(catalog, quality)
+    )
+  }
+
+  // 只有本曲已知档位全部在队列里才禁用入口，未查过档位时沿用单档判断。
+  function allQueued(track?: SourceTrack, preference?: string): boolean {
+    const catalog = track?.catalog
+    if (!catalog) return false
+    const levels = activeDownloads.value.choices.get(
+      catalogPlaybackKey(catalog)
+    )
+    return levels
+      ? levels.every(quality => contains(track, quality))
+      : contains(track, preference)
   }
 
   // 打开选择器时冻结当前曲目信息，查询音质不会创建下载任务。
@@ -309,6 +327,7 @@ export function createDownloadQueue(
     choice,
     choose,
     contains,
+    allQueued,
     enqueue,
     reset,
     cancelTask,

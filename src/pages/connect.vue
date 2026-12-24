@@ -483,7 +483,7 @@ onDeactivated(() => {
     class="page-panel hidden"
     data-panel="connect"
   >
-    <ContentImportHeader title="平台对接" />
+    <ContentImportHeader />
 
     <!-- 统计压成一行，给平台入口留出空间。 -->
     <dl

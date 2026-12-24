@@ -126,19 +126,25 @@ pnpm tauri build --debug --no-bundle
 - 桌面版可选择/打开缓存与下载目录，目录先作为草稿、应用/保存后生效。配置落盘，切换目录不迁移或删除旧文件。清理只处理带所有权标记的应用专有音频缓存子目录，不递归删除用户选的目录，也不删除下载、歌单、账号或 EQ。
 - 下载默认关闭。设置窗直接调用原生命令验证口令，不经过设置快照。Windows 凭据管理器按应用标识和服务地址独立存储授权，其他平台仅在当前进程保留。授权最长 30 天，锁定、改密或停用后不得发起新下载。此授权与音乐账号无关，知道口令的人都可以授权设备。
 - 桌面端使用编译时的 `VITE_APP_BASE_API`，只接受 HTTPS 或回环 HTTP。服务端须先支持 `/api/v1/downloads` 并在对应的数据库中启用下载。没有凭据或授权被拒绝时，下载任务不能回退到公开播放路由。公开播放仍然可用，该限制不控制旧版或第三方客户端对播放音频的使用。
-- 网易云下载启动时读取当前播放会话。原生端校验平台及完整服务前缀，仅对该次下载发送 `X-Mirai-Playback-Token`，设备授权仍用 `Authorization`。服务端按下载档位请求平台播放接口，使用同一账号核对曲目详情中的下载权限、时长与实际音质。试听、超出权限和明确禁止保存的资源会被拒绝。请先更新服务端并确认反向代理透传两个请求头，禁止记录其值。平台会话过期的 HTTP 409 不撤销设备下载权限。
+- 网易云在查询音质和队列任务启动时分别读取当前播放会话。原生端校验平台及完整服务前缀，仅向对应下载服务发送 `X-Mirai-Playback-Token`，设备授权使用 `Authorization`。确认弹窗与队列不保留凭据。请先更新服务端并确认反向代理透传两个请求头，禁止记录其值。平台会话过期的 HTTP 409 不撤销设备下载权限。
+- 主窗调用 `download_catalog_qualities`，通过 `GET /api/v1/downloads/netease/tracks/{id}/qualities` 查询当前账号可下载的档位。每项包含 `quality`，可附带 `bitrateKbps` 和 `sizeBytes`。查询不取音频，也不占用下载队列。用户确认后才按所选档位入队，单曲选择不写回偏好。酷狗和酷我仅确认平台默认档，下载时省略 `quality`。
+- 仅当音质查询返回 HTTP 404 或 405 且缺少 `detail.code` 时，原生命令返回 `null` 表示兼容旧服务。前端只展示曲库 `playbackQualities` 明确标为可用的受支持档位，下载仍走授权接口。空列表、权限拒绝、业务错误和网络失败均不触发回退。
 - 下载开始前若连接超时、等待首块音频超时或收到 HTTP 408 / 504，原生端最多自动重试两次。每次等待首块上限 50 秒，全部请求与传输共用 180 秒。退避时通过进度事件中的 `retryAttempt` 更新当前行，取消或授权变化会阻止重试。已收到正文后发生中断则停止写入，保留手动重试入口。
 - 歌曲列表、队列和下载管理共用串行队列。原生端校验音频类型、文件头和长度后原子写入，不覆盖既有文件。单次限制为 512 MiB 和 180 秒。试听与范围未知的文件保留标记，实际音质以服务端响应为准。
-- 网易云登录后，配套服务先按账号当前曲目的下载上限和已知曲目档位选择常规音质，再核验返回的实际音质与时长。失败行支持单独选档重试，授权拒绝不会触发自动循环。
+- 网易云下载时，配套服务按账号对当前曲目的下载上限和已知档位请求平台播放接口，核验返回的实际音质与时长。试听、超出权限和明确禁止保存的资源会被拒绝。失败任务可从入队时的候选档位中选档重试，授权拒绝不会触发自动循环。
 - 新下载先读取原有音频标签。缺图时原生端仅向对应平台的图片域名匿名请求封面，不携带下载或登录凭据。需要补写标签时在独立副本上处理，回读校验后才发布。进度使用传输字节，下载记录使用最终文件大小和本地 JPEG 缩略图，不保存平台图片地址。
+- 原生封面请求只用 HTTPS，限制响应为 4 MiB，兼容网易云返回的 `image/jpg`，仍校验文件头、尺寸并解码。仅网易云地址的查询串恰为 `param=640y640` 且未取得有效图片时，允许去掉尺寸参数重试一次原图。
+- 临近可视区的旧记录缺图时，先匹配曲库中的平台和曲目 ID，再按需查公开曲目详情。主窗调用 `cache_download_cover`，原生端在请求和写入前核对设备授权、下载记录和实际文件。下载目录中的 `.mirai-music-downloads-v1/cover-{platform}-{id}.jpg` 保存最长边不超过 96 像素的 JPEG。同一平台的同一曲目共用缩略图，离线读取时可复用，原音频和记录 JSON 保持不变。
 
 桌面端对符合条件的整曲音源使用持久缓存。浏览器可验证歌词缓存和在线播放，原生音频缓存、目录与下载在桌面端验收。[下载、缓存与本机数据](storage.md)
 
 - `node --test scripts/playback-cache.test.mjs` 模拟音频服务和 Tauri 调用，验证点播、缓存命中、授权变化、EQ 路径和读取失败回退。
 - `node scripts/lyrics-cache.browser.mjs` 用同一独立测试配置重启 Chromium，验证歌词实际落盘、到期、容量与请求取消。
 - `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib storage::playback_cache::tests` 检查 Rust 文件和媒体响应逻辑。桌面实测可从「设置 → 缓存」查看占用，重启后用同一曲目验证命中与进度拖动。
-- `node scripts/library-playlists.browser.mjs --download-only` 在真实 Chromium 中模拟原生命令，验证设置解锁与锁定、双材质、键盘操作、未授权路由、队列、下载进度和取消。用 `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib storage::download` 在回环服务上检查授权及文件处理。
-- `node scripts/download-access.native.mjs` 使用隔离的 Windows 应用标识、原生主窗与设置窗、临时目录和模拟服务，检查命令来源限制、凭据管理器、音频写入与本机锁定。测试无需真实下载口令。
+- `node --test scripts/download-queue.test.mjs` 模拟原生回调，检查曲目信息传递、会话恢复、改档重试、去重、暂停和取消。
+- `node scripts/library-playlists.browser.mjs --download-only` 在真实 Chromium 中模拟原生命令，验证设置解锁与锁定、双材质、键盘操作、未授权路由、音质确认与取消、空列表、权限拒绝、旧服务回退、下载进度和重复记录共享补图。
+- `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib storage::download` 使用回环服务和本地样本检查授权、音质响应、音频标签、封面类型、原图回退及缩略图读写。
+- `node scripts/download-access.native.mjs` 使用隔离的 Windows 应用标识、原生主窗与设置窗、临时目录和模拟服务，检查命令来源限制、凭据管理器、音质查询不启动下载、音频写入与本机锁定。测试无需真实下载口令。
 - `node scripts/playback-cache.native.mjs` 使用带真实原生命令的独立 Windows WebView2，首次从公开接口缓存一首明确许可的整曲，重启后恢复所选目录，并读取 Range、解码和拖动。首次运行需要联网。
 - `node scripts/global-shortcuts.native.mjs` 验证原生注册成功后，独立窗口收到 `WM_HOTKEY` 并将播放／暂停事件发给最小化 WebView2。物理按键到系统消息的链路仍待在交互式 Windows 实机上验收。
 - `node scripts/single-instance.native.mjs` 用两种真实的 Windows 启动模式检查并行运行、配置路径隔离，以及同类重复启动恢复已有的最小化窗口。桌面开发版应用标识带 `.dev`，正式版沿用原标识。开发版首次使用自己的默认下载目录 `MiraiPlayer Dev`。

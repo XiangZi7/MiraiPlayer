@@ -338,16 +338,19 @@ export function useTrackContext() {
       info.push({
         id: 'download',
         iconName: 'download',
+        // 仅当本曲没有其他可选档位时显示已加入队列。
         get label() {
           return t(
-            downloadQueue.contains(track, quality())
+            downloadQueue.allQueued(track, quality())
               ? 'trackMenu.queued'
               : 'trackMenu.download'
           )
         },
+        // 仍有空闲档位时允许打开选档面板，由面板禁用已入队的单档。
         get disabled() {
           return (
-            !canDownloadTrack(track) || downloadQueue.contains(track, quality())
+            !canDownloadTrack(track) ||
+            downloadQueue.allQueued(track, quality())
           )
         },
         // 先确认本曲的下载音质，只有用户确认且成功入队后才显示进度链接。

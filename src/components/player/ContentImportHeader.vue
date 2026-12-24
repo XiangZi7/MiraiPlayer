@@ -3,8 +3,6 @@ import { computed } from 'vue'
 import PlayerTabs from '@/components/player/PlayerTabs.vue'
 import { downloadAccess } from '@/services/player/download-access'
 
-defineProps<{ title: string }>()
-
 const options = computed(() => [
   { label: '平台对接', value: 'connect' },
   { label: '本地曲目', value: 'upload' },
@@ -46,10 +44,9 @@ function focusTab(event: KeyboardEvent): void {
 </script>
 
 <template>
-  <header class="content-import-header flex flex-col items-start gap-4">
-    <div class="pg-head">
-      <h3>{{ title }}</h3>
-    </div>
+  <header
+    class="content-import-header flex flex-wrap items-center justify-between gap-2"
+  >
     <PlayerTabs
       class="pg-tabs content-import-tabs inline-flex max-w-full flex-wrap gap-1 rounded-full p-1"
       role="tablist"
@@ -59,14 +56,11 @@ function focusTab(event: KeyboardEvent): void {
       :options="options"
       @keydown="focusTab"
     />
+    <slot />
   </header>
 </template>
 
 <style scoped>
-.pg-head h3 {
-  font-size: 17px;
-}
-
 .content-import-tabs :deep(button) {
   padding-inline: clamp(9px, 1.5vw, 14px);
 }
@@ -74,14 +68,5 @@ function focusTab(event: KeyboardEvent): void {
 .content-import-tabs :deep(button:focus-visible) {
   outline: 2px solid rgba(225, 233, 255, 0.85);
   outline-offset: 1px;
-}
-
-@media (max-width: 620px) {
-  .content-import-header {
-    flex-flow: row wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px 12px;
-  }
 }
 </style>

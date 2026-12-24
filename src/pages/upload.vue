@@ -128,7 +128,7 @@ onActivated(() => refreshLocalFiles())
     data-panel="upload"
     :data-motion-off="!state.settings.motion ? '' : undefined"
   >
-    <ContentImportHeader title="本地曲目" />
+    <ContentImportHeader />
 
     <section
       class="local-import-card mt-4 flex flex-wrap items-center justify-between gap-4 rounded-2xl p-4"

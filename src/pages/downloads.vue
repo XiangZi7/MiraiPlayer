@@ -52,15 +52,6 @@ const current = computed(() => {
   const track = player.tracks[player.state.idx]
   return track?.catalog || track?.localAudio ? track : undefined
 })
-// 当前歌曲保留来源，歌手和专辑缺失时不显示多余的分隔符。
-const currentCredits = computed(() => {
-  const track = current.value
-  if (!track) return ''
-  const source = track.catalog
-    ? platformNames[track.catalog.platform]
-    : '本地曲目'
-  return [trackCredits(track), source].filter(Boolean).join(' · ')
-})
 // 下载管理和曲目菜单按同一档位识别当前请求。
 const requestedQuality = computed(() =>
   requestedDownloadQuality(current.value, player.state.settings.downloadQuality)
@@ -81,7 +72,7 @@ const state = reactive({
 const { records, loading, query } = toRefs(state)
 const recordSearch = useTemplateRef<HTMLInputElement>('recordSearch')
 const queue = downloadQueue
-// 失败任务默认跟随已应用的下载设置，单曲暂选档位不覆盖上一次请求或全局偏好。
+// 已确认音质的任务沿用上次请求；旧任务才使用全局偏好。
 const taskRows = computed(() =>
   queue.state.tasks.map(task => {
     const retryOptions = task.choices
@@ -89,13 +80,15 @@ const taskRows = computed(() =>
           task.choices?.includes(item.value)
         )
       : neteaseDownloadQualities
+    const initialQuality = task.choices
+      ? task.quality
+      : requestedDownloadQuality(
+          task.track,
+          player.state.settings.downloadQuality
+        )
     const preferred =
       task.phase === 'failed'
-        ? (task.retryQuality ??
-          requestedDownloadQuality(
-            task.track,
-            player.state.settings.downloadQuality
-          ))
+        ? (task.retryQuality ?? initialQuality)
         : task.quality
     const retryQuality = retryOptions.some(option => option.value === preferred)
       ? preferred
@@ -131,18 +124,17 @@ const taskRows = computed(() =>
 )
 // 下载按钮与实际原生支持和已接通平台保持一致。
 const canDownload = computed(() => canDownloadTrack(current.value))
-// 只有相同曲目、相同档位的未结束请求会占用当前歌曲的下载按钮。
+// 仍有其他音质可选时允许打开弹窗，已排队的档位在弹窗内禁用。
 const currentQueued = computed(() =>
-  queue.contains(current.value, requestedQuality.value)
+  queue.allQueued(current.value, requestedQuality.value)
 )
 // 设置仅作为选档偏好，实际请求档位在确认时确定。
 const currentHint = computed(() => {
   if (!supported) return '请在桌面客户端保存音频到本机。'
-  if (!current.value)
-    return '播放网易云、酷狗或酷我的歌曲后，即可在这里发起下载。'
+  if (!current.value) return '选一首在线歌曲，即可在这里下载。'
   if (currentQueued.value) return '可在下方队列查看进度。'
   if (canDownload.value && requestedQuality.value) {
-    return `偏好音质：${playbackQualityLabel('netease', requestedQuality.value)} · 下载前可选择这首歌的音质`
+    return `下载前可选择音质，默认优先选${playbackQualityLabel('netease', requestedQuality.value)}。`
   }
   if (canDownload.value) return '文件以平台实际提供为准。'
   if (current.value.localAudio) return '这首歌已在本机，可在本地曲目中管理。'
@@ -160,6 +152,10 @@ const visibleRecords = computed(() => {
     )
   )
 })
+// 数量与容量始终对应当前筛选出的真实文件，重复下载也按各自的文件计数。
+const visibleSize = computed(() =>
+  formatBytes(visibleRecords.value.reduce((sum, item) => sum + item.bytes, 0))
+)
 const phaseName = {
   queued: '等待下载',
   running: '下载中',
@@ -186,10 +182,18 @@ function trackCredits(
 function formatBytes(value: number): string {
   if (value < 1024) return `${value} B`
   if (value < 1024 ** 2) return `${(value / 1024).toFixed(1)} KiB`
-  return `${(value / 1024 ** 2).toFixed(1)} MiB`
+  if (value < 1024 ** 3) return `${(value / 1024 ** 2).toFixed(1)} MiB`
+  return `${(value / 1024 ** 3).toFixed(1)} GiB`
 }
 
 const recordRows = useTemplateRef<HTMLElement[]>('recordRows')
+// 搜索、滚动和刷新时按下载记录键定位缺图项，已有离线封面的行无需监听。
+const missingCovers = computed(
+  () =>
+    new Map(
+      state.records.filter(item => !item.coverUrl).map(item => [item.key, item])
+    )
+)
 let coverRequest = new AbortController()
 const checkedCovers = new Set<string>()
 
@@ -234,14 +238,27 @@ async function recoverCover(
     state.covers.set(key, thumbnail)
 }
 
-// 只为临近可视区的旧记录补图，避免一次加载整个音乐库的封面。
+// 刷新期间断开监听，同一批列表节点复用时也能再次尝试补图。
 useIntersectionObserver(
-  () => recordRows.value ?? [],
+  () => {
+    if (
+      state.loading ||
+      !downloadAccess.allowed ||
+      router.currentRoute.value.path !== '/downloads'
+    )
+      return []
+    const missing = missingCovers.value
+    return missing.size
+      ? (recordRows.value?.filter(row =>
+          missing.has(row.dataset.downloadKey ?? '')
+        ) ?? [])
+      : []
+  },
   entries => {
     for (const entry of entries) {
       if (!entry.isIntersecting) continue
-      const item = state.records.find(
-        row => row.key === entry.target.getAttribute('data-download-key')
+      const item = missingCovers.value.get(
+        entry.target.getAttribute('data-download-key') ?? ''
       )
       if (item) void recoverCover(item, coverRequest.signal)
     }
@@ -271,6 +288,7 @@ async function refresh(): Promise<void> {
       latest && latest !== prior
         ? [latest, ...records.filter(item => item.key !== latest.key)]
         : records
+    state.covers.clear()
   } catch (error) {
     notify(
       error instanceof Error ? error.message : '读取下载记录失败。',
@@ -362,105 +380,128 @@ onActivated(refresh)
     :class="{ 'downloads-motion': player.state.settings.motion }"
     data-panel="downloads"
   >
-    <ContentImportHeader title="下载管理" />
+    <ContentImportHeader>
+      <div class="flex items-center gap-1.5">
+        <BaseButton
+          v-if="supported"
+          class="download-button download-secondary download-folder"
+          icon="folder-open"
+          aria-label="打开下载目录"
+          data-tooltip="打开下载目录"
+          @click="openFolder"
+          ><span>打开下载目录</span></BaseButton
+        >
+        <BaseButton
+          class="download-button download-secondary download-icon"
+          icon="settings-2"
+          aria-label="存储设置"
+          data-tooltip="存储设置"
+          @click="openSettings"
+        />
+      </div>
+    </ContentImportHeader>
 
-    <div class="mt-4 space-y-3">
+    <div class="mt-4 space-y-4">
       <section
-        class="download-glass p-4"
+        class="download-current download-glass relative isolate grid items-center gap-3 overflow-hidden"
         data-download-current
         aria-labelledby="download-current-title"
       >
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <h4
-            id="download-current-title"
-            class="text-sm font-bold"
-          >
-            当前歌曲
-          </h4>
-          <div class="flex flex-wrap items-center gap-1.5">
-            <BaseButton
-              v-if="supported"
-              class="download-button download-secondary"
-              icon="folder-open"
-              @click="openFolder"
-              >打开下载目录</BaseButton
-            >
-            <BaseButton
-              class="download-button download-secondary"
-              icon="settings-2"
-              @click="openSettings"
-              >存储设置</BaseButton
-            >
-          </div>
-        </div>
-        <div class="mt-3 flex flex-wrap items-center gap-3">
-          <!-- 当前曲目与队列共用封面加载和缺图回退。 -->
+        <template v-if="current">
+          <!-- 使用同一小图为横条左侧着色，右侧操作区保持暗底。 -->
           <CoverThumbnail
-            v-if="current"
+            class="download-halo"
+            :src="current.cover"
+            :size="60"
+            alt=""
+            aria-hidden="true"
+          />
+          <CoverThumbnail
             class="download-cover object-cover"
             :src="current.cover"
-            :size="52"
+            :size="60"
             alt=""
           />
-          <span
-            v-else
-            class="download-cover download-placeholder"
-            aria-hidden="true"
+        </template>
+        <span
+          v-else
+          class="download-cover download-placeholder"
+          aria-hidden="true"
+        >
+          <Icon
+            :icon="uiIcons.music"
+            class="size-6"
+          />
+        </span>
+        <div class="min-w-0">
+          <div
+            v-if="current"
+            class="mb-0.5 flex items-center gap-1.5 text-[11px]/4 font-medium text-white/75"
           >
             <Icon
-              :icon="uiIcons.music"
-              class="size-5"
+              :icon="uiIcons['audio-lines']"
+              class="size-3.5"
+              aria-hidden="true"
             />
-          </span>
-          <div class="download-current-info min-w-0 flex-1 basis-40">
-            <p
-              class="line-clamp-2 text-sm font-semibold wrap-anywhere"
-              :title="current?.title"
-            >
-              {{ current?.title || '尚未选择歌曲' }}
-            </p>
-            <p
-              v-if="current"
-              class="truncate text-xs leading-5 text-white/72"
-              :title="currentCredits"
-            >
-              {{ currentCredits }}
-            </p>
-            <p
-              id="download-current-hint"
-              class="text-xs leading-5 text-white/72"
-            >
-              {{ currentHint }}
-            </p>
+            当前歌曲
+            <span aria-hidden="true">·</span>
+            {{
+              current.catalog
+                ? platformNames[current.catalog.platform]
+                : '本地曲目'
+            }}
           </div>
-          <div
-            v-if="supported"
-            class="download-current-action"
+          <h3
+            id="download-current-title"
+            class="truncate text-[15px]/6 font-bold"
+            :data-tooltip="current?.title"
+            data-tooltip-overflow
           >
-            <BaseButton
-              v-if="canDownload"
-              class="download-button download-primary"
-              icon="download"
-              :disabled="currentQueued"
-              aria-describedby="download-current-hint"
-              @click="downloadCurrent"
-              >{{ currentQueued ? '已加入队列' : '下载当前歌曲' }}</BaseButton
-            >
-            <BaseButton
-              v-else-if="current?.localAudio"
-              class="download-button download-secondary"
-              icon="music"
-              @click="router.push('/upload')"
-              >查看本地曲目</BaseButton
-            >
-            <BaseButton
-              v-else
-              class="download-button download-secondary"
-              icon="search"
-              @click="router.push('/search')"
-              >搜索歌曲</BaseButton
-            >
-          </div>
+            {{ current?.title || '尚未选择歌曲' }}
+          </h3>
+          <p
+            v-if="current && trackCredits(current)"
+            class="truncate text-xs/5 text-white/70"
+            :data-tooltip="trackCredits(current)"
+            data-tooltip-overflow
+          >
+            {{ trackCredits(current) }}
+          </p>
+          <p
+            id="download-current-hint"
+            :class="canDownload ? 'sr-only' : 'text-xs/5 text-white/70'"
+          >
+            {{ currentHint }}
+          </p>
+        </div>
+        <div
+          v-if="supported"
+          class="download-current-action"
+        >
+          <BaseButton
+            v-if="canDownload"
+            class="download-button download-primary"
+            icon="download"
+            :disabled="currentQueued"
+            :data-tooltip="currentHint"
+            aria-describedby="download-current-hint"
+            @click="downloadCurrent"
+            >{{ currentQueued ? '已加入队列' : '下载当前歌曲' }}</BaseButton
+          >
+          <BaseButton
+            v-else-if="current?.localAudio"
+            class="download-button download-secondary"
+            icon="music"
+            @click="router.push('/upload')"
+            >查看本地曲目</BaseButton
+          >
+          <BaseButton
+            v-else
+            class="download-button download-secondary"
+            icon="search"
+            @click="router.push('/search')"
+            >搜索歌曲</BaseButton
+          >
         </div>
       </section>
 
@@ -470,18 +511,18 @@ onActivated(refresh)
       >
         <section
           v-if="queue.state.tasks.length || queue.state.paused"
-          class="download-glass p-4"
+          class="download-glass download-queue"
           aria-labelledby="download-queue-title"
         >
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-              <h4
+              <h3
                 id="download-queue-title"
                 tabindex="-1"
-                class="scroll-mt-5 rounded-sm text-sm font-bold"
+                class="scroll-mt-5 rounded-sm text-[15px] font-bold"
               >
                 下载队列
-              </h4>
+              </h3>
               <span class="text-xs text-white/65">
                 {{
                   queue.waiting.value
@@ -491,7 +532,7 @@ onActivated(refresh)
               </span>
             </div>
             <BaseButton
-              class="download-button download-secondary"
+              class="download-button download-quiet"
               :icon="queue.state.paused ? 'play' : 'pause'"
               @click="queue.togglePause"
               >{{ queue.state.paused ? '继续队列' : '暂停队列' }}</BaseButton
@@ -508,7 +549,7 @@ onActivated(refresh)
             tag="div"
             name="download-task"
             :css="player.state.settings.motion"
-            class="mt-2 divide-y divide-white/10"
+            class="mt-1 divide-y divide-white/10"
           >
             <article
               v-for="{
@@ -521,7 +562,7 @@ onActivated(refresh)
                 diagnostic,
               } in taskRows"
               :key="task.id"
-              class="download-entry grid items-center gap-x-3 gap-y-3 py-4 first:pt-2 last:pb-0"
+              class="download-entry grid items-center gap-x-3 gap-y-2.5 py-3 last:pb-0"
               data-download-task
               :data-download-phase="task.phase"
             >
@@ -665,24 +706,28 @@ onActivated(refresh)
       </Transition>
 
       <section
-        class="download-glass p-4"
+        class="download-records"
         data-download-records
         aria-labelledby="download-records-title"
         :aria-busy="loading"
       >
-        <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
           <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-            <h4
+            <h3
               id="download-records-title"
               tabindex="-1"
-              class="scroll-mt-5 rounded-sm text-sm font-bold"
+              class="scroll-mt-5 rounded-sm text-[15px] font-bold"
             >
               下载记录
-            </h4>
+            </h3>
             <span
               v-if="supported && (!loading || records.length)"
-              class="text-xs text-white/70"
-              >{{ records.length }} 个文件</span
+              class="text-xs text-white/60 tabular-nums"
+              >{{ visibleRecords.length }} 个文件<template
+                v-if="visibleRecords.length"
+              >
+                · {{ visibleSize }}</template
+              ></span
             >
           </div>
           <div
@@ -716,12 +761,13 @@ onActivated(refresh)
               />
             </div>
             <BaseButton
-              class="download-button download-secondary"
+              class="download-button download-icon download-secondary"
               icon="refresh-cw"
+              aria-label="刷新记录"
+              data-tooltip="刷新记录"
               :loading="loading"
               @click="refresh"
-              >刷新记录</BaseButton
-            >
+            />
           </div>
         </div>
 
@@ -759,7 +805,7 @@ onActivated(refresh)
             <p class="mt-1 text-xs leading-5 text-white/72">
               {{
                 supported
-                  ? '从上方下载歌曲。保存后，可在这里播放音频或打开下载目录。'
+                  ? '在歌曲菜单里选择下载，保存后就能在这里离线播放。'
                   : '网页版可以直接播放你已拥有的音频文件。'
               }}
             </p>
@@ -789,70 +835,100 @@ onActivated(refresh)
             >清空搜索</BaseButton
           >
         </div>
-        <ul
-          v-else
-          class="mt-2 divide-y divide-white/10"
-        >
-          <li
-            v-for="item in visibleRecords"
-            :key="item.key"
-            ref="recordRows"
-            :data-download-key="item.key"
-            class="download-entry grid items-center gap-x-3 gap-y-2 py-2.5"
+        <template v-else>
+          <div
+            class="download-record-grid download-columns"
+            aria-hidden="true"
           >
-            <!-- 已有缩略图直接离线显示，缺失时复用同一首歌的补图结果。 -->
-            <CoverThumbnail
-              class="download-item-cover object-cover"
-              :src="
-                item.coverUrl ||
-                state.covers.get(item.platform + ':' + item.id) ||
-                ''
-              "
-              :size="44"
-              loading="lazy"
-              alt=""
-            />
-            <div class="min-w-0">
-              <b
-                class="line-clamp-2 text-[13px] font-semibold wrap-anywhere"
-                :title="item.title"
-                >{{ item.title }}</b
-              >
-              <p
-                class="mt-0.5 truncate text-xs leading-5 text-white/72 empty:hidden"
-                :title="trackCredits(item)"
-              >
-                {{ trackCredits(item) }}
-              </p>
-              <p
-                class="flex flex-wrap items-center gap-x-1.5 text-xs leading-5 text-white/70"
-              >
-                <span>{{ formatBytes(item.bytes) }}</span>
-                <span aria-hidden="true">·</span>
-                <span>{{
-                  item.quality
-                    ? playbackQualityLabel(item.platform, item.quality)
-                    : '音质未报告'
-                }}</span>
-              </p>
-            </div>
-            <div
-              class="download-entry-actions flex flex-wrap items-center gap-2"
+            <span>歌曲</span>
+            <span class="download-album">专辑</span>
+            <span class="download-source">来源</span>
+            <span>音质</span>
+            <span class="text-right">大小</span>
+          </div>
+          <ul>
+            <li
+              v-for="item in visibleRecords"
+              :key="item.key"
+              ref="recordRows"
+              :data-download-key="item.key"
+              class="download-record-grid download-record text-xs/5 text-white/65"
             >
+              <div class="download-song flex min-w-0 items-center gap-3">
+                <CoverThumbnail
+                  class="download-item-cover object-cover"
+                  :src="
+                    item.coverUrl ||
+                    state.covers.get(item.platform + ':' + item.id) ||
+                    ''
+                  "
+                  :size="44"
+                  loading="lazy"
+                  alt=""
+                />
+                <div class="min-w-0">
+                  <div class="flex items-center gap-2">
+                    <b
+                      class="truncate text-[13px]/5 font-semibold text-white"
+                      :data-tooltip="item.title"
+                      data-tooltip-overflow
+                      >{{ item.title }}</b
+                    >
+                    <span
+                      v-if="item.status !== 'full'"
+                      class="download-badge shrink-0"
+                      :data-phase="item.status"
+                      :data-tooltip="
+                        item.status === 'preview'
+                          ? '只保存了试听片段'
+                          : '平台未说明文件是否完整'
+                      "
+                      >{{
+                        item.status === 'preview' ? '试听' : '范围待确认'
+                      }}</span
+                    >
+                  </div>
+                  <p
+                    class="download-credits truncate"
+                    :data-tooltip="trackCredits(item)"
+                    data-tooltip-overflow
+                  >
+                    {{ trackCredits(item) }}
+                  </p>
+                  <p
+                    class="download-artist truncate"
+                    :data-tooltip="item.artist"
+                    data-tooltip-overflow
+                  >
+                    {{ item.artist }}
+                  </p>
+                </div>
+              </div>
               <span
-                class="download-badge"
-                :data-phase="item.status"
+                class="download-album truncate"
+                :data-tooltip="item.album"
+                data-tooltip-overflow
+                >{{ item.album || '—' }}</span
+              >
+              <span class="download-source truncate">{{
+                platformNames[item.platform]
+              }}</span>
+              <span
+                class="download-quality truncate"
+                :data-known="item.quality ? '' : undefined"
               >
                 {{
-                  item.status === 'preview'
-                    ? '试听已保存'
-                    : item.status === 'full'
-                      ? '音频已保存'
-                      : '范围待确认'
+                  item.quality
+                    ? playbackQualityLabel(item.platform, item.quality)
+                    : '未报告'
                 }}
               </span>
+              <span class="download-size text-right tabular-nums">{{
+                formatBytes(item.bytes)
+              }}</span>
               <BaseButton
-                class="download-button download-secondary"
+                class="download-button download-icon download-play"
+                icon="play"
                 :loading="state.opening === item.key"
                 :disabled="!!state.opening"
                 :aria-label="
@@ -860,20 +936,12 @@ onActivated(refresh)
                   item.title +
                   '》'
                 "
+                :data-tooltip="item.status === 'preview' ? '播放试听' : '播放'"
                 @click="playDownloaded(item)"
-                >{{
-                  item.status === 'preview' ? '播放试听' : '播放'
-                }}</BaseButton
-              >
-            </div>
-          </li>
-        </ul>
-        <p
-          v-if="records.length"
-          class="mt-1 text-xs leading-5 text-white/65"
-        >
-          试听文件只包含已保存的片段。更改下载目录后，原文件仍留在原处。
-        </p>
+              />
+            </li>
+          </ul>
+        </template>
       </section>
     </div>
   </div>
@@ -882,11 +950,9 @@ onActivated(refresh)
 <style scoped>
 .download-glass {
   min-width: 0;
-  border: 1px solid rgb(255 255 255 / 13%);
+  border: 1px solid rgb(255 255 255 / 11%);
   border-radius: 16px;
-  background:
-    linear-gradient(120deg, rgb(114 125 202 / 13%), transparent 48%),
-    rgb(26 27 38 / 78%);
+  background: rgb(34 35 46 / 65%);
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 5%),
     0 8px 24px rgb(5 5 10 / 12%);
@@ -894,7 +960,7 @@ onActivated(refresh)
 }
 
 .liquid-win .download-glass {
-  border-color: rgb(255 255 255 / 26%);
+  border-color: rgb(255 255 255 / 20%);
   background:
     linear-gradient(
       145deg,
@@ -907,6 +973,81 @@ onActivated(refresh)
     inset 0 1px 0 rgb(255 255 255 / 20%),
     0 10px 26px rgb(5 5 10 / 20%);
   backdrop-filter: blur(20px) saturate(145%);
+}
+
+.download-current {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  padding: 14px 18px 14px 14px;
+}
+
+.download-halo {
+  position: absolute;
+  z-index: -1;
+  inset: -50% auto auto -10%;
+  width: min(92%, 520px);
+  height: 200%;
+  pointer-events: none;
+  opacity: 0.24;
+  filter: blur(30px) saturate(1.45);
+  mask-image: linear-gradient(90deg, black 10%, transparent);
+}
+
+.download-queue {
+  padding: 12px 16px 16px;
+}
+
+.download-records {
+  min-width: 0;
+  padding-top: 4px;
+  backdrop-filter: blur(12px);
+}
+
+.liquid-win .download-records {
+  backdrop-filter: blur(16px) saturate(1.35);
+}
+
+.download-record-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) 88px 72px 76px 34px;
+  align-items: center;
+  column-gap: 16px;
+  padding-inline: 10px;
+}
+
+.download-columns {
+  padding-block: 6px;
+  border-bottom: 1px solid rgb(255 255 255 / 10%);
+  color: rgb(255 255 255 / 56%);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.download-record {
+  position: relative;
+  padding-block: 10px;
+  border-radius: 12px;
+}
+
+.download-record + .download-record::before {
+  content: '';
+  position: absolute;
+  inset: 0 10px auto 66px;
+  height: 1px;
+  background: rgb(255 255 255 / 6%);
+}
+
+.download-record:hover,
+.download-record:focus-within {
+  background: rgb(255 255 255 / 6%);
+}
+
+.download-credits {
+  display: none;
+}
+
+.download-quality[data-known] {
+  color: #c7d3ff;
+  font-weight: 600;
 }
 
 .download-entry {
@@ -922,9 +1063,10 @@ onActivated(refresh)
 }
 
 .download-cover {
-  width: 52px;
-  height: 52px;
+  width: 60px;
+  height: 60px;
   border-radius: 12px;
+  box-shadow: 0 4px 12px rgb(0 0 0 / 18%);
 }
 
 .download-placeholder {
@@ -962,7 +1104,7 @@ onActivated(refresh)
   cursor: pointer;
 }
 
-.download-glass h4[tabindex]:focus-visible,
+.import-files h3[tabindex]:focus-visible,
 .download-button:focus-visible,
 .download-search:has(input:focus-visible) {
   outline: 2px solid #c6d1ff;
@@ -974,10 +1116,21 @@ onActivated(refresh)
   cursor: default;
 }
 
-.download-remove {
+.download-remove,
+.download-icon {
   width: 34px;
   padding: 0;
-  color: rgb(255 255 255 / 65%);
+  color: rgb(255 255 255 / 80%);
+}
+
+.download-play {
+  background: rgb(255 255 255 / 6%);
+}
+
+.download-play:hover:enabled,
+.download-play:focus-visible {
+  background: #f2f3ff;
+  color: #191a29;
 }
 
 .download-error {
@@ -1065,11 +1218,6 @@ onActivated(refresh)
   color: #ffdcbe;
 }
 
-.download-badge[data-phase='full'] {
-  background: rgb(128 220 190 / 11%);
-  color: #bdeedf;
-}
-
 .download-search {
   display: flex;
   min-width: 0;
@@ -1091,13 +1239,40 @@ onActivated(refresh)
 
 .download-empty {
   display: flex;
-  min-height: 86px;
+  min-height: 122px;
   flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   margin-top: 8px;
   border-top: 1px solid rgb(255 255 255 / 10%);
-  padding-top: 8px;
+  padding: 16px 10px;
+}
+
+@container (max-width: 810px) {
+  .download-record-grid {
+    grid-template-columns: minmax(0, 1fr) 82px 68px 72px 34px;
+    column-gap: 12px;
+  }
+
+  .download-album,
+  .download-artist {
+    display: none;
+  }
+
+  .download-credits {
+    display: block;
+  }
+}
+
+@container (max-width: 620px) {
+  .download-record-grid {
+    grid-template-columns: minmax(0, 1fr) 64px 72px 34px;
+    padding-inline: 4px;
+  }
+
+  .download-source {
+    display: none;
+  }
 }
 
 @container (max-width: 560px) {
@@ -1107,6 +1282,48 @@ onActivated(refresh)
 
   .download-entry[data-download-phase='failed'] .download-entry-actions {
     grid-column: 2;
+  }
+}
+
+@container (max-width: 490px) {
+  .download-button.download-folder {
+    width: 34px;
+    padding: 0;
+  }
+
+  .download-folder span,
+  .download-columns {
+    display: none;
+  }
+
+  .download-record {
+    grid-template-columns: minmax(0, 1fr) 70px 34px;
+    column-gap: 8px;
+    border-radius: 8px;
+  }
+
+  .download-song,
+  .download-play {
+    grid-row: 1 / 3;
+  }
+
+  .download-play {
+    grid-column: 3;
+  }
+
+  .download-size,
+  .download-quality {
+    grid-column: 2;
+    text-align: right;
+  }
+
+  .download-record-tools:has(.download-search) {
+    flex: 1 1 190px;
+    justify-content: flex-end;
+  }
+
+  .download-search {
+    flex: 1 1 120px;
   }
 }
 
@@ -1120,28 +1337,26 @@ onActivated(refresh)
   }
 }
 
-@container (max-width: 405px) {
-  .download-current-info {
-    flex-basis: 0;
+@container (max-width: 385px) {
+  .download-current {
+    grid-template-columns: auto minmax(0, 1fr);
   }
 
   .download-current-action {
-    width: 100%;
-    padding-inline-start: 64px;
-  }
-
-  .download-record-tools {
-    width: 100%;
-  }
-
-  .download-search {
-    flex: 1 1 115px;
+    grid-column: 2;
   }
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  .downloads-motion .download-record {
+    transition: background-color 150ms ease;
+  }
+
   .downloads-motion .download-button {
-    transition: transform 150ms ease;
+    transition:
+      transform 150ms ease,
+      background-color 150ms ease,
+      color 150ms ease;
   }
 
   .downloads-motion .download-button:active:enabled {

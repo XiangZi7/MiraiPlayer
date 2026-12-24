@@ -185,12 +185,20 @@ watch(
       if (!controller.signal.aborted && request.value === current) {
         state.loading = false
         await nextTick()
+        // 重查按钮随加载状态消失时恢复焦点，不打断已移到取消按钮的用户。
+        const active = document.activeElement
+        const dialog = form.value?.closest('dialog')
         if (
+          !controller.signal.aborted &&
           request.value === current &&
-          document.activeElement ===
-            form.value?.querySelector('[data-quality-close]')
+          dialog?.open &&
+          (active === document.body ||
+            active === dialog ||
+            active === form.value?.querySelector('[data-quality-close]'))
         )
-          form.value?.querySelector<HTMLInputElement>('input:checked')?.focus()
+          form.value
+            ?.querySelector<HTMLElement>('input:checked, [data-quality-retry]')
+            ?.focus()
       }
     }
   },
@@ -307,6 +315,7 @@ onBeforeUnmount(close)
           <BaseButton
             icon="refresh-cw"
             class="quality-button"
+            data-quality-retry
             @click="state.attempt++"
             >重新查询</BaseButton
           >
@@ -426,6 +435,9 @@ onBeforeUnmount(close)
 .quality-close:focus-visible {
   outline: 2px solid #d7e0ff;
   outline-offset: 2px;
+}
+.quality-option:has(:focus-visible) input {
+  outline: none;
 }
 .calm .quality-spinner {
   animation: none;
