@@ -1,7 +1,7 @@
 use std::{
     fs::{self, File, OpenOptions},
     future::Future,
-    io::{Read, Write},
+    io::{Read, Seek, Write},
     path::{Component, Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -20,6 +20,8 @@ use tauri_plugin_opener::OpenerExt;
 use tokio::sync::watch;
 
 pub(crate) mod download_access;
+mod download_cover;
+mod download_tags;
 #[cfg(test)]
 mod download_tests;
 pub(crate) mod local_audio;
@@ -79,6 +81,9 @@ pub(crate) struct DownloadedTrack {
     title: String,
     artist: String,
     album: String,
+    // 只保存离线 JPEG 缩略图，兼容没有封面的旧记录。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cover_url: Option<String>,
     file_name: String,
     path: String,
     bytes: u64,
@@ -95,6 +100,8 @@ pub(crate) struct DownloadInput {
     title: String,
     artist: String,
     album: String,
+    // 平台图片仅用于本次下载，原始地址不进入索引。
+    cover_url: Option<String>,
     quality: Option<String>,
     // 本次网易云请求可选的播放会话，不能写入下载记录或保存到授权凭据。
     playback: Option<DownloadPlayback>,
@@ -439,6 +446,57 @@ fn valid_identity(platform: &str, id: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
 }
 
+// 列表和补图共用单条记录校验，旧记录没有缩略图时读取同平台同曲目的离线副本。
+fn read_download_record(root: &Path, path: &Path) -> Option<DownloadedTrack> {
+    let metadata = fs::symlink_metadata(path).ok()?;
+    if is_link(&metadata) || !metadata.is_file() || metadata.len() > 48 * 1024 {
+        return None;
+    }
+    let mut data = Vec::new();
+    File::open(path)
+        .ok()?
+        .take(48 * 1024 + 1)
+        .read_to_end(&mut data)
+        .ok()?;
+    if data.len() > 48 * 1024 {
+        return None;
+    }
+    let mut record = serde_json::from_slice::<DownloadedTrack>(&data).ok()?;
+    if !valid_identity(&record.platform, &record.id)
+        || !matches!(record.status.as_str(), "full" | "preview" | "unknown")
+    {
+        return None;
+    }
+    let file_name = Path::new(&record.file_name);
+    if file_name.components().count() != 1
+        || !matches!(file_name.components().next(), Some(Component::Normal(_)))
+        || record
+            .file_name
+            .chars()
+            .any(|c| matches!(c, '/' | '\\' | ':'))
+    {
+        return None;
+    }
+    let file = root.join(file_name);
+    let metadata = fs::symlink_metadata(&file).ok()?;
+    if is_link(&metadata)
+        || !metadata.is_file()
+        || metadata.len() != record.bytes
+        || record.bytes < 1024
+    {
+        return None;
+    }
+    let mut prefix = [0u8; 64];
+    let size = File::open(&file).ok()?.read(&mut prefix).ok()?;
+    audio_extension(&prefix[..size])?;
+    record.cover_url = record
+        .cover_url
+        .filter(|url| download_cover::valid_thumbnail(url))
+        .or_else(|| download_cover::cached(path.parent()?, &record.platform, &record.id));
+    record.path = display_path(&file);
+    Some(record)
+}
+
 // 记录只接受本目录普通音频文件，缺失、链接和大小不匹配都不会显示为已下载。
 fn downloads_for(config: &StorageConfig) -> Result<Vec<DownloadedTrack>, String> {
     let root = directory(Path::new(&config.download_directory))?;
@@ -450,54 +508,9 @@ fn downloads_for(config: &StorageConfig) -> Result<Vec<DownloadedTrack>, String>
         if path.extension().and_then(|v| v.to_str()) != Some("json") {
             continue;
         }
-        let metadata = fs::symlink_metadata(&path).map_err(|_| "无法检查下载记录。")?;
-        if is_link(&metadata) || !metadata.is_file() || metadata.len() > 32768 {
-            continue;
+        if let Some(record) = read_download_record(&root, &path) {
+            downloads.push(record);
         }
-        let Ok(data) = fs::read(&path) else {
-            continue;
-        };
-        let Ok(mut record) = serde_json::from_slice::<DownloadedTrack>(&data) else {
-            continue;
-        };
-        if !valid_identity(&record.platform, &record.id)
-            || !matches!(record.status.as_str(), "full" | "preview" | "unknown")
-        {
-            continue;
-        }
-        let file_name = Path::new(&record.file_name);
-        if file_name.components().count() != 1
-            || !matches!(file_name.components().next(), Some(Component::Normal(_)))
-            || record
-                .file_name
-                .chars()
-                .any(|c| matches!(c, '/' | '\\' | ':'))
-        {
-            continue;
-        }
-        let file = root.join(file_name);
-        let Ok(metadata) = fs::symlink_metadata(&file) else {
-            continue;
-        };
-        if is_link(&metadata)
-            || !metadata.is_file()
-            || metadata.len() != record.bytes
-            || record.bytes < 1024
-        {
-            continue;
-        }
-        let mut prefix = [0u8; 64];
-        let Ok(mut audio) = File::open(&file) else {
-            continue;
-        };
-        let Ok(size) = audio.read(&mut prefix) else {
-            continue;
-        };
-        if audio_extension(&prefix[..size]).is_none() {
-            continue;
-        }
-        record.path = display_path(&file);
-        downloads.push(record);
     }
     downloads.sort_by_key(|record| std::cmp::Reverse(record.downloaded_at));
     Ok(downloads)
@@ -527,6 +540,7 @@ fn valid_quality(value: Option<&str>) -> bool {
         matches!(
             quality,
             "standard"
+                | "higher"
                 | "exhigh"
                 | "lossless"
                 | "hires"
@@ -718,6 +732,30 @@ fn audio_metadata(response: &reqwest::Response) -> Result<AudioMetadata, String>
     })
 }
 
+// 仅当标签副本可同步且仍能被下载记录识别时，才采用它的实际大小和内容。
+fn tagged_audio_size(
+    mut source: File,
+    mut output: File,
+    extension: &str,
+    tags: download_tags::AudioTags,
+    original_size: u64,
+) -> Option<u64> {
+    source.rewind().ok()?;
+    if std::io::copy(&mut source, &mut output).ok()? != original_size {
+        return None;
+    }
+    tags.save(&mut output).ok()?;
+    let size = output.metadata().ok()?.len();
+    let mut prefix = [0; 64];
+    output.rewind().ok()?;
+    output.read_exact(&mut prefix).ok()?;
+    if !(1024..=MAX_AUDIO_BYTES).contains(&size) || audio_extension(&prefix) != Some(extension) {
+        return None;
+    }
+    output.sync_all().ok()?;
+    Some(size)
+}
+
 // 首块数据到达后才创建暂存文件；传输中断不重发请求，也不把两次响应拼接到一起。
 async fn fetch_download(
     access: &download_access::Access<'_>,
@@ -746,11 +784,14 @@ async fn fetch_download(
     let records = owned_directory(&root, DOWNLOAD_FOLDER)?;
     let token = nonce();
     let part = records.join(format!("{token}.part"));
+    let tagged_part = records.join(format!("{token}.tagged.part"));
     let record_part = records.join(format!("{token}.json.part"));
     let mut part_created = false;
+    let mut tagged_created = false;
     let mut record_created = false;
     let result = async {
         let mut file = OpenOptions::new()
+            .read(true)
             .write(true)
             .create_new(true)
             .open(&part)
@@ -792,7 +833,46 @@ async fn fetch_download(
         let extension = audio_extension(&prefix).ok_or("无法识别有效音频文件头，未标记完成。")?;
         report(total, expected, None);
         file.sync_all().map_err(|_| "无法同步音频文件。")?;
-        drop(file);
+        // 在工作线程解析原标签和嵌图，不阻塞其他下载控制或播放事件。
+        let mut original = tokio::task::spawn_blocking(move || {
+            let tags = download_tags::AudioTags::read(&mut file, extension).ok()?;
+            let thumbnail = tags.artwork().and_then(download_cover::embedded_thumbnail);
+            Some((file, tags, thumbnail))
+        })
+        .await
+        .ok()
+        .flatten();
+        let embedded = original.as_mut().and_then(|(_, tags, thumbnail)| {
+            tags.fill_missing(&mut input);
+            thumbnail.take()
+        });
+        let cover = if embedded.is_none() {
+            download_cover::load(&input, job).await
+        } else {
+            None
+        };
+        if job.phase.load(Ordering::Acquire) == DOWNLOAD_CANCELLED {
+            return Err(DOWNLOAD_CANCELLED_MESSAGE.into());
+        }
+        // 标签解析、写盘或校验失败时，保留已校验的原始音频。
+        let tagged_size = if let Some((file, mut tags, _)) = original
+            && tags.supplement(&input, cover.as_ref().map(|c| c.artwork.as_slice()))
+            && let Ok(output) = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .open(&tagged_part)
+        {
+            tagged_created = true;
+            tokio::task::spawn_blocking(move || {
+                tagged_audio_size(file, output, extension, tags, total)
+            })
+            .await
+            .ok()
+            .flatten()
+        } else {
+            None
+        };
         let name = format!(
             "{} - {} [{}-{}-{token}].{extension}",
             clean_name(&input.title, 40),
@@ -808,9 +888,10 @@ async fn fetch_download(
             title: input.title.clone(),
             artist: input.artist.clone(),
             album: input.album.clone(),
+            cover_url: embedded.or_else(|| cover.map(|cover| cover.thumbnail)),
             file_name: name,
             path: display_path(&destination),
-            bytes: total,
+            bytes: tagged_size.unwrap_or(total),
             downloaded_at: timestamp(),
             status,
             quality,
@@ -829,20 +910,28 @@ async fn fetch_download(
         drop(metadata);
         access.require_grant()?;
         job.close()?;
-        publish_part(&part, &destination)?;
+        if tagged_size.is_some() {
+            publish_part(&tagged_part, &destination)?;
+            tagged_created = false;
+        } else {
+            publish_part(&part, &destination)?;
+            part_created = false;
+        }
         publish_part(&record_part, &records.join(format!("{token}.json")))
             .map_err(|_| "音频已保存，但下载记录提交失败；请打开下载目录检查。".to_string())?;
+        record_created = false;
         Ok(record)
     }
     .await;
     // 只删除本请求 create_new 创建的临时文件，从不删除已发布的下载文件。
-    if result.is_err() {
-        if part_created {
-            let _ = fs::remove_file(&part);
-        }
-        if record_created {
-            let _ = fs::remove_file(&record_part);
-        }
+    if part_created {
+        let _ = fs::remove_file(&part);
+    }
+    if tagged_created {
+        let _ = fs::remove_file(&tagged_part);
+    }
+    if record_created {
+        let _ = fs::remove_file(&record_part);
     }
     result
 }
@@ -971,6 +1060,54 @@ pub(crate) async fn list_downloads(app: AppHandle) -> Result<Vec<DownloadedTrack
     tauri::async_runtime::spawn_blocking(move || downloads_for(&config_for(&app)?))
         .await
         .map_err(|_| "读取下载列表失败。".to_string())?
+}
+
+// 只允许已授权的主窗为有效下载补图，限制并发，禁止直接传入任意文件路径。
+#[tauri::command]
+pub(crate) async fn cache_download_cover(
+    window: WebviewWindow,
+    key: String,
+    cover_url: String,
+) -> Result<Option<String>, String> {
+    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
+    if window.label() != "main" || key.len() > 192 || cover_url.len() > 2048 {
+        return Err("下载封面请求无效。".into());
+    }
+    let _permit = SLOTS.acquire().await.map_err(|_| "封面任务已结束。")?;
+    let app = window.app_handle().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<StorageState>();
+        let access = download_access::Access::for_app(&app, &state)?;
+        access.require_grant()?;
+        let (records, record) = download_cover::target(&config_for(&app)?, &key)?;
+        if record.cover_url.is_some() {
+            return Ok(record.cover_url);
+        }
+        let Some(jpeg) = tauri::async_runtime::block_on(download_cover::fetch_thumbnail(
+            &record.platform,
+            &cover_url,
+        )) else {
+            return Ok(None);
+        };
+        // 网络等待期间可能切换目录、锁定设备或移走歌曲，写入前重新核实。
+        let _lock = state.mutation.lock().map_err(|_| "存储状态异常。")?;
+        access.require_grant()?;
+        let (current, latest) = download_cover::target(&load_config_unlocked(&app)?, &key)?;
+        if current != records || latest.file_name != record.file_name {
+            return Ok(None);
+        }
+        if latest.cover_url.is_some() {
+            return Ok(latest.cover_url);
+        }
+        Ok(download_cover::save(
+            &records,
+            &record.platform,
+            &record.id,
+            &jpeg,
+        ))
+    })
+    .await
+    .map_err(|_| "下载封面工作线程失败。".to_string())?
 }
 
 // 仅主窗口可启动后台下载，异步 HTTP 响应允许取消网络等待。

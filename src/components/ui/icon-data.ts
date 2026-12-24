@@ -5,6 +5,7 @@ import calendarDays from '@iconify-icons/lucide/calendar-days'
 import check from '@iconify-icons/lucide/check'
 import chevronLeft from '@iconify-icons/lucide/chevron-left'
 import chevronRight from '@iconify-icons/lucide/chevron-right'
+import circleAlert from '@iconify-icons/lucide/circle-alert'
 import download from '@iconify-icons/lucide/download'
 import ellipsis from '@iconify-icons/lucide/ellipsis'
 import filePlus from '@iconify-icons/lucide/file-plus'
@@ -50,6 +51,7 @@ export const uiIcons = {
   check,
   'chevron-left': chevronLeft,
   'chevron-right': chevronRight,
+  'circle-alert': circleAlert,
   download,
   ellipsis,
   'file-plus': filePlus,

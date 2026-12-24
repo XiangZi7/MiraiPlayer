@@ -350,17 +350,15 @@ export function useTrackContext() {
             !canDownloadTrack(track) || downloadQueue.contains(track, quality())
           )
         },
-        // 只为成功入队的曲目提供进度链接，链接与曲名分别渲染。
+        // 先确认本曲的下载音质，只有用户确认且成功入队后才显示进度链接。
         action: () => {
-          if (
-            canDownloadTrack(track) &&
-            downloadQueue.enqueue(track, quality())
-          )
+          downloadQueue.choose(track, quality(), () => {
             notify(t('trackMenu.added', { name: track.title }), 'info', {
               label: t('trackMenu.viewProgress'),
               href: router.resolve('/downloads').href,
               open: openDownloadProgress,
             })
+          })
         },
       })
     }

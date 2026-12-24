@@ -1,6 +1,6 @@
 use super::{
-    AudioMetadata, DOWNLOAD_CANCELLED_MESSAGE, DownloadInput, DownloadJob, StorageState,
-    audio_metadata, playback_cache, timestamp,
+    AudioMetadata, DOWNLOAD_CANCELLED_MESSAGE, DownloadInput, DownloadJob, DownloadPlayback,
+    StorageState, audio_metadata, playback_cache, timestamp, valid_quality,
 };
 use reqwest::{Client, Response, StatusCode, Url, header::HeaderValue, redirect::Policy};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -23,6 +23,7 @@ const RATE_LIMIT: &str = "请求过于频繁，请稍后再试。";
 const UNAVAILABLE: &str = "无法连接下载服务，请稍后再试。";
 const INVALID_REPLY: &str = "下载服务返回的授权无效。";
 const INVALID_BACKEND: &str = "下载服务地址无效，请检查应用构建配置。";
+const INVALID_QUALITIES: &str = "下载服务返回的音质信息无效，请稍后重试。";
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -37,6 +38,28 @@ struct Status {
     expires_at: u64,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct QualityInput {
+    platform: String,
+    id: String,
+    // 仅把本次查询的网易云身份发送给签发登录凭据的同一服务。
+    playback: Option<DownloadPlayback>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct QualityOption {
+    quality: String,
+    size_bytes: Option<u64>,
+    bitrate_kbps: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct DownloadQualities {
+    qualities: Vec<QualityOption>,
+}
+
 // 播放与下载的两种独立令牌都只允许固定长度的 URL 安全字符。
 fn valid_token(token: &str) -> bool {
     token.len() == 43
@@ -46,11 +69,15 @@ fn valid_token(token: &str) -> bool {
 }
 
 // 仅向签发该网易云会话的服务传递凭据；严格校验协议、主机、端口和部署前缀。
-fn playback_header(input: &DownloadInput, base: &Url) -> Result<Option<HeaderValue>, String> {
-    let Some(playback) = &input.playback else {
+fn playback_header(
+    platform: &str,
+    playback: Option<&DownloadPlayback>,
+    base: &Url,
+) -> Result<Option<HeaderValue>, String> {
+    let Some(playback) = playback else {
         return Ok(None);
     };
-    if input.platform != "netease" {
+    if platform != "netease" {
         return Err("仅网易云歌曲可以携带网易云播放授权。".into());
     }
     if base.as_str().strip_suffix("/downloads/") != Some(playback.server.trim_end_matches('/')) {
@@ -143,8 +170,8 @@ async fn read_json<T: DeserializeOwned>(mut response: Response) -> Result<T, Str
     serde_json::from_slice(&body).map_err(|_| INVALID_REPLY.into())
 }
 
-// 失败响应可能是网关页面或音频片段，只读取小型 JSON，不在前端显示原始正文。
-async fn read_audio_error(mut response: Response) -> Option<serde_json::Value> {
+// 音质和错误响应只读取小型 JSON，拒绝网关页面或音频片段，不转发原始正文。
+async fn read_download_reply(mut response: Response) -> Option<serde_json::Value> {
     const MAX_BYTES: usize = 4096;
     if response
         .content_length()
@@ -171,16 +198,21 @@ async fn read_audio_error(mut response: Response) -> Option<serde_json::Value> {
     serde_json::from_slice(&body).ok()
 }
 
-// 只从已知错误码生成提示及超时标记，兼容旧服务把音源超时包装成 HTTP 502。
+// 传输中可随时取消读取错误正文，网关迟迟不返回时保留已知的响应状态。
 async fn audio_error(response: Response, job: &DownloadJob) -> (String, bool) {
     let status = response.status().as_u16();
     let reply = tokio::select! {
         biased;
         _ = job.wait_cancelled() => return (DOWNLOAD_CANCELLED_MESSAGE.into(), false),
-        result = tokio::time::timeout(Duration::from_secs(2), read_audio_error(response)) => {
+        result = tokio::time::timeout(Duration::from_secs(2), read_download_reply(response)) => {
             result.ok().flatten().unwrap_or_default()
         }
     };
+    download_error(status, &reply)
+}
+
+// 查询和下载共用错误分类，只从已知错误码生成提示及超时标记。
+fn download_error(status: u16, reply: &serde_json::Value) -> (String, bool) {
     let detail = &reply["detail"];
     let code = detail["code"].as_str().unwrap_or_default();
     let message = match code {
@@ -480,6 +512,70 @@ impl<'a> Access<'a> {
         }
     }
 
+    // 仅查询当前账号可选的下载档位，不取得音频、不占用串行下载槽位。
+    pub(super) async fn qualities(
+        &self,
+        input: &QualityInput,
+    ) -> Result<Option<DownloadQualities>, String> {
+        if input.platform != "netease"
+            || !(1..=20).contains(&input.id.len())
+            || input.id.starts_with('0')
+            || !input.id.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            return Err("仅支持查询有效网易云歌曲的下载音质。".into());
+        }
+        let grant = self.current()?.ok_or(LOCKED)?;
+        let playback = playback_header(&input.platform, input.playback.as_ref(), &self.base)?;
+        let url = self
+            .base
+            .join(&format!("netease/tracks/{}/qualities", input.id))
+            .map_err(|_| INVALID_BACKEND)?;
+        let mut request = self
+            .client()?
+            .get(url)
+            .bearer_auth(&grant.token)
+            .header("Accept", "application/json")
+            .header("Cache-Control", "no-store");
+        if let Some(header) = playback {
+            request = request.header("X-Mirai-Playback-Token", header);
+        }
+        let response = request.send().await.map_err(|_| UNAVAILABLE)?;
+        let status = response.status().as_u16();
+        if matches!(status, 401 | 403) {
+            self.invalidate(&grant)?;
+            return Err(format!("{LOCKED}（HTTP {status}）"));
+        }
+        let reply = read_download_reply(response).await.unwrap_or_default();
+        if !self
+            .current()?
+            .is_some_and(|active| Arc::ptr_eq(&grant, &active))
+        {
+            return Err(LOCKED.into());
+        }
+        // 区分旧版服务缺少路由与现有路由明确返回的曲目不存在、权限拒绝。
+        if matches!(status, 404 | 405) && reply["detail"]["code"].is_null() {
+            return Ok(None);
+        }
+        if status != 200 {
+            return Err(download_error(status, &reply).0);
+        }
+        let result: DownloadQualities =
+            serde_json::from_value(reply).map_err(|_| INVALID_QUALITIES)?;
+        let mut seen = std::collections::HashSet::new();
+        for option in &result.qualities {
+            if !valid_quality(Some(&option.quality))
+                || !seen.insert(&option.quality)
+                || option
+                    .size_bytes
+                    .is_some_and(|bytes| !(1..=9_007_199_254_740_991).contains(&bytes))
+                || option.bitrate_kbps == Some(0)
+            {
+                return Err(INVALID_QUALITIES.into());
+            }
+        }
+        Ok(Some(result))
+    }
+
     // 只在接收首块音频前重试超时；每次都使用同一授权，并共享包含退避和正文的总时间。
     pub(super) async fn audio(
         &self,
@@ -488,7 +584,7 @@ impl<'a> Access<'a> {
         report_retry: impl Fn(u8),
     ) -> Result<(Response, Vec<u8>, AudioMetadata), String> {
         let grant = self.current()?.ok_or(LOCKED)?;
-        let playback = playback_header(input, &self.base)?;
+        let playback = playback_header(&input.platform, input.playback.as_ref(), &self.base)?;
         let mut url = self.base.clone();
         url.path_segments_mut()
             .map_err(|_| INVALID_BACKEND)?
@@ -560,6 +656,21 @@ impl<'a> Access<'a> {
             }
         }
     }
+}
+
+// 只有主播放器可为本次下载选择音质，设置窗及桌面歌词等辅助窗口不得代查。
+#[tauri::command]
+pub(crate) async fn download_catalog_qualities(
+    window: WebviewWindow,
+    input: QualityInput,
+) -> Result<Option<DownloadQualities>, String> {
+    if window.label() != "main" {
+        return Err("仅主窗口可查询歌曲下载音质。".into());
+    }
+    let state = window.state::<StorageState>();
+    Access::for_app(window.app_handle(), &state)?
+        .qualities(&input)
+        .await
 }
 
 // 只允许主播放器与独立设置窗口查询本机授权，其他桌面小窗无权访问。
@@ -638,18 +749,21 @@ fn download_endpoint_is_bound_to_the_configured_service() {
 // 仅允许同服务的网易云会话，拒绝路径、来源、协议或令牌异常，合法头不能输出原值。
 fn playback_header_is_sensitive_and_bound_to_the_exact_service() {
     let base = download_base("https://example.invalid/Custom").unwrap();
+    // 按下载和音质查询共用的规则构造请求头。
+    let header_for =
+        |input: &DownloadInput| playback_header(&input.platform, input.playback.as_ref(), &base);
     let mut input: DownloadInput = serde_json::from_value(serde_json::json!({
         "platform":"netease","id":"123","title":"","artist":"","album":""
     }))
     .unwrap();
-    assert!(playback_header(&input, &base).unwrap().is_none());
+    assert!(header_for(&input).unwrap().is_none());
     let server = "https://example.invalid/Custom/api/v1";
     let token = format!("{}-_", "b".repeat(41));
     input.playback = Some(super::DownloadPlayback {
         server: format!("{server}///"),
         token: token.clone(),
     });
-    let header = playback_header(&input, &base).unwrap().unwrap();
+    let header = header_for(&input).unwrap().unwrap();
     assert!(header.is_sensitive());
     assert!(!format!("{header:?}").contains(&token));
     for invalid in [
@@ -663,7 +777,7 @@ fn playback_header_is_sensitive_and_bound_to_the_exact_service() {
         "https://test@example.invalid/Custom/api/v1",
     ] {
         input.playback.as_mut().unwrap().server = invalid.into();
-        let error = playback_header(&input, &base).unwrap_err();
+        let error = header_for(&input).unwrap_err();
         assert!(!error.contains(invalid) && !error.contains(&token));
     }
     input.playback.as_mut().unwrap().server = server.into();
@@ -674,17 +788,13 @@ fn playback_header_is_sensitive_and_bound_to_the_exact_service() {
         format!("{}\n", "b".repeat(42)),
     ] {
         input.playback.as_mut().unwrap().token = invalid.clone();
-        assert!(
-            !playback_header(&input, &base)
-                .unwrap_err()
-                .contains(&invalid)
-        );
+        assert!(!header_for(&input).unwrap_err().contains(&invalid));
     }
     input.playback.as_mut().unwrap().token = token;
     input.platform = "kugou".into();
-    assert!(playback_header(&input, &base).is_err());
+    assert!(header_for(&input).is_err());
     input.playback = None;
-    assert!(playback_header(&input, &base).unwrap().is_none());
+    assert!(header_for(&input).unwrap().is_none());
 }
 
 #[test]

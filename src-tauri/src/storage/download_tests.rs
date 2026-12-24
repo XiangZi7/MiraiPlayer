@@ -1,4 +1,4 @@
-use super::download_access::Access;
+use super::download_access::{Access, QualityInput};
 use super::*;
 use std::cell::{Cell, RefCell};
 use std::io::{BufRead, BufReader};
@@ -59,6 +59,7 @@ impl Drop for DownloadFixture {
 
 const TEST_SECRET: &str = " 测试口令 ";
 const AUDIO_REQUEST: &str = "GET /api/v1/downloads/netease/tracks/123/audio?quality=exhigh";
+const QUALITY_REQUEST: &str = "GET /api/v1/downloads/netease/tracks/123/qualities";
 
 // 非超时错误不得触发第二次请求，也不得发出重试进度。
 fn no_retry(_: u8) {
@@ -162,6 +163,155 @@ fn track() -> DownloadInput {
     }
 }
 
+// 模拟主窗口发来的最小查询参数，可选的播放身份仅绑定本次回环服务。
+fn quality_input(origin: Option<&str>) -> QualityInput {
+    serde_json::from_value(serde_json::json!({
+        "platform":"netease", "id":"123",
+        "playback": origin.map(|origin| serde_json::json!({
+            "server":format!("{origin}/api/v1"), "token":"b".repeat(43)
+        }))
+    }))
+    .unwrap()
+}
+
+// 读取账户音质不能传出多余字段，不得借用上一首歌的令牌或占用下载槽位。
+#[tokio::test]
+async fn quality_lookup_is_bound_to_the_track_grant_and_playback_session() {
+    let (origin, service) = local_service(|listener| {
+        accept_unlock(&listener);
+        respond(
+            receive_with_playback(&listener, QUALITY_REQUEST, Some(&"b".repeat(43))),
+            200,
+            r#"{"qualities":[{"quality":"higher","sizeBytes":2000,"bitrateKbps":192,"url":"private"},{"quality":"standard"}],"token":"private"}"#,
+        );
+        respond(
+            receive(&listener, QUALITY_REQUEST),
+            200,
+            r#"{"qualities":[]}"#,
+        );
+    });
+    let state = StorageState::default();
+    let events = Mutex::new(vec![]);
+    let access = Access::mock(&origin, &state, &events);
+    let anonymous = quality_input(None);
+    assert!(access.qualities(&anonymous).await.is_err());
+    access.unlock(TEST_SECRET.into()).await.unwrap();
+    for (platform, id) in [
+        ("kuwo", "123"),
+        ("netease", "0"),
+        ("netease", "01"),
+        ("netease", "1/audio"),
+        ("netease", "123456789012345678901"),
+    ] {
+        let input =
+            serde_json::from_value(serde_json::json!({"platform":platform,"id":id})).unwrap();
+        assert!(access.qualities(&input).await.is_err());
+    }
+    let foreign = quality_input(Some("https://example.invalid"));
+    assert!(access.qualities(&foreign).await.is_err());
+    let result = access
+        .qualities(&quality_input(Some(&origin)))
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(result).unwrap(),
+        serde_json::json!({
+            "qualities":[
+                {"quality":"higher","sizeBytes":2000,"bitrateKbps":192},
+                {"quality":"standard","sizeBytes":null,"bitrateKbps":null}
+            ]
+        })
+    );
+    let empty = access.qualities(&anonymous).await.unwrap();
+    assert_eq!(
+        serde_json::to_value(empty).unwrap(),
+        serde_json::json!({"qualities":[]})
+    );
+    assert!(state.downloading.lock().unwrap().is_none());
+    service.join().unwrap();
+}
+
+// 仅缺少路由的旧服务可回退，明确的曲目错误和权限拒绝必须中止查询。
+#[tokio::test]
+async fn quality_lookup_distinguishes_missing_route_and_denial() {
+    let (origin, service) = local_service(|listener| {
+        accept_unlock(&listener);
+        for (status, body) in [
+            (404, r#"{"detail":"Not Found"}"#),
+            (405, r#"{"detail":"Method Not Allowed"}"#),
+            (404, r#"{"detail":{"code":"not_found"}}"#),
+            (
+                409,
+                r#"{"detail":{"code":"download_license_denied","platformCode":-120,"message":"private"}}"#,
+            ),
+            (409, r#"{"detail":{"code":"download_playback_expired"}}"#),
+            (403, "{}"),
+        ] {
+            respond(receive(&listener, QUALITY_REQUEST), status, body);
+        }
+    });
+    let state = StorageState::default();
+    let events = Mutex::new(vec![]);
+    let access = Access::mock(&origin, &state, &events);
+    let input = quality_input(None);
+    access.unlock(TEST_SECRET.into()).await.unwrap();
+    for _ in 0..2 {
+        assert!(access.qualities(&input).await.unwrap().is_none());
+    }
+    for message in [
+        "未找到下载资源",
+        "网易云返回码 -120",
+        "网易云播放会话已过期",
+    ] {
+        let error = access.qualities(&input).await.unwrap_err();
+        assert!(error.contains(message) && !error.contains("private"));
+        assert!(access.require_grant().is_ok());
+    }
+    assert!(
+        access
+            .qualities(&input)
+            .await
+            .unwrap_err()
+            .contains("HTTP 403")
+    );
+    assert!(access.require_grant().is_err());
+    assert_eq!(*events.lock().unwrap(), [true, false]);
+    service.join().unwrap();
+}
+
+// 不显示不可信档位、重复值、越界数字或超长响应中的数据。
+#[tokio::test]
+async fn quality_lookup_rejects_invalid_responses() {
+    const INVALID: [&str; 4] = [
+        r#"{"qualities":[{"quality":"private"}]}"#,
+        r#"{"qualities":[{"quality":"higher"},{"quality":"higher"}]}"#,
+        r#"{"qualities":[{"quality":"standard","sizeBytes":18446744073709551615}]}"#,
+        r#"{"qualities":[{"quality":"lossless","bitrateKbps":-1}]}"#,
+    ];
+    let (origin, service) = local_service(|listener| {
+        accept_unlock(&listener);
+        for body in INVALID {
+            respond(receive(&listener, QUALITY_REQUEST), 200, body);
+        }
+        let oversized = serde_json::json!({"qualities":[], "extra":"x".repeat(4096)});
+        respond(
+            receive(&listener, QUALITY_REQUEST),
+            200,
+            &oversized.to_string(),
+        );
+    });
+    let state = StorageState::default();
+    let events = Mutex::new(vec![]);
+    let access = Access::mock(&origin, &state, &events);
+    access.unlock(TEST_SECRET.into()).await.unwrap();
+    let input = quality_input(None);
+    for _ in 0..=INVALID.len() {
+        let error = access.qualities(&input).await.unwrap_err();
+        assert!(error.contains("音质信息无效") && !error.contains("private"));
+    }
+    service.join().unwrap();
+}
+
 // 返回完整音频或仅发送头部，后者用于验证首个数据块的超时处理。
 fn full_audio(socket: &mut TcpStream, send_body: bool) {
     socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2048\r\nContent-Type: audio/flac\r\nX-Mirai-Playback-Status: full\r\nConnection: close\r\n\r\n").unwrap();
@@ -170,6 +320,47 @@ fn full_audio(socket: &mut TcpStream, send_body: bool) {
         bytes[..4].copy_from_slice(b"fLaC");
         socket.write_all(&bytes).unwrap();
     }
+}
+
+// 用本地静音文件验证从接收到发布的完整流程，缺图不阻断标签写入和离线回读。
+#[tokio::test]
+async fn tagged_download_records_published_size_and_keeps_transfer_progress() {
+    let (origin, service) = local_service(|listener| {
+        accept_unlock(&listener);
+        let mut socket = receive(&listener, AUDIO_REQUEST);
+        let bytes = download_tags::silent_wav();
+        write!(socket, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: audio/wav\r\nX-Mirai-Playback-Status: preview\r\nConnection: close\r\n\r\n", bytes.len()).unwrap();
+        socket.write_all(&bytes).unwrap();
+    });
+    let fixture = DownloadFixture::new();
+    let state = StorageState::default();
+    let events = Mutex::new(vec![]);
+    let access = Access::mock(&origin, &state, &events);
+    access.unlock(TEST_SECRET.into()).await.unwrap();
+    let mut input = track();
+    input.album = "离线专辑".into();
+    input.cover_url = Some("https://image.invalid/cover.jpg".into());
+    let received = Cell::new(0);
+    let record = fetch_download(
+        &access,
+        &fixture.config,
+        input,
+        &DownloadJob::new(None),
+        |bytes, _, _| received.set(bytes),
+    )
+    .await
+    .unwrap();
+    service.join().unwrap();
+    assert_eq!(received.get(), download_tags::silent_wav().len() as u64);
+    assert!(record.bytes > received.get());
+    assert_eq!(record.bytes, fs::metadata(&record.path).unwrap().len());
+    let saved = downloads_for(&fixture.config).unwrap();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].bytes, record.bytes);
+    assert_eq!(saved[0].album, "离线专辑");
+    assert_eq!(saved[0].status, "preview");
+    assert!(saved[0].cover_url.is_none());
+    assert!(!fixture.has_staged_file());
 }
 
 // 模拟真实网关在音乐服务超时后直接返回 HTML，不能向前端暴露正文。

@@ -2,20 +2,27 @@
 import {
   computed,
   onActivated,
+  onDeactivated,
   reactive,
   toRefs,
   useTemplateRef,
   watch,
 } from 'vue'
 import { useRouter } from 'vue-router'
+import { useIntersectionObserver } from '@vueuse/core'
+import { getCatalogTrack } from '@/api'
 import { isTauri } from '@tauri-apps/api/core'
 import { Icon } from '@iconify/vue/offline'
 import CoverThumbnail from '@/components/player/CoverThumbnail.vue'
 import ContentImportHeader from '@/components/player/ContentImportHeader.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseChoiceMenu from '@/components/ui/BaseChoiceMenu.vue'
 import { uiIcons } from '@/components/ui/icon-data'
 import { usePlayer } from '@/composables/usePlayer'
-import { playbackQualityLabel } from '@/constants/music'
+import {
+  neteaseDownloadQualities,
+  playbackQualityLabel,
+} from '@/constants/music'
 import { notify } from '@/services/notification'
 import { platformNames } from '@/services/player/catalog'
 import { registerDownloadedLocalAudio } from '@/services/player/local-audio'
@@ -29,6 +36,7 @@ import { usePlayerStore } from '@/stores/player'
 import type { SourceTrack } from '@/types/prototype'
 import { openSettingsWindow } from '@/services/desktop'
 import {
+  cacheDownloadCover,
   listDownloads,
   openStorageDirectory,
   isNativeStorageSupported,
@@ -67,24 +75,74 @@ const state = reactive({
   opening: '',
   // 只在当前已保存的文件内筛选。
   query: '',
+  // 同一平台和歌曲编号共用补图结果，远程地址只在当前页面内使用。
+  covers: new Map<string, string>(),
 })
 const { records, loading, query } = toRefs(state)
 const recordSearch = useTemplateRef<HTMLInputElement>('recordSearch')
 const queue = downloadQueue
+// 失败任务默认跟随已应用的下载设置，单曲暂选档位不覆盖上一次请求或全局偏好。
+const taskRows = computed(() =>
+  queue.state.tasks.map(task => {
+    const retryOptions = task.choices
+      ? neteaseDownloadQualities.filter(item =>
+          task.choices?.includes(item.value)
+        )
+      : neteaseDownloadQualities
+    const preferred =
+      task.phase === 'failed'
+        ? (task.retryQuality ??
+          requestedDownloadQuality(
+            task.track,
+            player.state.settings.downloadQuality
+          ))
+        : task.quality
+    const retryQuality = retryOptions.some(option => option.value === preferred)
+      ? preferred
+      : task.quality
+    const retryQueued =
+      (task.phase === 'failed' || task.phase === 'cancelled') &&
+      queue.contains(task.track, retryQuality)
+    // 诊断码单独排版，窄窗换到提示的下一行，不截断错误原因。
+    const detail = task.error.match(/（(HTTP [^（）]+)）$/)
+    const message = detail ? task.error.slice(0, detail.index) : task.error
+    const credits = [trackCredits(task.track)]
+    if (task.track.catalog) {
+      const platform = task.track.catalog.platform
+      credits.push(platformNames[platform])
+      if (
+        task.quality &&
+        (task.phase !== 'failed' || retryQuality !== task.quality)
+      ) {
+        const label = playbackQualityLabel(platform, task.quality)
+        credits.push(task.phase === 'failed' ? '原请求 ' + label : label)
+      }
+    }
+    return {
+      task,
+      retryQuality,
+      retryOptions,
+      retryQueued,
+      message,
+      diagnostic: detail?.[1],
+      credits: credits.filter(Boolean).join(' · '),
+    }
+  })
+)
 // 下载按钮与实际原生支持和已接通平台保持一致。
 const canDownload = computed(() => canDownloadTrack(current.value))
 // 只有相同曲目、相同档位的未结束请求会占用当前歌曲的下载按钮。
 const currentQueued = computed(() =>
   queue.contains(current.value, requestedQuality.value)
 )
-// 网易云沿用播放接口取源，同时说明实际保存仍需平台允许。
+// 设置仅作为选档偏好，实际请求档位在确认时确定。
 const currentHint = computed(() => {
   if (!supported) return '请在桌面客户端保存音频到本机。'
   if (!current.value)
     return '播放网易云、酷狗或酷我的歌曲后，即可在这里发起下载。'
   if (currentQueued.value) return '可在下方队列查看进度。'
   if (canDownload.value && requestedQuality.value) {
-    return `请求音质：${playbackQualityLabel('netease', requestedQuality.value)} · 播放接口取源 · 仅保存平台允许下载的音频`
+    return `偏好音质：${playbackQualityLabel('netease', requestedQuality.value)} · 下载前可选择这首歌的音质`
   }
   if (canDownload.value) return '文件以平台实际提供为准。'
   if (current.value.localAudio) return '这首歌已在本机，可在本地曲目中管理。'
@@ -131,9 +189,78 @@ function formatBytes(value: number): string {
   return `${(value / 1024 ** 2).toFixed(1)} MiB`
 }
 
+const recordRows = useTemplateRef<HTMLElement[]>('recordRows')
+let coverRequest = new AbortController()
+const checkedCovers = new Set<string>()
+
+// 优先复用曲库里已有的同源图片，缺图时仅查公开曲目资料，不请求音频。
+async function recoverCover(
+  item: DownloadedTrack,
+  signal: AbortSignal
+): Promise<void> {
+  const key = item.platform + ':' + item.id
+  if (
+    item.coverUrl ||
+    checkedCovers.has(key) ||
+    !downloadAccess.allowed ||
+    signal.aborted
+  )
+    return
+  checkedCovers.add(key)
+  const local = player.tracks.find(
+    track =>
+      track.catalog?.platform === item.platform &&
+      track.catalog.id === item.id &&
+      /^https?:\/\//i.test(track.cover)
+  )
+  let cover = local?.cover
+  if (!cover) {
+    const detail = await getCatalogTrack(item.platform, item.id, signal).catch(
+      () => undefined
+    )
+    if (detail?.platform !== item.platform || detail.id !== item.id) return
+    cover = detail.coverUrl ?? undefined
+  }
+  if (
+    !cover ||
+    !/^https?:\/\//i.test(cover) ||
+    signal.aborted ||
+    !downloadAccess.allowed
+  )
+    return
+  state.covers.set(key, cover)
+  const thumbnail = await cacheDownloadCover(item.key, cover).catch(() => null)
+  if (thumbnail && !signal.aborted && downloadAccess.allowed)
+    state.covers.set(key, thumbnail)
+}
+
+// 只为临近可视区的旧记录补图，避免一次加载整个音乐库的封面。
+useIntersectionObserver(
+  () => recordRows.value ?? [],
+  entries => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue
+      const item = state.records.find(
+        row => row.key === entry.target.getAttribute('data-download-key')
+      )
+      if (item) void recoverCover(item, coverRequest.signal)
+    }
+  },
+  { rootMargin: '100px' }
+)
+
+// 取消未完成的目录查询，下一次打开或手动刷新时允许重新补图。
+function resetCoverRequests(): void {
+  coverRequest.abort()
+  coverRequest = new AbortController()
+  checkedCovers.clear()
+}
+onDeactivated(resetCoverRequests)
+
 // 只在已授权的桌面端刷新完成记录。
 async function refresh(): Promise<void> {
   if (!downloadAccess.allowed || state.loading) return
+  resetCoverRequests()
   state.loading = true
   const prior = queue.lastSaved.value
   try {
@@ -154,11 +281,11 @@ async function refresh(): Promise<void> {
   }
 }
 
-// 在任务创建时固定当前歌曲和下载音质。
+// 先查询当前曲目的下载档位，确认前不占用下载队列。
 function downloadCurrent(): void {
   const track = current.value
   if (track && canDownload.value && !currentQueued.value)
-    queue.enqueue(track, requestedQuality.value)
+    queue.choose(track, requestedQuality.value)
 }
 
 // 清除筛选并将焦点留在搜索框内，方便键盘继续输入。
@@ -355,12 +482,17 @@ onActivated(refresh)
               >
                 下载队列
               </h4>
-              <span class="text-xs text-white/70"
-                >{{ queue.waiting.value }} 首等待</span
-              >
+              <span class="text-xs text-white/65">
+                {{
+                  queue.waiting.value
+                    ? queue.waiting.value + ' 首等待'
+                    : taskRows.length + ' 首'
+                }}
+              </span>
             </div>
             <BaseButton
               class="download-button download-secondary"
+              :icon="queue.state.paused ? 'play' : 'pause'"
               @click="queue.togglePause"
               >{{ queue.state.paused ? '继续队列' : '暂停队列' }}</BaseButton
             >
@@ -379,37 +511,38 @@ onActivated(refresh)
             class="mt-2 divide-y divide-white/10"
           >
             <article
-              v-for="task in queue.state.tasks"
+              v-for="{
+                task,
+                retryQuality,
+                retryOptions,
+                retryQueued,
+                credits,
+                message,
+                diagnostic,
+              } in taskRows"
               :key="task.id"
-              class="download-entry grid items-center gap-x-3 gap-y-2 py-2.5 last:pb-0"
+              class="download-entry grid items-center gap-x-3 gap-y-3 py-4 first:pt-2 last:pb-0"
               data-download-task
               :data-download-phase="task.phase"
             >
               <!-- 排队、失败和重试时始终显示同一首歌的封面。 -->
               <CoverThumbnail
-                class="download-item-cover self-start object-cover"
+                class="download-item-cover object-cover"
                 :src="task.track.cover"
                 :size="44"
                 loading="lazy"
                 alt=""
               />
               <div class="min-w-0">
-                <strong
-                  class="line-clamp-2 text-[13px] font-semibold wrap-anywhere"
-                  :title="task.track.title"
-                  >{{ task.track.title }}</strong
-                >
-                <p
-                  class="mt-0.5 truncate text-xs leading-5 text-white/72 empty:hidden"
-                  :title="trackCredits(task.track)"
-                >
-                  {{ trackCredits(task.track) }}
-                </p>
-                <div
-                  class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5"
-                >
+                <div class="flex min-w-0 items-center gap-2">
+                  <strong
+                    class="min-w-0 truncate text-sm leading-5 font-semibold"
+                    :data-tooltip="task.track.title"
+                    data-tooltip-overflow
+                    >{{ task.track.title }}</strong
+                  >
                   <span
-                    class="download-badge"
+                    class="download-badge shrink-0"
                     role="status"
                     :data-phase="task.phase"
                     >{{
@@ -418,56 +551,17 @@ onActivated(refresh)
                         : phaseName[task.phase]
                     }}</span
                   >
-                  <span
-                    v-if="task.phase === 'failed' && task.track.catalog"
-                    class="text-white/72"
-                  >
-                    {{ platformNames[task.track.catalog.platform] }}
-                    <template v-if="task.quality">
-                      · 请求音质
-                      {{
-                        playbackQualityLabel(
-                          task.track.catalog.platform,
-                          task.quality
-                        )
-                      }}</template
-                    >
-                  </span>
-                  <span
-                    v-if="
-                      task.phase === 'running' || task.phase === 'cancelling'
-                    "
-                    class="text-white/72 tabular-nums"
-                  >
-                    {{ formatBytes(task.received)
-                    }}{{
-                      task.total !== null ? ' / ' + formatBytes(task.total) : ''
-                    }}
-                    <template v-if="task.total !== null">
-                      ·
-                      {{
-                        Math.floor((task.received / task.total) * 100)
-                      }}%</template
-                    >
-                  </span>
                 </div>
                 <p
-                  v-if="task.error"
-                  role="status"
-                  class="mt-1 text-xs leading-5 wrap-anywhere text-[#ffc3ba]"
+                  class="mt-1 truncate text-xs leading-5 text-white/65 empty:hidden"
+                  :data-tooltip="credits"
+                  data-tooltip-overflow
                 >
-                  {{ task.error }}
+                  {{ credits }}
                 </p>
-                <progress
-                  v-if="task.phase === 'running' || task.phase === 'cancelling'"
-                  class="download-progress mt-2 block h-1.5 w-full max-w-72 rounded-full"
-                  :aria-label="'下载《' + task.track.title + '》的进度'"
-                  :value="task.total !== null ? task.received : undefined"
-                  :max="task.total ?? 1"
-                />
               </div>
               <div
-                class="download-entry-actions flex flex-wrap items-center gap-1.5"
+                class="download-entry-actions flex min-w-0 flex-wrap items-center gap-2"
               >
                 <BaseButton
                   v-if="
@@ -483,19 +577,87 @@ onActivated(refresh)
                   >取消</BaseButton
                 >
                 <template v-else>
+                  <!-- 选择音质只更新当前失败行，确认重新下载后再由平台核验。 -->
+                  <div
+                    v-if="
+                      task.phase === 'failed' &&
+                      task.track.catalog?.platform === 'netease'
+                    "
+                    :id="'retry-quality-' + task.id"
+                    class="max-w-full"
+                    data-download-retry-quality
+                  >
+                    <BaseChoiceMenu
+                      :label="'重试音质《' + task.track.title + '》'"
+                      hint="选择本次重试的音质"
+                      :value="retryQuality ?? ''"
+                      :options="retryOptions"
+                      :motion="player.state.settings.motion"
+                      @select="task.retryQuality = $event"
+                    />
+                  </div>
                   <BaseButton
                     class="download-button download-secondary"
+                    icon="refresh-cw"
+                    :disabled="retryQueued"
                     :aria-label="'重新下载《' + task.track.title + '》'"
-                    @click="queue.retry(task)"
-                    >重新下载</BaseButton
+                    :aria-describedby="
+                      task.phase === 'failed' && retryQuality
+                        ? 'retry-quality-' + task.id
+                        : undefined
+                    "
+                    @click="queue.retry(task, retryQuality)"
+                    >{{ retryQueued ? '已加入队列' : '重新下载' }}</BaseButton
                   >
                   <BaseButton
-                    class="download-button download-quiet"
+                    class="download-button download-quiet download-remove"
+                    icon="trash-2"
+                    title="移除任务"
                     :aria-label="'移除任务《' + task.track.title + '》'"
                     @click="queue.dismiss(task)"
-                    >移除任务</BaseButton
-                  >
+                  />
                 </template>
+              </div>
+              <div
+                v-if="task.error"
+                class="download-error col-span-full flex items-start gap-2 rounded-[10px] px-3 py-2 text-xs leading-5"
+                role="status"
+              >
+                <Icon
+                  :icon="uiIcons['circle-alert']"
+                  class="mt-0.5 size-4 shrink-0"
+                  aria-hidden="true"
+                />
+                <div
+                  class="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5"
+                >
+                  <span class="min-w-0 wrap-anywhere">{{ message }}</span>
+                  <span
+                    v-if="diagnostic"
+                    class="text-[11px] wrap-anywhere text-white/60 tabular-nums"
+                    >{{ diagnostic }}</span
+                  >
+                </div>
+              </div>
+              <div
+                v-if="task.phase === 'running' || task.phase === 'cancelling'"
+                class="col-span-full flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-white/70 tabular-nums"
+              >
+                <progress
+                  class="download-progress block h-1.5 min-w-0 flex-1 basis-28 rounded-full"
+                  :aria-label="'下载《' + task.track.title + '》的进度'"
+                  :value="task.total !== null ? task.received : undefined"
+                  :max="task.total ?? 1"
+                />
+                <span
+                  >{{ formatBytes(task.received)
+                  }}<template v-if="task.total !== null">
+                    / {{ formatBytes(task.total) }} ·
+                    {{
+                      Math.floor((task.received / task.total) * 100)
+                    }}%</template
+                  ></span
+                >
               </div>
             </article>
           </TransitionGroup>
@@ -634,12 +796,18 @@ onActivated(refresh)
           <li
             v-for="item in visibleRecords"
             :key="item.key"
+            ref="recordRows"
+            :data-download-key="item.key"
             class="download-entry grid items-center gap-x-3 gap-y-2 py-2.5"
           >
-            <!-- 旧下载没有封面时由缩略图组件显示默认封面。 -->
+            <!-- 已有缩略图直接离线显示，缺失时复用同一首歌的补图结果。 -->
             <CoverThumbnail
               class="download-item-cover object-cover"
-              :src="item.coverUrl || ''"
+              :src="
+                item.coverUrl ||
+                state.covers.get(item.platform + ':' + item.id) ||
+                ''
+              "
               :size="44"
               loading="lazy"
               alt=""
@@ -770,6 +938,13 @@ onActivated(refresh)
   border-radius: 10px;
 }
 
+[data-download-retry-quality] :deep(.choice-trigger) {
+  height: 34px;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 18px;
+}
+
 .download-button {
   display: inline-flex;
   min-height: 34px;
@@ -797,6 +972,17 @@ onActivated(refresh)
 .download-button:disabled {
   opacity: 0.62;
   cursor: default;
+}
+
+.download-remove {
+  width: 34px;
+  padding: 0;
+  color: rgb(255 255 255 / 65%);
+}
+
+.download-error {
+  background: rgb(255 139 123 / 8%);
+  color: #ffc4ba;
 }
 
 .download-primary {
@@ -869,7 +1055,11 @@ onActivated(refresh)
   color: #dce4ff;
 }
 
-.download-badge[data-phase='failed'],
+.download-badge[data-phase='failed'] {
+  background: rgb(255 139 123 / 13%);
+  color: #ffc4ba;
+}
+
 .download-badge[data-phase='preview'] {
   background: rgb(255 187 128 / 12%);
   color: #ffdcbe;
@@ -908,6 +1098,16 @@ onActivated(refresh)
   margin-top: 8px;
   border-top: 1px solid rgb(255 255 255 / 10%);
   padding-top: 8px;
+}
+
+@container (max-width: 560px) {
+  .download-entry[data-download-phase='failed'] {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .download-entry[data-download-phase='failed'] .download-entry-actions {
+    grid-column: 2;
+  }
 }
 
 @container (max-width: 440px) {

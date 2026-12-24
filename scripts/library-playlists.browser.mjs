@@ -290,6 +290,12 @@ async function mockPlatform(method, url, headers, postData, accountAuth) {
       platforms[platform] + '公开歌单 ' + (publicIds[platform].indexOf(first) + 1)
     return [200, playlist(platform, first, title, pageNum, pageSize)]
   }
+  if (platform === 'netease' && api === 'tracks' && ['912345', '801911'].includes(first) && !last) {
+    return [200, { platform, id: first, artists: ['测试歌手'], title: '资料补齐',
+      coverUrl: origin + '/images/pop-boombox.webp', album: '目录专辑',
+      playbackQualities: { standard: { available: true, bitrateKbps: 128, sizeBytes: 2097152 },
+        higher: { available: false }, exhigh: { available: true, bitrateKbps: 320, sizeBytes: 5242880 } } }]
+  }
   if (platform === 'netease' && api === 'tracks' && first === favoriteTrackId && !last) {
     return [200, playlist(platform, favoritePlaylistId, '公开红心歌单').tracks[0]]
   }
@@ -442,18 +448,29 @@ function installLocalAudioIpc(format = 'wav', transition = false, mode = 'local'
     format, bytes: 480044, available: true, status: null }
   const current = () => ({ ...track, available: !sessionStorage.getItem('test-local-moved'),
     fileName: sessionStorage.getItem('test-local-relocated') ? 'relocated.wav' : track.fileName })
-  const preview = { ...track, id: 'b'.repeat(32), title: '试听下载样本', format: 'wav', status: 'preview' }
+  // 用本机色块模拟原生返回的离线封面，无需访问任何平台图片服务器。
+  const art = document.createElement('canvas')
+  art.width = art.height = 96
+  const frame = art.getContext('2d')
+  const paint = frame.createLinearGradient(0, 0, 96, 96)
+  paint.addColorStop(0, '#fa926c')
+  paint.addColorStop(1, '#6734a6')
+  frame.fillStyle = paint
+  frame.fillRect(0, 0, 96, 96)
+  const preview = { ...track, id: 'b'.repeat(32), title: '试听下载样本', format: 'wav', status: 'preview',
+    artist: '测试歌手', album: '本地测试专辑', coverUrl: art.toDataURL('image/jpeg') }
   const second = { ...track, id: 'c'.repeat(32), title: '衔接测试 WAV', fileName: 'second.wav' }
   const fallback = { ...track, id: 'd'.repeat(32), title: '常规播放 WAV', fileName: 'fallback.wav' }
   const localTracks = () => transition ? [current(), second, fallback] : [current()]
   const downloaded = { key: 'test-preview', platform: 'netease', id: '6681', title: preview.title,
-    artist: '测试歌手', album: '', fileName: 'download.wav', bytes: track.bytes, status: 'preview', quality: null }
+    artist: preview.artist, album: preview.album, coverUrl: preview.coverUrl, fileName: 'download.wav', bytes: track.bytes, status: 'preview', quality: null }
   const callbacks = new Map()
   let callbackId = 0
   window.isTauri = true
   const label = mode === 'download-settings' ? 'settings' : 'main'
   window.localAudioIpc = { allowed: mode === 'local', attempts: 0, opens: [], picks: [], localReads: 0, downloads: [], downloadReads: 0, storageOpens: [],
-    relocations: [], mediaUpdates: [], emptyDownloads: false, cancelRelocation: true, moveBeforeNextOpen: false }
+    relocations: [], mediaUpdates: [], emptyDownloads: false, cancelRelocation: true, moveBeforeNextOpen: false,
+    qualityReads: [], covers: [] }
   window.__TAURI_INTERNALS__ = {
     metadata: { currentWindow: { label }, currentWebview: { label } },
     transformCallback(callback) {
@@ -525,7 +542,32 @@ function installLocalAudioIpc(format = 'wav', transition = false, mode = 'local'
       }
       if (command === 'list_downloads') {
         window.localAudioIpc.downloadReads++
+        if (window.localAudioIpc.legacyCovers) return [downloaded, ...[1, 2].map(i => ({
+          ...downloaded, key: 'missing-' + i, id: '912345', title: '旧下载 ' + i, coverUrl: null,
+        }))]
         return window.localAudioIpc.emptyDownloads ? [] : [downloaded]
+      }
+      if (command === 'cache_download_cover') {
+        window.localAudioIpc.covers.push(args)
+        return preview.coverUrl
+      }
+      if (command === 'download_catalog_qualities') {
+        const ipc = window.localAudioIpc
+        if (!ipc.allowed) throw '未授权'
+        ipc.qualityReads.push(args.input)
+        if (ipc.qualityCase === 'denied') throw '网易云没有为当前账号开放下载。'
+        if (ipc.qualityCase === 'empty') return { qualities: [] }
+        if (ipc.qualityCase === 'legacy') return null
+        if (ipc.qualityCase === 'delayed') {
+          ipc.pendingQuality = Promise.withResolvers()
+          return ipc.pendingQuality.promise
+        }
+        return { qualities: [
+          { quality: 'standard', bitrateKbps: 128, sizeBytes: 3696475 },
+          { quality: 'higher', bitrateKbps: 192, sizeBytes: 5544690 },
+          { quality: 'exhigh', bitrateKbps: 320, sizeBytes: 9241121 },
+          { quality: 'lossless', bitrateKbps: 1599, sizeBytes: 46155600 },
+        ] }
       }
       if (command === 'open_storage_directory') {
         window.localAudioIpc.storageOpens.push(args.kind)
@@ -3736,8 +3778,11 @@ async function checkDownloadAccess() {
     await settings.wait('锁定本设备立即生效', `!${modal} && !window.localAudioIpc.allowed && ${storage}.innerText.trim() === '缓存'`)
   }
   assert.notEqual(materials[0], materials[1])
+  const songList = playlist('netease', '80192', '指定曲目')
+  songList.tracks[0].album = '下载测试专辑'
+  songList.tracks[0].coverUrl = origin + '/images/pop-boombox.webp'
   const page = await open(980, 710, 'liquid', {}, [
-    playlist('netease', '80191', '当前曲目'), playlist('netease', '80192', '指定曲目'),
+    playlist('netease', '80191', '当前曲目'), songList,
   ], 'download-locked')
   await page.navigate('/downloads')
   await page.wait('未授权拒绝旧地址及页签', `location.hash === '#/upload' && !!${select('[data-content-import-tabs]')} &&
@@ -3758,12 +3803,49 @@ async function checkDownloadAccess() {
   })()`)
   await page.click(more)
   await page.click(action)
+  const picker = select('[data-download-quality-dialog][open]')
+  const confirmDownload = select('[data-download-quality-dialog][open] [data-confirm-download]')
+  const qualityRadio = value => select('[data-download-quality-dialog][open] input[value="' + value + '"]')
+  await page.wait('下载前仅查询指定曲目的账号许可，按设置预选极高', `!!${picker} &&
+    window.localAudioIpc.qualityReads[0]?.id === '801921' && window.localAudioIpc.qualityReads[0].playback?.token === 'P'.repeat(43) &&
+    !window.localAudioIpc.downloads.length && ${qualityRadio('exhigh')}?.checked &&
+    ${picker}.querySelectorAll('input').length === 4 && !${qualityRadio('hires')} &&
+    ${picker}.innerText.includes('320 kbps') && ${picker}.innerText.includes('8.8 MiB')`)
+  if (process.env.MIRAI_CAPTURE_CONTENT_IMPORT === '1') await page.screenshot('download-qualities-liquid', `!!${picker}`)
+  await page.evaluate('window.localAudioIpc.legacyCovers = true')
+  await page.click(confirmDownload)
   await page.wait('菜单下载指定曲目，绑定当前网易云会话且不切歌', `window.localAudioIpc.downloads.length === 1 &&
     window.localAudioIpc.downloads[0].input.id === '801921' && window.localAudioIpc.downloads[0].input.quality === 'exhigh' &&
+    window.localAudioIpc.downloads[0].input.album === '下载测试专辑' &&
+    window.localAudioIpc.downloads[0].input.coverUrl === location.origin + '/images/pop-boombox.webp' &&
     window.localAudioIpc.downloads[0].input.playback?.token === 'P'.repeat(43) &&
     window.localAudioIpc.downloads[0].input.playback.server.endsWith('/api/v1') &&
     !JSON.stringify(localStorage).includes('P'.repeat(43)) && !JSON.stringify(sessionStorage).includes('P'.repeat(43)) &&
     !('apiBaseUrl' in window.localAudioIpc.downloads[0].input) && (${control('播放《歌曲 当前曲目》')})?.getAttribute('aria-current') === 'true'`)
+  const link = select('.notification-toast a.notification-link')
+  const queueHeading = select('#download-queue-title')
+  await page.wait('成功入队提供可定位的进度链接', `${link}?.hash === '#/downloads' && ${link}.textContent === '查看进度'`)
+  await page.hover(link)
+  if (process.env.MIRAI_CAPTURE_CONTENT_IMPORT === '1')
+    await page.screenshot('download-progress-link', `!!${link}`)
+  await page.click(link)
+  const running = select('[data-download-phase="running"]')
+  const offline = select('[data-download-records] li')
+  await page.wait('点击通知后定位下载队列，任务展示已选歌曲的封面、歌手与专辑', `
+    location.hash === '#/downloads' && document.activeElement === ${queueHeading} &&
+    ${running}?.innerText.includes('测试歌手 · 下载测试专辑') &&
+    ${running}.querySelector('img')?.src.endsWith('pop-boombox.webp') &&
+    ${running}.querySelector('img').naturalWidth > 0`)
+  await page.wait('下载记录显示本地缩略图和专辑', `${offline}?.innerText.includes('测试歌手 · 本地测试专辑') &&
+    ${offline}.querySelector('img')?.src.startsWith('data:image/jpeg;base64,') &&
+    ${offline}.querySelector('img').naturalWidth === 96`)
+  await page.wait('两份同曲目的旧记录只补图一次并共享离线缩略图', `
+    window.localAudioIpc.covers.length === 1 && window.localAudioIpc.covers[0].coverUrl.endsWith('pop-boombox.webp') &&
+    [...document.querySelectorAll('[data-download-key^="missing-"] img')].filter(img => img.naturalWidth === 96).length === 2`)
+  await page.evaluate('window.localAudioIpc.legacyCovers = false')
+  await page.evaluate('history.back()')
+  await page.wait('从下载管理可返回原歌曲列表', `location.hash === '#/library' && !!(${more})`)
+  await page.hover(more)
   await page.click(more)
   await page.wait('同一档位不重复提交', `${action}?.disabled`)
   await page.key('Escape')
@@ -3773,23 +3855,81 @@ async function checkDownloadAccess() {
   await page.key('Escape')
   await page.key('Escape')
   await page.navigate('/downloads')
-  await page.wait('下载管理与歌曲菜单共用任务', `!!${select('[data-download-phase="running"]')}`)
+  await page.wait('下载管理与歌曲菜单共用任务', `!!${running}`)
   const failure = '网易云没有提供该音质的下载文件，请检查下载权益或切换音质。（HTTP 409，网易云返回码 -120）'
   await page.evaluate(`window.localAudioIpc.downloads[0].ticket.reject(${JSON.stringify(failure)})`)
   const failed = select('[data-download-phase="failed"]')
   await page.wait('队列行内显示具体原因与平台返回码，不重复弹出相同错误', `
-    ${failed}?.innerText.includes(${JSON.stringify(failure)}) &&
+    ${failed}?.innerText.includes(${JSON.stringify(failure.split('（')[0])}) && ${failed}.innerText.includes('HTTP 409，网易云返回码 -120') &&
     ${failed}.innerText.includes('网易云音乐') && ${failed}.innerText.includes('极高') &&
     !${select('.notification-toast')}?.innerText.includes('网易云返回码') &&
     ${failed}.scrollWidth <= ${failed}.clientWidth`)
+  await page.wait('封面与右侧操作垂直对齐，错误说明占据独立整行', `(() => {
+    const row = ${failed}
+    const cover = row.querySelector('img').getBoundingClientRect()
+    const tools = row.querySelector('.download-entry-actions').getBoundingClientRect()
+    const reason = row.querySelector('.download-error').getBoundingClientRect()
+    return Math.abs((cover.top + cover.bottom) - (tools.top + tools.bottom)) < 2 &&
+      reason.top > cover.bottom && reason.width >= row.clientWidth - 1
+  })()`)
   if (process.env.MIRAI_CAPTURE_CONTENT_IMPORT === '1')
     await page.screenshot('download-failure', `!!${failed} && !${select('.notification-toast')}`)
+  const retryQuality = select('[data-download-retry-quality] button')
+  const choices = '[role="menu"][aria-label="重试音质《歌曲 指定曲目》"]:not([inert])'
+  await page.click(retryQuality)
+  await page.wait('失败行单独提供较高及标准音质', `!!${select(choices + ' [data-choice="higher"]')} &&
+    !!${select(choices + ' [data-choice="standard"]')}`)
+  await page.key('Escape')
+  await page.wait('取消选档恢复焦点，不触发下载', `document.activeElement === ${retryQuality} &&
+    ${retryQuality}.getAttribute('aria-label').endsWith('，极高') && window.localAudioIpc.downloads.length === 1`)
+  await page.click(retryQuality)
+  await page.click(select(choices + ' [data-choice="standard"]'))
+  await page.wait('只修改本次重试，保留失败时的请求档位和原设置', `
+    ${retryQuality}.getAttribute('aria-label').endsWith('，标准') && ${failed}.innerText.includes('极高') &&
+    ${select('#download-current-hint')}.innerText.includes('极高') && window.localAudioIpc.downloads.length === 1`)
   await page.click(control('重新下载《歌曲 指定曲目》'))
-  await page.wait('平台拒绝不撤销下载授权，重试清除旧错误', `window.localAudioIpc.downloads.length === 2 &&
-    !!${select('[data-download-phase="running"]')} && !document.body.innerText.includes('网易云返回码')`)
+  await page.wait('重试保留网易云身份，重新申请选择的音质并清除旧错误', `window.localAudioIpc.downloads.length === 2 &&
+    window.localAudioIpc.downloads[1].input.quality === 'standard' &&
+    window.localAudioIpc.downloads[1].input.playback?.token === 'P'.repeat(43) &&
+    ${running}?.innerText.includes('标准') && !document.body.innerText.includes('网易云返回码')`)
+  await page.evaluate(`window.localAudioIpc.downloads[1].ticket.resolve({
+    key: 'retry-success', platform: 'netease', id: '801921', title: '歌曲 指定曲目',
+    artist: '测试歌手', album: '下载测试专辑', fileName: 'retry.wav', bytes: 2048, status: 'full', quality: 'standard'
+  })`)
+  await page.wait('授权通过后按实际音质入库，同一任务只留一份记录', `!${select('[data-download-task]')} &&
+    ${offline}?.innerText.includes('下载测试专辑') && ${offline}.innerText.includes('标准')`)
   await page.evaluate('window.localAudioIpc.allowed = false; window.localAudioIpc.accessChanged(false)')
   await page.wait('撤销后离开下载管理并隐藏旧入口', `location.hash === '#/upload' && !${select('[data-slide-value="downloads"]')}`)
-  console.log('通过口令验证、双材质、权限收回、网易云会话、错误详情与队列重试')
+  const longName = '雾中车站 · ' + 'Rain on the Platform (Original Instrumental Edition) '.repeat(3).trim()
+  const longList = structuredClone(songList)
+  longList.tracks[0].title = longName
+  const keyboard = await open(760, 640, 'frosted', {}, [longList], 'local')
+  await keyboard.reduceMotion()
+  await keyboard.navigate('/library')
+  await keyboard.click(control('《' + longName + '》的更多操作'))
+  await keyboard.click(action)
+  await keyboard.wait('长标题的音质对话框保留确认前的选择', `!!${picker} && ${qualityRadio('exhigh')}?.checked &&
+    ${picker}.scrollWidth <= ${picker}.clientWidth && !window.localAudioIpc.downloads.length`)
+  await keyboard.evaluate(`${qualityRadio('exhigh')}.focus()`)
+  await keyboard.key('ArrowDown')
+  await keyboard.wait('方向键选择无损', `${qualityRadio('lossless')}.checked`)
+  if (process.env.MIRAI_CAPTURE_CONTENT_IMPORT === '1') await keyboard.screenshot('download-qualities-frosted', `!!${picker}`)
+  await keyboard.key('Enter')
+  await keyboard.wait('按确认的档位入队', `window.localAudioIpc.downloads[0]?.input.quality === 'lossless' && !${picker}`)
+  await keyboard.wait('键盘可聚焦通知链接', `!!${link} && ${link}.tabIndex === 0`)
+  await keyboard.evaluate(`${link}.focus()`)
+  await keyboard.key('Enter')
+  await keyboard.wait('减少动效时回车同样定位队列', `location.hash === '#/downloads' &&
+    document.activeElement === ${queueHeading} && !!${running} && !${link}`)
+  await keyboard.evaluate(`window.localAudioIpc.downloads[0].ticket.reject(${JSON.stringify(failure)})`)
+  await keyboard.wait('长标题不会挤掉状态、操作或原因', `!!${failed} && ${failed}.scrollWidth <= ${failed}.clientWidth &&
+    ${failed}.querySelector('strong').textContent === ${JSON.stringify(longName)} &&
+    ${failed}.querySelector('strong').scrollWidth > ${failed}.querySelector('strong').clientWidth &&
+    ${failed}.innerText.includes('网易云返回码 -120')`)
+  await keyboard.evaluate(`${failed}.scrollIntoView({ block: 'center', behavior: 'instant' })`)
+  if (process.env.MIRAI_CAPTURE_CONTENT_IMPORT === '1')
+    await keyboard.screenshot('download-failure-long', `!!${failed}`)
+  console.log('通过口令验证、双材质、权限收回、网易云会话、进度链接、封面专辑、错误详情与队列重试')
 }
 
 // 模拟原生请求超时、自动重试、恢复传输与取消，不能重复入队或继承旧进度。
@@ -3798,11 +3938,28 @@ async function checkDownloadQueue() {
   await native.evaluate('location.hash = "/library"')
   await native.click(control('播放《歌曲 队列测试》'))
   await native.evaluate('location.hash = "/downloads"')
-  await native.wait('显示按网易云播放接口取源和保存条件', `
-    ${select('#download-current-hint')}?.innerText.includes('播放接口取源') &&
+  await native.wait('提示下载前可选本曲音质', `
+    ${select('#download-current-hint')}?.innerText.includes('下载前可选择') &&
     ${select('#download-current-hint')}.innerText.includes('极高')`)
   await native.evaluate('window.localAudioIpc.deferDownload = true')
+  const picker = select('[data-download-quality-dialog][open]')
+  const confirmDownload = select('[data-download-quality-dialog][open] [data-confirm-download]')
+  await native.evaluate("window.localAudioIpc.qualityCase = 'delayed'")
   await native.click(control('下载当前歌曲'))
+  await native.wait('未查到档位前不能提交', `!!window.localAudioIpc.pendingQuality && ${confirmDownload}?.disabled`)
+  await native.key('Escape')
+  await native.wait('取消选择不发起下载', `!${picker} && !window.localAudioIpc.downloads.length`)
+  await native.evaluate("window.localAudioIpc.qualityCase = 'denied'")
+  await native.click(control('下载当前歌曲'))
+  await native.wait('账号拒绝时不使用公开音质替代', `${picker}?.innerText.includes('没有为当前账号开放下载') && ${confirmDownload}.disabled`)
+  await native.evaluate("window.localAudioIpc.pendingQuality.resolve({qualities:[{ quality:'hires' }]}); window.localAudioIpc.qualityCase = 'empty'")
+  await native.click(control('重新查询', picker))
+  await native.wait('无档位时保留空态，取消的旧请求不覆盖', `${picker}?.innerText.includes('暂未查到') && ${confirmDownload}.disabled && !window.localAudioIpc.downloads.length`)
+  await native.evaluate("window.localAudioIpc.qualityCase = 'legacy'")
+  await native.click(control('重新查询', picker))
+  await native.wait('老服务只展示公开目录中明确存在的音质', `${picker}?.innerText.includes('曲库提供') &&
+    ${picker}.querySelectorAll('input').length === 2 && ${picker}.querySelector('input:checked')?.value === 'exhigh'`)
+  await native.click(confirmDownload)
   const task = select('[data-download-task]')
   const running = select('[data-download-phase="running"]')
   await native.wait('启动同一首歌的单个任务', 'window.localAudioIpc.downloads.length === 1')
@@ -3838,7 +3995,7 @@ async function checkDownloadQueue() {
   assert.ok(await native.evaluate('window.localAudioIpc.downloads[0].id !== window.localAudioIpc.downloads[1].id'))
   await native.evaluate(`window.localAudioIpc.downloads[1].ticket.resolve({
     key: 'download-fixture-new', platform: 'netease', id: '801911', title: '队列测试完成记录',
-    artist: '测试歌手', album: '', fileName: 'queue.wav', bytes: 1024, status: 'full', quality: null,
+    artist: '测试歌手', album: '新入库专辑', fileName: 'queue.wav', bytes: 1024, status: 'full', quality: null,
   })`)
   await native.wait('只在原生提交完成后加入下载记录', `!${task} && document.body.innerText.includes('队列测试完成记录')`)
   const search = select('[aria-label="搜索下载记录"]')
@@ -3848,10 +4005,10 @@ async function checkDownloadQueue() {
   await native.evaluate(`{
     const input = ${search}
     input.focus()
-    input.value = '队列测试完成'
+    input.value = '新入库专辑'
     input.dispatchEvent(new InputEvent('input', { bubbles: true }))
   }`)
-  await native.wait('搜索只显示匹配的下载记录', `!(${preview}) && document.body.innerText.includes('队列测试完成记录') && !!(${clearSearch})`)
+  await native.wait('按专辑搜索只显示匹配的下载记录', `!(${preview}) && document.body.innerText.includes('队列测试完成记录') && !!(${clearSearch})`)
   await native.click(clearSearch)
   await native.wait('清空搜索恢复全部记录与搜索焦点', `!!(${preview}) && ${search}.value === '' && document.activeElement === ${search}`)
   assert.equal(await native.evaluate('window.localAudioIpc.downloadReads'), 1)
@@ -3860,11 +4017,21 @@ async function checkDownloadQueue() {
   await native.evaluate('location.hash = "/downloads"')
   await native.wait('重新进入下载页读取当前记录', 'window.localAudioIpc.downloadReads === 2')
   await native.resize(510, 700)
+  await native.evaluate("window.localAudioIpc.qualityCase = ''")
   await native.click(control('下载当前歌曲'))
+  await native.wait('窄窗确认区可见', `!!${picker} && !${confirmDownload}.disabled &&
+    ${confirmDownload}.getBoundingClientRect().bottom < innerHeight`)
+  await native.click(confirmDownload)
   await native.wait('窄窗重新发起匿名下载', 'window.localAudioIpc.downloads.length === 3')
   await native.evaluate("window.localAudioIpc.downloads[2].ticket.reject('音源未返回可保存的文件，请稍后重试。（HTTP 502，音源 HTTP 403）')")
   await native.wait('窄窗完整展示音源失败原因和请求档位', `${task}?.innerText.includes('音源 HTTP 403') &&
     ${task}.innerText.includes('极高') && ${task}.scrollWidth <= ${task}.clientWidth`)
+  await native.click(select('[data-download-retry-quality] button'))
+  await native.wait('窄窗键盘可选择重试档位', `!!${select('[role="menu"]:not([inert]) [data-choice="exhigh"]')}`)
+  await native.key('Home')
+  await native.key('Enter')
+  await native.wait('窄窗选档保持单次手动重试', `${select('[data-download-retry-quality] button')}.getAttribute('aria-label').endsWith('，标准') &&
+    window.localAudioIpc.downloads.length === 3`)
   await native.evaluate(`${task}.scrollIntoView({ block: 'center', behavior: 'instant' })`)
   if (process.env.MIRAI_CAPTURE_CONTENT_IMPORT === '1')
     await native.screenshot('download-failure-narrow', `!!${task}`)

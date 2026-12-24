@@ -128,9 +128,11 @@ pub fn run() {
             storage::local_audio::register_downloaded_local_audio,
             storage::local_audio::open_local_audio,
             storage::list_downloads,
+            storage::cache_download_cover,
             storage::download_access::download_access_status,
             storage::download_access::unlock_downloads,
             storage::download_access::lock_downloads,
+            storage::download_access::download_catalog_qualities,
             storage::download_catalog_track,
             storage::cancel_catalog_download
         ])

@@ -113,15 +113,25 @@ export function listDownloads(): Promise<DownloadedTrack[]> {
   return storageCommand('list_downloads')
 }
 
-// 网易云任务开始时才读取当前播放会话，设备下载授权仍由原生端独立校验。
-export async function downloadCatalogTrack(
-  track: SourceTrack,
-  options: {
-    quality?: string
-    taskId?: string
-    onProgress?: (progress: DownloadProgress) => void
-  } = {}
-): Promise<DownloadedTrack> {
+// 只为原生层能核对的下载记录保存本地缩略图，不修改已保存的音乐。
+export function cacheDownloadCover(
+  key: string,
+  coverUrl: string
+): Promise<string | null> {
+  return storageCommand('cache_download_cover', {
+    key,
+    coverUrl: coverThumbnail(coverUrl, 640),
+  })
+}
+
+export interface DownloadQuality {
+  quality: string
+  sizeBytes?: number | null
+  bitrateKbps?: number | null
+}
+
+// 查档和正式下载各自读取当次会话，确认弹窗和队列不持有登录凭据。
+async function downloadIdentity(track: SourceTrack) {
   if (!downloadAccess.allowed) throw new Error('此设备尚未获得下载授权。')
   const { catalog } = track
   if (!catalog || !isLinkedMusicPlatform(catalog.platform))
@@ -145,18 +155,47 @@ export async function downloadCatalogTrack(
     if (revoked) throw new Error('此设备尚未获得下载授权。')
     token = playbackBearer()
   }
+  return {
+    platform: catalog.platform,
+    id: catalog.id,
+    ...(token ? { playback: { server: apiBaseUrl, token } } : {}),
+  }
+}
+
+// 仅旧服务没有查档路由时返回 null。权限错误与空列表均保留真实结果。
+export async function downloadCatalogQualities(
+  track: SourceTrack
+): Promise<DownloadQuality[] | null> {
+  const result = await storageCommand<{ qualities: DownloadQuality[] } | null>(
+    'download_catalog_qualities',
+    { input: await downloadIdentity(track) }
+  )
+  return result?.qualities ?? null
+}
+
+// 任务实际启动后才申请音频，保留用户确认时的曲目和所选音质。
+export async function downloadCatalogTrack(
+  track: SourceTrack,
+  options: {
+    quality?: string
+    taskId?: string
+    onProgress?: (progress: DownloadProgress) => void
+  } = {}
+): Promise<DownloadedTrack> {
+  const identity = await downloadIdentity(track)
   return storageCommand('download_catalog_track', {
     taskId: options.taskId,
     onProgress: options.onProgress
       ? new Channel(options.onProgress)
       : undefined,
     input: {
-      platform: catalog.platform,
-      id: catalog.id,
-      ...(token ? { playback: { server: apiBaseUrl, token } } : {}),
+      ...identity,
       title: track.title,
       artist: track.artist === '未知歌手' ? '' : track.artist,
-      album: track.album && track.album !== '—' ? track.album : catalog.albumRef?.name ?? '',
+      album:
+        track.album && track.album !== '—'
+          ? track.album
+          : (track.catalog?.albumRef?.name ?? ''),
       // 仅传平台封面，原生层按平台核验来源，记录中只保留离线缩略图。
       coverUrl: /^https?:\/\//i.test(track.cover)
         ? coverThumbnail(track.cover, 640)

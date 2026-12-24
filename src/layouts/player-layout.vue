@@ -36,6 +36,7 @@ import PlayerTitlebar from '@/components/player/PlayerTitlebar.vue'
 import PlayerSidebar from '@/components/player/PlayerSidebar.vue'
 import PlayerNowPlaying from '@/components/player/PlayerNowPlaying.vue'
 import PlayerBar from '@/components/player/PlayerBar.vue'
+import DownloadQualityDialog from '@/components/player/DownloadQualityDialog.vue'
 import TrackCommentsPanel from '@/components/player/comments/track-comments-panel.vue'
 import {
   playlistCommentsKey,
@@ -79,6 +80,7 @@ import {
 import type { SourceAction, SourceSnapshot } from '@/types/prototype'
 import { getStorageInfo } from '@/services/storage'
 import {
+  defaultCover,
   emptyTrack,
   isLinkedMusicPlatform,
   playbackQualityKeys,
@@ -356,7 +358,7 @@ watch(
   { flush: 'post' }
 )
 const checkedDetails = new Set<string>()
-// 仅为当前曲目补查署名、作品和音源档位，切歌或切换发行版本时取消旧请求。
+// 仅为当前曲目补查署名、作品、封面和音源档位，切歌或切换发行版本时取消旧请求。
 watch(
   [
     () => tracks[state.idx],
@@ -394,6 +396,8 @@ watch(
           ...detail.playbackQualities,
         }
       if (detail.subtitle) track.subtitle = detail.subtitle
+      if (detail.coverUrl && (!track.cover || track.cover === defaultCover))
+        track.cover = detail.coverUrl
       if (detail.album && (!track.album || track.album === '—'))
         track.album = detail.album
       player.value?.render()
@@ -1160,6 +1164,7 @@ const compactLibrary = computed(() =>
       :track-comments-open="trackCommentsOpen"
       @track-comments="toggleTrackComments"
     />
+    <DownloadQualityDialog />
     <!-- 移除确认位于窗口玻璃根层，只清除本机选中的歌单。 -->
     <BaseDialog
       v-model="removal.open"

@@ -82,7 +82,11 @@ const playbackToken = 'P'.repeat(43)
 const expiresAt = Math.floor(Date.now() / 1000) + 3600
 const media = Buffer.alloc(4096)
 media.write('fLaC')
+// 授权成功时返回静音 PCM 容器，验证标签写入及实际文件大小。匿名样本保留原格式回退用例。
+const silentWav = Buffer.alloc(4096)
+Buffer.from('52494646f80f000057415645666d74201000000001000100401f0000803e00000200100064617461d40f0000', 'hex').copy(silentWav)
 const requests = []
+const licensedQualities = 'GET /api/v1/downloads/netease/tracks/789/qualities'
 const anonymousAudio = 'GET /api/v1/downloads/netease/tracks/123/audio?quality=exhigh'
 const deniedAudio = 'GET /api/v1/downloads/netease/tracks/456/audio?quality=exhigh'
 const licensedAudio = 'GET /api/v1/downloads/netease/tracks/789/audio?quality=exhigh'
@@ -90,20 +94,20 @@ const stalledAudio = 'GET /api/v1/downloads/netease/tracks/504/audio?quality=exh
 const cancelledAudio = 'GET /api/v1/downloads/netease/tracks/408/audio?quality=exhigh'
 const expectedRequests = [
   'POST /api/v1/downloads/unlock', 'GET /api/v1/downloads/status', 'GET /api/v1/downloads/status',
-  deniedAudio, 'GET /api/v1/downloads/status',
+  licensedQualities, deniedAudio, 'GET /api/v1/downloads/status',
   stalledAudio, stalledAudio, stalledAudio, cancelledAudio,
   licensedAudio, licensedAudio, anonymousAudio, 'POST /api/v1/downloads/lock',
 ]
 let granted = false
 let serviceFailure
 
-// 仅允许预期的授权与下载路径，匿名音频请求或泄露凭据的请求立即使测试失败。
+// 逐项核对授权、音质查询和下载路径，查询时若额外发起取源请求立即失败。
 async function mockRequest(request, response) {
   const path = request.method + ' ' + request.url
   // 只记录已核对的固定路径，异常时不把包含未知参数的请求写入日志。
   assert.ok(path === expectedRequests[requests.length], '出现非预期请求或下载凭据进入了 URL')
   requests.push(path)
-  const hasPlayback = [deniedAudio, stalledAudio, cancelledAudio, licensedAudio].includes(path)
+  const hasPlayback = [licensedQualities, deniedAudio, stalledAudio, cancelledAudio, licensedAudio].includes(path)
   assert.ok(request.headers['x-mirai-playback-token'] === (hasPlayback ? playbackToken : undefined),
     '网易云播放授权缺失、格式不正确或出现在无关请求中')
   response.setHeader('Cache-Control', 'no-store')
@@ -125,6 +129,13 @@ async function mockRequest(request, response) {
     response.statusCode = 204
     return response.end()
   }
+  if (path === licensedQualities) {
+    assert.equal(request.headers.accept, 'application/json')
+    return response.end(JSON.stringify({ qualities: [
+      { quality: 'standard', bitrateKbps: 128, sizeBytes: 2048 },
+      { quality: 'exhigh', bitrateKbps: 320, sizeBytes: 8192, url: 'https://example.invalid/private' },
+    ], playbackToken }))
+  }
   if (path === deniedAudio) {
     response.statusCode = 409
     return response.end(JSON.stringify({ detail: {
@@ -142,10 +153,10 @@ async function mockRequest(request, response) {
   }
   if (path === licensedAudio) assert.ok(await fixtureCredential(), '下载授权未写入隔离凭据或被 409 清除')
   response.writeHead(200, {
-    'Content-Type': 'audio/flac', 'Content-Length': media.length,
-    'X-Mirai-Playback-Status': hasPlayback ? 'full' : 'preview', 'X-Mirai-Quality': 'standard',
+    'Content-Type': hasPlayback ? 'audio/wav' : 'audio/flac', 'Content-Length': media.length,
+    'X-Mirai-Playback-Status': hasPlayback ? 'full' : 'preview', 'X-Mirai-Quality': hasPlayback ? 'higher' : 'standard',
   })
-  response.end(media)
+  response.end(hasPlayback ? silentWav : media)
 }
 
 // 两个原生窗口执行同一页面，通过独立频道协调测试，状态事件必须来自实际 IPC。
@@ -157,6 +168,11 @@ async function runPage({ passphrase, prefix, seed, identifier, origin }) {
   const channel = new BroadcastChannel(identifier)
   const status = value => invoke('plugin:window|set_title', { label: 'main', value: prefix + value })
   const input = { platform: 'netease', id: '123', quality: 'exhigh', title: 'fixture', artist: 'test', album: '' }
+  const playback = { server: origin + '/api/v1', token: 'P'.repeat(43) }
+  // 两个窗口都使用同一首歌和同一份测试登录，仅主窗口在设备解锁后可以查询。
+  function qualities() {
+    return invoke('download_catalog_qualities', { input: { platform: 'netease', id: '789', playback } })
+  }
   // 使用原生 Channel 的回调和序号协议，验证重试通知与正常下载进度能在同一通道传递。
   function download(changes = {}, onProgress) {
     const args = { input: { ...input, ...changes }, taskId: 'isolated-download' }
@@ -186,6 +202,7 @@ async function runPage({ passphrase, prefix, seed, identifier, origin }) {
       check(await invoke('download_access_status') === false, 'settings-unexpected-grant')
       check(await invoke('unlock_downloads', { passphrase }) == null, 'leaked-unlock-response')
       check(await invoke('download_access_status') === true, 'settings-status')
+      await denied(qualities)
       await denied(download)
       channel.postMessage('ready')
       await done
@@ -221,15 +238,22 @@ async function runPage({ passphrase, prefix, seed, identifier, origin }) {
     check(await invoke('download_access_status') === false, 'unexpected-initial-grant')
     await denied(() => invoke('unlock_downloads', { passphrase: 'main-must-not-send' }))
     await denied(() => invoke('lock_downloads'))
+    await denied(qualities)
     await denied(download)
     phase = 'settings-open'
     await invoke('open_settings_window')
     await until(() => messages.includes('ready') && events[0] === true, 'settings-unlock')
     let downloadError
     try {
-      phase = 'playback'
+      phase = 'quality-lookup'
       check(await invoke('download_access_status') === true, 'main-status')
-      const playback = { server: origin + '/api/v1', token: 'P'.repeat(43) }
+      const available = await qualities()
+      check(available?.qualities?.length === 2 && available.qualities[0].quality === 'standard' &&
+        available.qualities[1].quality === 'exhigh' && available.qualities[1].bitrateKbps === 320 &&
+        available.qualities[1].sizeBytes === 8192, 'wrong-quality-list')
+      check(![playback.token, 'example.invalid'].some(value => JSON.stringify(available).includes(value)), 'leaked-quality-response')
+      check((await invoke('list_downloads')).length === 0, 'quality-lookup-started-download')
+      phase = 'playback'
       await denied(() => download({ playback: { ...playback, server: origin + '/other/api/v1' } }))
       let message = ''
       try {
@@ -259,12 +283,13 @@ async function runPage({ passphrase, prefix, seed, identifier, origin }) {
       check((await invoke('list_downloads')).length === 0, 'timeout-download-written')
       phase = 'retry-success'
       const progress = []
-      const licensed = await download({ id: '789', playback }, event => progress.push(event))
+      const licensed = await download({ id: '789', playback, quality: available.qualities[1].quality, album: '测试专辑' }, event => progress.push(event))
       await until(() => progress.some(event => event.receivedBytes === 4096), 'no-body-progress')
       const retries = progress.filter(event => 'retryAttempt' in event)
       check(retries.length === 1 && retries[0].retryAttempt === 1 &&
         retries[0].receivedBytes === 0 && retries[0].totalBytes === null, 'wrong-retry-progress')
-      check(licensed.id === '789' && licensed.bytes === 4096 && licensed.status === 'full', 'wrong-licensed-download')
+      check(licensed.id === '789' && licensed.bytes > 4096 && licensed.status === 'full' &&
+        licensed.quality === 'higher' && licensed.album === '测试专辑', 'wrong-licensed-download')
       check(!JSON.stringify(licensed).includes(playback.token), 'leaked-playback')
       phase = 'download'
       const record = await download()
@@ -275,6 +300,7 @@ async function runPage({ passphrase, prefix, seed, identifier, origin }) {
     if (downloadError) throw downloadError
     phase = 'locked'
     check(await invoke('download_access_status') === false, 'main-still-enabled')
+    await denied(qualities)
     await denied(download)
     check((await invoke('list_downloads')).length === 2 && events.length === 2, 'records-or-events')
     await status('ok')
@@ -313,12 +339,17 @@ try {
   const recordsDir = resolve(seed.downloadDirectory, '.mirai-music-downloads-v1')
   const records = (await readdir(recordsDir)).filter(name => name.endsWith('.json'))
   assert.equal(records.length, 2)
+  const published = (await readdir(seed.downloadDirectory)).find(name => name.endsWith('.wav'))
+  assert.ok(published)
+  const fileBytes = await readFile(resolve(seed.downloadDirectory, published))
+  assert.ok(['TIT2', 'TPE1', 'TALB'].every(field => fileBytes.includes(field)))
+  assert.ok(fileBytes.includes(silentWav.subarray(36)))
   for (const file of [resolve(configDir, 'storage-v1.json'), ...records.map(name => resolve(recordsDir, name))]) {
     const contents = await readFile(file, 'utf8')
     assert.ok(![token, playbackToken, passphrase, origin, 'private-fixture-data'].some(value => contents.includes(value)),
       '测试授权或私密响应被写入目录配置或下载记录')
   }
-  console.log('Windows 原生下载测试通过。409 不重试，504 超时可重试成功或在第 3 次失败后停止，退避可取消，进度与凭据隔离正常。')
+  console.log('Windows 原生下载测试通过。音质查询受窗口与设备授权约束，不自动下载。409 不自动重试，504 退避可取消，成功后按实际音质写入标签，进度与凭据隔离正常。')
 } finally {
   if (previous === undefined) delete process.env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
   else process.env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = previous

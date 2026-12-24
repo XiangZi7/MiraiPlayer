@@ -56,6 +56,35 @@ const track = id => ({
   catalog: { platform: 'netease', id, sourceUrl: 'https://example.test/song/' + id },
 })
 
+// 从选中的曲目传递真实专辑与适合内嵌的封面，缺资料时不下载应用占位图。
+test('下载请求携带曲名、歌手、专辑和封面，缺省专辑使用目录引用', async () => {
+  const calls = []
+  fixture.restore = async () => {}
+  fixture.bearer = () => ''
+  fixture.invoke = async (_command, { input }) => {
+    calls.push(input)
+    return { key: input.id }
+  }
+  const queue = createDownloadQueue()
+  const full = track('91')
+  full.cover = 'https://p1.music.126.net/test/album.jpg'
+  const partial = track('92')
+  partial.artist = '未知歌手'
+  partial.album = '—'
+  partial.catalog.albumRef = { name: '目录专辑' }
+  partial.cover = '/images/music-placeholder.svg'
+  queue.enqueue(full)
+  queue.enqueue(partial)
+  await wait()
+  assert.equal(calls[0].title, full.title)
+  assert.equal(calls[0].artist, full.artist)
+  assert.equal(calls[0].album, full.album)
+  assert.equal(calls[0].coverUrl, full.cover + '?param=640y640')
+  assert.equal(calls[1].album, '目录专辑')
+  assert.equal(calls[1].artist, '')
+  assert.equal(calls[1].coverUrl, null)
+})
+
 test('网易云开始下载前恢复当前登录，凭证只随该次请求发送，其他平台与匿名请求不带凭证', async () => {
   const restored = Promise.withResolvers()
   const release = Promise.withResolvers()
@@ -106,6 +135,95 @@ test('网易云开始下载前恢复当前登录，凭证只随该次请求发�
   await wait()
   assert.equal(calls.length, 4)
   for (const { args } of calls.slice(1)) assert.equal('playback' in args.input, false)
+})
+
+// 切换失败行的档位只影响下一次手动下载，原生仍应重新取得当前授权。
+test('网易云单曲改档后手动重试，保留行和下载端点，按实际返回记录音质', async () => {
+  const calls = []
+  const pending = Promise.withResolvers()
+  let restores = 0
+  fixture.restore = async () => { restores++ }
+  fixture.bearer = () => 'p'.repeat(43)
+  fixture.invoke = async (command, args) => {
+    calls.push({ command, ...args })
+    if (calls.length === 1) throw new Error('平台拒绝本次下载')
+    return pending.promise
+  }
+  const queue = createDownloadQueue()
+  const song = track('22')
+  queue.enqueue(song, 'exhigh')
+  await wait()
+  const item = queue.state.tasks[0]
+  item.retryQuality = 'standard'
+  await wait()
+  assert.equal(calls.length, 1)
+  assert.equal(item.phase, 'failed')
+  assert.equal(item.quality, 'exhigh')
+  assert.equal(item.error, '平台拒绝本次下载')
+  assert.equal(queue.retry(item, item.retryQuality), true)
+  assert.equal(queue.retry(item, 'standard'), false)
+  assert.equal(queue.enqueue(song, 'standard'), false)
+  await wait()
+  assert.equal(queue.state.tasks[0], item)
+  assert.equal(item.phase, 'running')
+  assert.equal(item.quality, 'standard')
+  assert.equal(item.retryQuality, undefined)
+  assert.equal(item.error, '')
+  assert.equal(queue.contains(song, 'exhigh'), false)
+  assert.equal(queue.contains(song, 'standard'), true)
+  assert.equal(restores, 2)
+  assert.deepEqual(calls.map(call => call.input.quality), ['exhigh', 'standard'])
+  assert.notEqual(calls[0].taskId, calls[1].taskId)
+  for (const call of calls) {
+    assert.equal(call.command, 'download_catalog_track')
+    assert.equal(call.input.playback.token, 'p'.repeat(43))
+  }
+  pending.resolve({ key: 'saved', quality: null, status: 'unknown' })
+  await wait()
+  assert.equal(queue.lastSaved.value.quality, null)
+  assert.equal(queue.lastSaved.value.status, 'unknown')
+  assert.deepEqual(queue.state.tasks, [])
+})
+
+// 已在等待的同曲同档不能被覆盖，其他档位的重试也不能复用旧进度。
+test('改档重试遵守队列暂停、去重与下载档位限制，旧行不能再次提交', async () => {
+  const qualities = []
+  const queue = createDownloadQueue(async (_song, options) => {
+    qualities.push(options.quality)
+    options.onProgress({ receivedBytes: 256, totalBytes: 1024 })
+    throw new Error('下载中断')
+  })
+  const song = track('23')
+  queue.enqueue(song, 'exhigh')
+  await wait()
+  const failed = queue.state.tasks[0]
+  queue.togglePause()
+  queue.enqueue(song, 'standard')
+  const waiting = queue.state.tasks[1]
+  for (const quality of ['standard', 'auto', 'high', 'invalid'])
+    assert.equal(queue.retry(failed, quality), false)
+  assert.equal(failed.quality, 'exhigh')
+  assert.equal(failed.phase, 'failed')
+  assert.equal(failed.error, '下载中断')
+  assert.equal(failed.received, 256)
+  await queue.cancelTask(waiting)
+  assert.equal(queue.retry(failed, 'standard'), true)
+  assert.equal(queue.state.tasks.length, 1)
+  assert.equal(queue.state.tasks[0], failed)
+  assert.equal(failed.phase, 'queued')
+  assert.equal(failed.ready, false)
+  assert.equal(failed.received, 0)
+  assert.equal(failed.total, null)
+  assert.deepEqual(qualities, ['exhigh'])
+  queue.togglePause()
+  await wait()
+  assert.equal(queue.retry(waiting), false)
+  assert.deepEqual(qualities, ['exhigh', 'standard'])
+  assert.equal(failed.phase, 'failed')
+  assert.equal(failed.error, '下载中断')
+  assert.equal(queue.retry(failed, 'higher'), true)
+  await wait()
+  assert.deepEqual(qualities, ['exhigh', 'standard', 'higher'])
 })
 
 test('登录恢复失败保留可重试错误，恢复中锁定再解锁不会发起旧下载', async () => {

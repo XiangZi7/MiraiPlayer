@@ -368,7 +368,11 @@ fn track(record: &AudioRecord, available: bool) -> LocalAudioTrack {
         available,
         artist: record.artist.clone(),
         album: record.album.clone(),
-        cover_url: record.cover_url.as_ref().filter(|url| super::download_cover::valid_thumbnail(url)).cloned(),
+        cover_url: record
+            .cover_url
+            .as_ref()
+            .filter(|url| super::download_cover::valid_thumbnail(url))
+            .cloned(),
         status: record.status.clone(),
     }
 }

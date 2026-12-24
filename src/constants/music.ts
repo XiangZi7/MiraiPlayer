@@ -98,8 +98,9 @@ export const playbackQualityKeys = {
   kuwo: 'kuwoQuality',
 } as const
 
+// 与下载服务的普通音质档位保持一致，包括平台可能单独授权的「较高」。
 export const neteaseDownloadQualities = neteasePlaybackQualities.filter(
-  option => option.value !== 'auto' && option.value !== 'higher'
+  option => option.value !== 'auto'
 )
 
 // 返回平台授权取源所用的档位；本机文件不使用在线音质选项。

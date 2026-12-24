@@ -8,10 +8,11 @@ import {
 import { catalogPlaybackKey } from '@/services/player/preferences'
 import {
   isLinkedMusicPlatform,
+  neteaseDownloadQualities,
   normalizeDownloadQuality,
 } from '@/constants/music'
 import { downloadAccess } from '@/services/player/download-access'
-import type { SourceTrack } from '@/types/prototype'
+import type { CatalogSource, SourceTrack } from '@/types/prototype'
 
 type DownloadPhase =
   'queued' | 'running' | 'cancelling' | 'failed' | 'cancelled'
@@ -24,6 +25,10 @@ interface DownloadTask {
   track: SourceTrack
   /** 当次选择的请求音质。 */
   quality?: string
+  /** 失败行暂选的重试音质，只在点击重新下载后应用一次。 */
+  retryQuality?: string
+  /** 本次选歌时实际查到的档位，用于筛选失败行中的重试选项。 */
+  choices?: string[]
   /** 队列或原生操作的真实阶段。 */
   phase: DownloadPhase
   /** 收到启动进度后，原生下载已经注册并可取消。 */
@@ -64,6 +69,11 @@ export function requestedDownloadQuality(
     : undefined
 }
 
+// 所有入口和改档重试共用相同的曲目与音质标识。
+function downloadResource(catalog: CatalogSource, quality?: string): string {
+  return catalogPlaybackKey(catalog) + ':' + (quality ?? 'auto')
+}
+
 // 所有下载页面共用串行任务，切换路由不会丢弃正在写入的文件。
 export function createDownloadQueue(
   download = downloadCatalogTrack,
@@ -76,11 +86,25 @@ export function createDownloadQueue(
     paused: false,
   })
   const lastSaved = shallowRef<DownloadedTrack>()
+  // 全窗口只保留最后一次选歌，取消或收回权限时立即丢弃。
+  const choice = shallowRef<{
+    track: SourceTrack
+    preferred?: string
+    onQueued?: () => void
+  }>()
   // 以本次任务标识区分重复失败，供下载页之外的菜单显示反馈。
   const lastFailure = shallowRef<{ taskId: string; message: string }>()
   const waiting = computed(
     () => state.tasks.filter(task => task.phase === 'queued').length
   )
+  // 多个失败行同时检查重试音质时，共用一次活动任务扫描。
+  const activeResources = computed(() => {
+    const resources = new Set<string>()
+    for (const task of state.tasks)
+      if (task.phase !== 'cancelled' && task.phase !== 'failed')
+        resources.add(task.resource)
+    return resources
+  })
   let current: RunningDownload | undefined
 
   // 初始请求重试时保持任务可取消，普通进度到达后立即移除重试提示。
@@ -144,35 +168,48 @@ export function createDownloadQueue(
     }
   }
 
-  // 各入口用同一资源标识判断按钮是否已被队列占用。
+  // 各入口只判断仍待处理的资源，失败和已取消的行可以手动重试。
   function contains(track?: SourceTrack, quality?: string): boolean {
     const catalog = track?.catalog
     if (!catalog) return false
-    const resource = catalogPlaybackKey(catalog) + ':' + (quality ?? 'auto')
-    return state.tasks.some(
-      task =>
-        task.resource === resource &&
-        task.phase !== 'cancelled' &&
-        task.phase !== 'failed'
-    )
+    return activeResources.value.has(downloadResource(catalog, quality))
   }
 
-  // 保存点击当时的来源和音质，初始状态不展示尚未发生的重试。
-  function enqueue(track: SourceTrack, quality?: string): boolean {
+  // 打开选择器时冻结当前曲目信息，查询音质不会创建下载任务。
+  function choose(
+    track: SourceTrack,
+    preferred?: string,
+    onQueued?: () => void
+  ): void {
+    if (!canDownloadTrack(track) || !track.catalog) return
+    choice.value = {
+      track: { ...track, catalog: { ...track.catalog } },
+      preferred,
+      onQueued,
+    }
+  }
+
+  // 保存用户确认的来源和音质，再次入队时复用该档位已结束的行。
+  function enqueue(
+    track: SourceTrack,
+    quality?: string,
+    choices?: string[]
+  ): boolean {
     const catalog = track.catalog
     if (!catalog || contains(track, quality)) return false
-    const resource = catalogPlaybackKey(catalog) + ':' + (quality ?? 'auto')
+    const resource = downloadResource(catalog, quality)
     const existing = state.tasks.find(task => task.resource === resource)
     if (existing) {
       existing.track = { ...track, catalog: { ...catalog } }
-      retry(existing)
-      return true
+      existing.choices = choices
+      return retry(existing)
     }
     state.tasks.push({
       id: crypto.randomUUID(),
       resource,
       track: { ...track, catalog: { ...catalog } },
       quality,
+      choices,
       phase: 'queued',
       ready: false,
       retryAttempt: null,
@@ -186,6 +223,7 @@ export function createDownloadQueue(
 
   // 权限收回后丢弃等待项并停止当前请求，重新解锁也不自动接续旧任务。
   function reset(): void {
+    choice.value = undefined
     const active = current?.item
     state.tasks = []
     state.paused = false
@@ -216,24 +254,39 @@ export function createDownloadQueue(
       item.phase = 'running'
   }
 
-  // 从头重试已结束的任务，取消或读失败的部分不会作为断点续用。
-  function retry(item: DownloadTask): void {
-    if (item.phase !== 'cancelled' && item.phase !== 'failed') return
+  // 仅在用户确认后改档，先核对新档位和排队状态，再从头走原生下载授权流程。
+  function retry(item: DownloadTask, quality = item.quality): boolean {
+    const catalog = item.track.catalog
     if (
-      state.tasks.some(
-        task =>
-          task.id !== item.id &&
-          task.resource === item.resource &&
-          task.phase !== 'cancelled' &&
-          task.phase !== 'failed'
-      )
+      !catalog ||
+      !canDownloadTrack(item.track) ||
+      !state.tasks.includes(item) ||
+      (item.choices?.length && quality && !item.choices.includes(quality)) ||
+      (item.phase !== 'cancelled' && item.phase !== 'failed') ||
+      contains(item.track, quality)
     )
-      return
+      return false
+    if (quality !== item.quality) {
+      if (
+        item.phase !== 'failed' ||
+        catalog.platform !== 'netease' ||
+        !neteaseDownloadQualities.some(option => option.value === quality)
+      )
+        return false
+      const resource = downloadResource(catalog, quality)
+      // 目标档位若也曾失败或取消，合并到用户正在操作的行。
+      state.tasks = state.tasks.filter(task => task.resource !== resource)
+      item.resource = resource
+      item.quality = quality
+    }
+    item.retryQuality = undefined
     item.phase = 'queued'
     item.error = ''
+    item.ready = false
     item.received = 0
     item.total = null
     void runNext()
+    return true
   }
 
   // 已开始的任务可单独取消，暂停队列只阻止下一项自动启动。
@@ -253,6 +306,8 @@ export function createDownloadQueue(
     lastSaved,
     lastFailure,
     waiting,
+    choice,
+    choose,
     contains,
     enqueue,
     reset,
