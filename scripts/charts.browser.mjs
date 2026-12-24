@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { createServer } from 'vite'
 
 // node scripts/charts.browser.mjs 使用真实 Chromium、播放器路由与可控制的公开榜单 API。
+// --home-preview-only 核对首页双材质，设置 MIRAI_CHART_SCREENSHOTS 后另存首屏和榜单截图。
 const platformNames = { netease: '网易云', kugou: '酷狗', kuwo: '酷我' }
 const charts = { netease: ['3101', '3102'], kugou: ['8201'], kuwo: ['16'] }
 const paths = []
@@ -35,6 +36,18 @@ function song(platform, id, title) {
     coverUrl: null, sourceUrl: `https://example.test/${platform}/song/${id}` }
 }
 
+// 只在首页预览中使用本地插画和模拟曲目，覆盖中英文长短歌名、署名及不同时长。
+const dailySamples = [
+  ['夏日回声', '蓝色时刻', 'pop-radio', 212],
+  ['Morning Light', 'June & Co.', 'pop-hero-whitehair', 193],
+  ['下一站是海边', '七月放映室', 'pop-hero-tealtwin', 226],
+  ['In the Night (Live in the Summer Studio)', 'Paper Skies', 'pop-boombox', 244],
+  ['落日来信', '南风', 'pop-hero-mirai-blade', 158],
+  ['Afterglow', 'Lumi', 'pop-hero', 203],
+  ['蓝色星期天', '日落俱乐部', 'pop-hero-minttwin', 176],
+  ['Last Train', 'The Dunes', 'pop-stage', 242],
+]
+
 // 截获公开音乐网关，独立提供视频、目录和榜单业务所需的最小响应。
 function apiData(url) {
   const path = url.pathname.slice('/api/v1/'.length)
@@ -46,9 +59,11 @@ function apiData(url) {
     if (section === 'playlists' && /^\d+$/.test(id || '')) {
       const pageNum = Number(url.searchParams.get('pageNum') ?? 1)
       const pageSize = Number(url.searchParams.get('pageSize') ?? 20)
-      // 预览测试让每日推荐占满三行，复现宽窗中榜单被相邻卡片拉高的布局。
       const tracks = homePreview
-        ? Array.from({ length: 6 }, (_, i) => song(platform, id + i, '推荐歌曲 ' + (i + 1)))
+        ? dailySamples.slice(0, homePreview.length === 2 ? 6 : 8).map(([title, artist, cover, duration], index) => ({
+            ...song(platform, id + index, title), artists: [artist], durationMs: duration * 1000,
+            coverUrl: '/images/' + cover + '.webp',
+          }))
         : [song(platform, id + '1', '普通歌单曲目')]
       return [200, { platform, id, title: '普通歌单榜样本', coverUrl: null, pageNum, pageSize,
         total: tracks.length, tracks, sourceUrl: 'https://example.test/playlist' }]
@@ -187,6 +202,21 @@ async function capture(name, area) {
 async function checkHomePreviews(origin) {
   const card = select('[data-home-chart]')
   const rows = "[...document.querySelectorAll('[data-home-chart] .chart-row')]"
+  const picks = "[...document.querySelectorAll('.daily-tile .daily-rows .daily-row[data-tooltip]')]"
+  const dailyFits = `${picks}.every(row => row.scrollWidth <= row.clientWidth + 1 &&
+    ['.track-row-play', '.track-row-artists a', '.context-trigger'].every(selector =>
+      row.querySelector(selector)?.getBoundingClientRect().width > 0))`
+  // 展开与折叠共用一组操作，横幅收起后也不能把播放和详情挤出边界。
+  const bannerFits = `(() => {
+    const banner = document.querySelector('[data-banner]')?.getBoundingClientRect()
+    const buttons = [...document.querySelectorAll('[data-banner] [data-banner-play], [data-banner] [data-open-daily]')]
+    return banner && buttons.length === 2 && buttons.some(button => button.hasAttribute('data-banner-play')) &&
+      buttons.some(button => button.hasAttribute('data-open-daily')) && buttons.every(button => {
+      const box = button.getBoundingClientRect()
+      return box.width > 0 && box.height > 0 && box.left >= banner.left - 1 && box.right <= banner.right + 1 &&
+        box.top >= banner.top - 1 && box.bottom <= banner.bottom + 1
+    })
+  })()`
   const names = ['海风来信', '星河漫游', '夜色里的城市与远方', '雨后']
   const covers = ['pop-stage', 'pop-hero-pinkwave', 'pop-hero-minttwin', 'pop-library']
   const samples = names.map((title, index) => ({
@@ -203,13 +233,18 @@ async function checkHomePreviews(origin) {
       await send('Emulation.setDeviceMetricsOverride', { width: 1660, height: 910, mobile: false, deviceScaleFactor: 1 })
       await send('Page.navigate', { url: `${origin}/?style=${style}&preview=${count}#/` })
       if (!count) {
-        await wait('空榜只显示空态', `${body('暂无榜单曲目。')} && !${rows}.length`)
+        await wait('空榜只显示空态', `!!document.body && ${body('暂无榜单曲目。')} && !${rows}.length`)
         continue
       }
       await wait('首页保留实际名次', `${rankText('[data-home-chart]')}.join(',') === '${homePreview.map(item => item.rank).join(',')}'`)
-      await wait('推荐与榜单内容就绪', `document.querySelectorAll('.daily-tile button.daily-row').length === 6 &&
+      await wait('推荐与榜单内容就绪', `${picks}.length === ${count === 2 ? 6 : 8} &&
         ${rows}.every(row => row.querySelector('img')?.naturalWidth > 0)`)
       await evaluate('document.fonts.ready.then(() => true)')
+      await wait('主打标题和操作只出现一次，今日曲目保留播放、歌手和更多入口', `
+        ${select('[data-banner-title]')}.textContent.trim() === '今日主打歌单' &&
+        ${select('#daily-tile-title')}.textContent.trim() === '今日曲目' &&
+        !document.querySelector('.home-picks, .daily-tile .daily-cover, .daily-tile .daily-play') &&
+        ${bannerFits} && ${dailyFits}`)
       const inside = `${rows}.every(row => row.scrollWidth <= row.clientWidth + 1 && row.offsetHeight >= 44) &&
         ${card}.scrollWidth <= ${card}.clientWidth + 1`
       await wait('宽窗榜单与每日推荐同高，标题不溢出', `${inside} &&
@@ -222,7 +257,33 @@ async function checkHomePreviews(origin) {
           (!i || Math.abs(row.getBoundingClientRect().top - list[i - 1].getBoundingClientRect().bottom) < 1))`), '榜单行之间没有分散的空白')
       }
       await capture(`home-chart-${style}-${count}`, card)
+      if (count === 4) {
+        await send('Emulation.setDeviceMetricsOverride', { width: 1354, height: 854, mobile: false, deviceScaleFactor: 1 })
+        await wait('常用窗口的横幅和今日曲目完整显示', `${bannerFits} && ${dailyFits} &&
+          ${picks}.every(row => row.querySelector('img')?.naturalWidth > 0) &&
+          ${select('[data-banner] .banner-landscape')}?.naturalWidth > 0`)
+        // 模拟收起正在播放面板的首屏，检查两个列表每一行的封面基线。
+        await evaluate(`${select('[data-np-toggle][aria-expanded="true"]')}?.click()`)
+        await wait('收起播放面板后每日曲目与榜单逐行对齐', `${bannerFits} && ${dailyFits} &&
+          ${rows}.every((row, i) => Math.abs(row.querySelector('img').getBoundingClientRect().top -
+            ${picks}[i * 2].querySelector('img').getBoundingClientRect().top) < 2)`)
+        await wait('心动与雷达的操作在首屏播放栏上方', `['.hb-action', '.radar-action'].every(selector =>
+          document.querySelector(selector)?.getBoundingClientRect().bottom <=
+            document.querySelector('.win-bottom').getBoundingClientRect().top)`)
+        await capture(`home-${style}-1354`)
+      }
       await send('Emulation.setDeviceMetricsOverride', { width: 410, height: 800, mobile: false, deviceScaleFactor: 1 })
+      await wait('窄窗横幅与曲目操作仍在内容区内', `${bannerFits} && ${dailyFits}`)
+      if (count === 4) await capture(`home-${style}-410`)
+      if (count === 4) {
+        // 先越过收起阈值，再回到展开阈值上方，让迷你条完整出现在截图中。
+        await evaluate("document.querySelector('main.main').scrollTop = 90")
+        await wait('折叠后保留整单播放和查看入口', `!!document.querySelector('main.compact') &&
+          !document.querySelector('[data-banner]').getAnimations().some(animation => animation.transitionProperty === 'height') &&
+          ${bannerFits}`)
+        await evaluate("document.querySelector('main.main').scrollTop = 16")
+        await capture(`home-${style}-compact`)
+      }
       await evaluate(`${card}.scrollIntoView({ block: 'center', behavior: 'instant' })`)
       await wait('窄窗榜单按实际首数收起，标题与时长不越界', `${inside} &&
         ${card}.offsetHeight <= 90 + 66 * ${count} &&
@@ -238,7 +299,7 @@ async function checkHomePreviews(origin) {
     }
   }
   homePreview = undefined
-  console.log('首页榜单通过双材质、0 到 4 首、缺失封面、长标题及窄窗回归。')
+  console.log('首页通过双材质、横幅收展、6 和 8 首日推、0 到 4 首榜单、缺失封面及长标题宽窄窗回归。')
 }
 
 // 验证原有中文榜单流程，沿用中文控件及真实键盘操作。

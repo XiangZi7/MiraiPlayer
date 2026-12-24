@@ -534,7 +534,7 @@ const dust = [
       qopen: fsQ,
       'fs-reading': reading && !poster,
       'fs-editorial': editorial,
-      'fs-paper': !!inks || theme === 'margin',
+      'fs-paper': !!inks || theme === 'margin' || theme === 'soda',
       'fs-vertical-title': verticalHeading,
       'fs-poster': poster,
       'fs-no-translation': !showTranslation,
@@ -595,6 +595,25 @@ const dust = [
       class="fs-scene pointer-events-none absolute inset-0 z-[1]"
       aria-hidden="true"
     >
+      <!-- 汽水瓶的双弧线只划分背景，避免裁切封面。 -->
+      <svg
+        v-if="theme === 'soda' && (!reading || poster)"
+        class="fs-soda-wave absolute inset-y-0 left-0 h-full"
+        viewBox="0 0 100 100"
+        preserveAspectRatio="none"
+      >
+        <path
+          d="M0 0H94C108 32 76 62 96 100H0Z"
+          fill="currentColor"
+        />
+        <path
+          d="M92 0C106 32 74 62 94 100"
+          fill="none"
+          stroke="var(--print-paper)"
+          stroke-width=".18"
+          opacity=".6"
+        />
+      </svg>
       <!-- 流光使用封面缩略图的两处取景。换歌交叠淡出，缺图时沿用歌曲生成的配色。 -->
       <Transition
         v-if="theme === 'flow'"
@@ -609,6 +628,12 @@ const dust = [
           <div class="fs-flow-colors"><i /><i /></div>
         </div>
       </Transition>
+      <!-- 原版时尚的网点位于右半边，叠在双层极光下方。 -->
+      <span
+        v-if="theme === 'magazine'"
+        class="fs-halftone pop-halftone"
+        aria-hidden="true"
+      />
       <FullscreenScenery
         v-if="!editorial"
         :theme="theme"
@@ -788,19 +813,6 @@ const dust = [
     <div
       class="fs-main relative z-3 flex min-h-0 flex-1 items-center p-[6px_46px_4px_58px]"
     >
-      <!-- 汽水将专辑、真实曲序和时长收进海报底端。 -->
-      <div
-        v-if="theme === 'soda' && (!reading || poster)"
-        class="fs-soda-caption pointer-events-none"
-      >
-        <span
-          v-if="album && !poster"
-          class="truncate"
-          >{{ album }}</span
-        >
-        <span v-if="sequence">{{ sequence }}</span>
-        <span v-if="duration">{{ formatTime(duration) }}</span>
-      </div>
       <!-- 切片的边栏与留白的图注均跟随真实播放队列和曲目时长。 -->
       <div
         v-if="
@@ -880,14 +892,6 @@ const dust = [
         </div>
         <div class="fs-coverwrap relative w-[min(328px,100%)]">
           <div
-            v-if="theme === 'magazine' && sequence"
-            class="fs-issue"
-            aria-hidden="true"
-          >
-            <i />N° {{ trackNumber }}
-            <span>{{ duration ? formatTime(duration) : '' }}</span>
-          </div>
-          <div
             ref="coverBox"
             class="fs-coverkb relative"
           >
@@ -903,9 +907,6 @@ const dust = [
             <FullscreenGeometry
               v-if="noCover"
               :seed="seed"
-              :preserveAspectRatio="
-                theme === 'soda' ? 'xMidYMid slice' : undefined
-              "
             />
             <div
               class="fs-reflect"
@@ -940,6 +941,19 @@ const dust = [
             aria-hidden="true"
           >
             <i />
+          </div>
+          <!-- 专辑图注随封面一起浮动，纯音乐的专辑名已在右页显示。 -->
+          <div
+            v-if="theme === 'soda' && (!reading || poster)"
+            class="fs-soda-caption pointer-events-none"
+          >
+            <span
+              v-if="album && !poster"
+              class="truncate"
+              >{{ album }}</span
+            >
+            <span v-if="sequence">{{ sequence }}</span>
+            <span v-if="duration">{{ formatTime(duration) }}</span>
           </div>
         </div>
         <div
@@ -1719,6 +1733,21 @@ const dust = [
     :deep(.fl-line) {
     transform: none;
   }
+}
+
+/* 原版时尚沿用跨封面曲名和玻璃倒影，背景网点避开左侧封面。 */
+.fs-halftone {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  --pop-halftone-color: rgb(255 255 255 / 11%);
+  --pop-halftone-size: 15px;
+  mask-image: linear-gradient(90deg, transparent 52%, #000 88%);
+  -webkit-mask-image: linear-gradient(90deg, transparent 52%, #000 88%);
+}
+.fs.fs-nocover .fs-halftone {
+  --pop-halftone-color: rgb(160 195 255 / 20%);
+  --pop-halftone-size: 13px;
 }
 
 /* 无图背景和几何封面使用同一首歌的配色。 */

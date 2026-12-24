@@ -52,22 +52,6 @@ function openCharts(): void {
     aria-labelledby="chart-tile-title"
     data-home-chart
   >
-    <!-- 波普贴纸：全页唯一一枚，黄星粗描边加白边，轻微旋转压在 tile 右上角。 -->
-    <span
-      class="chart-sticker pop-sticker"
-      aria-hidden="true"
-    >
-      <svg viewBox="0 0 24 24">
-        <path
-          class="sticker-halo"
-          d="M12 1.8l3.1 6.6 7.2.8-5.3 4.9 1.4 7.1L12 17.7l-6.4 3.5 1.4-7.1-5.3-4.9 7.2-.8z"
-        />
-        <path
-          class="sticker-star"
-          d="M12 1.8l3.1 6.6 7.2.8-5.3 4.9 1.4 7.1L12 17.7l-6.4 3.5 1.4-7.1-5.3-4.9 7.2-.8z"
-        />
-      </svg>
-    </span>
     <!-- 榜单名称和完整浏览入口保留在卡片顶部。 -->
     <div class="chart-head">
       <h3 id="chart-tile-title">榜单</h3>
@@ -78,7 +62,8 @@ function openCharts(): void {
         {{ platformNames[props.chart.platform] }}</span
       >
       <BaseButton
-        class="chart-more ml-auto shrink-0 rounded-md px-2 py-1 text-xs hover:bg-white/10 focus-visible:outline-2"
+        class="chart-more ml-auto inline-flex shrink-0 flex-row-reverse items-center gap-1 rounded-md px-2 py-1 text-xs hover:bg-white/10 focus-visible:outline-2"
+        icon="chevron-right"
         data-open-charts
         @click="openCharts"
         >全部榜单</BaseButton
@@ -170,41 +155,17 @@ function openCharts(): void {
   display: flex;
   flex-direction: column;
 }
-/* 贴纸徽章：外圈白星作贴纸白边，内星黄底粗黑描边；倾斜与投影走共享 .pop-sticker，这里只管位置与尺寸，压住 tile 右上角。 */
-.chart-sticker {
-  position: absolute;
-  pointer-events: none;
-  top: -11px;
-  right: 18px;
-  z-index: 2;
-  width: 37px;
-  height: 37px;
-}
-.chart-sticker svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-.chart-sticker .sticker-halo {
-  fill: #fff;
-}
-.chart-sticker .sticker-star {
-  fill: var(--pop-yellow);
-  stroke: var(--pop-ink);
-  stroke-width: 1.4;
-  transform: scale(0.76);
-  transform-origin: center;
-}
 .chart-head {
+  min-height: 30px;
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 10px;
   min-width: 0;
 }
 .chart-head h3 {
   margin: 0;
   flex: none;
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 750;
   color: #fff;
 }
@@ -220,7 +181,7 @@ function openCharts(): void {
   flex: 1 0 auto;
   flex-direction: column;
   justify-content: center;
-  margin-top: 12px;
+  margin-top: 10px;
 }
 /* 整行都是点播热区，分隔线居中，不随按钮圆角弯折。 */
 .chart-row {
@@ -230,7 +191,7 @@ function openCharts(): void {
   align-items: center;
   gap: 12px;
   width: 100%;
-  min-height: 62px;
+  min-height: 60px;
   max-height: 80px;
   padding: 8px 6px;
   border-radius: 12px;
@@ -255,21 +216,21 @@ function openCharts(): void {
 .chart-rank {
   min-width: 22px;
   flex: none;
-  font: 700 15px var(--font-mono);
+  font: italic 750 17px var(--font-sans);
   color: rgb(255 255 255 / 58%);
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
 .chart-rank.hot {
-  color: #ffb86b;
+  color: var(--pop-yellow);
 }
 .liquid-win .chart-rank.hot {
-  color: #ffd9a0;
+  color: #ffe590;
 }
 .chart-cover {
   position: relative;
   display: block;
-  width: 44px;
+  width: 40px;
   aspect-ratio: 1;
   overflow: hidden;
   border-radius: 9px;
@@ -321,7 +282,7 @@ function openCharts(): void {
   font-variant-numeric: tabular-nums;
 }
 /* 和每日推荐同高时，短榜展示一到两张唱片；单列首页始终按曲目实际高度排列。 */
-@container (min-width: 800px) {
+@container (min-width: 760px) {
   .chart-short {
     display: grid;
     grid-auto-flow: column;
@@ -390,7 +351,7 @@ function openCharts(): void {
 }
 .chart-empty {
   display: flex;
-  min-height: 176px;
+  min-height: 156px;
   flex: 1;
   align-items: center;
   justify-content: center;

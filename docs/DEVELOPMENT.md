@@ -60,7 +60,7 @@ Windows 10 阴影留白通过原生鼠标命中计算切换穿透，点击交给
 
 流光的 `.fs-flow-field` 复用封面缩略图的两处取景，换曲时交叠淡出，缺图时使用曲目生成的配色。曲名在宽窗下位于封面下方，窄窗下与封面并排。
 
-汽水在宽窗下左右分栏，左侧封面可延伸到上下工具栏背后，右侧显示歌手、曲名和同步歌词。`.fs-soda-caption` 使用真实曲序和时长，无歌词时保留图注并显示曲目信息海报。
+汽水在宽窗左侧完整展示方形封面，右侧显示歌手、曲名和同步歌词。纸色随封面变化，标题用深墨色并保留原始大小写与标点。`.fs-soda-caption` 使用当前专辑、曲序和时长，缺词时专辑移到曲目信息海报中。
 
 九种舞台共用歌词时间轴与分层切歌动画。平台提供词段时按进度逐字填色，浅色背景上使用深色字，深色背景上使用白色字。只有逐行 LRC 时按句同步。网易云提供罗马音时可独立切换。改动全屏时核对首尾歌词留白、手动浏览后恢复跟随、歌词键盘焦点和减少动态效果时的静态布局。[全屏播放与逐字歌词](lyrics.md)
 
@@ -175,7 +175,7 @@ try {
 
 `node scripts/library-playlists.browser.mjs --song-tables-only` 检查两种玻璃材质下歌曲电台及播客入口的移除、旧地址回退、曲目表头和菜单焦点。按钮可直接传入 `icon="search"`，名称来自本地图标表。
 
-`node scripts/charts.browser.mjs --home-preview-only` 使用模拟榜单检查首页 0～4 首的双材质排版、窄窗高度、长标题、缺失封面及键盘焦点。设置 `MIRAI_CHART_SCREENSHOTS` 为截图目录可保留预览。
+`node scripts/charts.browser.mjs --home-preview-only` 使用模拟数据检查两种玻璃材质下的首页。横幅展开或收起时共用播放和查看按钮。今日曲目最多预览 8 首，与旁边的榜单逐行对齐。测试覆盖 6 首和 8 首日推、0～4 首榜单、长标题、缺失封面及键盘焦点，并检查 1354 × 854 窗口中心动和雷达的操作是否露出。设置 `MIRAI_CHART_SCREENSHOTS` 为截图目录可保留预览。
 
 `node scripts/charts.browser.mjs --language-only` 验证榜单、最近播放以及共享控件的英文界面。`node scripts/track-comments.browser.mjs --with-actions` 覆盖评论独立授权、提交回执、主评论与楼中楼回复和点赞读回。账号授权可用 `--ordinary-qr-only` 或 `--authorization-only` 单独检查。写操作全部由浏览器夹具提供响应。
 
@@ -186,6 +186,8 @@ try {
 `node scripts/library-playlists.browser.mjs --playlist-selection-only` 在同一个浏览器进程中用模拟账号核对酷狗和网易云选单导入、右键管理、侧栏混排、曲目多选与全屏顶栏。设置 `MIRAI_CAPTURE_MULTISELECT=1` 可保存宽窄窗口截图，`MIRAI_TEST_OUTPUT_DIR` 可指定截图目录。
 
 `node scripts/library-playlists.browser.mjs --fullscreen-header-only` 检查九种舞台顺序、旧偏好回退、键盘切换和三种窗口宽度下的顶栏布局。`node scripts/library-playlists.browser.mjs --editorial-only` 用模拟曲目检查双材质下的九种舞台，覆盖缩窗后歌词跟随、双语歌词、曲序和封面取景、留白歌名横竖排、流光和汽水的宽窄布局、快速切换、重载恢复、阅读模式、缺词海报、失败重试、本地 LRC 长句和纯音乐标记。设置 `MIRAI_TEST_OUTPUT_DIR` 保存舞台截图。
+
+`node scripts/library-playlists.browser.mjs --soda-only` 单独运行上述回归中的汽水英文曲名用例，在 1440、900 和 600 像素宽度核对方形封面、大小写、连续标点和双语歌词。测试使用本地音频夹具和原创测试短句。设置 `MIRAI_TEST_SODA_COVER` 可用本地 PNG 替换此用例的默认封面，`MIRAI_TEST_STAGE_COVER` 仅影响中文曲目。
 
 `node scripts/library-playlists.browser.mjs --custom-playlists-only` 使用同一浏览器进程的两个标签页验证并发创建与跨页同步。另用两种材质检查键盘重排、跨页焦点、存储失败重试、窄窗长标题和减少动效，并用模拟原生接口验证本机曲目与批量操作。设置 `MIRAI_CAPTURE_PLAYLISTS=1` 可保存界面截图。
 
