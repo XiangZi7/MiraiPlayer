@@ -1,5 +1,6 @@
 import arrowDown from '@iconify-icons/lucide/arrow-down'
 import arrowUp from '@iconify-icons/lucide/arrow-up'
+import arrowUpDown from '@iconify-icons/lucide/arrow-up-down'
 import audioLines from '@iconify-icons/lucide/audio-lines'
 import calendarDays from '@iconify-icons/lucide/calendar-days'
 import check from '@iconify-icons/lucide/check'
@@ -46,6 +47,7 @@ import x from '@iconify-icons/lucide/x'
 export const uiIcons = {
   'arrow-down': arrowDown,
   'arrow-up': arrowUp,
+  'arrow-up-down': arrowUpDown,
   'audio-lines': audioLines,
   'calendar-days': calendarDays,
   check,

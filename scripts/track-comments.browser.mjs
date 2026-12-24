@@ -1285,6 +1285,7 @@ try {
       '--no-first-run',
       '--disable-background-networking',
       '--disable-gpu',
+      '--disable-features=AutofillAiWalletPrivatePasses,AutofillAmbientAutofill',
       '--remote-debugging-pipe',
       '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
       '--user-data-dir=' + profile,

@@ -13,9 +13,11 @@ import { renderSVG } from 'uqr'
 // --playlist-selection-only 在同一个浏览器进程验证酷狗、网易云勾选导入、侧栏右键及曲目多选。
 // --library-multiselect-only 单独检查音乐库多选，MIRAI_CAPTURE_MULTISELECT=1 保存双材质宽窄截图。
 // --fullscreen-header-only 检查全屏顶栏和舞台切换，MIRAI_CAPTURE_MULTISELECT=1 保存宽窄截图。
+// --editorial-only 检查画册、车票、构成与缺词版式，设置 MIRAI_TEST_OUTPUT_DIR 保存各状态截图。
 // --sidebar-order-only 检查侧栏歌单混排，MIRAI_CAPTURE_MULTISELECT=1 保存两种材质下的默认与悬停截图。
 // --content-import-ui-only 检查本地曲目与下载管理，MIRAI_CAPTURE_CONTENT_IMPORT=1 会保存页面截图。
 // --download-only 同一浏览器进程覆盖独立设置窗验证、下载菜单、队列与锁定。
+// --panel-spacing-only 覆盖下载管理、歌单详情和设置分组的布局与操作边界。
 // MIRAI_TEST_BROWSER 可指定 Chromium 浏览器，MIRAI_TEST_OUTPUT_DIR 可指定截图目录。
 // MIRAI_TEST_ISOLATED=1 时在临时端口运行，避免开发服务器的热更新干扰验证。
 const platforms = { netease: '网易云音乐', kugou: '酷狗音乐', kuwo: '酷我音乐' }
@@ -71,6 +73,7 @@ const delayedPublicShare = Promise.withResolvers()
 const pendingPublicShare = Promise.withResolvers()
 const slowPublicShareUrl = 'https://music.163.com/playlist?id=87022'
 let failedSearch = false
+let failNextStageLyrics = false
 let legacyNeteaseHome = false
 
 // 测试接口使用真实分页和标识格式，跨平台的搜索结果可以使用相同 ID。
@@ -273,6 +276,19 @@ async function mockPlatform(method, url, headers, postData, accountAuth) {
     })]
   }
   if (api === 'playlists') {
+    if (platform === 'netease' && first === '96025') {
+      const item = playlist(platform, first, '沿海公路', pageNum, pageSize)
+      item.coverUrl = origin + '/images/pop-stage.webp'
+      const songs = ['夜航列车', '风向标', 'Sunset Boulevard', '回声', '从明天起', '山海之间', 'After the Rain', '南方来信', '沿途', '玻璃花房', '候鸟', '岛屿']
+      const covers = ['stage', 'radio', 'hero-pinkwave', 'boombox', 'library', 'hero-minttwin']
+      item.total = songs.length
+      item.tracks = songs.map((title, index) => ({
+        ...item.tracks[0], id: String(960250 + index), title, durationMs: 225000 - index * 4000,
+        artists: [['弦月', '远山', 'Arcade', 'Faye'][index % 4]], album: ['沿海公路', '夏日散步', 'Way Home'][index % 3],
+        coverUrl: origin + '/images/pop-' + covers[index % covers.length] + '.webp',
+      }))
+      return [200, item]
+    }
     if (accountLibraryFixture && platform === 'netease' && first === '87011') {
       if (pageNum === 2 && accountLibraryFixture.rejectPublicPage)
         return [502, { detail: { code: 'upstream_error' } }]
@@ -305,13 +321,22 @@ async function mockPlatform(method, url, headers, postData, accountAuth) {
     return [200, [related, related]]
   }
   if (api === 'tracks' && last === 'playback') {
-    if (platform === 'netease' && ['984201', '984202'].includes(first))
+    if (platform === 'netease' && ['984201', '984202', '984301', '984302'].includes(first))
       return [200, { status: 'full', url: origin + '/mirai-test-local-audio/header-' + first + '.wav',
         accountPlayback: true, quality: 'standard', bitrateKbps: 128 }]
     return [200, { status: 'unavailable', url: null, quality: null,
       sourceUrl: 'https://music.163.com/song?id=' + first }]
   }
   if (api === 'tracks' && last === 'lyrics') {
+    if (platform === 'netease' && first === '984302' && failNextStageLyrics) {
+      failNextStageLyrics = false
+      return [502, { detail: { code: 'upstream_error' } }]
+    }
+    if (platform === 'netease' && first === '984301')
+      return [200, {
+        lrc: '[00:00.00]列车穿过漫长的隧道\n[00:05.00]蓝色忽然涌进车窗\n[00:10.00]下一站，海风会来\n[00:15.00]吹散你眉间的云\n[00:20.00]一封没寄出的信',
+        translatedLrc: '[00:00.00]The train slips through a long tunnel\n[00:05.00]Blue rushes in through the window\n[00:10.00]At the next stop, the sea breeze will find us\n[00:15.00]And scatter the clouds above your eyes\n[00:20.00]A letter I never sent',
+      }]
     if (platform === 'netease' && first === '984201')
       return [200, { lrc: '[00:00.00]我经过沿海的公路\n[00:06.00]白色的浪花在追逐\n[00:12.00]让晚风轻轻吹过\n[00:18.00]和海一起看日落',
         translatedLrc: '', yrc: '', yrlrc: '[00:00.00]wo jing guo yan hai de gong lu' }]
@@ -1344,6 +1369,7 @@ try {
   else if (process.argv.includes('--playlist-removal-only')) await checkPlaylistRemoval()
   else if (process.argv.includes('--library-multiselect-only')) await checkLibraryMultiSelect()
   else if (process.argv.includes('--fullscreen-header-only')) await checkFullscreenHeader()
+  else if (process.argv.includes('--editorial-only')) await checkEditorialStages()
   else if (process.argv.includes('--sidebar-order-only')) await checkSidebarOrder()
   else if (process.argv.includes('--playlist-selection-only')) {
     // 一次启动核对所有独立场景，某个场景失败也继续采集其余窗口的结果。
@@ -1378,6 +1404,7 @@ try {
   else if (process.argv.includes('--account-library-only')) await checkAccountLibrary()
   else if (process.argv.includes('--account-menu-only')) await checkAvatarLogout()
   else if (process.argv.includes('--content-import-ui-only')) await checkContentImportUi()
+  else if (process.argv.includes('--panel-spacing-only')) await checkPanelSpacing()
   else if (process.argv.includes('--download-only')) {
     await checkDownloadAccess()
     await checkDownloadQueue()
@@ -1653,7 +1680,7 @@ async function checkFullscreenHeader() {
     const tabs = ${bar}?.querySelector('.fs-theme-seg')
     const tools = [...(header?.querySelectorAll('.fs-topright button') ?? [])].filter(el => el.getClientRects().length)
     if (!left || !tabs || !label || !(${cleanTitle}) || tools.length < 3 ||
-        label.textContent.trim() !== '正在播放 · NOW PLAYING' || tabs.querySelectorAll('button').length !== 4) return false
+        label.textContent.trim() !== '正在播放 · NOW PLAYING' || tabs.querySelectorAll('button').length !== 7) return false
     const frame = header.getBoundingClientRect()
     const segment = tabs.getBoundingClientRect()
     const exit = left.getBoundingClientRect()
@@ -1688,6 +1715,146 @@ async function checkFullscreenHeader() {
   await page.click(back)
   await page.wait('返回按钮退出全屏', `!${stage} && !!${select('[data-panel="library"].active')}`)
   console.log('通过全屏顶栏宽窄布局、舞台主题点击与键盘切换和返回')
+}
+
+// 用同一队列的两首本地测试曲验证有词与无词版式，不依赖真实账号或音频服务。
+async function checkEditorialStages() {
+  const sample = playlist('netease', '98430', '海岸慢车')
+  Object.assign(sample.tracks[0], {
+    title: '海岸慢车', artists: ['七月放映室'], album: '蓝色时刻', durationMs: 30000,
+    coverUrl: origin + '/images/pop-radio.webp',
+  })
+  const longTitle = '当沿海列车穿过夏天最后一场雨（Acoustic Session）'
+  sample.tracks.push({ ...sample.tracks[0], id: '984302', title: longTitle, coverUrl: null })
+  sample.total = sample.tracks.length
+  const stage = select('.fs-open [data-fs]')
+  const trigger = select('.win-bottom [data-stage-toggle]')
+  const translate = select('.fs-top [aria-label="显示译文"]')
+  const reading = select('.fs-top [aria-label="歌词阅读模式"]')
+  const current = select('.fs-lyrics .fl-line.on')
+  const original = `${current}?.querySelector('.fl-o')`
+  const translated = `${current}?.querySelector('.fl-tr')`
+  const cover = select('.fs-artwork .fs-cover')
+  const tab = name => select(`.fs-themebar [data-slide-value="${name}"]`)
+  const themes = ['book', 'ticket', 'swiss']
+  // 主内容区以实际 DOM 坐标验收，切换期间先等稳定，再验证相邻文字和底栏不重叠。
+  const settled = `!!${stage} && !${stage}.querySelector('.fs-main').getAnimations().length &&
+    !${stage}.querySelector('.fs-xghost')`
+  const withLyrics = `(() => {
+    if (!(${settled}) || ${stage}.classList.contains('fs-poster') ||
+      !${original}?.textContent.includes('下一站') || !${translated}?.textContent.includes('sea breeze')) return false
+    const a = ${original}.getBoundingClientRect(), b = ${translated}.getBoundingClientRect()
+    const box = ${current}.closest('.fs-lyrics').getBoundingClientRect()
+    return a.width > 0 && b.width > 0 && a.height > 0 && b.height > 0 &&
+      b.top >= a.bottom - 2 && a.top >= box.top - 2 && b.bottom <= box.bottom + 2 &&
+      b.bottom <= ${stage}.querySelector('.fs-dock').getBoundingClientRect().top + 1
+  })()`
+  const withArt = `${cover}?.naturalWidth > 0 && ${cover}.getBoundingClientRect().width > 0 && ${withLyrics}`
+  const poster = `(${settled}) && ${stage}.classList.contains('fs-poster') &&
+    ${stage}.querySelector('.fs-geometry')?.getBoundingClientRect().width > 0 &&
+    ${stage}.querySelector('.fs-artwork')?.getClientRects().length &&
+    ${stage}.querySelector('.fs-poster-info h4')?.getBoundingClientRect().width > 0 &&
+    !${stage}.querySelector('.fs-titleblock')?.getClientRects().length &&
+    ${stage}.innerText.includes('当沿海列车') && !${stage}.innerText.includes('sea breeze') &&
+    !${stage}.innerText.includes('暂无歌词')`
+  for (const material of ['frosted', 'liquid']) {
+    const page = await open(1440, 864, material, {}, [sample])
+    if (material === 'liquid') await page.reduceMotion()
+    await page.navigate('/library')
+    await page.click(control('播放《海岸慢车》'))
+    await page.wait('本地 WAV 夹具已开始解码', `${select('audio[src]')}?.currentTime > 0`)
+    await page.click(select('.win-bottom [data-play]'))
+    await page.wait('暂停以固定截图中的歌词位置', `${select('audio[src]')}?.paused`)
+    await page.click(control('《' + longTitle + '》的更多操作'))
+    await page.click(select('.context-menu:not(.context-menu-leave-active) [data-action="play-next"]'))
+    await page.wait('加入缺少封面和歌词的第二首曲目', queueMatches(['984301', '984302']))
+    await page.click(trigger)
+    await page.wait('初始舞台可显示歌词', `!!${stage} && !!${translated}`)
+    await page.evaluate(`{
+      const seek = document.querySelector('.fs-dock [data-seek]')
+      seek.value = '400'
+      seek.dispatchEvent(new Event('input', { bubbles: true }))
+    }`)
+    // 点击真实胶囊核对所选主题与可见内容，窄窗也必须能看见全部七个入口。
+    async function display(name, content, suffix) {
+      await page.click(tab(name))
+      const ready = `${stage}?.dataset.lyricTheme === '${name}' && ${tab(name)}?.getAttribute('aria-pressed') === 'true' &&
+        [...${stage}.querySelectorAll('.fs-themebar [data-slide-value]')].every(el => {
+          const rect = el.getBoundingClientRect()
+          return rect.width && rect.left >= -1 && rect.right <= innerWidth + 1
+        }) && ${content}`
+      await page.wait(`${material} / ${name} / ${suffix}`, ready)
+      if (name === 'ticket' && suffix === 'wide') {
+        await page.wait('票根与列车跟随播放进度，减少动态效果时列车静止', `(() => {
+          const train = ${stage}.querySelector('.fs-rail .train')
+          const stub = ${stage}.querySelector('.fs-stub')
+          return stub?.innerText.includes('00:12 → 00:30') &&
+            train?.style.transform === 'translateX(${material === 'liquid' ? 805 : 684}px)'
+        })()`)
+      }
+      if (process.env.MIRAI_TEST_OUTPUT_DIR)
+        await page.screenshot(`editorial-${material}-${name}-${suffix}`, ready)
+    }
+    for (const name of themes) await display(name, withArt, 'wide')
+    await page.wait('构成使用真实队列序号', `${stage}.querySelector('.fs-imprint b')?.innerText === '01 / 02'`)
+    await page.click(translate)
+    await page.wait('原文仍在且隐藏译文', `${original}?.getClientRects().length && !${translated}?.getClientRects().length`)
+    await page.click(translate)
+    await page.wait('译文重新回到原文下方', withArt)
+    await page.click(reading)
+    await page.wait('阅读模式独立保留歌词', `${stage}.classList.contains('fs-reading') &&
+      !${cover}?.getClientRects().length && ${withLyrics}`)
+    await page.click(reading)
+    await page.wait('退出阅读恢复封面', withArt)
+    await page.evaluate(`${tab('ticket')}.click(); ${tab('swiss')}.click(); ${tab('book')}.click()`)
+    await page.wait('快速切换保留最后一次选择', `${stage}.dataset.lyricTheme === 'book' && ${withArt}`)
+    await page.resize(600, 680)
+    for (const name of themes) await display(name, withArt, 'narrow')
+    await page.wait('窄窗队列按钮与播放控制同排', `(() => {
+      const play = ${stage}.querySelector('.dock-controls').getBoundingClientRect()
+      const queue = ${stage}.querySelector('.dock-right').getBoundingClientRect()
+      return queue.top >= play.top - 1 && queue.bottom <= play.bottom + 1 && play.right <= queue.left
+    })()`)
+    await page.resize(1440, 864)
+    await page.click(select('.fs-dock [data-next]'))
+    await page.wait('换曲后缺词海报与几何封面生效', poster)
+    await page.click(select('.fs-dock [data-play]'))
+    await page.wait('暂停第二首歌', `${select('audio[src]')}?.paused`)
+    for (const name of ['magazine', 'ink', 'cinema', 'chat']) await display(name, poster, 'poster')
+    for (const name of themes) await display(name, poster, 'poster')
+    await page.resize(600, 680)
+    for (const name of themes) await display(name, poster, 'small-poster')
+    const retry = select('.fs-poster-actions button:last-child')
+    failNextStageLyrics = true
+    await page.click(retry)
+    await page.wait('刷新失败后保留海报和重试入口', `${poster} && ${retry}?.innerText.includes('重试获取歌词')`)
+    await page.click(retry)
+    await page.wait('重新获取返回空歌词，恢复缺词状态', `${poster} && ${retry}?.innerText.includes('刷新歌词')`)
+    // 用内存里的 LRC 验证真实文件读取及解析逻辑，测试文件不会保存到用户目录。
+    const lrc = material === 'frosted' ? '[00:00.00]本地歌词 | Local lyrics' : '[00:00.00]纯音乐，请欣赏'
+    await page.evaluate(`(() => {
+      const files = new DataTransfer()
+      files.items.add(new File([${JSON.stringify(lrc)}], 'sample.lrc', { type: 'text/plain' }))
+      const input = document.querySelector('.fs-poster-actions input[type="file"]')
+      input.files = files.files
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    })()`)
+    if (material === 'frosted')
+      await page.wait('本地双语 LRC 激活后保留几何封面', `!${stage}.classList.contains('fs-poster') &&
+        ${original}?.textContent.includes('本地歌词') && ${translated}?.textContent.includes('Local lyrics') &&
+        ${stage}.querySelector('.fs-geometry')?.getBoundingClientRect().width > 0`)
+    else
+      await page.wait('纯音乐标记启用海报，不显示刷新入口', `${poster} &&
+        ${stage}.querySelector('.fs-poster-info')?.innerText.includes('INSTRUMENTAL') &&
+        !${stage}.querySelector('.fs-poster-actions')`)
+    await page.click(select('.fs-topleft [data-stage-toggle]'))
+    await page.wait('返回曲库', `!${stage}`)
+    await page.reload()
+    await page.click(trigger)
+    await page.wait('重载恢复构成主题，不自动播放或持久化导入的歌词', `${stage}?.dataset.lyricTheme === 'swiss' &&
+      !document.querySelector('.win.playing') && ${poster} && !!${retry}`)
+  }
+  console.log('通过双材质画册、车票、构成、双语与阅读模式、快速切换、七舞台海报、失败重试、本地 LRC、纯音乐与主题恢复')
 }
 
 // 从默认浏览状态进入音乐库或本地曲目的多选模式，确认原生复选框按需出现。
@@ -3944,6 +4111,128 @@ async function checkDownloadAccess() {
   if (process.env.MIRAI_CAPTURE_CONTENT_IMPORT === '1')
     await keyboard.screenshot('download-failure-long', `!!${failed}`)
   console.log('通过口令验证、双材质、权限收回、网易云会话、进度链接、封面专辑、错误详情与队列重试')
+}
+
+// 双材质复现侧栏折叠、滚动、歌单工具栏及设置分类顶部留白，全部使用隔离数据。
+async function checkPanelSpacing() {
+  for (const theme of ['frosted', 'liquid']) {
+    const page = await open(1360, 760, theme, {}, [playlist('netease', '96025', '沿海公路')], 'local')
+    if (theme === 'liquid') await page.reduceMotion()
+    const toggle = select('[data-np-toggle]')
+    const tools = select('[data-panel="downloads"] [aria-label="存储设置"]')
+    const main = select('main.main')
+    const ready = `!!${tools} && !${toggle}.getAnimations().length && !${main}.getAnimations().length &&
+      !${toggle}.parentElement.getAnimations().length`
+    await page.navigate('/downloads')
+    await page.wait('下载页就绪', ready)
+    const separate = `(() => {
+      const arrow = ${toggle}.getBoundingClientRect()
+      const settings = ${tools}.getBoundingClientRect()
+      return arrow.left - settings.right >= 7 && Math.abs(arrow.top + arrow.bottom - settings.top - settings.bottom) <= 2 &&
+        [${toggle}, ${tools}].every(button => {
+          const box = button.getBoundingClientRect()
+          return button.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2))
+        })
+    })()`
+    await page.wait('侧栏展开时按钮对齐且可独立点击', separate)
+    await page.click(toggle)
+    const collapsed = `${ready} && ${toggle}.getAttribute('aria-expanded') === 'false' && ${separate}`
+    await page.wait('收起侧栏后存储设置旁留出独立空间', collapsed)
+    await page.hover(select('[data-content-import-tabs]'))
+    await page.screenshot('spacing-downloads-' + theme, collapsed)
+    await page.resize(1060, 410)
+    await page.evaluate(`${main}.scrollTop = ${main}.scrollHeight`)
+    await page.wait('下载页滚动时按钮不会被固定箭头遮挡', `${main}.scrollTop > 0 &&
+      [...${main}.querySelectorAll('button')].every(button => button.getBoundingClientRect().right + 7 <= ${toggle}.getBoundingClientRect().left)`)
+    await page.evaluate(`${main}.scrollTop = 0; ${toggle}.focus()`)
+    for (let i = 0; i < 3; i++) await page.key('Enter')
+    await page.wait('快速开合后保持焦点和最后的展开状态', `${ready} && document.activeElement === ${toggle} &&
+      ${toggle}.getAttribute('aria-expanded') === 'true' && ${separate}`)
+    await page.resize(980, 660)
+    await page.wait('窄窗隐藏箭头并收回预留空间', `!${toggle}.getClientRects().length && getComputedStyle(${main}).paddingRight === '22px'`)
+
+    await page.resize(1360, 760)
+    await page.navigate('/playlist?playlist=netease%3A96025')
+    const trigger = select('.playlist-layout .choice-trigger')
+    const first = select('.playlist-layout .track-table-row')
+    for (const width of [1360, 1120, 490]) {
+      await page.resize(width, 760)
+      const spaced = `(() => {
+        const root = document.querySelector('.playlist-layout')
+        if (!root?.querySelector('.pl-head-glow') || !root.querySelector('.pl-actions .playlist-filter') ||
+            root.querySelectorAll('.track-table-row').length !== 10) return false
+        const box = selector => root.querySelector(selector).getBoundingClientRect()
+        const play = box('.banner-play'), sort = box('.choice-trigger'), filter = box('.playlist-filter')
+        return Math.abs(sort.top + sort.bottom - filter.top - filter.bottom) < 2 &&
+          sort.right + 7 <= filter.left && filter.right <= root.getBoundingClientRect().right + 1 &&
+          box('.pl-head-glow').bottom - filter.bottom >= 11 &&
+          box('.track-table-row').top - root.closest('main').getBoundingClientRect().top <= 230 &&
+          (${width} > 640 ? Math.abs(sort.top + sort.bottom - play.top - play.bottom) < 2 &&
+            Math.abs(box('.table-head').top - box('.pl-head').bottom) < 1 : filter.top > play.bottom)
+      })()`
+      await page.wait('排序和搜索并入操作区，标题栏下直接展示表头和歌曲 ' + width, spaced)
+      const coversReady = `[...document.querySelectorAll('.playlist-layout .tt img')].every(img =>
+        img.getBoundingClientRect().top >= ${main}.getBoundingClientRect().bottom || img.naturalWidth > 0)`
+      await page.screenshot('spacing-playlist-' + theme + '-' + width, coversReady)
+      if (width !== 1360) continue
+      const visibleCount = await page.evaluate(`(() => {
+        const rows = [...document.querySelectorAll('.playlist-layout .track-table-row')]
+        const bottom = ${main}.getBoundingClientRect().bottom
+        return rows.filter(row => row.getBoundingClientRect().bottom <= bottom).length
+      })()`)
+      assert.ok(visibleCount >= 8, '1360×760 首屏至少完整显示八首歌曲')
+      await page.click(toggle)
+      await page.wait('收起右栏后排序和搜索仍和播放按钮对齐', `${toggle}.getAttribute('aria-expanded') === 'false' &&
+        !${toggle}.parentElement.getAnimations().length && ${spaced}`)
+      await page.hover(select('.playlist-layout [data-pl-name]'))
+      await page.screenshot('spacing-playlist-' + theme + '-collapsed', coversReady)
+      await page.click(toggle)
+      await page.wait('侧栏恢复后保持列表布局', `!${toggle}.parentElement.getAnimations().length && ${spaced}`)
+      await page.click(trigger)
+      const menu = select('[role="menu"][aria-label="列表排序"]:not([inert])')
+      await page.wait('四个排序选项保留', `${menu}?.querySelectorAll('[data-choice]').length === 4`)
+      await page.key('End')
+      await page.key('Enter')
+      await page.wait('按时长排列并恢复焦点', `${first}.innerText.includes('岛屿') && document.activeElement === ${trigger}`)
+      await page.evaluate(`{
+        const field = document.querySelector('.playlist-filter input')
+        field.focus()
+        field.value = '夜航'
+        field.dispatchEvent(new InputEvent('input', { bubbles: true }))
+      }`)
+      await page.wait('搜索完整歌单', `${first}.innerText.includes('夜航列车') && document.querySelectorAll('.playlist-layout .track-table-row').length === 1`)
+      await page.key('Escape')
+      await page.wait('清空搜索仍按时长排序', `${first}.innerText.includes('岛屿')`)
+      await page.click(trigger)
+      await page.key('Home')
+      await page.key('Enter')
+      await page.wait('恢复默认顺序', `${first}.innerText.includes('夜航列车') && !${menu}`)
+    }
+
+    const settings = await open(860, 730, theme, {}, [], 'download-settings')
+    if (theme === 'liquid') await settings.reduceMotion()
+    for (const key of ['general', 'audio', 'storage', 'appearance', 'desktop', 'shortcuts', 'about']) {
+      const tab = select('.settings-sidebar [data-slide-value="' + key + '"]')
+      const body = select('.settings-body [data-section="' + key + '"]')
+      await settings.click(tab)
+      const compact = `!!${body} && !${body}.getAnimations().length && ${tab}.getAttribute('aria-current') === 'page' &&
+        !document.querySelector('.settings-head, .settings-caption, [data-heading]') &&
+        ${body}.closest('[role="region"]').getAttribute('aria-label') &&
+        Math.abs(${body}.getBoundingClientRect().top - document.querySelector('.settings-chrome').getBoundingClientRect().bottom - 16) < 1 &&
+        document.querySelector('.settings-main .panel-actions').getBoundingClientRect().bottom <= innerHeight`
+      await settings.wait('设置分类去掉重复标题并保留区域名称 ' + key, compact)
+      if (key === 'desktop') await settings.screenshot('spacing-desktop-' + theme, compact)
+    }
+    await settings.resize(600, 490)
+    await settings.click(select('.settings-chrome .chrome-nav button'))
+    await settings.wait('窄窗返回快捷键并能滚到最后', `!!${select('[data-section="shortcuts"]')} && (() => {
+      const area = document.querySelector('.settings-main [role="region"]')
+      area.scrollTop = area.scrollHeight
+      return area.getBoundingClientRect().bottom <= document.querySelector('.settings-main .panel-actions').getBoundingClientRect().top + 1 &&
+        area.scrollHeight - area.scrollTop <= area.clientHeight + 1
+    })()`)
+  }
+  console.log('通过侧栏收展、下载操作避让、歌单留白、设置七个分类与窄窗回退')
 }
 
 // 用本地插图和模拟文件核对两种材质下的长标题、列对齐、试听标记和窄窗操作。

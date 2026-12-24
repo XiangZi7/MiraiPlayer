@@ -1,0 +1,892 @@
+/* 全屏舞台保留同一组封面与歌词节点，切换版式不重建歌词时间轴。 */
+.fs {
+  --stage-serif: Georgia, 'Noto Serif SC', 'Songti SC', SimSun, serif;
+  --stage-mono: 'JetBrains Mono Variable', monospace;
+}
+.fs .fs-theme-seg :deep(button) {
+  padding-inline: clamp(9px, 1.1vw, 17px);
+  font-size: 12px;
+  white-space: nowrap;
+}
+/* 窄窗仍将评论和队列放在播放控制旁，避免单个按钮占用一整行。 */
+@media (min-width: 520px) and (max-width: 680px) {
+  .fs .fs-dock-main {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 6px;
+  }
+  .fs .dock-right {
+    grid-column: auto;
+    gap: 2px;
+  }
+  .fs .dock-next {
+    display: none;
+  }
+  .fs .dock-controls {
+    gap: 2px;
+  }
+  .fs .dock-left {
+    gap: 6px;
+  }
+}
+@media (max-width: 480px) {
+  .fs .fs-theme-seg :deep(button) {
+    padding-inline: clamp(3px, 1.8vw, 9px);
+    font-size: 11px;
+  }
+  .fs-topright {
+    gap: 2px;
+  }
+}
+.fs .fs-tool:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.fs-nocover .fs-coverkb > img.fs-cover[data-cover] {
+  visibility: hidden;
+}
+.fs-coverkb > .fs-geometry {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  border-radius: 22px;
+}
+.fs-nocover .fs-reflect {
+  display: none;
+}
+.fs-editorial
+  :is(
+    .fs-bg,
+    .fs-halftone,
+    .fs-dust,
+    .fs-amb,
+    .fs-shade,
+    .fs-reflect,
+    .fs-giant,
+    .fs-index,
+    .fs-side,
+    .fs-pop-star,
+    .fs-pop-plus
+  ),
+.fs-poster
+  :is(
+    .fs-index,
+    .fs-giant,
+    .fs-side,
+    .fs-titleblock,
+    .fs-pop-plus,
+    .fs-pop-star
+  ) {
+  display: none;
+}
+.fs-editorial .fs-grain {
+  opacity: 0.15;
+  mix-blend-mode: soft-light;
+}
+.fs-editorial .fs-main,
+.fs-poster .fs-main {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 45% minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  container: sheet / size;
+  padding: 0;
+  isolation: isolate;
+}
+.fs-editorial .fs-main .fs-coverwrap,
+.fs-poster .fs-main .fs-coverwrap {
+  width: 100%;
+  padding: 0;
+}
+.fs.fs-editorial .fs-coverwrap :is(.fs-cover, .fs-geometry, .fs-sheen) {
+  border: 0;
+  outline: none;
+  rotate: none;
+  border-radius: 3px;
+  box-shadow: none;
+}
+.fs-editorial .fs-artwork,
+.fs-poster .fs-artwork {
+  grid-row: 1;
+  grid-column: 1;
+  justify-self: center;
+  position: relative;
+  flex-direction: column;
+  align-items: stretch;
+  width: min(31vw, 100cqh - 168px);
+  --artwork-lift: min(10px, 1vh);
+}
+.fs-editorial .fs-main .fs-titleblock {
+  max-width: none;
+  margin: clamp(10px, 2vh, 23px) 0 0;
+}
+.fs-editorial .fs-main .fs-titleblock h4 {
+  font: 700 clamp(22px, min(2.65vw, 4.2vh), 46px)/1.32 var(--stage-serif);
+  letter-spacing: 0.02em;
+  text-shadow: none;
+  text-wrap: balance;
+  -webkit-line-clamp: 2;
+}
+.fs-editorial .fs-main .fs-titleblock h4.t-mid {
+  font-size: clamp(18px, 2vw, 32px);
+}
+.fs-editorial .fs-main .fs-titleblock h4:is(.t-long, .t-xlong) {
+  font-size: clamp(15px, min(1.6vw, 2.65vh), 25px);
+  -webkit-line-clamp: 3;
+}
+.fs-editorial .fs-titleblock p,
+.fs-mast p,
+.fs-poster-info p,
+.fs-poster-info strong {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: clamp(13px, 1.12vw, 21px);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  margin: 6px 0 0;
+  opacity: 0.78;
+  line-height: 1.45;
+}
+.fs-editorial .fs-main .fs-lyrcol {
+  grid-row: 1;
+  grid-column: 2;
+  margin: 0;
+  padding: 0 min(5vw, 85px) 0 1vw;
+  min-width: 0;
+  min-height: 0;
+}
+.fs-editorial .fs-lyrcol .fs-lyrics {
+  padding-left: 0;
+  padding-right: 0;
+}
+.fs-editorial .fs-main .fs-lyrics :deep(.fl-line) {
+  padding: clamp(9px, 1.6vh, 20px) 8px clamp(9px, 1.6vh, 20px)
+    clamp(20px, 2vw, 38px);
+  position: relative;
+  filter: none;
+  opacity: 0.34;
+  transform: none;
+}
+.fs-editorial .fs-main .fs-lyrics :deep(.fl-line.d1) {
+  opacity: 0.58;
+}
+.fs-editorial .fs-main .fs-lyrics :deep(.fl-line .fl-o) {
+  font: 600 clamp(21px, min(3.2vw, 5.1vh), 56px)/1.4 var(--stage-serif);
+  letter-spacing: 0.018em;
+  text-wrap: pretty;
+}
+.fs-editorial .fs-main .fs-lyrics :deep(.fl-line:not(.on) .fl-o) {
+  transform-origin: left center;
+  transform: scale(0.74);
+}
+.fs-editorial .fs-main .fs-lyrics :deep(.fl-line :is(.fl-tr, .fl-romanized)) {
+  font: 550 clamp(14px, min(1.55vw, 2.65vh), 27px)/1.45
+    var(--font-sans, sans-serif);
+  margin-top: 5px;
+  letter-spacing: 0.005em;
+}
+.fs-editorial
+  .fs-main
+  .fs-lyrics
+  :deep(.fl-line:is(.on, :hover, :focus-visible, .focus)) {
+  opacity: 1;
+}
+.fs-editorial .fs-main .fs-lyrics :deep(.fl-line.on .fl-o) {
+  font-weight: 800;
+  text-shadow: none;
+}
+.fs-editorial .fs-main .fs-lyrics :deep(.fl-line.on::before) {
+  content: '';
+  position: absolute;
+  left: 1px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: clamp(11px, 1.3vw, 22px);
+  height: 3px;
+  background: var(--stage-signal);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .fs-editorial:not(.fs-calm) .fs-lyrics :deep(.fl-o) {
+    transition: transform 220ms ease;
+  }
+  .fs:not(.fs-calm) :is(.fs-poster-info, .fs-geometry, .fs-mast, .fs-record) {
+    animation: edition-in 220ms ease-out;
+  }
+}
+@keyframes edition-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* 画册左页排封面、书脊和说明，页码与右侧歌词的字头对齐。 */
+.fs[data-lyric-theme='book'] .fs-scene {
+  background:
+    radial-gradient(ellipse at 16% 21%, var(--stage-glow), transparent 51%),
+    linear-gradient(123deg, var(--stage-base), var(--stage-black) 82%);
+}
+.fs[data-lyric-theme='book'] .fs-artwork {
+  margin-left: 4.4vw;
+  width: min(30vw, 100cqh - 175px);
+}
+.fs[data-lyric-theme='book'] .fs-coverkb {
+  box-shadow:
+    0 30px 64px -18px #000a,
+    0 0 0 1px #ffffff16;
+}
+.fs[data-lyric-theme='book'] .fs-coverkb::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  background: linear-gradient(
+    90deg,
+    #0002,
+    #fff1 0.8%,
+    #0002 1.4%,
+    transparent 2.4%
+  );
+}
+.fs-spine,
+.fs-folio {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  position: absolute;
+  opacity: 0.7;
+  font: 600 clamp(10px, 0.86vw, 16px) var(--stage-mono);
+  letter-spacing: 0.14em;
+}
+.fs-spine {
+  left: 4%;
+  height: 76%;
+  writing-mode: vertical-rl;
+}
+.fs-spine span {
+  max-height: 57%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  letter-spacing: 0.4em;
+}
+.fs-spine i {
+  width: 1px;
+  flex: 1;
+  background: #fff5;
+  position: relative;
+}
+.fs-spine i:first-child::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: -2.5px;
+  background: currentColor;
+  border-radius: 50%;
+  width: 6px;
+  height: 6px;
+}
+.fs-folio {
+  top: 6%;
+  left: 48%;
+  right: 6%;
+  z-index: 1;
+  pointer-events: none;
+}
+.fs-folio i,
+.fs-stamp i {
+  height: 1px;
+  flex: 1;
+  background: currentColor;
+  opacity: 0.4;
+}
+.fs-folio svg,
+.fs-stamp svg {
+  width: 1.5em;
+  height: 1.5em;
+}
+.fs[data-lyric-theme='book'] .fs-lyrcol {
+  margin-block: 8cqh 4cqh;
+}
+.fs-record {
+  position: absolute;
+  left: 32%;
+  top: 2%;
+  width: 96%;
+  aspect-ratio: 1;
+  background:
+    repeating-radial-gradient(
+      circle,
+      #1112 0 1px,
+      #bbb1 1px 2px,
+      #0002 2px 3px
+    ),
+    conic-gradient(
+      from 30deg,
+      #0a0c12,
+      #3c4048 7%,
+      #0b0c12 13%,
+      #12131b 29%,
+      #474b55 32%,
+      #101016 38%,
+      #0a0c12
+    );
+  border: 4px solid #0c0e12;
+  box-shadow: 0 12px 42px #0007;
+  border-radius: 50%;
+}
+.fs-record::after {
+  content: '';
+  position: absolute;
+  inset: 32%;
+  border-radius: 50%;
+  background: var(--stage-signal);
+}
+/* 车票的撕口、条码与进度都属于封面组。轨道上方留给长句和译文。 */
+.fs[data-lyric-theme='ticket'] .fs-grain {
+  opacity: 0.33;
+}
+.fs[data-lyric-theme='ticket'] .fs-artwork {
+  --stub: clamp(45px, 9cqh, 80px);
+  --pad: clamp(12px, 1.5vw, 28px);
+  width: min(26vw, 100cqh - 193px);
+  padding: 0 var(--pad);
+  background: #fcf2db;
+  color: #14272a;
+  border-radius: 10px;
+  mask:
+    radial-gradient(
+        circle at 0 calc(100% - var(--stub)),
+        transparent 8px,
+        #000 9px
+      )
+      left / 51% 100% no-repeat,
+    radial-gradient(
+        circle at 100% calc(100% - var(--stub)),
+        transparent 8px,
+        #000 9px
+      )
+      right / 51% 100% no-repeat;
+}
+.fs-stamp,
+.fs-stub {
+  display: flex;
+  align-items: center;
+  font: 700 clamp(10px, 0.9vw, 16px) var(--stage-mono);
+}
+.fs-stamp {
+  gap: 0.75em;
+  letter-spacing: 0.13em;
+  padding: 1.1em 0;
+}
+.fs-stub {
+  margin: 0 calc(-1 * var(--pad));
+  padding: 0 var(--pad);
+  height: var(--stub);
+  background: var(--stage-signal);
+  color: var(--stage-stamp);
+  gap: 1em;
+  border-top: 2px dashed #36272066;
+  white-space: nowrap;
+}
+.fs-stub b {
+  font: 800 min(3vw, 5.5cqh, calc(7.5vw / var(--digits)))/1
+    var(--font-sans, sans-serif);
+  letter-spacing: -0.05em;
+}
+.fs-stub div {
+  height: 43%;
+  display: flex;
+  gap: 1.4px;
+  flex: 1;
+  overflow: hidden;
+}
+.fs-stub i {
+  background: currentColor;
+}
+.fs[data-lyric-theme='ticket'] .fs-main .fs-titleblock {
+  margin: 1.65cqh 0 2.4cqh;
+}
+.fs[data-lyric-theme='ticket'] .fs-titleblock h4 {
+  font-size: clamp(19px, min(2.3vw, 4.4cqh), 39px);
+}
+.fs[data-lyric-theme='ticket'] .fs-titleblock p {
+  font-size: clamp(12px, 1vw, 19px);
+}
+.fs[data-lyric-theme='ticket'] .fs-lyrcol {
+  margin: 1cqh 6vw max(0px, 36vh - 120px) -4vw;
+}
+.fs[data-lyric-theme='ticket'] .fs-main .fs-lyrics :deep(.fl-line.on::before) {
+  width: 9px;
+  height: 9px;
+  left: 6px;
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 4px var(--rail-deep),
+    0 0 0 5px #fff9;
+}
+.fs[data-lyric-theme='ticket'] .fs-main .fs-lyrics :deep(.fl-line .fl-o) {
+  letter-spacing: 0.055em;
+}
+/* 构成用纸色和封面互补色分栏，文字、逐字填色和工具栏分别保持对比。 */
+.fs[data-lyric-theme='swiss'] {
+  --ink: #171715;
+  --lyric-unsung: rgb(23 23 21 / 42%);
+}
+.fs[data-lyric-theme='swiss'] .fs-scene {
+  background: linear-gradient(
+    90deg,
+    var(--stage-paper) 60%,
+    var(--stage-signal) 60%
+  );
+}
+.fs[data-lyric-theme='swiss'] .fs-grain {
+  mix-blend-mode: multiply;
+}
+.fs[data-lyric-theme='swiss'] :is(.fs-main, .fs-topleft) {
+  color: var(--ink);
+}
+.fs[data-lyric-theme='swiss'] .fs-topright {
+  color: var(--stage-stamp);
+}
+.fs[data-lyric-theme='swiss'] .fs-top :is(.fs-tool, .fs-topbtn) {
+  color: inherit;
+}
+.fs[data-lyric-theme='swiss'] .fs-top .fs-topbtn,
+.fs[data-lyric-theme='swiss'] .fs-theme-seg {
+  border: 1px solid #15151b36;
+  background: #1717150d;
+  box-shadow: none;
+}
+.fs[data-lyric-theme='swiss'] .fs-theme-seg {
+  background: var(--stage-paper);
+  color: var(--ink);
+}
+.fs[data-lyric-theme='swiss'] .fs-theme-seg :deep(button.on) {
+  color: white;
+}
+.fs[data-lyric-theme='swiss'] .fs-theme-seg :deep(.tab-pill) {
+  background: #171715;
+  box-shadow: none;
+}
+.fs[data-lyric-theme='swiss']
+  :is(.fs-theme-seg, .fs-topleft)
+  :deep(button:focus-visible) {
+  outline-color: #222;
+}
+.fs[data-lyric-theme='swiss'] .fs-dock {
+  background: linear-gradient(125deg, #282720eb, #151515e0);
+}
+.liquid-win .fs[data-lyric-theme='swiss'] .fs-dock {
+  background: linear-gradient(135deg, #25242ace, #171518de);
+}
+.fs[data-lyric-theme='swiss'] .fs-main {
+  grid-template-columns: minmax(0, 60%) minmax(0, 40%);
+  grid-template-rows: 33% minmax(0, 1fr);
+}
+.fs[data-lyric-theme='swiss'] .fs-artwork {
+  grid-row: 1/-1;
+  grid-column: 2;
+  width: min(32vw, 100cqh - 116px);
+  margin-top: 5cqh;
+}
+.fs[data-lyric-theme='swiss'] .fs-artwork::before,
+.fs[data-lyric-theme='swiss'] .fs-artwork::after {
+  content: '';
+  position: absolute;
+  bottom: 100%;
+  background: #171715;
+  width: 32%;
+  height: 4.1cqh;
+}
+.fs[data-lyric-theme='swiss'] .fs-artwork::after {
+  right: 0;
+  height: 7.2cqh;
+  width: 50%;
+  background: repeating-linear-gradient(
+    -59deg,
+    #181715 0 6px,
+    transparent 6.5px 12px
+  );
+}
+.fs[data-lyric-theme='swiss'] .fs-titleblock {
+  display: none;
+}
+.fs-imprint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: clamp(12px, 1.18vw, 21px);
+  font-weight: 750;
+  color: var(--stage-stamp);
+}
+.fs-imprint b {
+  flex: none;
+  font: 600 0.84em var(--stage-mono);
+  white-space: nowrap;
+}
+.fs-mast {
+  display: flex;
+  align-items: center;
+  gap: 2vw;
+  grid-column: 1;
+  grid-row: 1;
+  margin: 0 6vw;
+  align-self: end;
+  padding: 0 0 2.6cqh;
+  border-bottom: 2px solid;
+}
+.fs-mast > b {
+  flex: none;
+  font-size: min(10.3vw, 20cqh, calc(24vw / var(--digits)));
+  font-weight: 800;
+  letter-spacing: -0.065em;
+  line-height: 1;
+}
+.fs-mast > svg {
+  width: 8vw;
+  height: 8vw;
+}
+.fs-mast h4,
+.fs-poster-info h4 {
+  font-weight: 900;
+  font-size: clamp(21px, min(3.15vw, 6.9cqh), 68px);
+  line-height: 1.26;
+  letter-spacing: -0.035em;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  margin: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.fs-mast h4.t-mid {
+  font-size: min(2.2vw, 5cqh);
+}
+.fs-mast h4:is(.t-long, .t-xlong) {
+  font-size: max(14px, min(1.9vw, 4cqh));
+}
+.fs-mast p {
+  margin-top: 4px;
+  font-weight: 650;
+}
+.fs-mast > span {
+  font-size: min(2.7vw, 6cqh);
+  line-height: 1;
+  font-weight: 900;
+  letter-spacing: -0.035em;
+}
+.fs-mast h4 small,
+.fs-poster-info h4 small {
+  display: block;
+  font: 650 0.6em/1.4 var(--font-sans, sans-serif);
+  margin-top: 0.16em;
+  letter-spacing: 0;
+}
+.fs[data-lyric-theme='swiss'] .fs-main .fs-lyrcol {
+  grid-column: 1;
+  grid-row: 2;
+  padding: 0;
+  margin: 0 5vw 0 3.8vw;
+}
+.fs[data-lyric-theme='swiss'] .fs-main .fs-lyrics :deep(.fl-line .fl-o) {
+  font: 800 clamp(23px, min(4.2vw, 6.4vh), 72px)/1.32
+    var(--font-sans, sans-serif);
+  letter-spacing: -0.035em;
+}
+.fs[data-lyric-theme='swiss'] .fs-main .fs-lyrics :deep(.fl-line.on) {
+  color: var(--ink);
+}
+.fs[data-lyric-theme='swiss'] .fs-main .fs-lyrics :deep(.fl-line.on .fl-word) {
+  background-image: linear-gradient(
+    to right,
+    var(--ink) 0 var(--sung, 0%),
+    var(--lyric-unsung) var(--sung, 0%) 100%
+  );
+}
+.fs[data-lyric-theme='swiss'] .fs-main .fs-lyrics :deep(.fl-line.on::before) {
+  height: 1.2vw;
+  width: 1.2vw;
+}
+.fs[data-lyric-theme='swiss']
+  .fs-main
+  .fs-lyrics
+  :deep(.fl-line:is(:hover, :focus-visible, .focus)) {
+  background: #1515170f;
+  outline-color: #101112;
+}
+.fs[data-lyric-theme='swiss'] :is(.fs-lyrreturn, .fs-lyrseek) {
+  background: #191a20;
+  color: white;
+}
+
+/* 无可显示的唱词时，沿用现有封面、进度和切歌动效，将歌词列留给标题。 */
+.fs.fs-poster .fs-main .fs-artwork {
+  display: flex;
+  width: min(34vw, 83cqh);
+}
+.fs.fs-poster[data-lyric-theme='book'] .fs-artwork {
+  margin-left: 1vw;
+}
+.fs.fs-poster[data-lyric-theme='ticket'] .fs-artwork {
+  width: min(32vw, 100cqh - 156px);
+}
+.fs.fs-poster[data-lyric-theme='ticket'] .fs-stub {
+  margin-top: var(--pad);
+}
+.fs.fs-poster[data-lyric-theme='swiss'] .fs-artwork {
+  width: min(35vw, 100cqh - 111px);
+}
+.fs-poster-info {
+  grid-column: 2;
+  grid-row: 1;
+  padding-right: 6vw;
+  min-width: 0;
+  max-height: 94cqh;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.fs-poster-info > div:first-child {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font: 650 clamp(11px, 0.94vw, 16px) var(--stage-mono);
+  letter-spacing: 0.12em;
+}
+.fs-poster-info > div:first-child::before {
+  content: '';
+  width: 2.3vw;
+  height: 2px;
+  background: var(--stage-signal);
+}
+.fs-poster-info h4 {
+  font-family: var(--stage-serif);
+  font-size: min(7.5vw, 17cqh);
+  margin: 3cqh 0;
+  letter-spacing: -0.04em;
+  -webkit-line-clamp: 4;
+}
+.fs-poster-info h4.t-mid {
+  font-size: min(5vw, 11.5cqh);
+}
+.fs-poster-info h4.t-long {
+  font-size: min(4vw, 9cqh);
+}
+.fs-poster-info h4.t-xlong {
+  font-size: clamp(20px, min(3vw, 7.7cqh), 60px);
+}
+.fs-poster-info strong {
+  font-size: clamp(16px, 1.9vw, 35px);
+  opacity: 1;
+}
+.fs-poster-actions {
+  display: flex;
+  gap: 10px 18px;
+  flex-wrap: wrap;
+  margin: 3cqh 0 4px;
+}
+.fs-poster-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: inherit;
+  padding: 5px 2px;
+  border-bottom: 1px solid currentColor;
+  font-size: 13px;
+  font-weight: 600;
+  opacity: 0.74;
+  transition: opacity 150ms ease;
+}
+.fs-poster-actions button:is(:hover, :focus-visible) {
+  opacity: 1;
+}
+.fs[data-lyric-theme='book'] .fs-poster-info {
+  margin-left: 9vw;
+}
+.fs[data-lyric-theme='ticket'] .fs-poster-info {
+  margin: 0 7vw 17cqh 0;
+  max-height: 76cqh;
+}
+.fs[data-lyric-theme='swiss'] .fs-poster-info {
+  grid-column: 1;
+  grid-row: 2;
+  margin: 0 0 0 6vw;
+  max-height: 64cqh;
+}
+.fs[data-lyric-theme='swiss'] .fs-poster-info h4 {
+  font-family: var(--font-sans, sans-serif);
+  margin: 1.6cqh 0;
+}
+.fs[data-lyric-theme='swiss'] .fs-poster-info h4:not([class*='t-']) {
+  font-size: min(9vw, 20cqh);
+}
+.fs[data-lyric-theme='swiss'] .fs-poster-actions button:focus-visible {
+  outline-color: currentColor;
+}
+/* 阅读模式保持单栏，构成暂时展开纸色背景。 */
+.fs.fs-editorial.fs-reading .fs-main {
+  display: flex;
+  justify-content: center;
+}
+.fs.fs-editorial.fs-reading .fs-main .fs-lyrcol {
+  padding: 0;
+  margin: 2cqh 0;
+  flex: 0 1 min(85%, 860px);
+}
+.fs.fs-reading[data-lyric-theme='swiss'] .fs-scene {
+  background: var(--stage-paper);
+}
+.fs.fs-reading[data-lyric-theme='swiss'] .fs-topright {
+  color: var(--ink);
+}
+.fs.fs-reading[data-lyric-theme='ticket'] .fs-main .fs-lyrcol {
+  margin-bottom: max(0px, 36vh - 120px);
+}
+
+/* 窄窗保留票根与序号，把封面和歌名横排，歌词占满其余高度。 */
+@media (max-width: 760px), (max-height: 610px) {
+  .fs.fs-editorial:not(.fs-reading) .fs-main,
+  .fs.fs-poster .fs-main {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    padding: 8px 5vw;
+    gap: 12px;
+  }
+  .fs.fs-editorial .fs-main .fs-artwork,
+  .fs.fs-poster .fs-main .fs-artwork {
+    grid-column: 1;
+    grid-row: 1;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    width: 100%;
+    margin: 0;
+    gap: 16px;
+    --artwork-lift: 4px;
+  }
+  .fs.fs-editorial.fs-reading .fs-artwork {
+    display: none;
+  }
+  .fs.fs-editorial .fs-main .fs-coverwrap,
+  .fs.fs-poster .fs-main .fs-coverwrap {
+    width: min(20vw, 24cqh, 112px);
+  }
+  .fs.fs-editorial .fs-main .fs-titleblock {
+    margin: 0;
+    max-width: 100%;
+    min-width: 0;
+  }
+  .fs.fs-editorial .fs-main .fs-titleblock h4 {
+    font-size: clamp(16px, 3.7vw, 24px);
+    -webkit-line-clamp: 2;
+  }
+  .fs.fs-editorial .fs-main .fs-lyrcol {
+    grid-row: 2;
+    grid-column: 1;
+    margin: 0;
+    padding: 0;
+  }
+  .fs.fs-editorial .fs-main .fs-lyrics :deep(.fl-line .fl-o) {
+    font-size: clamp(19px, 4.7vw, 32px);
+  }
+  .fs-spine,
+  .fs-stamp,
+  .fs-folio,
+  .fs-imprint,
+  .fs-mast,
+  .fs-record,
+  .fs[data-lyric-theme='swiss'] .fs-artwork::before,
+  .fs[data-lyric-theme='swiss'] .fs-artwork::after {
+    display: none;
+  }
+  .fs.fs-editorial[data-lyric-theme='ticket'] .fs-artwork {
+    padding: 10px;
+    mask: none;
+  }
+  .fs.fs-editorial[data-lyric-theme='ticket'] .fs-lyrcol {
+    margin-bottom: clamp(0px, 36vh - 126px, 28cqh);
+  }
+  .fs.fs-editorial[data-lyric-theme='ticket'] .fs-stub {
+    margin: -10px -10px -10px auto;
+    padding: 0 13px;
+    align-self: stretch;
+    justify-content: center;
+    flex-direction: column;
+    height: auto;
+    border-left: 1px dashed #0005;
+    border-top: 0;
+    gap: 5px;
+    border-radius: 0 10px 10px 0;
+  }
+  .fs-stub div {
+    display: none;
+  }
+  .fs-stub b {
+    font-size: 19px;
+  }
+  .fs[data-lyric-theme='swiss'] .fs-scene {
+    background: linear-gradient(
+      90deg,
+      var(--stage-paper) calc(100% - 8px),
+      var(--stage-signal) 0
+    );
+  }
+  .fs[data-lyric-theme='swiss'] .fs-titleblock {
+    display: block;
+  }
+  .fs[data-lyric-theme='swiss'] .fs-topright {
+    color: var(--ink);
+  }
+  .fs.fs-poster .fs-main .fs-artwork {
+    grid-column: 1;
+    grid-row: 1;
+    justify-self: center;
+    justify-content: center;
+    width: fit-content;
+  }
+  .fs.fs-poster .fs-main .fs-coverwrap {
+    width: min(52vw, 41cqh);
+  }
+  .fs.fs-poster .fs-main .fs-titleblock {
+    display: none;
+  }
+  .fs.fs-poster .fs-main .fs-poster-info {
+    grid-column: 1;
+    grid-row: 2;
+    padding: 0;
+    margin: 0;
+    max-height: 100%;
+    text-align: center;
+  }
+  .fs.fs-poster .fs-poster-info > div {
+    justify-content: center;
+  }
+  .fs.fs-poster .fs-poster-info h4 {
+    font-size: clamp(19px, min(6vw, 7cqh), 38px);
+    margin: 1cqh 0;
+  }
+  .fs-poster-actions {
+    margin-top: 1cqh;
+  }
+  .fs.fs-poster .fs-reflect {
+    display: none;
+  }
+}
+@media (max-width: 480px) {
+  .fs-stub span {
+    display: none;
+  }
+  .fs.fs-editorial .fs-main .fs-artwork {
+    gap: 10px;
+  }
+}

@@ -1119,7 +1119,11 @@ const compactLibrary = computed(() =>
     <PlayerTitlebar />
     <div
       class="win-body relative z-[3] grid min-h-[0] flex-1 grid-cols-[228px_minmax(0,1fr)_296px]"
-      :class="{ 'library-layout': compactLibrary, 'mv-layout': page === 'mv' }"
+      :class="{
+        'library-layout': compactLibrary,
+        'downloads-layout': page === 'downloads',
+        'mv-layout': page === 'mv',
+      }"
     >
       <PlayerSidebar />
       <main

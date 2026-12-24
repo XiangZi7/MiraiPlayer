@@ -262,6 +262,33 @@ export async function loadCachedCatalogLyrics(
   return lines.length ? lines : (cached?.lines ?? [])
 }
 
+// 仅识别整份歌词里的明确纯音乐声明，不凭空响应或歌名推断。
+export function instrumentalLyrics(lines: readonly LyricLine[]): boolean {
+  return (
+    lines.length === 1 &&
+    /^(?:纯音乐(?:，?请欣赏)?|纯音乐，?没有填词的歌曲|instrumental)[。.!！]?$/i.test(
+      lines[0]!.o.replace(/\s+/g, '').replace(/,/g, '，')
+    )
+  )
+}
+
+// 本地 LRC 允许同一时刻的第二行或竖线后的文字作为译文。
+export function parseLocalLrc(source: string): LyricLine[] {
+  const lyrics = new Map<number, LyricLine>()
+  for (const row of source.split(/\r?\n/)) {
+    for (const [ms, text] of parseLrc(row)) {
+      const [original, translation] = text.split(/[|｜]/, 2)
+      const o = original?.trim()
+      if (!o) continue
+      const existing = lyrics.get(ms)
+      if (!existing)
+        lyrics.set(ms, { t: ms / 1000, o, tr: translation?.trim() || '' })
+      else if (!existing.tr && existing.o !== o) existing.tr = o
+    }
+  }
+  return [...lyrics.values()].sort((a, b) => a.t - b.t)
+}
+
 // 读取同一句的多个 LRC 时间戳，忽略没有时间的元数据和空行。
 function parseLrc(lrc: string): Map<number, string> {
   const lines = new Map<number, string>()

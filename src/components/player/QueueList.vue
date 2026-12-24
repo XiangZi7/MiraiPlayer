@@ -345,6 +345,7 @@ function openMenu(
         :data-view-pos="viewPosition"
         draggable="true"
         role="button"
+        aria-keyshortcuts="Shift+F10 ContextMenu"
         tabindex="0"
         @click="controller()?.selectQueuePosition(position)"
         @contextmenu="openMenu($event, index, position)"
@@ -362,53 +363,19 @@ function openMenu(
         @dragend="end"
         @drop="drop($event, position)"
       >
-        <span
-          class="qdrag grid w-[13px] flex-none cursor-grab place-items-center opacity-[.35]"
-          aria-hidden="true"
-          ><svg
-            viewBox="0 0 24 24"
-            fill="currentColor"
-          >
-            <circle
-              cx="9"
-              cy="6"
-              r="1.6"
-            />
-            <circle
-              cx="15"
-              cy="6"
-              r="1.6"
-            />
-            <circle
-              cx="9"
-              cy="12"
-              r="1.6"
-            />
-            <circle
-              cx="15"
-              cy="12"
-              r="1.6"
-            />
-            <circle
-              cx="9"
-              cy="18"
-              r="1.6"
-            />
-            <circle
-              cx="15"
-              cy="18"
-              r="1.6"
-            /></svg
-        ></span>
+        <!-- 封面像左侧歌单一样提示可拖动，禁用图片的原生拖拽，让整行接收排序事件。 -->
         <CoverThumbnail
+          class="size-[34px] flex-none cursor-grab rounded-[9px] object-cover active:cursor-grabbing"
+          draggable="false"
           :size="40"
           loading="lazy"
           :src="tracks[index]!.cover"
           alt=""
-        /><span class="qt"
-          ><b>{{ tracks[index]!.title }}</b
-          ><span>{{ tracks[index]!.artist }}</span></span
-        >
+        />
+        <span class="qt">
+          <b>{{ tracks[index]!.title }}</b>
+          <span>{{ tracks[index]!.artist }}</span>
+        </span>
         <BaseButton
           class="qnext grid h-[26px] w-[26px] flex-none cursor-pointer place-items-center rounded-[8px] border-none bg-transparent p-0 text-inherit opacity-[.6] focus-visible:outline focus-visible:outline-white/70"
           :data-queue-more="index"

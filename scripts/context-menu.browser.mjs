@@ -71,7 +71,11 @@ async function respond({ requestId, request }) {
       playlistReads++
       const pageNum = Number(url.searchParams.get('pageNum') || 1)
       const start = (pageNum - 1) * playlist.pageSize
-      body = { ...playlist, pageNum, total: playlistTracks.length, tracks: playlistTracks.slice(start, start + playlist.pageSize) }
+      const covers = ['pop-radio', 'pop-stage', 'pop-boombox', 'pop-library']
+      body = { ...playlist, pageNum, total: playlistTracks.length,
+        tracks: playlistTracks.slice(start, start + playlist.pageSize).map((track, offset) => ({
+          ...track, coverUrl: origin + '/images/' + covers[(start + offset) % covers.length] + '.webp',
+        })) }
     }
     if (path.endsWith('/platforms/mv')) {
       capabilityCount++
@@ -279,11 +283,29 @@ async function assertQueueClosed(trigger) {
     ${dockQueueTrigger}.getAttribute('aria-expanded') === 'false'`)
 }
 
+// 封面占第一列，抓手光标提示整行拖动，图片自身不能发起文件拖拽。
+async function assertQueueCovers(panel) {
+  await wait('队列封面与歌名之间不再占用额外手柄列', `(() => {
+    const rows = [...${panel}.querySelectorAll('.qrow')]
+    return rows.length > 0 && rows.every(row => {
+      const image = row.querySelector('img')
+      if (!image || image.draggable || !row.draggable || row.firstElementChild !== image || row.querySelector('.qdrag')) return false
+      const cover = image.getBoundingClientRect()
+      const box = row.getBoundingClientRect()
+      return getComputedStyle(image).cursor === 'grab' && Math.abs(cover.left - box.left - 8) < 1 &&
+        Math.abs(row.querySelector('.qt').getBoundingClientRect().left - cover.right - 10) < 1
+    })
+  })()`)
+}
+
 // 在两种材质下用真实键鼠逐层关闭菜单、队列和舞台，再尝试连续切换入口。
 async function assertStageQueue(glass) {
   await pointer(stageTrigger)
   await pointer(topQueueTrigger)
   await assertQueueOpen()
+  await assertQueueCovers(fullscreenQueue)
+  assert.equal(await evaluate('!!document.querySelector(\'[data-fs] button[aria-label^="歌曲输出设备"]\')'), false)
+  await screenshot('fullscreen-covers-' + glass)
   const material = await evaluate('getComputedStyle(' + fullscreenQueue + ').backdropFilter')
   await setQueueSearch(fullscreenQueue, titles[0])
   await wait('按歌名显示一条匹配曲目', `${fullscreenRows}.length === 1 && ${fullscreenRows}[0].textContent.includes(${JSON.stringify(titles[0])})`)
@@ -594,12 +616,13 @@ async function checkNarrowQueue(panel, bottom) {
 async function checkFilteredDrop(side) {
   await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false })
   await assertQueueMatches(side, guestPositions)
+  await assertQueueCovers(side)
   await evaluate(`(() => {
     const rows = ${side}.querySelectorAll('.qrow')
     const source = rows[2], target = rows[0]
     const transfer = new DataTransfer()
     const options = { bubbles: true, cancelable: true, dataTransfer: transfer, clientY: target.getBoundingClientRect().top + 1 }
-    source.dispatchEvent(new DragEvent('dragstart', options))
+    source.querySelector('img').dispatchEvent(new DragEvent('dragstart', options))
     target.dispatchEvent(new DragEvent('dragover', options))
     target.dispatchEvent(new DragEvent('drop', options))
     source.dispatchEvent(new DragEvent('dragend', options))
@@ -1005,6 +1028,8 @@ try {
     await pointer(select('[data-bottom-queue-toggle]'))
     const rows = '[...document.querySelectorAll(".main-queue .qrow")]'
     await wait('播放后队列包含原歌曲', rows + '.length === 4')
+    await assertQueueCovers(select('.main-queue'))
+    await screenshot('main-covers-frosted')
     await assertQueueMore(rows, select('.main-queue header h3'), 'frosted')
     await pointer(rows + '[1]', 'right')
     await wait('传送后的操作菜单聚焦且外围队列仍打开', active + ' === "play" && ' + rows + '.length === 4')

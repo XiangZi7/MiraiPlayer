@@ -82,10 +82,14 @@ async function evaluate(expression) {
   return output.result.value
 }
 
-// 等待浏览器完成媒体、界面或设备切换，不使用固定延迟模拟实际状态。
+// 等待媒体、界面或设备切换，页面重载销毁旧执行上下文时在新页面重试断言。
 async function wait(label, expression) {
   for (let attempt = 0; attempt < 180; attempt++) {
-    if (await evaluate(expression)) return
+    try {
+      if (await evaluate(expression)) return
+    } catch (error) {
+      if (!/Inspected target navigated or closed|Execution context was destroyed|Cannot find context/.test(error.message)) throw error
+    }
     await delay(60)
   }
   throw new Error(`${label} · ${await evaluate('location.href')}\n${await evaluate('document.body.innerText.slice(0, 1300)')}\n${failures.join('\n')}`)
@@ -134,6 +138,7 @@ try {
   const profile = await mkdtemp(resolve('.tmp/audio-output-browser-'))
   browser = spawn(process.env.MIRAI_TEST_BROWSER || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', [
     '--headless=new', '--no-first-run', '--disable-gpu', '--disable-background-networking', '--remote-debugging-pipe',
+    '--disable-features=AutofillAiWalletPrivatePasses,AutofillAmbientAutofill',
     '--user-data-dir=' + profile, 'about:blank',
   ], { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] })
   const closed = once(browser, 'close')
@@ -215,11 +220,12 @@ try {
     const stageExit = `document.querySelector('[data-fs] [data-stage-toggle]')`
     const stageOutput = output('[data-fs]')
     await click(stage)
-    await wait('全屏播放入口显示同一已选设备', `${stageOutput}?.getBoundingClientRect().width > 0 && ${stageOutput}.ariaLabel.includes('测试耳机')`)
-    await click(stageOutput)
-    await click(menuItem('Chromium 测试耳机'))
+    await wait('全屏底栏只保留队列与音量控制，沿用当前输出', `${stageExit}?.getBoundingClientRect().width > 0 &&
+      !${stageOutput} && !${activeMenu} && document.querySelector('.fs-dock [data-fsq-toggle] + .fs-vol [data-volbtn]') &&
+      ${audio}.sinkId === 'device-headphones' && window.outputFixture.graph?.sinkId === 'device-headphones'`)
     await click(stageExit)
-    await wait('关闭全屏输出菜单后返回底栏', `${stageOutput}?.getBoundingClientRect().width === 0 && !${activeMenu}`)
+    await wait('离开全屏后底栏和右侧面板仍显示已选设备', `!document.querySelector('[data-player].fs-open') &&
+      ${bottomOutput}?.ariaLabel.includes('测试耳机') && ${output('.win-body > .right')}?.ariaLabel.includes('测试耳机')`)
 
     await click(next)
     await wait('原声直链更换媒体后保持已选输出', `${audio}?.src.includes('direct-second.wav') && ${audio}.currentTime > 0 && !${audio}.crossOrigin && ${audio}.sinkId === 'device-headphones'`)

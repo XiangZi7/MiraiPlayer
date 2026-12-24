@@ -3,7 +3,9 @@ import { fullscreenTitleClass } from '@/services/player/fullscreen-title'
 import { parseEqualizerGains } from '@/services/player/equalizer'
 import { createCatalogAudio } from '@/services/player/catalog-audio'
 import {
+  instrumentalLyrics,
   loadCachedCatalogLyrics,
+  parseLocalLrc,
   readOnlyCatalogLyrics,
 } from '@/services/player/catalog-lyrics'
 import { createPrivateFm } from '@/services/player/private-fm'
@@ -275,10 +277,26 @@ export function mountSourcePlayer(root, options = {}) {
     renderClock()
   }
 
+  // 本地与平台歌词共用同一时间轴，切换内容时同时更新逐字和罗马音状态。
+  function setLyrics(lines) {
+    catalogLyrics = lines.length ? lines : null
+    hasTimedLyrics = lines.some(
+      line => line.words || line.trWords || line.romanizedWords
+    )
+    state.hasRomanization = lines.some(line => line.romanized)
+    state.lyricsStatus = !lines.length
+      ? 'missing'
+      : instrumentalLyrics(lines)
+        ? 'instrumental'
+        : 'ready'
+    render()
+  }
+
   // 先读取当前曲目的持久歌词缓存，未命中时请求平台，切歌后忽略上一请求结果。
   async function loadCatalogLyrics(track) {
     const request = new AbortController()
     lyricRequest = request
+    state.lyricsStatus = 'loading'
     try {
       const lines = await loadCachedCatalogLyrics(
         apiBaseUrl,
@@ -286,17 +304,42 @@ export function mountSourcePlayer(root, options = {}) {
         request.signal,
         signal => getCatalogLyrics(track.platform, track.id, signal)
       )
-      if (request.signal.aborted) return
-      if (lines.length) {
-        catalogLyrics = lines
-        hasTimedLyrics = lines.some(
-          line => line.words || line.trWords || line.romanizedWords
-        )
-        state.hasRomanization = lines.some(line => line.romanized)
-        render()
-      }
+      if (!request.signal.aborted) setLyrics(lines)
     } catch {
-      // 歌词不可用时仍可正常听歌。
+      if (!request.signal.aborted) state.lyricsStatus = 'error'
+    } finally {
+      if (lyricRequest === request) lyricRequest = undefined
+    }
+  }
+
+  // 缺词或网络失败时单独重试，连续点击复用已在途的请求。
+  function retryStageLyrics() {
+    const source = TRACKS[state.idx]?.catalog
+    if (source && !lyricRequest && !catalogLyrics)
+      void loadCatalogLyrics(source)
+  }
+
+  // 读取用户为当前歌曲选择的本地歌词，切歌和销毁时与平台请求一起取消。
+  async function importStageLyrics(file) {
+    if (!TRACKS[state.idx] || lyricRequest || catalogLyrics) return
+    if (file.size > 1024 * 1024) {
+      notify('请选择 1 MB 以内的 LRC 文件', 'error')
+      return
+    }
+    const request = new AbortController()
+    const prior = state.lyricsStatus
+    lyricRequest = request
+    state.lyricsStatus = 'loading'
+    try {
+      const text = await file.text()
+      if (request.signal.aborted) return
+      const lines = parseLocalLrc(text)
+      if (!lines.length) throw new Error()
+      setLyrics(lines)
+    } catch {
+      if (request.signal.aborted) return
+      state.lyricsStatus = prior
+      notify('无法读取歌词，请选择有时间标记的 UTF-8 LRC 文件', 'error')
     } finally {
       if (lyricRequest === request) lyricRequest = undefined
     }
@@ -1677,6 +1720,7 @@ export function mountSourcePlayer(root, options = {}) {
     lyricRequest = undefined
     catalogLyrics = null
     hasTimedLyrics = false
+    state.lyricsStatus = 'missing'
     state.hasRomanization = false
     state.resumeTime = 0
     state.idx = i
@@ -2690,6 +2734,9 @@ export function mountSourcePlayer(root, options = {}) {
     reloadPlayback,
     setOutputDevice: audio.setOutputDevice,
     alignStageLyrics,
+    retryStageLyrics,
+    importStageLyrics,
+    currentDuration,
     openStage,
     closeStage,
     playTracks,

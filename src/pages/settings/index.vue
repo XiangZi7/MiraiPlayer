@@ -74,50 +74,41 @@ const sections: {
   icon: string
   // 分类图标的平涂底色，七个分组沿用原有色板。
   chip: string
-  // 中文界面标题旁的英文副题。
-  caption: string
 }[] = [
   {
     key: 'general',
     icon: 'M4 7h16M4 17h16M8 4v6m8 4v6',
     chip: 'var(--pop-blue)',
-    caption: 'General',
   },
   {
     key: 'audio',
     icon: 'M5 9H2v6h3l5 4V5L5 9zm9-1a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14',
     chip: 'var(--pop-pink)',
-    caption: 'Audio',
   },
   {
     key: 'storage',
     icon: 'M3 7h18v13H3zM3 7V4h7l2 3M12 10v7m-3-3 3 3 3-3',
     chip: 'var(--pop-yellow)',
-    caption: 'Storage',
   },
   {
     key: 'appearance',
     icon: 'M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 0-4h-1a1.5 1.5 0 0 1 0-3h3a6 6 0 0 0 0-12zM7 9h.01M10 6h.01M15 6h.01M7 13h.01',
     chip: 'var(--pop-violet)',
-    caption: 'Appearance',
   },
   {
     key: 'desktop',
     icon: 'M3 4h18v12H3zM8 21h8m-4-5v5',
     chip: 'var(--pop-mint)',
-    caption: 'Desktop',
   },
   {
     key: 'shortcuts',
     icon: 'M3 5h18v14H3zM6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M7 16h10',
     chip: 'var(--pop-coral)',
-    caption: 'Keys',
   },
   {
     key: 'about',
     icon: 'M12 8h.01M11 12h1v5m9-5a9 9 0 1 1-18 0 9 9 0 0 1 18 0',
     chip: 'var(--pop-blue)',
-    caption: 'About',
   },
 ]
 
@@ -150,18 +141,12 @@ const state = reactive({
 })
 const { ready, saving, track } = toRefs(state)
 const section = computed(() => state.history[state.historyIndex]!)
-const heading = computed(() =>
-  sections.find(item => item.key === section.value)!
-)
-// 未解锁时保留原分类和前进后退历史，标题只介绍可用的缓存功能。
+// 未解锁时保留分类和前进后退历史，导航与内容区只标注可用的缓存功能。
 function groupName(key: SettingsSection): string {
   return key === 'storage' && !downloadAccess.allowed ? 'cache' : key
 }
 const sectionTitle = computed(() =>
   t(`settings.groups.${groupName(section.value)}.title`)
-)
-const sectionDescription = computed(() =>
-  t(`settings.groups.${groupName(section.value)}.description`)
 )
 const canBack = computed(() => state.historyIndex > 0)
 const canForward = computed(() => state.historyIndex < state.history.length - 1)
@@ -628,55 +613,7 @@ onUnmounted(() => {
         class="main settings-main flex min-h-0 min-w-0 flex-1 flex-col p-0"
         :aria-busy="!ready"
       >
-        <!-- 标题与表单各自淡入，滚动时保留当前分类及底部操作。 -->
-        <div class="settings-head relative shrink-0 overflow-hidden">
-          <span
-            class="settings-head-dots pop-halftone"
-            aria-hidden="true"
-          />
-          <Transition
-            name="settings-section"
-            mode="out-in"
-          >
-            <div
-              :key="section"
-              class="relative"
-              :data-heading="section"
-            >
-              <h2
-                class="m-0 flex items-center gap-2 font-extrabold"
-                :aria-label="sectionTitle"
-              >
-                {{ t(`settings.groups.${groupName(section)}.label`) }}
-                <span
-                  v-if="playerState.settings.language === 'zh-CN'"
-                  class="settings-caption"
-                  lang="en"
-                  aria-hidden="true"
-                  >{{ heading.caption }}</span
-                >
-              </h2>
-              <p class="m-0 mt-1 text-xs leading-[18px] text-white/65">
-                {{ sectionDescription }}
-              </p>
-            </div>
-          </Transition>
-          <span
-            class="settings-head-star pop-sticker"
-            aria-hidden="true"
-          >
-            <svg viewBox="0 0 24 24">
-              <path
-                class="sticker-halo"
-                d="M12 1.8l3.1 6.6 7.2.8-5.3 4.9 1.4 7.1L12 17.7l-6.4 3.5 1.4-7.1-5.3-4.9 7.2-.8z"
-              />
-              <path
-                class="sticker-star"
-                d="M12 1.8l3.1 6.6 7.2.8-5.3 4.9 1.4 7.1L12 17.7l-6.4 3.5 1.4-7.1-5.3-4.9 7.2-.8z"
-              />
-            </svg>
-          </span>
-        </div>
+        <!-- 分类由侧栏标识，滚动区保留当前分类的无障碍名称。 -->
         <div
           ref="content"
           class="panel-scroll relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
@@ -782,56 +719,8 @@ onUnmounted(() => {
   height: 14px;
   opacity: 1;
 }
-/* 与音乐库和功能页共用半调点阵及星形贴纸，说明文字始终避开装饰。 */
-.settings-head {
-  padding: 14px calc(var(--gutter) + 34px) 12px var(--gutter);
-}
-.settings-head h2 {
-  font-size: clamp(21px, 2.8vw, 26px);
-  line-height: 1.25;
-}
-.settings-caption {
-  margin-left: 3px;
-  font: italic 400 0.94em/1 var(--serif);
-  color: rgb(255 255 255 / 72%);
-}
-[data-heading='audio'] .settings-caption,
-[data-heading='shortcuts'] .settings-caption {
-  font: 500 0.62em/1 var(--font-mono);
-  text-transform: uppercase;
-  letter-spacing: 0.17em;
-}
-.settings-head-dots {
-  position: absolute;
-  inset: 0;
-  --pop-halftone-color: rgb(255 255 255 / 11%);
-  mask-image: linear-gradient(90deg, transparent 45%, #000 95%);
-}
-.settings-head-star {
-  position: absolute;
-  top: 17px;
-  right: var(--gutter);
-  width: 22px;
-  height: 22px;
-  flex: none;
-}
-.settings-head-star svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-.settings-head-star .sticker-halo {
-  fill: #fff;
-}
-.settings-head-star .sticker-star {
-  fill: var(--pop-yellow);
-  stroke: var(--pop-ink);
-  stroke-width: 1.4;
-  transform: scale(0.76);
-  transform-origin: center;
-}
 .settings-body {
-  padding: 2px calc(var(--gutter) - 8px) 18px var(--gutter);
+  padding: 16px calc(var(--gutter) - 8px) 18px var(--gutter);
 }
 /* 各分类共享分隔线和行距，内嵌表单及弹窗保留原有尺寸。 */
 .settings-body :deep([data-panel='settings']) {
@@ -897,11 +786,6 @@ onUnmounted(() => {
 .settings-window :deep(:is(button, input, a):focus-visible) {
   outline: 2px solid white;
   outline-offset: 2px;
-}
-@media (max-height: 640px), (max-width: 760px) {
-  .settings-head {
-    padding-block: 12px;
-  }
 }
 @media (max-width: 760px) {
   .settings-window {

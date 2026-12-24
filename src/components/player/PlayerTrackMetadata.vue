@@ -86,15 +86,17 @@ function openDetail(
     :title="albumLink && '查看专辑：' + albumLink.name"
     @click="albumLink && openDetail($event, 'album', albumLink.route.fullPath)"
   >
-    <CoverThumbnail
-      loading="lazy"
-      class="dock-cover size-full rounded-[inherit] object-cover"
-      data-cover
-      :src="current?.cover || emptyTrack.cover"
-      :size="44"
-      alt="专辑封面"
-      @error="emit('cover-error')"
-    />
+    <slot name="cover">
+      <CoverThumbnail
+        loading="lazy"
+        class="dock-cover size-full rounded-[inherit] object-cover"
+        data-cover
+        :src="current?.cover || emptyTrack.cover"
+        :size="44"
+        alt="专辑封面"
+        @error="emit('cover-error')"
+      />
+    </slot>
   </component>
   <div
     :class="

@@ -3,7 +3,7 @@ import { computed, inject, reactive, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Icon } from '@iconify/vue/offline'
 import { uiIcons } from '@/components/ui/icon-data'
-import PlayerTabs from '@/components/player/PlayerTabs.vue'
+import BaseChoiceMenu from '@/components/ui/BaseChoiceMenu.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import { usePlayer } from '@/composables/usePlayer'
@@ -112,12 +112,23 @@ function handleEscape(event: KeyboardEvent): void {
   event.stopPropagation()
   clearSearch()
 }
-const sortOptions = computed(() => [
-  { label: t('recent.default'), value: props.listKey + ':def' },
-  { label: t('recent.songTitle'), value: props.listKey + ':title' },
-  { label: t('nav.artist'), value: props.listKey + ':artist' },
-  { label: t('table.duration'), value: props.listKey + ':dur' },
-])
+const sortOptions = computed(
+  () =>
+    [
+      { label: t('playlist.defaultSort'), value: 'def' },
+      { label: t('recent.songTitle'), value: 'title' },
+      { label: t('nav.artist'), value: 'artist' },
+      { label: t('table.duration'), value: 'dur' },
+    ] as const
+)
+
+// 在当前歌单切换顺序，沿用曲目列表的排序与分页状态。
+function selectSort(value: string): void {
+  const option = sortOptions.value.find(item => item.value === value)
+  if (!option) return
+  state.sorts[props.listKey] = option.value
+  state.pg[props.listKey] = 1
+}
 
 // 远端封面失效时在原位置使用曲库缺省图，保留信息区尺寸。
 function useFallbackCover(event: Event): void {
@@ -153,13 +164,13 @@ watch(
 <template>
   <div class="playlist-layout">
     <header
-      :key="title + '|' + (cover || '')"
-      class="pl-head flex items-center gap-4.5"
+      class="pl-head relative grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4.5 gap-y-2.5 pt-1 pb-3"
       :class="{ 'pl-head-in': state.settings.motion }"
     >
       <!-- 页头氛围光：只取封面主色在页头带晕开一层柔光，换单时随封面交叉淡变，不进列表区。 -->
       <span
         v-if="head.accent"
+        :key="'glow-' + head.accent"
         class="pl-head-glow"
         :style="{ '--pl-accent': head.accent }"
         aria-hidden="true"
@@ -175,6 +186,7 @@ watch(
         aria-hidden="true"
       />
       <img
+        :key="'cover-' + cover"
         :src="cover || defaultCover"
         alt=""
         width="148"
@@ -183,11 +195,17 @@ watch(
         data-pl-cover
         @error="useFallbackCover"
       />
-      <div class="pl-info min-w-0">
-        <div
-          class="pl-kicker flex items-center gap-2 font-mono text-[11px] font-bold tracking-[.08em] opacity-75"
-        >
-          <slot name="kicker">{{ t('playlist.kicker') }}</slot>
+      <div
+        :key="'title-' + title"
+        class="pl-info min-w-0"
+      >
+        <div class="flex flex-wrap items-center gap-2 text-xs text-white/70">
+          <div
+            class="pl-kicker flex items-center gap-2 font-mono text-[11px] font-bold tracking-[.08em]"
+          >
+            <slot name="kicker">{{ t('playlist.kicker') }}</slot>
+          </div>
+          <slot name="sync-status" />
         </div>
         <h3
           data-pl-name
@@ -202,105 +220,98 @@ watch(
         >
           {{ description }}
         </p>
-        <div
-          class="pl-actions mt-[14px] flex flex-wrap items-center gap-x-3 gap-y-2"
+      </div>
+      <div
+        class="pl-actions flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2.5"
+      >
+        <BaseButton
+          class="banner-play inline-flex min-h-[38px] items-center gap-2 rounded-full border-none p-[9px_18px] text-[13px] font-extrabold"
+          icon="play"
+          :disabled="!canPlayMatches"
+          @click="emit('play', matches, !!keyword)"
         >
+          {{ t(keyword ? 'playlist.playResults' : 'playlist.playAll') }}
+        </BaseButton>
+        <span
+          data-pl-meta
+          aria-live="polite"
+          aria-atomic="true"
+          >{{
+            keyword ? t('playlist.matchCount', { count: matches.length }) : meta
+          }}</span
+        >
+        <!-- 次要操作整组换行，窄窗下仍保持相同的按钮尺寸和焦点顺序。 -->
+        <div class="pl-tools flex items-center gap-2">
           <BaseButton
-            class="banner-play inline-flex min-h-[38px] items-center gap-2 rounded-full border-none p-[9px_18px] text-[13px] font-extrabold"
-            icon="play"
-            :disabled="!canPlayMatches"
-            @click="emit('play', matches, !!keyword)"
+            :disabled="!playable"
+            icon="shuffle"
+            :aria-label="t('playlist.shuffle')"
+            :data-tooltip="t('playlist.shuffleHint')"
+            @click="emit('shuffle')"
+          />
+          <BaseButton
+            v-if="canOpenComments"
+            data-playlist-comments-trigger
+            aria-haspopup="dialog"
+            :aria-label="t('playlist.comments')"
+            :data-tooltip="t('playlist.comments')"
+            :aria-expanded="commentsOpen"
+            :aria-controls="
+              commentsOpen ? 'playlist-comments-panel' : undefined
+            "
+            icon="message-square-text"
+            @click="toggleComments"
+          />
+          <slot name="actions" />
+        </div>
+        <!-- 排序和搜索与播放操作共用一行，窄栏里整组换行。 -->
+        <div
+          v-if="showListTools && indices.length"
+          class="pl-list-tools flex items-center justify-end gap-2"
+        >
+          <BaseChoiceMenu
+            trigger-icon="arrow-up-down"
+            :label="t('playlist.sort')"
+            :options="sortOptions"
+            :value="state.sorts[listKey] ?? 'def'"
+            :motion="state.settings.motion"
+            @select="selectSort"
+          />
+          <!-- 歌单内搜索直接筛选本页已加载的完整曲目，清空后恢复原有排序。 -->
+          <div
+            class="search-box playlist-filter"
+            role="search"
+            :aria-label="t('playlist.search')"
           >
-            {{ t(keyword ? 'playlist.playResults' : 'playlist.playAll') }}
-          </BaseButton>
-          <span data-pl-meta>{{ meta }}</span>
-          <!-- 次要操作整组换行，窄窗下仍保持相同的按钮尺寸和焦点顺序。 -->
-          <div class="pl-tools flex items-center gap-2">
-            <BaseButton
-              :disabled="!playable"
-              icon="shuffle"
-              :aria-label="t('playlist.shuffle')"
-              :data-tooltip="t('playlist.shuffleHint')"
-              @click="emit('shuffle')"
+            <Icon
+              :icon="uiIcons.search"
+              aria-hidden="true"
             />
-            <BaseButton
-              v-if="canOpenComments"
-              data-playlist-comments-trigger
-              aria-haspopup="dialog"
-              :aria-label="t('playlist.comments')"
-              :data-tooltip="t('playlist.comments')"
-              :aria-expanded="commentsOpen"
-              :aria-controls="
-                commentsOpen ? 'playlist-comments-panel' : undefined
-              "
-              icon="message-square-text"
-              @click="toggleComments"
+            <input
+              ref="filterInput"
+              v-model="search.query"
+              type="search"
+              :placeholder="t('playlist.searchHint')"
+              :aria-label="t('playlist.searchLabel')"
+              autocomplete="off"
+              @keydown.esc="handleEscape"
             />
-            <slot name="actions" />
+            <Transition
+              name="filter-clear"
+              :css="state.settings.motion"
+            >
+              <BaseButton
+                v-if="search.query"
+                class="filter-clear"
+                icon="x"
+                :aria-label="t('playlist.clear')"
+                @click="clearSearch"
+              />
+            </Transition>
           </div>
-          <slot name="sync-status" />
-          <span
-            :class="{ 'sr-only': !keyword }"
-            aria-live="polite"
-            aria-atomic="true"
-            >{{
-              keyword ? t('playlist.matchCount', { count: matches.length }) : ''
-            }}</span
-          >
         </div>
       </div>
     </header>
-    <template v-if="showListTools">
-      <div
-        class="sortbar m-[16px_2px_2px] flex flex-wrap items-center gap-[9px]"
-      >
-        <span
-          class="sort-lab text-[11px] font-extrabold tracking-[.08em] opacity-[.65]"
-          >{{ t('playlist.sortLabel') }}</span
-        >
-        <PlayerTabs
-          kind="segment"
-          class="sort-seg inline-flex gap-[3px] rounded-full p-[3px]"
-          role="group"
-          :aria-label="t('playlist.sort')"
-          hook="data-sort"
-          :options="sortOptions"
-        />
-        <!-- 歌单内搜索直接筛选本页已加载的完整曲目，清空后恢复原有排序。 -->
-        <div
-          v-if="indices.length"
-          class="search-box playlist-filter"
-          role="search"
-          :aria-label="t('playlist.search')"
-        >
-          <Icon
-            :icon="uiIcons.search"
-            aria-hidden="true"
-          />
-          <input
-            ref="filterInput"
-            v-model="search.query"
-            type="search"
-            :placeholder="t('playlist.searchHint')"
-            :aria-label="t('playlist.searchLabel')"
-            autocomplete="off"
-            @keydown.esc="handleEscape"
-          />
-          <Transition
-            name="filter-clear"
-            :css="state.settings.motion"
-          >
-            <BaseButton
-              v-if="search.query"
-              class="filter-clear"
-              icon="x"
-              :aria-label="t('playlist.clear')"
-              @click="clearSearch"
-            />
-          </Transition>
-        </div>
-      </div>
-    </template>
     <div
       v-if="showListTools && keyword && !matches.length"
       class="grid min-h-40 place-content-center justify-items-center gap-3"
@@ -320,15 +331,14 @@ watch(
 </template>
 
 <style scoped>
-.pl-head {
-  position: relative;
-  padding-block: 4px 8px;
+.playlist-layout {
+  container-type: inline-size;
 }
 /* 页头氛围光：封面主色径向晕开，只铺页头带左侧封面周围，向右向下渐隐，不进列表区。 */
 .pl-head-glow {
   position: absolute;
-  /* 与主内容区 22px 横向内边距齐平，避免窄窗多出横向滚动条。 */
-  inset: -18px -22px;
+  /* 顶部和左右铺到主栏边缘，底边随页头自然收口，不侵入工具栏间距。 */
+  inset: -18px -22px 0;
   background: radial-gradient(
     ellipse 680px 280px at 110px 50%,
     rgba(var(--pl-accent, 255, 255, 255), 0.32),
@@ -339,7 +349,8 @@ watch(
 }
 /* 换歌单时页头整组淡入：新封面与文案 200ms 淡入上浮，只动 opacity/transform；关动效时不加此类。 */
 @media (prefers-reduced-motion: no-preference) {
-  .pl-head-in {
+  .pl-head-in > img,
+  .pl-head-in .pl-info {
     animation: pl-head-in 200ms ease-out both;
   }
   .pl-head-in .pl-head-glow {
@@ -367,13 +378,14 @@ watch(
 /* 半调点阵层：点色提到 20%，遮罩推迟到 36% 后才渐显——左侧文案区保持干净，右侧空区点田可感知。 */
 .pl-head-dots {
   position: absolute;
-  inset: -6px -12px;
+  inset: -6px -12px 0;
   --pop-halftone-color: rgb(255 255 255 / 20%);
   mask-image: linear-gradient(90deg, transparent 36%, #000 76%);
   -webkit-mask-image: linear-gradient(90deg, transparent 36%, #000 76%);
 }
 /* 歌单封面：与效果图一致的干净圆角大封面，不带贴纸白边与硬阴影，颜色交给封面本身。 */
 .pl-head > img {
+  grid-row: 1 / 3;
   flex: none;
   width: 148px;
   height: 148px;
@@ -408,14 +420,33 @@ watch(
 .banner-play:disabled {
   opacity: 0.45;
 }
+.pl-list-tools {
+  flex: 1 1 222px;
+  min-width: 0;
+}
+.pl-list-tools :deep(.choice-trigger),
+.playlist-filter {
+  backdrop-filter: blur(10px);
+}
+.liquid-win .pl-list-tools :deep(.choice-trigger),
+.liquid-win .playlist-filter {
+  backdrop-filter: blur(12px) saturate(1.35);
+}
+.pl-list-tools :deep(.choice-trigger) {
+  height: 36px;
+  padding-inline: 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 18px;
+}
 .playlist-filter {
   position: relative;
   display: flex;
   align-items: center;
   gap: 7px;
-  width: min(240px, 100%);
-  min-height: 34px;
-  margin-inline-start: auto;
+  min-width: 0;
+  flex: 0 1 206px;
+  min-height: 36px;
   padding: 0 30px 0 11px;
   border-radius: 999px;
   font-size: 12px;
@@ -423,8 +454,17 @@ watch(
 }
 .playlist-filter input {
   width: 100%;
+  min-width: 0;
   min-height: 32px;
   background: transparent;
+  font-size: 12px;
+}
+.playlist-filter input::placeholder {
+  color: rgb(255 255 255 / 65%);
+}
+.playlist-filter:has(input:focus-visible) {
+  outline: 2px solid rgb(255 255 255 / 80%);
+  outline-offset: 2px;
 }
 .playlist-filter input::-webkit-search-cancel-button {
   display: none;
@@ -457,12 +497,6 @@ watch(
   .filter-clear-enter-from,
   .filter-clear-leave-to {
     opacity: 0;
-  }
-}
-@media (max-width: 700px) {
-  .playlist-filter {
-    width: 100%;
-    margin-inline-start: 0;
   }
 }
 /* 随机、评论与页面传入的移除按钮共用同一组圆形操作。 */
@@ -512,18 +546,37 @@ watch(
 }
 /* 半调第二层：22px 蓝点与第一层错位，只在最右 40% 出现，给点田加一层色彩深度。 */
 .pl-head-dots-accent {
-  position: absolute;
-  inset: -6px -12px;
   --pop-halftone-color: rgb(126 172 255 / 15%);
   --pop-halftone-size: 22px;
   background-position: 7px 9px;
   mask-image: linear-gradient(90deg, transparent 60%, #000 92%);
   -webkit-mask-image: linear-gradient(90deg, transparent 60%, #000 92%);
 }
-@media (max-width: 880px) {
+/* 收窄时封面只跨标题，播放操作与搜索获得主栏的完整宽度。 */
+@container (max-width: 770px) {
+  .pl-head {
+    align-items: center;
+    column-gap: 14px;
+  }
   .pl-head > img {
-    width: 118px;
-    height: 118px;
+    grid-row: 1;
+    width: 96px;
+    height: 96px;
+    border-radius: 14px;
+  }
+  .pl-actions {
+    grid-column: 1 / -1;
+  }
+}
+@container (max-width: 535px) {
+  .pl-info h3 {
+    font-size: 21px;
+  }
+  .pl-list-tools {
+    flex-basis: 100%;
+  }
+  .playlist-filter {
+    flex-grow: 1;
   }
 }
 </style>

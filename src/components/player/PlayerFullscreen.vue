@@ -15,8 +15,21 @@ import {
   useResizeObserver,
   useEventListener,
   useLocalStorage,
+  usePreferredReducedMotion,
 } from '@vueuse/core'
-import { artworkColor } from '@/services/player/artwork-color'
+import { Icon } from '@iconify/vue/offline'
+import trainFront from '@iconify-icons/lucide/train-front'
+import disc from '@iconify-icons/lucide/disc-3'
+import loader from '@iconify-icons/lucide/loader-circle'
+import arrowUpRight from '@iconify-icons/lucide/arrow-up-right'
+import { formatTime } from '@/utils/format'
+import { metaSeed } from '@/utils/stable-seed'
+import { stagePalette } from '@/services/player/stage-palette'
+import { fullscreenTitleClass } from '@/services/player/fullscreen-title'
+import {
+  artworkColor,
+  type ArtworkColor,
+} from '@/services/player/artwork-color'
 import {
   blurredCoverSize,
   coverThumbnail,
@@ -28,8 +41,9 @@ import BaseButton from '@/components/ui/BaseButton.vue'
 import SlidingTabs from '@/components/ui/SlidingTabs.vue'
 import PlayerPlayButton from '@/components/player/PlayerPlayButton.vue'
 import PlayerTrackMetadata from '@/components/player/PlayerTrackMetadata.vue'
-import PlayerOutputMenu from '@/components/player/PlayerOutputMenu.vue'
 import FullscreenScenery from '@/components/player/FullscreenScenery.vue'
+import FullscreenRail from '@/components/player/FullscreenRail.vue'
+import FullscreenGeometry from '@/components/player/FullscreenGeometry.vue'
 import { isQueueNavigationKey } from '@/components/player/QueueList.vue'
 import QueuePanelContent from '@/components/player/QueuePanelContent.vue'
 import LocalWeather from '@/components/player/LocalWeather.vue'
@@ -65,6 +79,9 @@ const themes = [
   { value: 'ink', label: '手书' },
   { value: 'cinema', label: '字幕' },
   { value: 'chat', label: '对话' },
+  { value: 'book', label: '画册' },
+  { value: 'ticket', label: '车票' },
+  { value: 'swiss', label: '构成' },
 ] as const
 type LyricsTheme = (typeof themes)[number]['value']
 const savedTheme = useLocalStorage<string>(
@@ -86,6 +103,62 @@ const state = reactive({
     themes[0].value,
 })
 const { showTranslation, showRomanization, reading, theme } = toRefs(state)
+const current = computed(() => player.tracks[player.state.idx])
+const editorial = computed(() =>
+  ['book', 'ticket', 'swiss'].includes(theme.value)
+)
+const status = computed(() => player.state.lyricsStatus)
+const poster = computed(
+  () =>
+    !!current.value && status.value !== 'ready' && status.value !== 'loading'
+)
+// 同一首歌的海岸、条码与几何封面共用一个种子，换队列或调序不影响图案。
+const seed = computed(() =>
+  metaSeed([current.value?.title, current.value?.artist].join('\u0000'))
+)
+const album = computed(() =>
+  current.value?.album === '—' ? '' : current.value?.album || ''
+)
+const metadata = computed(() =>
+  [current.value?.artist, album.value].filter(Boolean).join(' · ')
+)
+const motionPreference = usePreferredReducedMotion()
+const duration = computed(() => player.controller()?.currentDuration() ?? 0)
+const progress = computed(() =>
+  duration.value && stage.value ? player.state.t / duration.value : NaN
+)
+const ticketTime = computed(() => formatTime(player.state.t).padStart(5, '0'))
+const lrcInput = useTemplateRef<HTMLInputElement>('lrcInput')
+
+// 以正在播放的真实队列位置为准，保留同一首歌在不同位置的序号。
+const trackNumber = computed(() => {
+  const { queue, queuePosition, idx } = player.state
+  const pos =
+    queue?.[queuePosition] === idx ? queuePosition : (queue?.indexOf(idx) ?? -1)
+  return pos < 0 ? '' : String(pos + 1).padStart(2, '0')
+})
+const sequence = computed(() =>
+  trackNumber.value
+    ? trackNumber.value + ' / ' + String(queueCount.value).padStart(2, '0')
+    : ''
+)
+// 末尾的演出或版本说明独立成行，原始曲名保留在悬停提示和底栏。
+const heading = computed(() => {
+  const title = current.value?.title || ''
+  const split = title.match(/^(.{6,}?)\s*([（(][^()（）]{2,55}[)）])$/u)
+  return {
+    main: split?.[1] || title,
+    version: split?.[2],
+    tier: fullscreenTitleClass(title),
+  }
+})
+// 在用户选定文件后立即清空文件框，允许修正后再次选择同一份歌词。
+function attachLyrics(event: Event): void {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (file) void player.controller()?.importStageLyrics(file)
+}
 const trackCover = computed(
   () => player.tracks[player.state.idx]?.cover || defaultCover
 )
@@ -107,7 +180,15 @@ const art = reactive({
   failedThumbnail: '',
   /** 加载失败的原图地址，当前歌曲改用占位图和舞台插画。 */
   failedOriginal: '',
+  /** 仅保留本首歌曲已完成取色的封面 RGB。 */
+  rgb: undefined as ArtworkColor | undefined,
 })
+const palette = computed(() =>
+  stagePalette(seed.value, noCover.value ? undefined : art.rgb)
+)
+const barcode = computed(() =>
+  Array.from({ length: 33 }, (_, i) => 1 + ((seed.value >>> (i % 26)) % 4))
+)
 const noCover = computed(
   () =>
     trackCover.value === defaultCover || art.failedOriginal === trackCover.value
@@ -139,7 +220,6 @@ function retryStageCover(event: Event): void {
 let switchRun = 0
 let switchAnimations: Animation[] = []
 let requested = { ...state }
-const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
 
 // 退出、切歌或关闭动效时释放本次过渡，旧 Promise 不得恢复旧布局。
 function stopLyricsSwitch(commit = false): void {
@@ -163,13 +243,15 @@ async function applyLyricsView(
       (animation.effect as KeyframeEffect)?.target?.matches('.fs-main')
     )
   const selector = scene
-    ? '.fs-main, .fs-giant, .fs-side, .fs-scenery'
+    ? '.fs-main, .fs-giant, .fs-side, .fs-scene'
     : '.fs-lyrics'
   const elements = [
     ...(fullscreen.value?.querySelectorAll<HTMLElement>(selector) ?? []),
   ]
   const animate =
-    player.state.stage && player.state.settings.motion && !reducedMotion.matches
+    player.state.stage &&
+    player.state.settings.motion &&
+    motionPreference.value !== 'reduce'
   // 先记录可见层的实际透明度，再取消旧动画，连续点击时从眼前的画面接续。
   const outgoing = elements
     .filter(el => el.getClientRects().length)
@@ -313,8 +395,8 @@ useEventListener(
 )
 
 // 非必要动效随系统偏好即时关闭，保留用户已请求的阅读方式。
-useEventListener(reducedMotion, 'change', () => {
-  if (reducedMotion.matches) stopLyricsSwitch(true)
+watch(motionPreference, value => {
+  if (value === 'reduce') stopLyricsSwitch(true)
 })
 watch(
   () => [player.state.stage, player.state.settings.motion, player.state.idx],
@@ -325,7 +407,7 @@ onBeforeUnmount(() => stopLyricsSwitch())
 // 字幕显示、阅读模式和窗口尺寸改变后，重新对齐当前句；浏览期间不抢滚动。
 function alignLyrics(): void {
   const viewport = lyrics.value
-  if (!player.state.stage || !viewport) return
+  if (!player.state.stage || !viewport?.clientHeight) return
   viewport.style.setProperty(
     '--lyric-space',
     `${Math.max(12, viewport.clientHeight / 2 - 32)}px`
@@ -340,6 +422,7 @@ watch(
     state.showRomanization,
     state.reading,
     state.theme,
+    status.value,
   ],
   alignLyrics,
   {
@@ -357,19 +440,26 @@ watch(
 useResizeObserver(() => (stage.value ? lyrics.value : null), alignLyrics)
 // 本地手书字体加载后行宽可能改变，重新居中当前唱句。
 useEventListener(document.fonts, 'loadingdone', () => {
-  if (state.theme === 'ink') alignLyrics()
+  if (state.theme === 'ink' || editorial.value) alignLyrics()
 })
 
 // 在线封面复用频谱的取色缓存；切歌、退出或图片无 CORS 时不沿用上一首颜色。
 watch(
-  () => [player.state.idx, player.state.stage] as const,
+  () =>
+    [
+      player.state.idx,
+      player.state.stage,
+      trackCover.value,
+      noCover.value,
+    ] as const,
   async ([index, visible], _previous, onCleanup) => {
+    art.rgb = undefined
     const surface = fullscreen.value
     if (!surface) return
     for (const key of ['--amb1', '--amb2', '--amb3'])
       surface.style.removeProperty(key)
     const track = player.tracks[index]
-    if (!visible || !track?.catalog) return
+    if (!visible || !track || noCover.value) return
     let current = true
     onCleanup(() => {
       current = false
@@ -378,6 +468,7 @@ watch(
     if (!current || !color || !player.state.stage || player.state.idx !== index)
       return
     const [r, g, b] = color
+    art.rgb = color
     const light = color.map(channel =>
       Math.round(channel + (255 - channel) * 0.3)
     )
@@ -408,10 +499,12 @@ const dust = [
   <div
     ref="fullscreen"
     :data-lyric-theme="theme"
-    :style="{ '--chat-cover': chatCover }"
+    :style="{ '--chat-cover': chatCover, ...palette }"
     :class="{
       qopen: fsQ,
-      'fs-reading': reading,
+      'fs-reading': reading && !poster,
+      'fs-editorial': editorial,
+      'fs-poster': poster,
       'fs-no-translation': !showTranslation,
       'fs-no-romanization': !showRomanization,
       'fs-paused': !playing && !audioLoading,
@@ -439,14 +532,26 @@ const dust = [
       class="fs-halftone pop-halftone"
       aria-hidden="true"
     />
-    <FullscreenScenery
-      :theme="theme"
-      :moving="
-        stage &&
-        settings.motion &&
-        (playing || theme === 'ink' || theme === 'chat')
-      "
-    />
+    <div
+      class="fs-scene pointer-events-none absolute inset-0 z-[1]"
+      aria-hidden="true"
+    >
+      <FullscreenRail
+        v-if="theme === 'ticket'"
+        :progress="progress"
+        :seed="seed"
+        :moving="stage && settings.motion && motionPreference !== 'reduce'"
+      />
+      <FullscreenScenery
+        v-else-if="!editorial"
+        :theme="theme"
+        :moving="
+          stage &&
+          settings.motion &&
+          (playing || theme === 'ink' || theme === 'chat')
+        "
+      />
+    </div>
     <div
       class="fs-grain"
       aria-hidden="true"
@@ -533,6 +638,7 @@ const dust = [
         <BaseButton
           class="fs-tool grid size-7.5 flex-none place-items-center rounded-[9px]"
           :aria-pressed="showTranslation"
+          :disabled="poster"
           aria-label="显示译文"
           :title="showTranslation ? '隐藏译文' : '显示译文'"
           @click="toggleLyricsView('showTranslation')"
@@ -554,6 +660,7 @@ const dust = [
         <BaseButton
           class="fs-tool grid size-7.5 flex-none place-items-center rounded-[9px]"
           :aria-pressed="reading"
+          :disabled="poster"
           aria-label="歌词阅读模式"
           :title="reading ? '返回封面与歌词' : '专注阅读歌词'"
           @click="toggleLyricsView('reading')"
@@ -618,12 +725,84 @@ const dust = [
     <div
       class="fs-main relative z-3 flex min-h-0 flex-1 items-center p-[6px_46px_4px_58px]"
     >
+      <!-- 书脊和页码使用当前专辑、队列位置，曲库编号不参与排版。 -->
+      <template v-if="theme === 'book' && (!reading || poster)">
+        <div
+          class="fs-spine"
+          aria-hidden="true"
+        >
+          <i /><span>{{ album || current?.artist }}</span
+          ><i />
+        </div>
+        <div
+          class="fs-folio"
+          aria-hidden="true"
+        >
+          <span v-if="sequence">TRACK {{ sequence }}</span
+          ><i /><Icon :icon="disc" />
+        </div>
+      </template>
+      <div
+        v-if="theme === 'swiss' && (!reading || poster)"
+        class="fs-mast"
+      >
+        <b
+          v-if="trackNumber"
+          :style="{ '--digits': trackNumber.length }"
+          >{{ trackNumber }}</b
+        >
+        <Icon
+          v-else
+          :icon="disc"
+        />
+        <div
+          v-if="!poster"
+          class="min-w-0"
+        >
+          <h4
+            :class="heading.tier"
+            :title="current?.title"
+          >
+            {{ heading.main
+            }}<small v-if="heading.version">{{ heading.version }}</small>
+          </h4>
+          <p :title="metadata">{{ metadata }}</p>
+          <p
+            v-if="current?.subtitle"
+            :title="current.subtitle"
+          >
+            {{ current.subtitle }}
+          </p>
+        </div>
+        <span
+          v-else
+          aria-hidden="true"
+          >MIRAI<br />PLAYER</span
+        >
+      </div>
       <!-- 封面、倒影和曲目信息共用浮动层，内层继续负责入场与切歌。 -->
       <div
         class="fs-artwork flex min-w-0 items-center"
-        :class="{ 'fs-artwork-floating': stage && settings.motion && !reading }"
+        :class="{
+          'fs-artwork-floating':
+            stage && settings.motion && (!reading || poster),
+        }"
       >
+        <div
+          v-if="theme === 'ticket'"
+          class="fs-stamp"
+          aria-hidden="true"
+        >
+          <Icon :icon="trainFront" /> MIRAI EXPRESS <i /><Icon
+            :icon="arrowUpRight"
+          />
+        </div>
         <div class="fs-coverwrap relative w-[min(328px,100%)]">
+          <div
+            v-if="theme === 'book' && poster"
+            class="fs-record"
+            aria-hidden="true"
+          />
           <div
             ref="coverBox"
             class="fs-coverkb relative"
@@ -636,6 +815,10 @@ const dust = [
               :src="stageCover"
               alt="专辑封面"
               @error="retryStageCover"
+            />
+            <FullscreenGeometry
+              v-if="noCover"
+              :seed="seed"
             />
             <div
               class="fs-reflect"
@@ -702,8 +885,109 @@ const dust = [
             hidden
           ></small>
         </div>
+        <div
+          v-if="theme === 'ticket'"
+          class="fs-stub"
+          aria-hidden="true"
+        >
+          <b
+            v-if="trackNumber"
+            :style="{ '--digits': trackNumber.length }"
+            >{{ trackNumber }}</b
+          >
+          <span
+            >{{ ticketTime }} →
+            {{ duration ? formatTime(duration).padStart(5, '0') : '—' }}</span
+          >
+          <div>
+            <i
+              v-for="(width, i) in barcode"
+              :key="i"
+              :style="{ flex: width }"
+            />
+          </div>
+        </div>
+        <div
+          v-if="theme === 'swiss'"
+          class="fs-imprint"
+        >
+          <span class="truncate">{{ current?.artist || current?.title }}</span>
+          <b>{{ sequence }}</b>
+        </div>
       </div>
-      <div class="fs-lyrcol">
+      <!-- 无歌词时让曲名接替歌词区。仅明确标记的纯音乐显示对应字样。 -->
+      <section
+        v-if="poster"
+        class="fs-poster-info"
+      >
+        <div>
+          {{
+            status === 'instrumental'
+              ? '纯音乐 · INSTRUMENTAL'
+              : '曲目信息 · NOW PLAYING'
+          }}
+        </div>
+        <h4
+          :title="current?.title"
+          :class="heading.tier"
+        >
+          {{ heading.main
+          }}<small v-if="heading.version">{{ heading.version }}</small>
+        </h4>
+        <strong :title="current?.artist">{{ current?.artist }}</strong>
+        <p
+          v-if="album"
+          :title="album"
+        >
+          {{ album }}
+        </p>
+        <p
+          v-if="current?.subtitle"
+          :title="current.subtitle"
+        >
+          {{ current.subtitle }}
+        </p>
+        <div
+          v-if="status !== 'instrumental'"
+          class="fs-poster-actions"
+        >
+          <BaseButton
+            icon="folder-open"
+            title="为本次播放选择本地 LRC 歌词"
+            @click="lrcInput?.click()"
+            >选择本地歌词</BaseButton
+          >
+          <input
+            ref="lrcInput"
+            type="file"
+            hidden
+            accept=".lrc"
+            @change="attachLyrics"
+          />
+          <BaseButton
+            v-if="current?.catalog"
+            icon="refresh-cw"
+            @click="player.controller()?.retryStageLyrics()"
+            >{{ status === 'error' ? '重试获取歌词' : '刷新歌词' }}</BaseButton
+          >
+        </div>
+      </section>
+      <div
+        v-show="!poster"
+        class="fs-lyrcol"
+      >
+        <div
+          v-if="status === 'loading'"
+          role="status"
+          aria-label="正在加载歌词"
+          class="absolute inset-0 grid place-items-center"
+        >
+          <Icon
+            :icon="loader"
+            class="size-6"
+            :class="{ 'motion-safe:animate-spin': settings.motion }"
+          />
+        </div>
         <BaseButton
           class="fs-lyrreturn fs-tool absolute top-1 right-2 z-3 min-h-7.5 rounded-full px-2.25 text-[11px] font-semibold"
           data-lyrreturn
@@ -715,6 +999,7 @@ const dust = [
           class="fs-lyrics mt-4 min-h-0 flex-1 overflow-y-auto p-[4px_6px_4px_0]"
           data-fs-lyrics
           ref="lyrics"
+          :style="{ visibility: status === 'loading' ? 'hidden' : undefined }"
           role="region"
           :aria-label="
             previewLyrics
@@ -766,10 +1051,15 @@ const dust = [
       </div>
       <div class="fs-dock-main grid items-center gap-2.5">
         <div class="dock-left flex min-w-0 items-center gap-2.75">
-          <PlayerTrackMetadata
-            fullscreen
-            @cover-error="art.failedOriginal = trackCover"
-          />
+          <PlayerTrackMetadata fullscreen>
+            <template
+              v-if="noCover"
+              #cover
+              ><FullscreenGeometry
+                class="size-full rounded-[inherit]"
+                :seed="seed"
+            /></template>
+          </PlayerTrackMetadata>
           <BaseButton
             class="heart grid h-9 w-9 flex-none place-items-center rounded-full border-none bg-transparent text-inherit"
             data-like
@@ -904,8 +1194,8 @@ const dust = [
                 r="2.2"
                 fill="currentColor"
                 stroke="none"
-              /></svg></BaseButton
-          ><PlayerOutputMenu above />
+              /></svg
+          ></BaseButton>
           <div class="fs-vol flex flex-none items-center gap-2 opacity-[.9]">
             <BaseButton
               class="volbtn"
@@ -1014,7 +1304,7 @@ const dust = [
   }
 }
 /* 小窗优先保留全部工具，主题胶囊换行后仍居中。 */
-@media (max-width: 859px) {
+@media (max-width: 990px) {
   .fs-top {
     grid-template-columns: minmax(0, 1fr) auto;
     row-gap: 8px;
@@ -1321,7 +1611,7 @@ const dust = [
   );
   transform-origin: left center;
 }
-.fs[data-lyric-theme='cinema'] .fs-main {
+.fs[data-lyric-theme='cinema']:not(.fs-poster) .fs-main {
   display: grid;
   grid-template-columns: min(66px, 16vw) minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
@@ -1749,3 +2039,5 @@ const dust = [
   text-underline-offset: 0.16em;
 }
 </style>
+
+<style scoped src="@/components/player/fullscreen-editions.css"></style>

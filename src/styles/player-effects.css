@@ -1240,10 +1240,6 @@ h1 .thin {
   @apply flex min-h-[48px] w-full items-center gap-[10px] rounded-[13px] border border-transparent bg-transparent p-[7px] text-left text-inherit;
 }
 
-.qitem img {
-  @apply h-[34px] w-[34px] flex-none rounded-[9px] object-cover;
-}
-
 .qitem .qt {
   @apply min-w-[0] flex-1;
 }
@@ -2222,10 +2218,6 @@ input[type='range']::-moz-range-thumb {
 
 .fsq-item {
   @apply flex min-h-[48px] w-full items-center gap-[10px] rounded-[12px] border border-transparent bg-transparent p-[7px] text-left text-inherit;
-}
-
-.fsq-item img {
-  @apply h-[34px] w-[34px] flex-none rounded-[9px] object-cover;
 }
 
 .fsq-item .qt {
@@ -4203,7 +4195,8 @@ body.calm .fs-giant {
 /* ---------- this round : collapsible now-playing panel + sliding pills for hub tabs & pagers ---------- */
 /* right panel collapse : the body grid animates its third column away; a seam tab rides the seam */
 .win-body {
-  transition: grid-template-columns 0.5s cubic-bezier(0.22, 1, 0.32, 1);
+  --np-slide: 0.5s cubic-bezier(0.22, 1, 0.32, 1);
+  transition: grid-template-columns var(--np-slide);
 }
 
 .right {
@@ -4213,6 +4206,14 @@ body.calm .fs-giant {
 @media (min-width: 1021px) {
   .win.np-collapsed .win-body {
     grid-template-columns: 228px minmax(0, 1fr) 0px;
+  }
+  /* 展开键固定在窗口边缘，下载页滚动时也要避开设置、刷新和每行的播放键。 */
+  .downloads-layout > .main {
+    transition: padding-right var(--np-slide);
+  }
+  .win.np-collapsed .downloads-layout > .main {
+    /* 右侧边距 12px、按钮 28px，和主栏操作之间留 10px。 */
+    padding-right: 50px;
   }
   .win.np-collapsed .right {
     opacity: 0;
@@ -4230,8 +4231,14 @@ body.calm .fs-giant {
 
 .np-toggle {
   transition:
-    right 0.5s cubic-bezier(0.22, 1, 0.32, 1),
+    right var(--np-slide),
     background 0.2s ease;
+}
+
+/* 下载页的标签和工具共用一行，固定箭头与首行中心对齐。 */
+.downloads-layout .np-toggle {
+  top: 39.5px;
+  translate: 0 -50%;
 }
 
 /* 音乐库收展按钮跟随分类栏的实际中心，标签换行时也保持对齐。 */
@@ -4290,16 +4297,16 @@ body.calm .fs-giant {
   @apply ml-auto font-mono text-[10.5px] tracking-normal opacity-[.6];
 }
 
+/* 关闭动效时侧栏、箭头与预留空间同时就位。 */
+.calm .win-body,
+.calm .win-body > :is(.main, .right, .np-toggle),
+.calm .np-toggle svg {
+  transition: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .win-body {
-    transition: none;
-  }
-  .right {
-    transition: none;
-  }
-  .np-toggle {
-    transition: none;
-  }
+  .win-body,
+  .win .win-body > :is(.main, .right, .np-toggle),
   .np-toggle svg {
     transition: none;
   }
@@ -4883,10 +4890,6 @@ kbd {
 
 .q-radio-chip[hidden] {
   @apply hidden;
-}
-
-.qdrag svg {
-  @apply h-[11px] w-[11px];
 }
 
 .qnext:hover {

@@ -16,8 +16,14 @@ export interface PlayerController extends SourcePlayer {
   selectQueuePosition(position: number, direction?: number): void
   openStage(trigger?: HTMLElement): void
   closeStage(): void
+  /** 与进度条使用同一播放时长，未确定的试听时长返回零。 */
+  currentDuration(): number
   /** 舞台布局变化后，只对齐当前唱句和可视歌词分组。 */
   alignStageLyrics(): void
+  /** 仅为当前曲目重新请求歌词，不重启音频管线。 */
+  retryStageLyrics(): void
+  /** 本次播放使用用户选择的本地 LRC，不写入平台歌词缓存。 */
+  importStageLyrics(file: File): Promise<void>
   reloadPlayback(resume?: boolean): void
   setOutputDevice(device: string): Promise<boolean>
   playTracks(indices: number[], index: number): void

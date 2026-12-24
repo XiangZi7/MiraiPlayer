@@ -359,6 +359,9 @@ export const usePlayerStore = defineStore('player', () => {
     npWideOpen: false,
     stage: false,
     /** 当前歌词是否有平台提供的罗马音。 */ hasRomanization: false,
+    /** 当前曲目的歌词结果，仅供本次播放布局使用，缺词不等同于纯音乐。 */
+    lyricsStatus: 'missing' as
+      'loading' | 'ready' | 'instrumental' | 'missing' | 'error',
     /** 首次打开全屏时正在加载舞台组件，可再次点击或按 Escape 取消。 */ stageLoading: false,
     /** 当前页面和选中的歌单、专辑或歌手。 */ page: 'home' as PlayerPage,
     playlistIdx: 0,
