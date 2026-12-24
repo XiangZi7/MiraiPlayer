@@ -6,7 +6,7 @@
     position: absolute;
     inset: 0;
     background:
-      linear-gradient(115deg, #05051429 16%, #0303136b 73%),
+      linear-gradient(115deg, #05051442 16%, #03031383 73%),
       linear-gradient(#0002, transparent 25%, transparent 60%, #0909175c);
   }
 }

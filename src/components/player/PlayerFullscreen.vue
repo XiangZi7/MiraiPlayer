@@ -84,6 +84,7 @@ const themes = [
   { value: 'fragment', label: '切片' },
   { value: 'margin', label: '留白' },
   { value: 'flow', label: '流光' },
+  { value: 'soda', label: '汽水' },
 ] as const
 type LyricsTheme = (typeof themes)[number]['value']
 const savedTheme = useLocalStorage<string>(
@@ -110,7 +111,8 @@ const printTheme = computed(() =>
   ['riso', 'fragment', 'margin'].includes(theme.value)
 )
 const editorial = computed(
-  () => printTheme.value || ['book', 'swiss', 'flow'].includes(theme.value)
+  () =>
+    printTheme.value || ['book', 'swiss', 'flow', 'soda'].includes(theme.value)
 )
 // 短中日文标题用单列竖排，混合拉丁文字、长标题和小窗保留横向阅读。
 const verticalHeading = computed(
@@ -159,6 +161,7 @@ const heading = computed(() => {
     main: split?.[1] || title,
     version: split?.[2],
     tier: fullscreenTitleClass(title),
+    width: Math.max(1, fullscreenTitleWidth(title)),
   }
 })
 // 在用户选定文件后立即清空文件框，允许修正后再次选择同一份歌词。
@@ -231,7 +234,6 @@ const printStyle = computed(() => {
       !noCover.value && stageCover.value
         ? `url("${CSS.escape(stageCover.value)}")`
         : 'none',
-    '--print-letters': fullscreenTitleWidth(current.value?.title || '') || 1,
   }
 })
 // 缩略图不可用时回退到原图。忽略上个尺寸或上一首歌留下的过期错误。
@@ -524,7 +526,7 @@ const dust = [
     :data-lyric-theme="theme"
     :style="{
       '--chat-cover': chatCover,
-      '--chat-photo': theme === 'chat' && !noCover ? backdropCover : 'none',
+      '--print-letters': heading.width,
       ...palette,
       ...printStyle,
     }"
@@ -786,6 +788,19 @@ const dust = [
     <div
       class="fs-main relative z-3 flex min-h-0 flex-1 items-center p-[6px_46px_4px_58px]"
     >
+      <!-- 汽水将专辑、真实曲序和时长收进海报底端。 -->
+      <div
+        v-if="theme === 'soda' && (!reading || poster)"
+        class="fs-soda-caption pointer-events-none"
+      >
+        <span
+          v-if="album && !poster"
+          class="truncate"
+          >{{ album }}</span
+        >
+        <span v-if="sequence">{{ sequence }}</span>
+        <span v-if="duration">{{ formatTime(duration) }}</span>
+      </div>
       <!-- 切片的边栏与留白的图注均跟随真实播放队列和曲目时长。 -->
       <div
         v-if="
@@ -873,29 +888,6 @@ const dust = [
             <span>{{ duration ? formatTime(duration) : '' }}</span>
           </div>
           <div
-            v-if="theme === 'chat'"
-            class="fs-dialogue-art"
-            aria-hidden="true"
-          >
-            <span
-              v-if="sequence"
-              class="fs-dialogue-count"
-              >{{ sequence }}</span
-            >
-            <span class="fs-dialogue-reply"><i /><i /><i /></span>
-            <svg
-              viewBox="0 0 100 100"
-              fill="currentColor"
-            >
-              <path
-                d="M40 2 Q45 34 78 40 Q45 45 40 78 Q35 45 2 40 Q35 35 40 2Z"
-              />
-              <path
-                d="M78 57 Q80 74 98 78 Q80 80 78 98 Q75 80 58 78 Q75 74 78 57Z"
-              />
-            </svg>
-          </div>
-          <div
             ref="coverBox"
             class="fs-coverkb relative"
           >
@@ -911,6 +903,9 @@ const dust = [
             <FullscreenGeometry
               v-if="noCover"
               :seed="seed"
+              :preserveAspectRatio="
+                theme === 'soda' ? 'xMidYMid slice' : undefined
+              "
             />
             <div
               class="fs-reflect"
@@ -951,6 +946,11 @@ const dust = [
           class="fs-titleblock pointer-events-none relative z-4 -ml-14.5 max-w-100 min-w-0"
         >
           <h4 data-title></h4>
+          <span
+            v-if="theme === 'soda' && current?.artist"
+            class="fs-soda-script truncate"
+            >{{ current.artist }}</span
+          >
           <p data-artist></p>
           <small
             class="track-subtitle"
@@ -1348,14 +1348,19 @@ const dust = [
     max-width: 5em;
   }
 }
-/* 八个选项与罗马音、天气同时出现时，先收起地点和天气描述。 */
+/* 舞台选项与罗马音、天气同时出现时，先收起地点和天气描述。 */
+@media (min-width: 860px) and (max-width: 994px) {
+  .fs-title-en {
+    display: none;
+  }
+}
 @media (min-width: 860px) and (max-width: 1160px) {
   .fs-topright :deep(.fs-weather .weather-place),
   .fs-topright :deep(.fs-weather .wx-cond) {
     display: none;
   }
   .fs-top:has(.fs-weather) .fs-theme-seg :deep(button) {
-    padding-inline: clamp(5px, calc(2vw - 12px), 10px);
+    padding-inline: clamp(4px, calc(2.5vw - 18px), 10px);
   }
 }
 /* 小窗优先保留全部工具，主题胶囊换行后仍居中。 */
@@ -1730,3 +1735,4 @@ const dust = [
 <style scoped src="@/components/player/fullscreen-chat.css"></style>
 <style scoped src="@/components/player/fullscreen-print.css"></style>
 <style scoped src="@/components/player/fullscreen-flow.css"></style>
+<style scoped src="@/components/player/fullscreen-soda.css"></style>

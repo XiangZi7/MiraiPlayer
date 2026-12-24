@@ -481,8 +481,8 @@ export function mountSourcePlayer(root, options = {}) {
     }
   }
 
-  // 按曲目与行号生成固定的气泡宽度、行距和时尚舞台的歌词偏移与字号。
-  function chatLineStyle(trackIndex, lineIndex) {
+  // 仅时尚舞台使用按曲目和行号生成的歌词偏移与字号。
+  function magazineLineStyle(trackIndex, lineIndex) {
     const seed =
       Math.imul(trackIndex + 1, 2654435761) ^
       Math.imul(lineIndex + 1, 2246822519)
@@ -493,11 +493,9 @@ export function mountSourcePlayer(root, options = {}) {
       value = Math.imul(value ^ (value >>> 15), 0x735a2d97)
       return ((value ^ (value >>> 15)) >>> 0) / 4294967296
     }
-    const gap = ((sample(2) * 8 - 4) * 0.7).toFixed(1)
-    const size = (0.93 + sample(4) * 0.16).toFixed(3)
     const shift = (sample(8) * 14 - 5).toFixed(1)
     const scale = (0.95 + sample(12) * 0.1).toFixed(3)
-    return `--chat-gap:${gap}px;--chat-size:${size};--chat-width:${sample(6).toFixed(3)};--lx-shift:${shift}px;--lx-scale:${scale}`
+    return `--lx-shift:${shift}px;--lx-scale:${scale}`
   }
 
   // 按原稿格式显示播放时间。
@@ -1218,7 +1216,7 @@ export function mountSourcePlayer(root, options = {}) {
               '" data-chat-time="' +
               (reading ? '' : fmt(line.t)) +
               '" style="' +
-              chatLineStyle(state.idx, i) +
+              magazineLineStyle(state.idx, i) +
               '">' +
               lyricMarkup('fl-o', line.o, line.words) +
               (line.romanized
