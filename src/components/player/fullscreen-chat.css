@@ -1,0 +1,439 @@
+/* 对话把封面当作第一句对白。引号始终落在外缘，封面原图和歌词都不叠字。 */
+.fs[data-lyric-theme='chat'] {
+  --chat-accent: color-mix(in srgb, var(--stage-signal), white 35%);
+  --chat-avatar: clamp(29px, 2.8vw, 48px);
+  --chat-indent: calc(var(--chat-avatar) + 12px);
+  --chat-voice: clamp(16px, min(1.48vw, 2.7vh), 27px);
+  --lyric-unsung: rgb(255 255 255 / 55%);
+}
+.fs[data-lyric-theme='chat']
+  :is(.fs-giant, .fs-side, .fs-index, .fs-reflect, .fs-dust) {
+  display: none;
+}
+.fs[data-lyric-theme='chat'] .fs-grain {
+  opacity: 0.14;
+  mix-blend-mode: soft-light;
+}
+.fs[data-lyric-theme='chat'] .fs-main .fs-coverwrap {
+  --chat-radius: 11% 11% 2% 11%;
+  isolation: isolate;
+  padding: 0;
+}
+.fs[data-lyric-theme='chat']
+  .fs-coverwrap
+  :is(.fs-cover, .fs-geometry, .fs-sheen) {
+  border: clamp(2px, 0.28vw, 5px) solid #fff8e9;
+  outline: 0;
+  box-shadow: none;
+  border-radius: var(--chat-radius);
+  rotate: none;
+}
+.fs[data-lyric-theme='chat'] .fs-coverwrap::before {
+  content: '';
+  position: absolute;
+  inset: 1.8% -1.8% -1.8% 1.8%;
+  z-index: -1;
+  background: var(--chat-accent);
+  border-radius: var(--chat-radius);
+  box-shadow:
+    0 0 0 3px #10131f,
+    0 25px 42px -15px #05061bba;
+}
+.fs[data-lyric-theme='chat'] .fs-coverwrap::after {
+  content: '';
+  position: absolute;
+  bottom: -6.5%;
+  right: -1.8%;
+  z-index: -1;
+  width: 10%;
+  height: 10%;
+  background: var(--chat-accent);
+  clip-path: polygon(0 0, 100% 0, 100% 100%);
+}
+/* 让两枚引号与封面同时浮动，切歌过渡仍交给内部图层。 */
+.fs[data-lyric-theme='chat'] .fs-coverkb::before {
+  content: '';
+  position: absolute;
+  z-index: 5;
+  top: -4%;
+  left: -7%;
+  width: 21%;
+  height: 15%;
+  color: #fff8e9;
+  background: currentColor;
+  clip-path: polygon(
+    25% 0,
+    46% 0,
+    30% 44%,
+    43% 44%,
+    43% 100%,
+    0 100%,
+    0 48%,
+    25% 0,
+    82% 0,
+    100% 0,
+    87% 44%,
+    100% 44%,
+    100% 100%,
+    57% 100%,
+    57% 48%,
+    82% 0
+  );
+  filter: drop-shadow(0 4px 8px #0003);
+}
+
+/* 以封面为主格，真实曲序和省略号分别压住两个对角。 */
+.fs-dialogue-art {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  pointer-events: none;
+  filter: drop-shadow(0 3px 0 #10131f);
+}
+.fs-dialogue-art svg {
+  position: absolute;
+  width: 14%;
+  right: -6%;
+  top: -6%;
+  color: #fff7cf;
+  fill: currentColor;
+  stroke: #141322;
+  stroke-width: 3px;
+}
+.fs-dialogue-count {
+  display: block;
+  position: absolute;
+  right: 7%;
+  top: -3%;
+  background: #10131f;
+  color: #fff9e9;
+  padding: 0.35em 1.1em;
+  font: 700 clamp(10px, 0.91vw, 16px) var(--stage-mono);
+  letter-spacing: 0.1em;
+  transform: skewX(-12deg);
+}
+.fs-dialogue-reply {
+  position: absolute;
+  bottom: 5%;
+  left: -10%;
+  display: flex;
+  gap: 10%;
+  align-items: center;
+  justify-content: center;
+  background: #fff8e9;
+  border: 3px solid #10131f;
+  border-radius: 100px;
+  width: 24%;
+  aspect-ratio: 1.95;
+  rotate: -8deg;
+}
+.fs-dialogue-reply::before {
+  content: '';
+  position: absolute;
+  bottom: -21%;
+  left: 15%;
+  width: 19%;
+  aspect-ratio: 1;
+  clip-path: polygon(24% 0, 100% 0, 0 100%);
+  background: #fff8e9;
+}
+.fs-dialogue-reply i {
+  width: 11%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #111427;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .fs-artwork-floating .fs-dialogue-reply i {
+    animation: chat-answer 1.8s ease-in-out infinite;
+  }
+  .fs-artwork-floating .fs-dialogue-reply i:nth-child(2) {
+    animation-delay: 0.13s;
+  }
+  .fs-artwork-floating .fs-dialogue-reply i:nth-child(3) {
+    animation-delay: 0.26s;
+  }
+  .fs-paused .fs-artwork-floating .fs-dialogue-reply i {
+    animation-play-state: paused;
+  }
+}
+@keyframes chat-answer {
+  0%,
+  36%,
+  100% {
+    transform: translateY(0);
+  }
+  17% {
+    transform: translateY(-48%);
+  }
+}
+/* 宽窗同「时尚」共用封面尺寸，标题借用两侧余量，上限为三行。 */
+.fs[data-lyric-theme='chat']:not(.fs-reading, .fs-poster) .fs-main {
+  container: dialogue / size;
+  display: grid;
+  grid-template-columns: 44% minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  width: 100%;
+  padding: 0;
+}
+.fs[data-lyric-theme='chat']:not(.fs-reading, .fs-poster) .fs-artwork {
+  --artwork-lift: min(10px, 1.4cqh);
+  flex-direction: column;
+  justify-self: center;
+  width: 86%;
+  gap: min(3vw, 5cqh);
+}
+.fs[data-lyric-theme='chat']:not(.fs-poster) .fs-main .fs-coverwrap {
+  width: min(27.6vw, 60cqh);
+}
+.fs[data-lyric-theme='chat'] .fs-main .fs-titleblock {
+  width: fit-content;
+  max-width: 100%;
+  margin: 0;
+  text-align: center;
+  overflow: visible;
+  color: #fffaf0;
+  text-shadow: 0 2px 5px #050918ac;
+}
+.fs[data-lyric-theme='chat'] .fs-titleblock h4 {
+  font: 850 clamp(22px, min(3vw, 6cqh), 60px)/1.24 var(--font-sans, sans-serif);
+  text-shadow: none;
+  background: #121320;
+  padding: 0.07em 0.56em 0.14em;
+  rotate: -2deg;
+  box-shadow: 0.1em 0.09em var(--chat-accent);
+  letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  -webkit-line-clamp: 2;
+}
+.fs[data-lyric-theme='chat'] .fs-titleblock h4.t-mid {
+  font-size: clamp(19px, min(2.42vw, 5cqh), 48px);
+}
+.fs[data-lyric-theme='chat'] .fs-titleblock h4:is(.t-long, .t-xlong) {
+  font-size: clamp(16px, min(1.82vw, 4.2cqh), 34px);
+  line-height: 1.28;
+  -webkit-line-clamp: 3;
+}
+.fs[data-lyric-theme='chat'] .fs-titleblock p {
+  margin-top: 2cqh;
+  font-size: clamp(13px, min(1.15vw, 2.9cqh), 22px);
+  line-height: 1.4;
+  opacity: 1;
+}
+.fs[data-lyric-theme='chat'] .fs-titleblock .track-subtitle:not([hidden]) {
+  margin-top: 0.6cqh;
+  white-space: nowrap;
+}
+.fs[data-lyric-theme='chat']:not(.fs-reading) .fs-main .fs-lyrcol {
+  margin: 1cqh 6vw 1cqh 4.5vw;
+  padding: 0;
+}
+.fs[data-lyric-theme='chat'].fs-reading .fs-main .fs-lyrcol {
+  flex-basis: min(88vw, 920px);
+  --chat-voice: clamp(17px, min(2vw, 3vh), 30px);
+}
+
+.fs[data-lyric-theme='chat'] .fs-lyrseek {
+  /* 交错排列的气泡两侧都有文字，跳转按钮留在上方的渐隐区。 */
+  --lyric-seek-top: 20px;
+  left: 6px;
+}
+/* 同一段唱词的原文、译文和罗马音始终在同一气泡内，按真实高度参与定位。 */
+.fs[data-lyric-theme='chat'] .fs-main .fs-lyrics:not(.lyrics-unavailable) {
+  display: flex;
+  flex-direction: column;
+  overflow-anchor: none;
+  padding: 0 6px;
+  &::before,
+  &::after {
+    flex-shrink: 0;
+  }
+  & :deep(.fl-group) {
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    gap: inherit;
+  }
+  gap: clamp(17px, 2.8vh, 35px);
+  & :deep(.fl-line) {
+    position: relative;
+    flex: none;
+    width: fit-content;
+    align-self: flex-start;
+    filter: none;
+    transform: none;
+    min-height: 0;
+    margin-top: var(--chat-gap);
+    max-width: min(
+      calc(100% - var(--chat-indent) - 62px),
+      calc(69% + var(--chat-width) * 15%)
+    );
+    margin-left: var(--chat-indent);
+    padding: 0.66em 1.04em 0.74em;
+    font-size: var(--chat-voice);
+    border-radius: 1.25em 1.25em 1.25em 0.25em;
+    border: 1px solid #ffffff1c;
+    background: #f2f4ff17;
+    box-shadow: inset 0 1px #ffffff12;
+    opacity: 0.66;
+    backdrop-filter: none;
+  }
+  & :deep(.fl-line:nth-child(even)) {
+    align-self: flex-end;
+    transform-origin: right center;
+    margin: var(--chat-gap) var(--chat-indent) 0 0;
+    border-radius: 1.25em 1.25em 0.25em 1.25em;
+    background: color-mix(in srgb, var(--stage-signal) 22%, #16182e);
+  }
+  & :deep(.fl-line::before) {
+    content: '';
+    position: absolute;
+    bottom: 0;
+    left: calc(-1 * var(--chat-indent));
+    height: var(--chat-avatar);
+    width: var(--chat-avatar);
+    border-radius: 50%;
+    border: 1px solid #ffffff4a;
+    box-shadow: 0 3px 10px #0003;
+  }
+  & :deep(.fl-line:nth-child(odd)::before) {
+    background: #ffffff1a var(--chat-cover) center / cover;
+  }
+  & :deep(.fl-line::after) {
+    content: attr(data-chat-time);
+    position: absolute;
+    left: calc(100% + 11px);
+    bottom: 4px;
+    opacity: 0.7;
+    font: 550 clamp(10px, 0.84vw, 14px) var(--stage-mono);
+  }
+  & :deep(.fl-line:nth-child(even)::after) {
+    left: auto;
+    right: calc(100% + 11px);
+  }
+  & :deep(.fl-line:nth-child(even)::before) {
+    left: auto;
+    right: calc(-1 * var(--chat-indent));
+    background:
+      linear-gradient(currentColor 0 0) 33% 50% / 7% 25%,
+      linear-gradient(currentColor 0 0) 50% 50% / 7% 51%,
+      linear-gradient(currentColor 0 0) 67% 50% / 7% 33%,
+      var(--stage-signal);
+    background-repeat: no-repeat;
+    color: var(--stage-stamp);
+  }
+  & :deep(.fl-line .fl-o) {
+    font-size: calc(var(--chat-voice) * var(--chat-size) * 1.08);
+    letter-spacing: normal;
+    font-weight: 650;
+    line-height: 1.42;
+    text-wrap: pretty;
+    text-shadow: none;
+  }
+  & :deep(.fl-line :is(.fl-tr, .fl-romanized)) {
+    margin-top: 0.3em;
+    font-size: max(13px, 0.75em);
+    line-height: 1.5;
+  }
+  & :deep(.fl-line:not(.on) .fl-tr) {
+    opacity: 0.75;
+  }
+  & :deep(.fl-line.on .fl-o) {
+    font-weight: 800;
+  }
+  & :deep(.fl-line:is(.focus, :focus-visible)) {
+    outline: 2px solid #ffffff91;
+    outline-offset: 2px;
+  }
+  & :deep(.fl-line.d1) {
+    opacity: 0.88;
+  }
+  & :deep(.fl-line:is(.on, :hover, :focus-visible, .focus)) {
+    opacity: 1;
+    border-color: #ffffff52;
+  }
+  & :deep(.fl-line.on) {
+    background: linear-gradient(
+      120deg,
+      color-mix(in srgb, var(--stage-azure) 61%, #1f203b),
+      color-mix(in srgb, var(--stage-glow) 64%, #191d34)
+    );
+    border-color: color-mix(in srgb, var(--stage-azure), #fff 62%);
+    box-shadow:
+      inset 0 1px #ffffff26,
+      0 9px 23px #0003;
+  }
+  & :deep(.fl-line.on:nth-child(even)) {
+    background: linear-gradient(
+      120deg,
+      color-mix(in srgb, var(--stage-signal) 39%, #1b1d2b),
+      #293352
+    );
+    border-color: var(--chat-accent);
+  }
+  & :deep(.fl-line.on::before) {
+    outline: 2px solid var(--chat-accent);
+    outline-offset: 2px;
+  }
+}
+.fs.fs-nocover[data-lyric-theme='chat']
+  .fs-main
+  .fs-lyrics:not(.lyrics-unavailable)
+  :deep(.fl-line:nth-child(odd)::before) {
+  background: conic-gradient(
+    var(--stage-paper) 25%,
+    var(--stage-azure) 0 50%,
+    var(--stage-paper) 0 75%,
+    var(--stage-glow) 0
+  );
+}
+.liquid-win
+  .fs[data-lyric-theme='chat']
+  .fs-main
+  .fs-lyrics:not(.lyrics-unavailable)
+  :deep(.fl-line) {
+  box-shadow:
+    inset 0 1px #ffffff38,
+    inset 0 14px 28px #ffffff0a,
+    0 6px 22px #0002;
+}
+
+/* 小窗将封面与标题并排，给双语对话留出完整一行的宽度。 */
+@media (max-width: 760px), (max-height: 610px) {
+  .fs[data-lyric-theme='chat']:not(.fs-reading, .fs-poster) .fs-main {
+    padding: 10px 5vw 0;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 12px;
+  }
+  .fs[data-lyric-theme='chat']:not(.fs-reading, .fs-poster) .fs-artwork {
+    display: flex;
+    flex-direction: row;
+    width: 100%;
+    gap: 17px;
+    --artwork-lift: 4px;
+  }
+  .fs[data-lyric-theme='chat']:not(.fs-poster) .fs-main .fs-coverwrap {
+    width: min(22vw, 18vh, 114px);
+  }
+  .fs[data-lyric-theme='chat'] .fs-main .fs-titleblock {
+    text-align: left;
+    width: auto;
+    max-width: calc(100% - min(22vw, 18vh, 114px) - 17px);
+  }
+  .fs-dialogue-count,
+  .fs-dialogue-reply {
+    display: none;
+  }
+  .fs[data-lyric-theme='chat'] .fs-titleblock p {
+    margin-top: 10px;
+  }
+  .fs[data-lyric-theme='chat'] .fs-main .fs-titleblock h4 {
+    font-size: clamp(16px, min(3.8vw, 4vh), 24px);
+    -webkit-line-clamp: 2;
+  }
+  .fs[data-lyric-theme='chat']:not(.fs-reading) .fs-main .fs-lyrcol {
+    margin: 0;
+  }
+}

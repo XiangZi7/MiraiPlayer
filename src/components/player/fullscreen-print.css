@@ -1,0 +1,511 @@
+/* 三款版面沿用同一份封面、歌词和控制栏。纸面上的文字与逐字进度使用深墨色。 */
+.fs.fs-paper {
+  --lyric-unsung: color-mix(in srgb, var(--print-ink) 43%, transparent);
+  & .fs-scene {
+    background: var(--print-paper);
+  }
+  & .fs-grain {
+    mix-blend-mode: multiply;
+    opacity: 0.2;
+  }
+  & :is(.fs-main, .fs-top) {
+    color: var(--print-ink);
+  }
+  & .fs-top :is(.fs-topbtn, .fs-tool) {
+    color: inherit;
+  }
+  & .fs-top :is(.fs-topbtn, .fs-theme-seg),
+  & .fs-top :deep(.fs-weather) {
+    background: color-mix(in srgb, var(--print-ink) 5%, transparent);
+    border: 1px solid color-mix(in srgb, var(--print-ink) 18%, transparent);
+    color: inherit;
+    box-shadow: none;
+  }
+  &
+    .fs-top
+    :is(.fs-tool[aria-pressed='true'], .fs-tool:hover, .fs-topbtn:hover) {
+    background: color-mix(in srgb, var(--print-ink) 11%, transparent);
+  }
+  & .fs-theme-seg :deep(.tab-pill) {
+    background: var(--print-ink);
+    box-shadow: none;
+  }
+  & .fs-theme-seg :deep(button.on) {
+    color: var(--print-paper);
+  }
+  & :is(.fs-top, .fs-main) :deep(button:focus-visible) {
+    outline-color: var(--print-ink);
+  }
+  & .fs-dock {
+    background: linear-gradient(125deg, #282720eb, #151515e0);
+  }
+  & :is(.fs-lyrreturn, .fs-lyrseek) {
+    background: var(--print-ink);
+    color: var(--print-paper);
+  }
+  & .fs-main .fs-lyrics :deep(.fl-line.on) {
+    color: var(--print-ink);
+  }
+  & .fs-main .fs-lyrics :deep(.fl-line.on .fl-word) {
+    background-image: linear-gradient(
+      to right,
+      var(--print-ink) 0 var(--sung, 0%),
+      var(--lyric-unsung) var(--sung, 0%) 100%
+    );
+  }
+  & .fs-main .fs-lyrics :deep(.fl-line:is(:hover, .focus, :focus-visible)) {
+    background: color-mix(in srgb, var(--print-ink) 5%, transparent);
+    outline-color: var(--print-ink);
+  }
+}
+.liquid-win .fs.fs-paper {
+  & .fs-top :is(.fs-topbtn, .fs-theme-seg),
+  & .fs-top :deep(.fs-weather) {
+    background: linear-gradient(150deg, #fff8, #ffffff14);
+    box-shadow: inset 0 1px #fffc;
+  }
+  & .fs-dock {
+    background: linear-gradient(135deg, #25242ace, #171518de);
+  }
+}
+
+.fs-print-caption {
+  position: absolute;
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  font: 600 clamp(10px, 0.9vw, 16px) var(--stage-mono);
+  letter-spacing: 0.1em;
+  white-space: nowrap;
+  & i {
+    height: 1px;
+    flex: 1;
+    background: currentColor;
+    opacity: 0.46;
+  }
+}
+
+/* 套印。纸白、实墨和第二色共同构成刊头、印刷图和行首标记。 */
+.fs[data-lyric-theme='riso'] {
+  & .fs-coverkb {
+    filter: var(--print-filter);
+  }
+  & .fs-coverwrap::before {
+    content: '';
+    position: absolute;
+    inset: 3% -3% -3% 3%;
+    background: var(--print-accent);
+  }
+  & .fs-main .fs-lyrics :deep(.fl-line .fl-o),
+  & .fs-main .fs-titleblock h4,
+  & .fs-poster-info h4 {
+    font-family: var(--font-sans, sans-serif);
+    font-weight: 900;
+    letter-spacing: -0.046em;
+  }
+  & .fs-main .fs-lyrics :deep(.fl-line .fl-o) {
+    font-size: clamp(22px, min(3.68vw, 6vh), 74px);
+    line-height: 1.32;
+  }
+  & .fs-main .fs-lyrics :deep(.fl-line.on::before) {
+    width: clamp(9px, 1.07vw, 22px);
+    height: 62%;
+    background: var(--print-accent);
+    transform: translateY(-50%) skew(-8deg);
+  }
+  & .fs-poster-info > div:first-child::before {
+    background: var(--print-accent);
+  }
+}
+
+/* 切片。主图和局部共用左页，沿取景框边缘排曲序和时长。 */
+.fs[data-lyric-theme='fragment'] {
+  --cut: color-mix(in srgb, var(--stage-signal), #fcffd4 33%);
+  & .fs-scene {
+    background: linear-gradient(
+      114deg,
+      color-mix(in srgb, var(--stage-base) 66%, #252329),
+      #101015 57%
+    );
+  }
+  & .fs-grain {
+    mix-blend-mode: overlay;
+    opacity: 0.32;
+  }
+  & .fs-print-caption {
+    left: 3vw;
+    top: 10%;
+    bottom: 10%;
+    writing-mode: vertical-rl;
+    transform: rotate(180deg);
+    color: var(--cut);
+    & i {
+      width: 1px;
+      height: auto;
+    }
+  }
+  & .fs-main .fs-titleblock h4,
+  & .fs-main .fs-lyrics :deep(.fl-line .fl-o),
+  & .fs-poster-info h4 {
+    font-family: var(--font-sans, sans-serif);
+    font-weight: 850;
+    letter-spacing: -0.035em;
+  }
+  & .fs-main .fs-lyrics :deep(.fl-line .fl-o) {
+    font-size: clamp(23px, min(4.08vw, 6.2vh), 80px);
+    line-height: 1.36;
+  }
+  & .fs-main .fs-lyrics :deep(.fl-line.on::before) {
+    height: 0.96em;
+    width: clamp(12px, 1.12vw, 24px);
+    background: var(--cut);
+    transform: translateY(-50%) skew(-19deg);
+  }
+  & .fs-main .fs-lyrics :deep(.fl-line.on .fl-tr) {
+    color: var(--cut);
+  }
+  & .fs-coverwrap::before,
+  & .fs-coverwrap::after {
+    content: '';
+    position: absolute;
+    background: var(--cut);
+  }
+  & .fs-coverwrap::before {
+    width: 40%;
+    height: 3.6%;
+    bottom: 100%;
+    left: 0;
+  }
+  & .fs-coverwrap::after {
+    width: 16%;
+    height: 16%;
+    top: 102%;
+    left: 109%;
+    clip-path: polygon(
+      0 0,
+      100% 0,
+      100% 100%,
+      79% 100%,
+      79% 37%,
+      15% 100%,
+      0 85%,
+      62% 21%,
+      0 21%
+    );
+    transform: rotate(90deg);
+  }
+}
+
+/* 留白。纸色及圆形衬底从封面取色，保留原始封面边界。 */
+.fs[data-lyric-theme='margin'] {
+  --print-ink: color-mix(in srgb, var(--stage-black) 55%, #282721);
+  --print-paper: color-mix(in srgb, var(--stage-paper) 29%, #faf7ef);
+  --wash: color-mix(in srgb, var(--stage-azure) 19%, var(--print-paper));
+  & .fs-scene::before {
+    content: '';
+    position: absolute;
+    aspect-ratio: 1;
+    width: min(40vw, 63vh);
+    border-radius: 50%;
+    right: -4vw;
+    top: 10%;
+    background: linear-gradient(
+      160deg,
+      var(--wash) 17%,
+      color-mix(in srgb, var(--wash), transparent)
+    );
+  }
+  &.fs-reading .fs-scene::before {
+    display: none;
+  }
+  & .fs-print-caption {
+    right: 8vw;
+    width: min(26vw, 58cqh);
+    bottom: 9%;
+  }
+  & .fs-main .fs-titleblock h4 {
+    font-family: var(--stage-serif);
+    font-weight: 650;
+    letter-spacing: 0.04em;
+  }
+  & .fs-main .fs-lyrics :deep(.fl-line .fl-o) {
+    font: 600 clamp(20px, min(2.68vw, 4.6vh), 53px)/1.58 var(--stage-serif);
+    letter-spacing: 0.045em;
+  }
+  & .fs-main .fs-lyrics :deep(.fl-line.on::before) {
+    width: clamp(6px, 0.58vw, 12px);
+    height: auto;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: var(--stage-glow);
+  }
+  & .fs-main .fs-lyrics :deep(.fl-line :is(.fl-tr, .fl-romanized)) {
+    font-weight: 500;
+    font-size: clamp(13px, min(1.37vw, 2.36vh), 24px);
+  }
+}
+
+/* 宽窗的三种网格共享浮动层，标题、封面各自落在父网格指定的格子。 */
+@media (min-width: 761px) and (min-height: 611px) {
+  .fs:is(.fs-paper, [data-lyric-theme='fragment']):not(.fs-poster, .fs-reading)
+    .fs-main
+    .fs-artwork {
+    grid-area: 1/1/-1/-1;
+    display: grid;
+    grid-template-columns: subgrid;
+    grid-template-rows: subgrid;
+    align-self: stretch;
+    align-items: center;
+    width: 100%;
+    pointer-events: none;
+    --artwork-lift: min(4px, 0.6cqh);
+  }
+  .fs[data-lyric-theme='riso']:not(.fs-reading, .fs-poster) {
+    & .fs-main {
+      grid-template-columns: 44% 1fr;
+      grid-template-rows: 24% minmax(0, 1fr);
+    }
+    & .fs-main .fs-titleblock {
+      grid-area: 1/1/2/-1;
+      align-self: end;
+      margin: 0 5.7vw;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto auto;
+      grid-template-rows: auto auto;
+      align-items: end;
+      column-gap: 2.3vw;
+      border-bottom: clamp(5px, 0.5vw, 10px) double;
+      padding: 0 0 2cqh;
+      overflow: visible;
+    }
+    & .fs-titleblock::after {
+      content: '';
+      grid-area: 1/3/3/4;
+      align-self: center;
+      width: min(7vw, 14cqh);
+      aspect-ratio: 1;
+      border-radius: 50%;
+      background: repeating-conic-gradient(
+        var(--print-accent) 0 8deg,
+        transparent 8deg 15deg
+      );
+      mask-image: radial-gradient(circle, transparent 22%, black 23%);
+    }
+    & .fs-main .fs-titleblock h4 {
+      grid-area: 1/1/3/2;
+      font-size: min(7.9vw, 16cqh, calc(49vw / var(--print-letters)));
+      -webkit-line-clamp: 1;
+      line-height: 1.12;
+      letter-spacing: -0.06em;
+      text-shadow: 0.023em 0.025em var(--print-accent);
+      padding: 0 0.08em 0.03em 0;
+    }
+    & .fs-main .fs-titleblock h4.t-mid {
+      font-size: min(4.3vw, 7.9cqh);
+      -webkit-line-clamp: 2;
+    }
+    & .fs-main .fs-titleblock h4:is(.t-long, .t-xlong) {
+      font-size: clamp(15px, min(3.1vw, 6.45cqh), 58px);
+      -webkit-line-clamp: 2;
+    }
+    & .fs-titleblock :is(p, .track-subtitle:not([hidden])) {
+      grid-column: 2;
+      text-align: right;
+      max-width: 23vw;
+      opacity: 1;
+      white-space: nowrap;
+    }
+    & .fs-main .fs-titleblock p {
+      font-size: clamp(13px, min(1.45vw, 3.4cqh), 30px);
+      font-weight: 800;
+    }
+    & .fs-titleblock:not(:has(.track-subtitle:not([hidden]))) p {
+      grid-row: 1/3;
+      align-self: center;
+    }
+    & .fs-main .fs-coverwrap {
+      grid-area: 2/1;
+      width: min(33vw, 62cqh);
+      justify-self: center;
+    }
+    & .fs-main .fs-lyrcol {
+      grid-area: 2/2;
+      margin: 1cqh 0 0;
+      padding: 0 5.7vw 0 0;
+    }
+  }
+  .fs[data-lyric-theme='fragment']:not(.fs-reading) {
+    & .fs-main {
+      grid-template-columns: 49% minmax(0, 1fr);
+      grid-template-rows: minmax(0, 1fr) 22%;
+    }
+    & .fs-main .fs-artwork .fs-coverwrap {
+      grid-area: 1/1/-1/2;
+      width: min(29.4vw, 66cqh);
+      margin: 0 7vw 11cqh 3vw;
+      justify-self: center;
+    }
+    & .fs-main .fs-lyrcol {
+      grid-area: 1/2;
+      margin: 3.8cqh 0 1.5cqh;
+      padding: 0 5vw 0 0;
+    }
+    & .fs-main .fs-titleblock {
+      grid-area: 2/2;
+      align-self: start;
+      border-top: 1px solid #ffffff70;
+      padding: 2cqh 0 0;
+      margin: 0 6vw 0 2vw;
+    }
+    & .fs-titleblock::before {
+      content: '';
+      display: block;
+      float: right;
+      width: clamp(18px, 3.1vw, 64px);
+      height: clamp(18px, 3.1vw, 64px);
+      margin: 0.4em 0 0 1em;
+      background: repeating-linear-gradient(
+        110deg,
+        transparent 0 11%,
+        var(--cut) 11% 22%
+      );
+    }
+    & .fs-main .fs-titleblock h4 {
+      clear: none;
+      font-size: min(2.9vw, 6cqh);
+      line-height: 1.18;
+      color: var(--cut);
+    }
+    & .fs-main .fs-titleblock h4[class*='t-'] {
+      font-size: clamp(15px, min(2.1vw, 4cqh), 36px);
+      -webkit-line-clamp: 2;
+    }
+    & .fs-poster-info {
+      grid-row: 1/-1;
+      padding-left: 1.5vw;
+    }
+    &.fs-poster .fs-main .fs-artwork {
+      grid-row: 1/-1;
+      width: 100%;
+      margin: 0;
+      align-items: center;
+    }
+  }
+  .fs[data-lyric-theme='margin']:not(.fs-reading) {
+    & .fs-main {
+      grid-template-columns: 19% minmax(0, 43%) 38%;
+      grid-template-rows: 28% minmax(0, 1fr);
+    }
+    & .fs-main .fs-coverwrap {
+      grid-area: 1/3/-1/4;
+      width: min(26vw, 58cqh);
+      margin: 0 8vw 0 0;
+      justify-self: end;
+    }
+    & .fs-main .fs-lyrcol {
+      grid-area: 2/1/3/3;
+      padding: 0 2vw 0 5.5vw;
+    }
+    & .fs-main .fs-titleblock {
+      grid-area: 1/1/2/3;
+      margin: 0 3vw 0 7.5vw;
+      align-self: end;
+      padding-bottom: 2.8cqh;
+      border-bottom: 1px solid
+        color-mix(in srgb, var(--print-ink) 35%, transparent);
+    }
+    & .fs-main .fs-titleblock h4 {
+      font-size: clamp(18px, min(3.4vw, 6.4cqh), 66px);
+      line-height: 1.2;
+      -webkit-line-clamp: 2;
+    }
+    & .fs-main .fs-titleblock h4:is(.t-long, .t-xlong) {
+      font-size: clamp(15px, min(2.14vw, 5cqh), 38px);
+    }
+    &.fs-vertical-title .fs-main .fs-titleblock {
+      grid-area: 1/1/-1/2;
+      justify-self: center;
+      align-self: center;
+      display: flex;
+      align-items: center;
+      flex-direction: row-reverse;
+      gap: 1.5vw;
+      margin: 0;
+      padding: 0;
+      border: none;
+      overflow: visible;
+    }
+    &.fs-vertical-title
+      .fs-titleblock
+      :is(h4, p, .track-subtitle:not([hidden])) {
+      writing-mode: vertical-rl;
+      white-space: nowrap;
+      max-height: 80cqh;
+      display: block;
+      margin: 0;
+      letter-spacing: 0.23em;
+    }
+    &.fs-vertical-title .fs-main .fs-titleblock h4 {
+      font-size: min(5.2vw, 12cqh, calc(62cqh / var(--print-letters)));
+      line-height: 1.3;
+      font-weight: 600;
+      padding: 0.1em 0;
+    }
+    &.fs-vertical-title .fs-titleblock p {
+      font: 500 clamp(12px, 1.15vw, 21px)/1.4 var(--stage-serif);
+    }
+    &.fs-vertical-title .fs-main .fs-lyrcol {
+      grid-area: 1/2/-1/3;
+      padding: 0 1vw 0 2vw;
+      margin: 9cqh 0;
+      border-left: 1px solid
+        color-mix(in srgb, var(--print-ink) 27%, transparent);
+    }
+    &.fs-poster .fs-main .fs-artwork {
+      grid-area: 1/3/-1/4;
+      justify-self: end;
+      width: min(26vw, 58cqh);
+      margin-right: 8vw;
+    }
+    &.fs-poster .fs-main .fs-coverwrap {
+      width: 100%;
+      margin: 0;
+    }
+    & .fs-poster-info {
+      grid-area: 1/1/-1/3;
+      padding: 0 3vw 0 8vw;
+    }
+  }
+}
+
+/* 紧凑版让三种图形各自保留识别特征，双语原文和译文使用整行宽度。 */
+@media (max-width: 760px), (max-height: 610px) {
+  .fs-print-caption {
+    display: none;
+  }
+  .fs[data-lyric-theme='fragment'] {
+    & .fs-main .fs-coverwrap {
+      margin: 4px min(6vw, 32px) min(3vh, 19px) 0;
+    }
+    & .fs-titleblock h4 {
+      color: var(--cut);
+    }
+    & .fs-main .fs-artwork {
+      gap: 8px;
+    }
+  }
+  .fs[data-lyric-theme='riso'] .fs-main .fs-titleblock h4 {
+    text-shadow: 1px 1px var(--print-accent);
+  }
+  .fs[data-lyric-theme='margin'] .fs-scene::before {
+    width: min(64vw, 42vh);
+    top: 4%;
+    right: -8vw;
+  }
+  .fs:is(.fs-paper, [data-lyric-theme='fragment'])
+    .fs-main
+    .fs-lyrics
+    :deep(.fl-line .fl-o) {
+    font-size: clamp(19px, min(4.6vw, 4.5vh), 32px);
+  }
+}

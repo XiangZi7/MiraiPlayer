@@ -16,25 +16,54 @@ function coverHue(rgb?: ArtworkColor): number | undefined {
   return (Math.round(sector * 60) + 360) % 360
 }
 
-// 三种舞台共享主色。按色相分档调整票根和色块明度，保持小字对比度。
+// 每组包含主墨、鲜色墨与纸张。让中间调保留封面层次，浅色区域露出纸色。
+const inkPairs = [
+  ['#1c275d', '#ed432c', '#fff2d7'],
+  ['#612235', '#f0621d', '#fff3d9'],
+  ['#09433d', '#ed502d', '#f9f2d7'],
+  ['#0b3d51', '#e43d59', '#fff2dd'],
+  ['#152c86', '#fa4823', '#fff3dc'],
+  ['#4b256c', '#ef3a62', '#fff0df'],
+] as const
+
+// 将封面亮度映射到两种油墨和纸色。无法获取色相时，同一首歌仍使用固定的墨色组合。
+export function printPalette(seed: number, rgb?: ArtworkColor) {
+  const hue = coverHue(rgb) ?? seed % 360
+  const [ink, accent, paper] = inkPairs[Math.floor(((hue + 15) % 360) / 60)]!
+  // 按通道创建 SVG 查找表，最深和最浅两端分别用实墨和纸白收尾。
+  function channel(start: number) {
+    const [dark, bright, light] = [ink, accent, paper].map(
+      color => parseInt(color.slice(start, start + 2), 16) / 255
+    ) as [number, number, number]
+    return [dark, dark, (dark * 2 + light) / 3, bright, light, light].join(' ')
+  }
+  return {
+    colors: {
+      '--print-ink': ink,
+      '--print-accent': accent,
+      '--print-paper': paper,
+    },
+    red: channel(1),
+    green: channel(3),
+    blue: channel(5),
+  }
+}
+
+// 按色相分档调整封面和色块明度，保持小字对比度。
 export function stagePalette(
   seed: number,
   rgb?: ArtworkColor
 ): Record<string, string> {
   const base = coverHue(rgb) ?? seed % 360
-  const deep = (base + 345) % 360
   const signal = (base + 160) % 360
   const darkText = signal >= 20 && signal <= 210
   const lightness = darkText ? 56 : signal >= 220 && signal <= 280 ? 54 : 41
   return {
-    '--stage-azure': `hsl(${base} 75% 51%)`,
+    '--stage-azure': `hsl(${base} 62% 51%)`,
     '--stage-glow': `hsl(${base} 58% 31%)`,
     '--stage-base': `hsl(${base} 52% 12%)`,
     '--stage-black': `hsl(${base} 42% 7%)`,
-    '--rail-deep': `hsl(${deep} 61% 15%)`,
-    '--rail-shore': `hsl(${deep} 50% 24%)`,
-    '--rail-horizon': `hsl(${deep} 42% 33%)`,
-    '--stage-signal': `hsl(${signal} 89% ${lightness}%)`,
+    '--stage-signal': `hsl(${signal} ${signal > 65 && signal < 165 ? 58 : 89}% ${lightness}%)`,
     '--stage-paper': `hsl(${(base + 180) % 360} 43% 94%)`,
     '--stage-stamp': darkText ? '#171c20' : '#fff9e8',
   }

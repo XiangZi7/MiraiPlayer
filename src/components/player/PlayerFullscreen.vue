@@ -18,14 +18,15 @@ import {
   usePreferredReducedMotion,
 } from '@vueuse/core'
 import { Icon } from '@iconify/vue/offline'
-import trainFront from '@iconify-icons/lucide/train-front'
 import disc from '@iconify-icons/lucide/disc-3'
 import loader from '@iconify-icons/lucide/loader-circle'
-import arrowUpRight from '@iconify-icons/lucide/arrow-up-right'
 import { formatTime } from '@/utils/format'
 import { metaSeed } from '@/utils/stable-seed'
-import { stagePalette } from '@/services/player/stage-palette'
-import { fullscreenTitleClass } from '@/services/player/fullscreen-title'
+import { printPalette, stagePalette } from '@/services/player/stage-palette'
+import {
+  fullscreenTitleClass,
+  fullscreenTitleWidth,
+} from '@/services/player/fullscreen-title'
 import {
   artworkColor,
   type ArtworkColor,
@@ -42,8 +43,8 @@ import SlidingTabs from '@/components/ui/SlidingTabs.vue'
 import PlayerPlayButton from '@/components/player/PlayerPlayButton.vue'
 import PlayerTrackMetadata from '@/components/player/PlayerTrackMetadata.vue'
 import FullscreenScenery from '@/components/player/FullscreenScenery.vue'
-import FullscreenRail from '@/components/player/FullscreenRail.vue'
 import FullscreenGeometry from '@/components/player/FullscreenGeometry.vue'
+import FullscreenPrintArt from '@/components/player/FullscreenPrintArt.vue'
 import { isQueueNavigationKey } from '@/components/player/QueueList.vue'
 import QueuePanelContent from '@/components/player/QueuePanelContent.vue'
 import LocalWeather from '@/components/player/LocalWeather.vue'
@@ -76,12 +77,13 @@ const { width: coverWidth } = useElementSize(coverBox)
 const { pixelRatio } = useDevicePixelRatio()
 const themes = [
   { value: 'magazine', label: '时尚' },
-  { value: 'ink', label: '手书' },
-  { value: 'cinema', label: '字幕' },
   { value: 'chat', label: '对话' },
   { value: 'book', label: '画册' },
-  { value: 'ticket', label: '车票' },
   { value: 'swiss', label: '构成' },
+  { value: 'riso', label: '套印' },
+  { value: 'fragment', label: '切片' },
+  { value: 'margin', label: '留白' },
+  { value: 'flow', label: '流光' },
 ] as const
 type LyricsTheme = (typeof themes)[number]['value']
 const savedTheme = useLocalStorage<string>(
@@ -104,15 +106,26 @@ const state = reactive({
 })
 const { showTranslation, showRomanization, reading, theme } = toRefs(state)
 const current = computed(() => player.tracks[player.state.idx])
-const editorial = computed(() =>
-  ['book', 'ticket', 'swiss'].includes(theme.value)
+const printTheme = computed(() =>
+  ['riso', 'fragment', 'margin'].includes(theme.value)
+)
+const editorial = computed(
+  () => printTheme.value || ['book', 'swiss', 'flow'].includes(theme.value)
+)
+// 短中日文标题用单列竖排，混合拉丁文字、长标题和小窗保留横向阅读。
+const verticalHeading = computed(
+  () =>
+    theme.value === 'margin' &&
+    /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}々ー]{1,8}$/u.test(
+      current.value?.title?.trim() || ''
+    )
 )
 const status = computed(() => player.state.lyricsStatus)
 const poster = computed(
   () =>
     !!current.value && status.value !== 'ready' && status.value !== 'loading'
 )
-// 同一首歌的海岸、条码与几何封面共用一个种子，换队列或调序不影响图案。
+// 同一首歌的版式与几何封面共用一个种子，换队列或调序不影响图案。
 const seed = computed(() =>
   metaSeed([current.value?.title, current.value?.artist].join('\u0000'))
 )
@@ -124,7 +137,6 @@ const metadata = computed(() =>
 )
 const motionPreference = usePreferredReducedMotion()
 const duration = computed(() => player.controller()?.currentDuration() ?? 0)
-const ticketTime = computed(() => formatTime(player.state.t).padStart(5, '0'))
 const lrcInput = useTemplateRef<HTMLInputElement>('lrcInput')
 
 // 以正在播放的真实队列位置为准，保留同一首歌在不同位置的序号。
@@ -183,9 +195,6 @@ const art = reactive({
 const palette = computed(() =>
   stagePalette(seed.value, noCover.value ? undefined : art.rgb)
 )
-const barcode = computed(() =>
-  Array.from({ length: 33 }, (_, i) => 1 + ((seed.value >>> (i % 26)) % 4))
-)
 const noCover = computed(
   () =>
     trackCover.value === defaultCover || art.failedOriginal === trackCover.value
@@ -198,13 +207,32 @@ watch(
     art.failedOriginal = ''
   }
 )
-// 使用未参与浮动动画的画框宽度，窄窗和字幕主题自动选取更小档位。
+// 使用未参与浮动动画的画框宽度，窄窗自动选取更小档位。
 const stageCover = computed(() => {
   if (!coverWidth.value) return undefined
   if (noCover.value) return defaultCover
   const pixels = fullscreenCoverPixels(coverWidth.value, pixelRatio.value)
   const thumbnail = coverThumbnail(trackCover.value, pixels)
   return art.failedThumbnail === thumbnail ? trackCover.value : thumbnail
+})
+// 仅套印启用色阶滤镜，切片复用封面主图的尺寸和失败回退，避免额外请求原图。
+const inkId = useId()
+const inks = computed(() =>
+  theme.value === 'riso'
+    ? printPalette(seed.value, noCover.value ? undefined : art.rgb)
+    : undefined
+)
+const printStyle = computed(() => {
+  if (!printTheme.value) return
+  return {
+    ...inks.value?.colors,
+    '--print-filter': `url(#${inkId})`,
+    '--print-cover':
+      !noCover.value && stageCover.value
+        ? `url("${CSS.escape(stageCover.value)}")`
+        : 'none',
+    '--print-letters': fullscreenTitleWidth(current.value?.title || '') || 1,
+  }
 })
 // 缩略图不可用时回退到原图。忽略上个尺寸或上一首歌留下的过期错误。
 function retryStageCover(event: Event): void {
@@ -401,7 +429,7 @@ watch(
 )
 onBeforeUnmount(() => stopLyricsSwitch())
 
-// 字幕显示、阅读模式和窗口尺寸改变后，重新对齐当前句；浏览期间不抢滚动。
+// 歌词显示、阅读模式和窗口尺寸改变后，重新对齐当前句，浏览期间不抢滚动。
 function alignLyrics(): void {
   const viewport = lyrics.value
   if (!player.state.stage || !viewport?.clientHeight) return
@@ -426,7 +454,7 @@ watch(
     flush: 'post',
   }
 )
-// 首次挂载也写回有效主题，将旧版微光偏好迁移到时尚。
+// 初次挂载时把已下架的舞台偏好迁移到时尚。
 watch(
   theme,
   (value: LyricsTheme) => {
@@ -435,10 +463,8 @@ watch(
   { immediate: true }
 )
 useResizeObserver(() => (stage.value ? lyrics.value : null), alignLyrics)
-// 本地手书字体加载后行宽可能改变，重新居中当前唱句。
-useEventListener(document.fonts, 'loadingdone', () => {
-  if (state.theme === 'ink' || editorial.value) alignLyrics()
-})
+// 字体加载后行宽可能改变，重新居中当前唱句。
+useEventListener(document.fonts, 'loadingdone', alignLyrics)
 
 // 在线封面复用频谱的取色缓存；切歌、退出或图片无 CORS 时不沿用上一首颜色。
 watch(
@@ -496,11 +522,18 @@ const dust = [
   <div
     ref="fullscreen"
     :data-lyric-theme="theme"
-    :style="{ '--chat-cover': chatCover, ...palette }"
+    :style="{
+      '--chat-cover': chatCover,
+      '--chat-photo': theme === 'chat' && !noCover ? backdropCover : 'none',
+      ...palette,
+      ...printStyle,
+    }"
     :class="{
       qopen: fsQ,
       'fs-reading': reading && !poster,
       'fs-editorial': editorial,
+      'fs-paper': !!inks || theme === 'margin',
+      'fs-vertical-title': verticalHeading,
       'fs-poster': poster,
       'fs-no-translation': !showTranslation,
       'fs-no-romanization': !showRomanization,
@@ -512,10 +545,42 @@ const dust = [
     data-fs
     aria-label="全屏播放页"
   >
+    <!-- 直接对封面图层映射明度，跨域图片也能显示双色印刷效果。 -->
+    <svg
+      v-if="inks"
+      class="pointer-events-none absolute size-0"
+      aria-hidden="true"
+    >
+      <defs>
+        <filter
+          :id="inkId"
+          color-interpolation-filters="sRGB"
+        >
+          <feColorMatrix
+            type="saturate"
+            values="0"
+          />
+          <feComponentTransfer>
+            <feFuncR
+              type="table"
+              :tableValues="inks.red"
+            />
+            <feFuncG
+              type="table"
+              :tableValues="inks.green"
+            />
+            <feFuncB
+              type="table"
+              :tableValues="inks.blue"
+            />
+          </feComponentTransfer>
+        </filter>
+      </defs>
+    </svg>
     <div
       class="fs-bg"
       data-fs-bg
-      :style="{ backgroundImage: backdropCover }"
+      :style="{ backgroundImage: noCover ? undefined : backdropCover }"
     ></div>
     <div
       class="fs-amb"
@@ -524,30 +589,28 @@ const dust = [
       <i class="amb a1" /><i class="amb a2" /><i class="amb a3" />
     </div>
     <div class="fs-shade absolute inset-0 z-1"></div>
-    <!-- 舞台波普半调点田：只铺右半幅氛围层，压在氛围光之下不进歌词与控件层。 -->
-    <span
-      class="fs-halftone pop-halftone"
-      aria-hidden="true"
-    />
     <div
       class="fs-scene pointer-events-none absolute inset-0 z-[1]"
       aria-hidden="true"
     >
-      <FullscreenRail
-        v-if="theme === 'ticket'"
-        :duration="duration"
-        :tint="art.rgb"
-        :seed="seed"
-        :moving="stage && settings.motion && motionPreference !== 'reduce'"
-      />
+      <!-- 流光使用封面缩略图的两处取景。换歌交叠淡出，缺图时沿用歌曲生成的配色。 -->
+      <Transition
+        v-if="theme === 'flow'"
+        name="flow-fade"
+        :css="settings.motion && motionPreference !== 'reduce'"
+      >
+        <div
+          :key="seed"
+          class="fs-flow-field absolute inset-0 overflow-hidden"
+          :style="{ '--flow-cover': noCover ? 'none' : backdropCover }"
+        >
+          <div class="fs-flow-colors"><i /><i /></div>
+        </div>
+      </Transition>
       <FullscreenScenery
-        v-else-if="!editorial"
+        v-if="!editorial"
         :theme="theme"
-        :moving="
-          stage &&
-          settings.motion &&
-          (playing || theme === 'ink' || theme === 'chat')
-        "
+        :moving="stage && settings.motion && playing && (!reading || poster)"
       />
     </div>
     <div
@@ -723,23 +786,28 @@ const dust = [
     <div
       class="fs-main relative z-3 flex min-h-0 flex-1 items-center p-[6px_46px_4px_58px]"
     >
-      <!-- 书脊和页码使用当前专辑、队列位置，曲库编号不参与排版。 -->
-      <template v-if="theme === 'book' && (!reading || poster)">
-        <div
-          class="fs-spine"
-          aria-hidden="true"
-        >
-          <i /><span>{{ album || current?.artist }}</span
-          ><i />
-        </div>
-        <div
-          class="fs-folio"
-          aria-hidden="true"
-        >
-          <span v-if="sequence">TRACK {{ sequence }}</span
-          ><i /><Icon :icon="disc" />
-        </div>
-      </template>
+      <!-- 切片的边栏与留白的图注均跟随真实播放队列和曲目时长。 -->
+      <div
+        v-if="
+          (theme === 'fragment' || theme === 'margin') && (!reading || poster)
+        "
+        class="fs-print-caption pointer-events-none"
+        aria-hidden="true"
+      >
+        <span v-if="sequence">{{ sequence }}</span>
+        <i />
+        <span v-if="duration">{{ formatTime(duration) }}</span>
+      </div>
+      <!-- 唱片内页沿用队列序号和专辑名。 -->
+      <div
+        v-if="theme === 'book' && (!reading || poster)"
+        class="fs-folio"
+        aria-hidden="true"
+      >
+        <Icon :icon="disc" />
+        <span class="truncate">{{ album || current?.artist }}</span>
+        <i /><span v-if="sequence">{{ sequence }}</span>
+      </div>
       <div
         v-if="theme === 'swiss' && (!reading || poster)"
         class="fs-mast"
@@ -787,20 +855,46 @@ const dust = [
         }"
       >
         <div
-          v-if="theme === 'ticket'"
-          class="fs-stamp"
+          v-if="theme === 'book'"
+          class="fs-record"
           aria-hidden="true"
         >
-          <Icon :icon="trainFront" /> MIRAI EXPRESS <i /><Icon
-            :icon="arrowUpRight"
+          <i
+            :style="{ backgroundImage: noCover ? undefined : backdropCover }"
           />
         </div>
         <div class="fs-coverwrap relative w-[min(328px,100%)]">
           <div
-            v-if="theme === 'book' && poster"
-            class="fs-record"
+            v-if="theme === 'magazine' && sequence"
+            class="fs-issue"
             aria-hidden="true"
-          />
+          >
+            <i />N° {{ trackNumber }}
+            <span>{{ duration ? formatTime(duration) : '' }}</span>
+          </div>
+          <div
+            v-if="theme === 'chat'"
+            class="fs-dialogue-art"
+            aria-hidden="true"
+          >
+            <span
+              v-if="sequence"
+              class="fs-dialogue-count"
+              >{{ sequence }}</span
+            >
+            <span class="fs-dialogue-reply"><i /><i /><i /></span>
+            <svg
+              viewBox="0 0 100 100"
+              fill="currentColor"
+            >
+              <path
+                d="M40 2 Q45 34 78 40 Q45 45 40 78 Q35 45 2 40 Q35 35 40 2Z"
+              />
+              <path
+                d="M78 57 Q80 74 98 78 Q80 80 78 98 Q75 80 58 78 Q75 74 78 57Z"
+              />
+            </svg>
+          </div>
           <div
             ref="coverBox"
             class="fs-coverkb relative"
@@ -832,45 +926,26 @@ const dust = [
               />
             </div>
           </div>
+          <FullscreenPrintArt
+            v-if="printTheme && (!reading || poster)"
+            :key="theme + seed"
+            :theme="theme"
+            :cover="noCover ? '' : stageCover || ''"
+            :seed="seed"
+            :sequence="sequence"
+            :moving="
+              stage &&
+              playing &&
+              settings.motion &&
+              motionPreference !== 'reduce'
+            "
+          />
           <div
             class="fs-sheen"
             aria-hidden="true"
           >
             <i />
           </div>
-          <!-- 封面角上小贴纸：只落在封面组右上与左下两角，与歌单页头同一星/加号配方，不进标题与歌词区。 -->
-          <span
-            class="fs-pop-star pop-sticker"
-            style="--pop-sticker-angle: 8deg"
-            aria-hidden="true"
-          >
-            <svg viewBox="0 0 24 24">
-              <path
-                class="sticker-halo"
-                d="M12 1.8l3.1 6.6 7.2.8-5.3 4.9 1.4 7.1L12 17.7l-6.4 3.5 1.4-7.1-5.3-4.9 7.2-.8z"
-              />
-              <path
-                class="sticker-star"
-                d="M12 1.8l3.1 6.6 7.2.8-5.3 4.9 1.4 7.1L12 17.7l-6.4 3.5 1.4-7.1-5.3-4.9 7.2-.8z"
-              />
-            </svg>
-          </span>
-          <span
-            class="fs-pop-plus pop-sticker"
-            style="--pop-sticker-angle: -10deg"
-            aria-hidden="true"
-          >
-            <svg viewBox="0 0 24 24">
-              <path
-                class="sticker-halo"
-                d="M9.5 3h5v6.5H21v5h-6.5V21h-5v-6.5H3v-5h6.5z"
-              />
-              <path
-                class="sticker-plus"
-                d="M9.5 3h5v6.5H21v5h-6.5V21h-5v-6.5H3v-5h6.5z"
-              />
-            </svg>
-          </span>
         </div>
         <div
           class="fs-titleblock pointer-events-none relative z-4 -ml-14.5 max-w-100 min-w-0"
@@ -882,28 +957,6 @@ const dust = [
             data-track-subtitle
             hidden
           ></small>
-        </div>
-        <div
-          v-if="theme === 'ticket'"
-          class="fs-stub"
-          aria-hidden="true"
-        >
-          <b
-            v-if="trackNumber"
-            :style="{ '--digits': trackNumber.length }"
-            >{{ trackNumber }}</b
-          >
-          <span
-            >{{ ticketTime }} →
-            {{ duration ? formatTime(duration).padStart(5, '0') : '—' }}</span
-          >
-          <div>
-            <i
-              v-for="(width, i) in barcode"
-              :key="i"
-              :style="{ flex: width }"
-            />
-          </div>
         </div>
         <div
           v-if="theme === 'swiss'"
@@ -1279,12 +1332,6 @@ const dust = [
   opacity: 0.85;
   cursor: default;
 }
-@font-face {
-  font-family: 'Ma Shan Zheng';
-  src: url('/fonts/ma-shan-zheng.woff2') format('woff2');
-  font-weight: 400;
-  font-display: swap;
-}
 
 /* 左右等宽，显示罗马音或切换天气时，主题按钮的位置保持不变。 */
 .fs-top {
@@ -1301,8 +1348,18 @@ const dust = [
     max-width: 5em;
   }
 }
+/* 八个选项与罗马音、天气同时出现时，先收起地点和天气描述。 */
+@media (min-width: 860px) and (max-width: 1160px) {
+  .fs-topright :deep(.fs-weather .weather-place),
+  .fs-topright :deep(.fs-weather .wx-cond) {
+    display: none;
+  }
+  .fs-top:has(.fs-weather) .fs-theme-seg :deep(button) {
+    padding-inline: clamp(5px, calc(2vw - 12px), 10px);
+  }
+}
 /* 小窗优先保留全部工具，主题胶囊换行后仍居中。 */
-@media (max-width: 990px) {
+@media (max-width: 859px) {
   .fs-top {
     grid-template-columns: minmax(0, 1fr) auto;
     row-gap: 8px;
@@ -1495,13 +1552,7 @@ const dust = [
   --artwork-lift: min(15px, 1.8vh);
 }
 
-/* 紧凑版沿用舞台的封面列和文字列，歌词继续独占下一行。 */
-:where(.fs[data-lyric-theme='cinema']) .fs-artwork {
-  display: grid;
-  grid-column: 1 / -1;
-  grid-template-columns: subgrid;
-  --artwork-lift: 5px;
-}
+/* 窄窗中封面和文字并排，歌词独占下一行。 */
 
 @media (max-width: 640px) {
   .fs-artwork {
@@ -1576,204 +1627,6 @@ const dust = [
   text-shadow: none;
 }
 
-/* 手书用暖色笔画和较大的行距，字幕把唱词放到舞台中央。 */
-.fs[data-lyric-theme='ink'] {
-  --lyric-unsung: rgb(255 228 200 / 46%);
-}
-.fs[data-lyric-theme='ink'] .fs-lyrics:not(.lyrics-unavailable) :deep(.fl-o) {
-  font-family: 'Ma Shan Zheng', 'KaiTi', 'Segoe Print', sans-serif;
-  font-weight: 400;
-  line-height: 1.38;
-  letter-spacing: 0.015em;
-}
-.fs[data-lyric-theme='ink']
-  .fs-lyrics:not(.lyrics-unavailable)
-  :deep(.fl-line:nth-child(even)) {
-  width: calc(100% - 22px);
-  margin-left: 22px;
-}
-.fs[data-lyric-theme='ink'] :deep(.fl-line.on .fl-o) {
-  position: relative;
-}
-.fs[data-lyric-theme='ink'] :deep(.fl-line.on .fl-o::after) {
-  content: '';
-  display: block;
-  height: 2px;
-  margin-top: 4px;
-  width: min(64%, 220px);
-  background: linear-gradient(
-    90deg,
-    rgb(237 199 132 / 80%),
-    rgb(219 174 104 / 20%),
-    transparent
-  );
-  transform-origin: left center;
-}
-.fs[data-lyric-theme='cinema']:not(.fs-poster) .fs-main {
-  display: grid;
-  grid-template-columns: min(66px, 16vw) minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr);
-  row-gap: 8px;
-}
-.fs[data-lyric-theme='cinema'].fs-reading .fs-main {
-  grid-template-rows: minmax(0, 1fr);
-}
-.fs[data-lyric-theme='cinema'] .fs-main .fs-coverwrap {
-  width: 100%;
-  padding-bottom: 0;
-}
-.fs[data-lyric-theme='cinema'] .fs-titleblock {
-  margin-left: 14px;
-  max-width: 100%;
-}
-.fs[data-lyric-theme='cinema'] .fs-titleblock h4 {
-  font-size: clamp(19px, 2vw, 26px);
-  -webkit-line-clamp: 2;
-}
-.fs[data-lyric-theme='cinema'] .fs-titleblock p {
-  margin-top: 4px;
-  font-size: 12px;
-}
-.fs[data-lyric-theme='cinema'] :is(.fs-reflect, .fs-side, .fs-index) {
-  display: none;
-}
-.fs[data-lyric-theme='cinema'] .fs-main .fs-lyrcol {
-  grid-column: 1 / -1;
-  width: min(100%, 780px);
-  margin-inline: auto;
-  padding-inline-start: 0;
-}
-.fs[data-lyric-theme='cinema'] :deep(.fl-line) {
-  text-align: center;
-  transform-origin: center;
-}
-.fs[data-lyric-theme='cinema']
-  .fs-lyrics:not(.lyrics-unavailable)
-  :deep(.fl-o) {
-  font-size: clamp(23px, 3.8vw, 56px);
-  letter-spacing: -0.04em;
-  text-wrap: balance;
-}
-
-/* 对话直接叠在专辑氛围层上，来信和回信沿两侧排列。 */
-.fs[data-lyric-theme='chat'] {
-  & :is(.fs-giant, .fs-side, .fs-index) {
-    display: none;
-  }
-  & .fs-main .fs-titleblock {
-    margin-left: -30px;
-    max-width: 308px;
-  }
-  & .fs-titleblock h4 {
-    font-size: 33px;
-  }
-  & .fs-main .fs-lyrcol {
-    padding: 2px 2px 0;
-    border: 0;
-  }
-  &:not(.fs-reading) .fs-main .fs-lyrcol {
-    flex: 0 1 min(452px, 52%);
-  }
-  & .fs-lyrseek {
-    left: auto;
-    right: 12px;
-  }
-  & .fs-lyrics:not(.lyrics-unavailable) {
-    display: flex;
-    flex-direction: column;
-    gap: clamp(14px, 2.4vh, 24px);
-    padding: 0 8px 0 4px;
-    /* 首尾留白和长句都保留实际高度，供滚动与按句定位测量。 */
-    &::before,
-    &::after {
-      flex-shrink: 0;
-    }
-    & :deep(.fl-group) {
-      display: flex;
-      flex-direction: column;
-      flex-shrink: 0;
-      gap: inherit;
-    }
-    & :deep(.fl-line) {
-      position: relative;
-      flex: none;
-      align-self: flex-start;
-      width: fit-content;
-      max-width: calc(62% + var(--chat-width) * 18%);
-      min-height: 0;
-      margin: var(--chat-gap) 0 0 38px;
-      padding: 12px 17px 13px;
-      border: 1px solid rgb(255 255 255 / 20%);
-      border-radius: 22px 22px 22px 7px;
-      background: linear-gradient(
-        rgb(255 255 255 / 21%),
-        rgb(255 255 255 / 10%)
-      );
-      box-shadow:
-        inset 0 1px 0 rgb(255 255 255 / 22%),
-        0 6px 18px rgb(0 0 0 / 20%);
-      backdrop-filter: blur(14px) saturate(1.5);
-      filter: none;
-      transform: none;
-      opacity: 0.75;
-    }
-    & :deep(.fl-line:nth-child(odd)::before) {
-      content: '';
-      position: absolute;
-      left: -38px;
-      bottom: 0;
-      width: 29px;
-      height: 29px;
-      border: 1px solid rgb(255 255 255 / 35%);
-      border-radius: 50%;
-      background: rgb(255 255 255 / 10%) var(--chat-cover) center / cover;
-      box-shadow: 0 3px 8px rgb(0 0 0 / 35%);
-    }
-    & :deep(.fl-line:nth-child(even)) {
-      align-self: flex-end;
-      max-width: calc(66% + var(--chat-width) * 18%);
-      margin-left: 0;
-      border-radius: 22px 22px 7px 22px;
-      background: linear-gradient(rgb(64 168 255 / 55%), rgb(10 110 240 / 48%));
-      transform-origin: right center;
-    }
-    & :deep(.fl-line .fl-o) {
-      font-size: calc(15px * var(--chat-size));
-      font-weight: 500;
-      line-height: 1.4;
-      letter-spacing: normal;
-    }
-    & :deep(.fl-line .fl-tr) {
-      margin-top: 5px;
-      font-size: 12px;
-    }
-    & :deep(.fl-line:not(.on) .fl-tr) {
-      opacity: 0.75;
-    }
-    & :deep(.fl-line.d1) {
-      opacity: 0.9;
-    }
-    & :deep(.fl-line.on) {
-      opacity: 1;
-      box-shadow:
-        inset 0 1px 0 rgb(255 255 255 / 30%),
-        0 12px 28px rgb(0 0 0 / 32%);
-    }
-    & :deep(.fl-line:nth-child(even).on) {
-      box-shadow:
-        inset 0 1px 0 rgb(255 255 255 / 32%),
-        0 6px 18px rgb(10 90 180 / 20%);
-    }
-    & :deep(.fl-line.on .fl-o) {
-      font-weight: 700;
-    }
-    & :deep(.fl-line:is(.focus, :focus-visible)) {
-      opacity: 1;
-      outline: 2px solid rgb(255 255 255 / 55%);
-      outline-offset: 2px;
-    }
-  }
-}
 @media (prefers-reduced-motion: no-preference) {
   .fs[data-lyric-theme='chat']:not(.fs-calm)
     .fs-lyrics:not(.lyrics-unavailable)
@@ -1792,60 +1645,6 @@ const dust = [
   to {
     opacity: 1;
     transform: none;
-  }
-}
-@media (max-width: 1020px) {
-  .fs[data-lyric-theme='chat'] .fs-titleblock h4 {
-    font-size: 28px;
-  }
-  .fs[data-lyric-theme='chat']:not(.fs-reading) .fs-main .fs-lyrcol {
-    flex-basis: min(396px, 52%);
-  }
-}
-@media (max-width: 640px) {
-  .fs[data-lyric-theme='chat'] .fs-main .fs-titleblock {
-    max-width: 100%;
-    margin-left: 0;
-  }
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .fs:not(.fs-calm)[data-lyric-theme='ink'] :deep(.fl-line.on .fl-o) {
-    animation: ink-reveal 300ms ease-out both;
-  }
-  .fs:not(.fs-calm)[data-lyric-theme='cinema'] :deep(.fl-line.on .fl-o) {
-    animation: lyric-reveal 250ms ease-out both;
-  }
-  .fs:not(.fs-calm)[data-lyric-theme='ink'] :deep(.fl-line.on .fl-o::after) {
-    animation: brush-stroke 440ms cubic-bezier(0.18, 0.68, 0.25, 1) both;
-  }
-}
-@keyframes brush-stroke {
-  from {
-    transform: scaleX(0);
-  }
-  to {
-    transform: scaleX(1);
-  }
-}
-@keyframes ink-reveal {
-  from {
-    opacity: 0.55;
-    transform: translateX(calc(var(--lx-enter, 9px) * -1)) rotate(-1deg);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-@keyframes lyric-reveal {
-  from {
-    opacity: 0.65;
-    transform: translateY(var(--lx-enter, 7px));
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
   }
 }
 
@@ -1886,10 +1685,7 @@ const dust = [
   scroll-behavior: auto;
 }
 
-/* 种子动态排版（时尚/手书/字幕）：每行的偏移、倾斜、字号因子与入场位移由行内
-   --lx-* 种子变量决定（runtime 按曲目与行号生成）；当前行一律清零偏移与倾斜回到
-   共享基线，滚动居中按真实行高测量、与变换无关，当前行始终落在视觉中心。
-   时尚用横向偏移，手书用倾斜（原有隔行缩进保留），字幕只动字号因子守住居中字幕条。 */
+/* 时尚的相邻句随曲目改变起点和字号，当前唱句始终回到对齐线。 */
 .fs[data-lyric-theme='magazine']:not(.fs-reading)
   .fs-lyrics:not(.lyrics-unavailable)
   :deep(.fl-line) {
@@ -1905,32 +1701,7 @@ const dust = [
   :deep(.fl-line .fl-o) {
   font-size: calc(clamp(21px, 3vw, 42px) * var(--lx-scale, 1));
 }
-.fs[data-lyric-theme='ink']:not(.fs-reading)
-  .fs-lyrics:not(.lyrics-unavailable)
-  :deep(.fl-line) {
-  transform: rotate(var(--lx-tilt, 0deg)) scale(0.98);
-}
-.fs[data-lyric-theme='ink']:not(.fs-reading)
-  .fs-lyrics:not(.lyrics-unavailable)
-  :deep(.fl-line.on) {
-  transform: none;
-}
-.fs[data-lyric-theme='ink']:not(.fs-reading)
-  .fs-lyrics:not(.lyrics-unavailable)
-  :deep(.fl-line .fl-o) {
-  font-size: calc(clamp(21px, 3vw, 42px) * var(--lx-scale, 1));
-}
-.fs[data-lyric-theme='cinema']:not(.fs-reading)
-  .fs-lyrics:not(.lyrics-unavailable)
-  :deep(.fl-line .fl-o) {
-  font-size: calc(clamp(23px, 3.8vw, 56px) * var(--lx-scale, 1));
-}
-/* 关动效与系统减动效时，种子位移与倾斜一并清零，只保留静态字号因子。 */
 .fs.fs-calm[data-lyric-theme='magazine']:not(.fs-reading)
-  .fs-main
-  .fs-lyrics
-  :deep(.fl-line),
-.fs.fs-calm[data-lyric-theme='ink']:not(.fs-reading)
   .fs-main
   .fs-lyrics
   :deep(.fl-line) {
@@ -1940,102 +1711,22 @@ const dust = [
   .fs[data-lyric-theme='magazine']:not(.fs-reading)
     .fs-main
     .fs-lyrics
-    :deep(.fl-line),
-  .fs[data-lyric-theme='ink']:not(.fs-reading)
-    .fs-main
-    .fs-lyrics
     :deep(.fl-line) {
     transform: none;
   }
 }
 
-/* 无封面兜底：背景层换成波普舞台插画——只做轻模糊与压暗，保留聚光灯锥与人物轮廓，不走真封面同款重模糊；
-   背景图需压过运行时写入背景层的行内封面图，故仅此一处用 !important。 */
+/* 无图背景和几何封面使用同一首歌的配色。 */
 .fs.fs-nocover .fs-bg {
-  background-image: url('/images/pop-stage.webp') !important;
-  filter: blur(4px) saturate(1.06) brightness(0.72);
-  transform: scale(1.07);
-}
-
-/* 舞台半调点田：绝对铺满但遮罩只放行右半幅，点色克制；无封面兜底时点色与密度加强，与舞台插画同框。 */
-.fs-halftone {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  --pop-halftone-color: rgb(255 255 255 / 11%);
-  --pop-halftone-size: 15px;
-  mask-image: linear-gradient(90deg, transparent 52%, #000 88%);
-  -webkit-mask-image: linear-gradient(90deg, transparent 52%, #000 88%);
-}
-.fs.fs-nocover .fs-halftone {
-  --pop-halftone-color: rgb(160 195 255 / 20%);
-  --pop-halftone-size: 13px;
-}
-/* 时尚沿用玻璃材质的圆角、倒影和专辑色光晕，其余舞台保留封面贴纸。 */
-.fs[data-lyric-theme='magazine'] :is(.fs-pop-star, .fs-pop-plus) {
-  display: none;
-}
-.fs:not([data-lyric-theme='magazine']) .fs-cover {
-  border: 5px solid #fff;
-  outline: 1.5px solid var(--pop-ink);
-  box-shadow:
-    6px 6px 0 rgb(23 18 31 / 55%),
-    0 34px 64px rgb(0 0 0 / 55%),
-    0 0 64px var(--glow, rgb(255 255 255 / 20%));
-  rotate: -1.2deg;
-}
-/* 字幕舞台的小封面不做倾斜，避免与居中字幕条的端正构图冲突，只留白边与硬阴影。 */
-.fs[data-lyric-theme='cinema'] .fs-cover {
-  rotate: none;
-}
-/* 封面角贴纸随封面组浮动，留出标题和歌词的空间。 */
-.fs-pop-star {
-  position: absolute;
-  top: -13px;
-  right: -13px;
-  z-index: 6;
-  width: 34px;
-  height: 34px;
-}
-.fs-pop-plus {
-  position: absolute;
-  bottom: 12px;
-  left: -12px;
-  z-index: 6;
-  width: 25px;
-  height: 25px;
-}
-.fs-pop-star svg,
-.fs-pop-plus svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-.fs .sticker-halo {
-  fill: #fff;
-}
-.fs .sticker-star {
-  fill: var(--pop-yellow);
-  stroke: var(--pop-ink);
-  stroke-width: 1.4;
-  transform: scale(0.76);
-  transform-origin: center;
-}
-.fs .sticker-plus {
-  fill: var(--pop-pink);
-  stroke: var(--pop-ink);
-  stroke-width: 1.4;
-  transform: scale(0.7);
-  transform-origin: center;
-}
-/* 字幕舞台的当前真实歌词保留原有黄色下划线。 */
-.fs[data-lyric-theme='cinema']
-  .fs-main
-  .fs-lyrics:not(.lyrics-unavailable)
-  :deep(.fl-line.on .fl-o) {
-  text-decoration: underline solid rgb(255 216 61 / 70%) 0.13em;
-  text-underline-offset: 0.16em;
+  background-image: radial-gradient(
+    ellipse at 26% 48%,
+    var(--stage-glow),
+    var(--stage-black) 75%
+  );
 }
 </style>
 
 <style scoped src="@/components/player/fullscreen-editions.css"></style>
+<style scoped src="@/components/player/fullscreen-chat.css"></style>
+<style scoped src="@/components/player/fullscreen-print.css"></style>
+<style scoped src="@/components/player/fullscreen-flow.css"></style>

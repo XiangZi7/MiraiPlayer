@@ -45,108 +45,78 @@ defineProps<{ theme: string; moving: boolean }>()
 [data-scene='magazine'] .third {
   display: none;
 }
-/* 手书以深褐纸面、细纸纹和不闭合的墨圈衬托笔画。 */
-[data-scene='ink'] {
-  background:
-    repeating-linear-gradient(
-      4deg,
-      transparent 0 5px,
-      rgb(224 186 121 / 3%) 5px 6px
-    ),
-    linear-gradient(
-      115deg,
-      rgb(38 24 21 / 81%),
-      rgb(48 39 29 / 85%) 57%,
-      rgb(28 21 18 / 92%)
-    );
-}
-[data-scene='ink'] .first,
-[data-scene='ink'] .second {
-  width: min(48vw, 650px);
-  aspect-ratio: 1;
-  left: -9%;
-  top: 4%;
-  rotate: -24deg;
-  border-radius: 49% 53% 46% 50%;
-  border: clamp(8px, 1.2vw, 18px) solid rgb(208 174 116 / 13%);
-  border-right-color: transparent;
-  border-bottom-width: 3px;
-}
-[data-scene='ink'] .second {
-  scale: 0.96;
-  rotate: -16deg;
-  opacity: 0.6;
-}
-[data-scene='ink'] .third {
-  inset: 0 0 0 52%;
-  background: repeating-linear-gradient(
-    90deg,
-    transparent 0 59px,
-    rgb(218 182 126 / 6%) 59px 60px
-  );
-}
-/* 字幕舞台将柔蓝投影光束留在两侧，以暗角围出银幕。 */
-[data-scene='cinema'] {
-  background: radial-gradient(
-    ellipse at 50% 53%,
-    rgb(24 42 65 / 72%),
-    rgb(5 9 18 / 94%) 78%
-  );
-  box-shadow:
-    inset 0 5vh 0 rgb(1 4 10 / 34%),
-    inset 0 -5vh 0 rgb(1 4 10 / 34%);
-}
-[data-scene='cinema'] .first,
-[data-scene='cinema'] .second {
-  inset: -30% -10%;
-  transform-origin: 8% 0;
-  background: conic-gradient(
-    from 131deg at 8% 0,
-    transparent,
-    rgb(151 195 232 / 13%) 7deg,
-    transparent 16deg
-  );
-}
-[data-scene='cinema'] .second {
-  scale: -1 1;
-  opacity: 0.65;
-}
-/* 对话保留封面环境光，背景中零散的圆环、方形与点阵缓慢浮动。 */
+/* 以本曲封面的局部做双色网印，斜切画面和唱词之间留一道纸边。 */
 [data-scene='chat'] {
-  background: linear-gradient(
-    140deg,
-    rgb(15 30 48 / 40%),
-    transparent 52%,
-    rgb(12 32 58 / 38%)
-  );
+  background:
+    radial-gradient(
+      ellipse at 97% 20%,
+      color-mix(in srgb, var(--stage-glow) 40%, #182034),
+      transparent 67%
+    ),
+    #0b101e;
 }
 [data-scene='chat'] .first {
-  top: 15%;
-  left: 10%;
-  width: 65px;
-  height: 65px;
-  border-radius: 50%;
-  border: 2px solid rgb(153 204 242 / 22%);
+  inset: 0;
+  /* 纸边在上下控件后淡出，避免切穿顶栏和播放条的玻璃背景。 */
+  background: linear-gradient(
+    transparent 54px,
+    #fffaeb 100px,
+    #fffaeb calc(100% - 166px),
+    transparent calc(100% - 124px)
+  );
+  clip-path: polygon(0 0, 49% 0, 39% 100%, 0 100%);
+}
+[data-scene='chat'] .first::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 0 -6px;
+  translate: -5px;
+  clip-path: inherit;
+  background:
+    radial-gradient(ellipse at 24% 25%, #fff1 0, transparent 45%),
+    linear-gradient(
+      165deg,
+      #090e2161 4%,
+      #0810326e 39%,
+      #080e22bf 75%,
+      #101526 92%
+    ),
+    var(--chat-photo) left center / max(56vw, 112vh) auto no-repeat,
+    linear-gradient(150deg, var(--stage-azure), var(--stage-black));
+  filter: saturate(0.84);
 }
 [data-scene='chat'] .second {
-  bottom: 24%;
-  right: 8%;
-  width: 41px;
-  height: 41px;
-  rotate: 24deg;
-  border: 2px solid rgb(173 214 252 / 12%);
+  inset: 0 52% 0 0;
+  background: radial-gradient(circle, #0c0d225c 1.35px, transparent 1.6px) 0 0 /
+    5px 5px;
+  mask-image: linear-gradient(100deg, #000 5%, #0009 56%, transparent 90%);
 }
 [data-scene='chat'] .third {
-  top: 29%;
-  left: 49%;
-  width: 36px;
-  height: 36px;
-  background: radial-gradient(
-      circle,
-      rgb(185 222 249 / 17%) 1px,
-      transparent 2px
-    )
-    0 0 / 9px 9px;
+  inset: 4% -20% -35% 60%;
+  background: radial-gradient(ellipse, var(--stage-signal), transparent 65%);
+  opacity: 0.16;
+}
+.fs-reading [data-scene='chat'] .first,
+.fs-reading [data-scene='chat'] .second {
+  display: none;
+}
+@media (min-width: 761px) and (min-height: 611px) {
+  /* 缺词海报在 45% 处落标题，分界线始终留在封面与标题之间。 */
+  .fs-poster [data-scene='chat'] .first {
+    clip-path: polygon(0 0, 44% 0, 40% 100%, 0 100%);
+  }
+}
+@media (max-width: 760px), (max-height: 610px) {
+  [data-scene='chat'] .first {
+    background: #fffaeb;
+    clip-path: polygon(0 0, 100% 0, 100% 28%, 0 37%);
+  }
+  [data-scene='chat'] .first::before {
+    background-size: cover;
+    background-position: 50% 35%;
+    translate: 0 -3px;
+    filter: brightness(0.54);
+  }
 }
 @media (prefers-reduced-motion: no-preference) {
   .moving .shape {
@@ -156,27 +126,12 @@ defineProps<{ theme: string; moving: boolean }>()
     animation-direction: alternate-reverse;
     animation-duration: 29s;
   }
-  [data-scene='ink'].moving .first,
-  [data-scene='ink'].moving .second {
-    animation: ink-turn 13s ease-in-out infinite alternate;
-  }
-  [data-scene='ink'].moving .second {
-    animation-direction: alternate-reverse;
-    animation-duration: 17s;
-  }
-  [data-scene='chat'].moving .shape {
-    animation: chat-float 8s ease-in-out infinite alternate;
-  }
+  [data-scene='chat'].moving .first,
   [data-scene='chat'].moving .second {
-    animation-direction: alternate-reverse;
-    animation-duration: 11s;
+    animation: none;
   }
   [data-scene='chat'].moving .third {
-    animation-delay: -4s;
-  }
-  [data-scene='cinema'].moving .shape {
-    animation-name: projector-sweep;
-    animation-duration: 24s;
+    animation: chat-float 14s ease-in-out infinite alternate;
   }
 }
 @keyframes scenery-drift {
@@ -184,25 +139,9 @@ defineProps<{ theme: string; moving: boolean }>()
     transform: translate(12px, -14px);
   }
 }
-@keyframes ink-turn {
-  from {
-    transform: rotate(-13deg) translate(-1%, 0);
-  }
-  to {
-    transform: rotate(15deg) translate(3%, -2%);
-  }
-}
 @keyframes chat-float {
-  from {
-    transform: translate(-12px, 14px) rotate(-8deg);
-  }
   to {
-    transform: translate(20px, -24px) rotate(12deg);
-  }
-}
-@keyframes projector-sweep {
-  to {
-    transform: rotate(-5deg);
+    transform: translate(-13%, -6%);
   }
 }
 </style>

@@ -481,9 +481,7 @@ export function mountSourcePlayer(root, options = {}) {
     }
   }
 
-  // 按曲目与行号生成固定的种子排版变量，仅在创建歌词行时计算：对话舞台消费
-  // --chat-*（气泡宽、字号、行距），其余舞台消费 --lx-*（横向偏移、倾斜、字号
-  // 因子、入场位移）；当前行在各舞台 CSS 中一律清零偏移与倾斜回到共享基线。
+  // 按曲目与行号生成固定的气泡宽度、行距和时尚舞台的歌词偏移与字号。
   function chatLineStyle(trackIndex, lineIndex) {
     const seed =
       Math.imul(trackIndex + 1, 2654435761) ^
@@ -498,10 +496,8 @@ export function mountSourcePlayer(root, options = {}) {
     const gap = ((sample(2) * 8 - 4) * 0.7).toFixed(1)
     const size = (0.93 + sample(4) * 0.16).toFixed(3)
     const shift = (sample(8) * 14 - 5).toFixed(1)
-    const tilt = (sample(10) * 1.4 - 0.7).toFixed(2)
     const scale = (0.95 + sample(12) * 0.1).toFixed(3)
-    const enter = (4 + sample(14) * 8).toFixed(1)
-    return `--chat-gap:${gap}px;--chat-size:${size};--chat-width:${sample(6).toFixed(3)};--lx-shift:${shift}px;--lx-tilt:${tilt}deg;--lx-scale:${scale};--lx-enter:${enter}px`
+    return `--chat-gap:${gap}px;--chat-size:${size};--chat-width:${sample(6).toFixed(3)};--lx-shift:${shift}px;--lx-scale:${scale}`
   }
 
   // 按原稿格式显示播放时间。
@@ -1219,6 +1215,8 @@ export function mountSourcePlayer(root, options = {}) {
               (reading ? '' : ' type="button"') +
               ' class="fl-line" tabindex="-1" aria-current="false" data-lj="' +
               i +
+              '" data-chat-time="' +
+              (reading ? '' : fmt(line.t)) +
               '" style="' +
               chatLineStyle(state.idx, i) +
               '">' +
@@ -1981,7 +1979,8 @@ export function mountSourcePlayer(root, options = {}) {
             var colR = col.getBoundingClientRect(),
               lnR = lyricRow(fl, j).getBoundingClientRect()
             var y = lnR.top - colR.top + lnR.height / 2
-            chip.style.top = Math.max(52, Math.min(colR.height - 26, y)) + 'px'
+            const top = Math.max(52, Math.min(colR.height - 26, y))
+            chip.style.top = `var(--lyric-seek-top, ${top}px)`
             chip.hidden = false
             chip.classList.add('show')
           }
@@ -1996,16 +1995,13 @@ export function mountSourcePlayer(root, options = {}) {
           resumeFollowing()
         }, 3200)
       }
-      // 滚轮主动打断程序滚动，避免快速滚动时被自动跟随吞掉。
-      listenElement(
-        fl,
-        'wheel',
-        () => {
-          fl._progUntil = 0
-          browse()
-        },
-        { passive: true }
-      )
+      // 滚轮、触摸滑动和鼠标拖动都能立即中断自动跟随。
+      function startBrowsing() {
+        fl._progUntil = 0
+        browse()
+      }
+      listenElement(fl, 'wheel', startBrowsing, { passive: true })
+      listenElement(fl, 'touchmove', startBrowsing, { passive: true })
       // 键盘浏览不触发全局音量快捷键，也不使用延迟滚动动画。
       listenElement(fl, 'keydown', event => {
         const row = event.target?.closest?.('.fl-line')
@@ -2066,6 +2062,8 @@ export function mountSourcePlayer(root, options = {}) {
         function () {
           if (!state.stage) return
           fl._window?.sync(fl._activeLine)
+          // 改变窗口尺寸或切换舞台也会触发 scroll，只有用户发起的浏览才显示跳转提示。
+          if (fl._focus == null) return
           if (fl._progUntil && Date.now() < fl._progUntil) return
           browse()
         },
@@ -2085,9 +2083,10 @@ export function mountSourcePlayer(root, options = {}) {
       listenElement(fl, 'pointermove', function (e) {
         if (!drag) return
         var dy = e.clientY - drag.y
-        if (Math.abs(dy) > 5) {
+        if (!drag.moved && Math.abs(dy) > 5) {
           drag.moved = true
           fl.classList.add('dragging')
+          startBrowsing()
         }
         if (drag.moved) {
           var sel2 = window.getSelection && window.getSelection()
