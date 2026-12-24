@@ -70,7 +70,11 @@ Windows 10 阴影留白通过原生鼠标命中计算切换穿透，点击交给
 
 运行 `node --test scripts/public-avatar.test.mjs scripts/playlist-import.test.mjs` 检查头像、导入顺序及旧歌单的曲名显示。运行 `node scripts/library-playlists.browser.mjs --playlist-selection-only` 检查两种材质下的多选、酷狗与网易云模拟账号勾选导入、侧栏右键菜单和全屏顶栏。
 
-顶栏账号气泡的头像优先使用当前网易云登录资料，其次使用最近关联的公开资料。气泡分别显示网易云、酷狗和酷我的登录、收藏连接或公开资料关联状态，并为已登录的网易云账号提供退出操作。悬停、点击或方向键可打开气泡，Home/End 可跳至首尾，Escape 将焦点交回头像。设置入口在头像旁。
+顶栏账号气泡的头像优先使用当前网易云登录资料，其次使用最近关联的公开资料。气泡常驻网易云、酷狗和酷我，其他平台登录后显示。每行左侧打开平台连接弹窗，右侧为已登录或已关联的账号提供退出按钮。酷狗和酷我的收藏账号与公开主页 UID 不同时，先退出收藏账号，保留的公开主页可单独解除关联。悬停、点击或方向键可打开气泡，Home/End 可跳至首尾，Escape 将焦点交回头像。
+
+网易云播放授权通过 `POST /api/v1/netease/auth/playback/end` 撤销。其余六个平台的桌面账号由 Tauri 清除本机会话，再通过 `POST /api/v1/platform-account/request` 在后台请求 `DELETE auth/session?platform=平台标识`。仅有公开资料时，解除关联只更新本机记录，短期扫码会话由扫码或选歌弹窗单独回收。
+
+运行 `node scripts/library-playlists.browser.mjs --account-menu-only`，用模拟账号和原生 IPC 回执检查七个平台的退出、失败重试、键盘焦点和本机歌单保留。设置 `MIRAI_CAPTURE_ACCOUNT_MENU=1` 可保存两种玻璃材质的菜单截图。
 
 Windows 客户端通过 HTTPS 或环回地址连接服务时，可以将服务端确认可跨重启的网易云设备播放授权保存到 Windows 凭据管理器。启动恢复和回到前台时重新核验已保存的授权，一分钟内重复聚焦合并请求。临时会话和已保存授权的到期时间均由服务端返回。头像旁显示平台确认的会员等级，实际音质、整曲或试听由网易云决定。
 

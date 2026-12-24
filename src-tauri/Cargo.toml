@@ -3,7 +3,6 @@ name = "miraiplayer"
 version = "0.1.28"
 description = "MiraiPlayer desktop music player with synchronized lyrics and floating desktop controls"
 authors = ["XiangZi"]
-homepage = "https://github.com/XiangZi7/MiraiPlayer"
 repository = "https://github.com/XiangZi7/MiraiPlayer"
 edition = "2024"
 
@@ -31,6 +30,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 tokio = { version = "1", features = ["macros", "sync", "time"] }
+lofty = "0.26.0"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+base64 = "0.22"
 
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-single-instance = "2"

@@ -42,6 +42,33 @@ export function useTrackContext() {
   let ownedMvLookup: AbortController | undefined
   onScopeDispose(() => ownedMvLookup?.abort())
 
+  // 通过下载页的权限守卫打开队列，已在该页时也要收起全屏舞台。
+  async function openDownloadProgress(): Promise<void> {
+    if (state.stage || state.stageLoading) controller()?.closeStage()
+    try {
+      await router.push('/downloads')
+    } catch {
+      notify(t('trackMenu.progressUnavailable'), 'error')
+      return
+    }
+    const route = router.currentRoute.value
+    if (route.path !== '/downloads') return
+    // 等主栏恢复历史滚动位置后再定位，任务已完成时展示下载记录。
+    requestAnimationFrame(() => {
+      if (
+        router.currentRoute.value !== route ||
+        state.stage ||
+        state.stageLoading
+      )
+        return
+      const heading =
+        document.getElementById('download-queue-title') ??
+        document.getElementById('download-records-title')
+      heading?.focus({ preventScroll: true })
+      heading?.scrollIntoView({ block: 'start', behavior: 'instant' })
+    })
+  }
+
   // 通过现有播放器历史打开同源 MV，返回仍能恢复原列表位置。
   function openMv(platform: MusicPlatform, id: string): void {
     const path = router.resolve({
@@ -323,12 +350,17 @@ export function useTrackContext() {
             !canDownloadTrack(track) || downloadQueue.contains(track, quality())
           )
         },
+        // 只为成功入队的曲目提供进度链接，链接与曲名分别渲染。
         action: () => {
           if (
             canDownloadTrack(track) &&
             downloadQueue.enqueue(track, quality())
           )
-            notify(t('trackMenu.added', { name: track.title }))
+            notify(t('trackMenu.added', { name: track.title }), 'info', {
+              label: t('trackMenu.viewProgress'),
+              href: router.resolve('/downloads').href,
+              open: openDownloadProgress,
+            })
         },
       })
     }

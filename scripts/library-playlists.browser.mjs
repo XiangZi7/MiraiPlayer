@@ -8,6 +8,7 @@ import { createServer } from 'vite'
 import { renderSVG } from 'uqr'
 
 // 可单独运行 --tooltip-only、--platform-connect-only、--profile-import-only、--public-share-only、--account-availability-only、--catalog-accounts-only 或 --browser-local-only。
+// --account-menu-only 检查头像菜单的逐平台退出，MIRAI_CAPTURE_ACCOUNT_MENU=1 保存单一关联和多账号的双材质截图。
 // --kugou-qr-only 合跑酷狗扫码断线恢复、头像与歌单勾选、账号能力和桌面授权，MIRAI_CAPTURE_KUGOU_QR=1 保存模拟扫码截图。
 // --playlist-selection-only 在同一个浏览器进程验证酷狗、网易云勾选导入、侧栏右键及曲目多选。
 // --library-multiselect-only 单独检查音乐库多选，MIRAI_CAPTURE_MULTISELECT=1 保存双材质宽窄截图。
@@ -675,12 +676,15 @@ function installKugouPlaylistIpc() {
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} }
 }
 
-// 只模拟桌面进程 IPC 的入参与返回值；浏览器不会发真实短信或连接平台认证接口。
-function installCatalogAccountIpc(qrImage) {
+// 只模拟桌面进程 IPC；头像菜单测试可预置已登录会话，不发真实短信或连接认证接口。
+function installCatalogAccountIpc(qrImage, preloadAccounts = false) {
   const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAFgAI/ScLbtAAAAABJRU5ErkJggg=='
   const identities = { qq: { uid: '901', name: 'QQ 样本' }, bilibili: { uid: '902', name: 'B 站样本' },
     soda: { uid: '903', name: '汽水样本' }, migu: { uid: '904', name: '咪咕样本' } }
-  const sessions = new Map()
+  const sessions = new Map(preloadAccounts ? Object.entries({ ...identities,
+    kugou: { uid: '802', name: '酷狗收藏账号', edition: 'standard', canAddFavorites: true },
+    kuwo: { uid: '804', name: '酷我收藏账号', canAddFavorites: true },
+  }) : [])
   const active = new Map()
   const deferred = new Map()
   window.catalogAccountIpc = { calls: [], delayBilibili: true, delayed: false, delayBilibiliBegin: false,
@@ -691,8 +695,23 @@ function installCatalogAccountIpc(qrImage) {
   window.__TAURI_INTERNALS__ = {
     metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
     transformCallback() { return 1 },
+    // 第一次退出酷狗时暂挂并模拟失败，以便检查重复点击和失败重试。
     async invoke(command, args) {
       if (command === 'plugin:event|listen') return args.handler
+      if (command === 'tuneweave_account') return sessions.get(args.platform) ?? null
+      if (command === 'tuneweave_favorites') return { items: [], nextOffset: null, snapshotId: null }
+      if (command === 'tuneweave_logout') {
+        const { calls } = window.catalogAccountIpc
+        const fail = args.platform === 'kugou' && !calls.some(call => call.command === command)
+        calls.push({ command, platform: args.platform })
+        if (fail) {
+          await new Promise(resolve => deferred.set('logout', resolve))
+          deferred.delete('logout')
+          throw new Error('模拟退出失败')
+        }
+        sessions.delete(args.platform)
+        return
+      }
       if (command === 'tuneweave_begin_login') {
         const starts = window.catalogAccountIpc.legacyBegins
         const transactionId = `legacy-mock-${starts.length + 1}`
@@ -857,7 +876,8 @@ async function open(width, height, theme, profiles, imports = [playlist('kuwo', 
       ? `\n(${installLocalAudioIpc})('flac');\n(${installReplayGainProbe})()`
       : native === 'local-transition' ? `\n(${installLocalAudioIpc})('wav', true);\n(${installLocalTransitionProbe})()`
         : native.startsWith('download-') ? `\n(${installLocalAudioIpc})('wav', false, ${JSON.stringify(native)})`
-        : native === 'catalog-accounts' ? `\n(${installCatalogAccountIpc})(${JSON.stringify(testQrCode)})`
+        : native === 'catalog-accounts' || native === 'account-menu'
+          ? `\n(${installCatalogAccountIpc})(${JSON.stringify(testQrCode)}, ${native === 'account-menu'})`
           : native === 'playback' ? `\n(${installPlaybackIpc})()`
             : native ? '\n(' + (native === 'local' ? installLocalAudioIpc : installKugouPlaylistIpc).toString() + ')()' : ''),
   })
@@ -2018,25 +2038,50 @@ async function checkProfileImport() {
   console.log('通过他人主页跨页导入、登录恢复、首次关联和主动扫码切换账号')
 }
 
-// 双材质下用键盘退出真实登录状态，检查服务端撤销与保留的本机数据。
+// 双材质下检查退出按钮位于对应平台行右侧，核对独立的连接操作、授权撤销和本机歌单。
 async function checkAvatarLogout() {
+  const capture = process.env.MIRAI_CAPTURE_ACCOUNT_MENU === '1'
   const avatar = select('[data-account-menu] .account-avatar')
   const menu = select('.account-bubble:not(.account-bubble-leave-active)')
-  const logout = select('.account-bubble [data-account-logout]')
+  const closed = `!${menu} && document.activeElement === ${avatar}`
+  // 只定位当前展开菜单中的目标账号，避开旧菜单的离场动画。
+  const logout = platform => `${menu}?.querySelector('[data-account-logout="${platform}"]')`
+  const inlineActions = `[...${menu}.querySelectorAll('[data-account-logout]')].every(button => {
+    const row = button.closest('[data-account-platform]')
+    const connect = row?.querySelector('button:not([data-account-logout])')
+    if (!connect || row.dataset.accountPlatform !== button.dataset.accountLogout) return false
+    const left = connect.getBoundingClientRect()
+    const right = button.getBoundingClientRect()
+    return left.right <= right.left && Math.abs(left.top + left.bottom - right.top - right.bottom) < 2 &&
+      right.right <= row.getBoundingClientRect().right + 1 && button.innerText.trim() === '退出'
+  })`
   const linked = { userId: '801', displayName: '公开网易云账号', avatarUrl: 'https://img.example.test/avatar.png', syncedAt: 1 }
+  const kugou = { userId: '802', displayName: '听好', avatarUrl: 'https:' + kugouTestAvatar, syncedAt: 2 }
+  const kuwo = { userId: '803', displayName: '酷我公开主页', avatarUrl: null, syncedAt: 3 }
   const saved = playlist('netease', '87021', '已导入歌单')
-  const profileKey = 'miraiMusic.publicPlatformProfiles.v1'
-  const listsKey = 'miraiMusic.publicPlaylists.v1'
+  const profiles = "JSON.parse(localStorage.getItem('miraiMusic.publicPlatformProfiles.v1') || '{}')"
+  const lists = "localStorage.getItem('miraiMusic.publicPlaylists.v1')"
 
   for (const glass of ['frosted', 'liquid']) {
+    const single = await open(610, 500, glass, { kugou }, [saved])
+    await single.click(avatar)
+    await single.wait('只关联酷狗时仅有酷狗退出入口', `${menu}?.querySelectorAll('[data-account-logout]').length === 1 &&
+      ${logout('kugou')}?.getAttribute('aria-label').includes('酷狗') && ${inlineActions}`)
+    if (capture) await single.screenshot('account-menu-kugou-' + glass, `!!${menu}`)
+    await single.click(logout('kugou'))
+    await single.wait('退出酷狗关联后移除头像与昵称', `${closed} && !${profiles}.kugou && !${avatar}.querySelector('img')`)
+    await single.reload()
+    await single.click(avatar)
+    await single.wait('重载后不恢复已退出的公开关联', `${menu}?.innerText.includes('访客') && !${menu}.querySelector('[data-account-logout]')`)
+
     const page = await open(610, 500, glass, { netease: linked }, [saved])
     await page.wait('已加载头像入口', `!!${avatar}`)
-    const localData = `JSON.stringify([localStorage.getItem('${profileKey}'), localStorage.getItem('${listsKey}')])`
-    const before = await page.evaluate(localData)
+    const before = await page.evaluate(lists)
     await page.evaluate(`${avatar}.focus()`)
     await page.key('Enter')
-    await page.wait('公开关联显示已关联且没有退出操作', `${menu}?.innerText.includes('已关联') && !${logout}`)
+    await page.wait('公开网易云关联也可退出', `${menu}?.innerText.includes('已关联') && !!${logout('netease')}`)
     await page.key('Escape')
+    await page.wait('取消操作保留关联并归还焦点', `${closed} && ${profiles}.netease?.userId === '801'`)
     await page.evaluate(`(async () => {
       const { acceptPlaybackGrant } = await ${loadPlaybackSession}
       await acceptPlaybackGrant({ userId: '801', displayName: '已登录网易云账号', avatarUrl: null }, {
@@ -2045,24 +2090,75 @@ async function checkAvatarLogout() {
     })()`)
     await page.key('Enter')
     await page.wait('登录状态显示已登录和退出网易云入口', `${menu}?.innerText.includes('已登录网易云账号') &&
-      ${menu}.querySelector('.account-status')?.textContent.trim() === '已登录' && !!${logout}`)
-    await page.key('End')
-    await page.wait('可从键盘选中退出登录', `document.activeElement === ${logout}`)
+      ${menu}.querySelector('.account-status')?.textContent.trim() === '已登录' && !!${logout('netease')}`)
+    await page.key('ArrowDown')
+    await page.wait('可从键盘选中退出登录', `document.activeElement === ${logout('netease')}`)
     const firstRequest = requests.length
     await page.key('Enter')
-    await page.wait('退出后关闭菜单，焦点返回头像', `!${menu} && document.activeElement === ${avatar}`)
+    await page.wait('退出后关闭菜单，焦点返回头像', closed)
     for (const end = Date.now() + 8000; !requests.slice(firstRequest).some(request => request.api === 'auth' &&
       request.first === 'playback' && request.last === 'end') && Date.now() < end;) await delay(25)
     assert.equal(requests.slice(firstRequest).filter(request => request.method === 'POST' && request.platform === 'netease' &&
       request.api === 'auth' && request.first === 'playback' && request.last === 'end').length, 1)
     await page.key('Enter')
     await page.wait('退出后头像菜单恢复访客状态', `${menu}?.innerText.includes('访客') &&
-      ${menu}.querySelector('.account-status')?.textContent.trim() === '扫码连接' && !${logout}`)
-    const afterData = JSON.parse(await page.evaluate(localData))
-    assert.equal(afterData[1], JSON.parse(before)[1], '退出后已导入歌单保留')
-    assert.equal(JSON.parse(afterData[0] ?? '{}').netease, undefined, '退出后清除网易云公开关联')
+      ${menu}.querySelector('.account-status')?.textContent.trim() === '扫码连接' && !${menu}.querySelector('[data-account-logout]')`)
+    assert.equal(await page.evaluate(lists), before, '退出后已导入歌单保留')
+    assert.deepEqual(await page.evaluate(profiles), {}, '退出后清除网易云公开关联')
+
+    enablePublicMusicPlatforms = true
+    try {
+      const multiple = await open(880, 680, glass, { netease: linked, kugou, kuwo }, [saved], 'account-menu')
+      await multiple.click(avatar)
+      await multiple.wait('七个平台的登录或关联都有退出入口', `${menu}?.querySelectorAll('[data-account-logout]').length === 7 &&
+        ${logout('kugou')}?.getAttribute('aria-label').includes('酷狗收藏账号') &&
+        ${logout('kuwo')}?.getAttribute('aria-label').includes('酷我收藏账号') &&
+        ${menu}.scrollWidth <= ${menu}.clientWidth && ${inlineActions}`)
+      if (capture) await multiple.screenshot('account-menu-multiple-' + glass, `!!${menu}`)
+      await multiple.click(select('[data-account-platform="qq"] button:not([data-account-logout])'))
+      await multiple.wait('点击左侧平台只打开账号详情', `${platformConnectionDialog}?.querySelector('[data-catalog-account]')?.innerText.includes('QQ 样本') &&
+        !window.catalogAccountIpc.calls.some(call => call.command.endsWith('_logout'))`)
+      await multiple.key('Escape')
+      await multiple.wait('关闭账号详情', `!${platformConnectionDialog}`)
+      await multiple.reduceMotion()
+      await multiple.resize(610, 400)
+      await multiple.click(avatar)
+      await multiple.key('End')
+      await multiple.wait('窄窗键盘可达末行退出按钮', `document.activeElement === ${logout('soda')} &&
+        ${logout('soda')}.getBoundingClientRect().bottom <= innerHeight && ${inlineActions}`)
+      const button = logout('kugou')
+      await multiple.evaluate(`{ const button = ${button}; button.focus(); button.click(); button.click() }`)
+      await multiple.wait('退出等待期间防止重复提交', `${button}?.disabled && ${button}.getAttribute('aria-busy') === 'true'`)
+      await multiple.evaluate('window.catalogAccountIpc.release()')
+      await multiple.wait('桌面退出失败时保留公开关联并允许重试', `${select('.notification-toast')}?.textContent.includes('退出') &&
+        ${button}?.disabled === false && ${profiles}.kugou?.userId === '802'`)
+
+      // 酷我登录账号和已关联主页的 UID 不同，退出后还可单独解除主页关联。
+      const remaining = ['kugou', 'kuwo', 'kuwo', 'netease', ...publicMusicPlatforms]
+      while (remaining.length) {
+        const platform = remaining.shift()
+        await multiple.click(logout(platform))
+        await multiple.wait('退出后焦点返回头像且未打开连接弹窗 ' + platform, `${closed} && !${platformConnectionDialog}`)
+        await multiple.key('Enter')
+        const visible = `[...${menu}.querySelectorAll('[data-account-logout]')].map(item => item.dataset.accountLogout).sort()`
+        assert.deepEqual(await multiple.evaluate(visible), [...new Set(remaining)].sort(), '只影响当前账号 ' + platform)
+        if (platform === 'kugou') assert.deepEqual(await multiple.evaluate(profiles), { netease: linked, kuwo })
+        if (platform === 'kuwo' && remaining.includes('kuwo'))
+          assert.equal(await multiple.evaluate(`${profiles}.kuwo?.userId`), '803')
+      }
+      assert.deepEqual(await multiple.evaluate(`window.catalogAccountIpc.calls.filter(call => call.command.endsWith('_logout'))
+        .map(call => [call.command, call.platform])`), [
+        ['tuneweave_logout', 'kugou'], ['tuneweave_logout', 'kugou'], ['tuneweave_logout', 'kuwo'],
+        ...publicMusicPlatforms.map(platform => ['tuneweave_catalog_logout', platform]),
+      ])
+      assert.deepEqual(await multiple.evaluate(profiles), {})
+      assert.equal(await multiple.evaluate(lists), before)
+      assert.ok(await multiple.evaluate(`${menu}.innerText.includes('访客')`))
+    } finally {
+      enablePublicMusicPlatforms = false
+    }
   }
-  console.log('通过双材质头像菜单的已登录状态、键盘退出、服务端撤销及退出清空公开关联、导入歌单保留')
+  console.log('通过双材质七平台头像菜单的独立退出、失败重试、键盘焦点、授权撤销与歌单保留')
 }
 
 // 从单个卡片进入共享平台连接弹窗，账号操作已平铺可直接点击。

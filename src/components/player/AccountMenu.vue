@@ -11,20 +11,28 @@ import {
 } from 'vue'
 import { useEventListener, useResizeObserver } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
-import { linkedMusicPlatforms, type LinkedMusicPlatform } from '@/api'
+import { linkedMusicPlatforms, type MusicPlatform } from '@/api'
 import { platformAccountPlatforms } from '@/composables/useCatalogCapabilities'
+import { isLinkedMusicPlatform } from '@/constants/music'
 import {
   usePlayerStore,
   type LinkedProfile,
   type LinkedProfiles,
 } from '@/stores/player'
+import { notify } from '@/services/notification'
 import { platformNames } from '@/services/player/catalog'
+import {
+  catalogAccountPlatforms,
+  catalogAccounts,
+  logoutCatalogAccount,
+} from '@/services/player/catalog-account-session'
 import { publicAvatar } from '@/services/public-avatar'
 import {
   clearPlaybackGrant,
   playbackAccount,
 } from '@/services/player/playback-session'
 import {
+  logoutTuneWeave,
   refreshTuneWeaveAccount,
   tuneWeaveAccounts,
 } from '@/services/player/tuneweave-session'
@@ -32,14 +40,13 @@ import BaseButton from '@/components/ui/BaseButton.vue'
 import PlatformIcon from '@/components/player/PlatformIcon.vue'
 
 const props = defineProps<{ profiles: LinkedProfiles; motion: boolean }>()
-const emit = defineEmits<{ platform: [value: LinkedMusicPlatform] }>()
+const emit = defineEmits<{ platform: [value: MusicPlatform] }>()
 const { setLinkedProfile } = usePlayerStore()
 const { t } = useI18n()
 const root = useTemplateRef<HTMLElement>('root')
 const trigger = useTemplateRef<HTMLButtonElement>('trigger')
 const panel = useTemplateRef<HTMLElement>('panel')
 const menuId = useId()
-const platforms = linkedMusicPlatforms
 const latest = computed(
   () =>
     Object.values(props.profiles)
@@ -49,23 +56,7 @@ const latest = computed(
 const avatar = computed(() =>
   publicAvatar((playbackAccount.value ?? latest.value)?.avatarUrl)
 )
-const favoriteAccounts = computed(() => ({
-  kugou: platformAccountPlatforms.value.includes('kugou')
-    ? tuneWeaveAccounts.kugou
-    : null,
-  kuwo: platformAccountPlatforms.value.includes('kuwo')
-    ? tuneWeaveAccounts.kuwo
-    : null,
-}))
-const favoriteIdentity = computed(
-  () => favoriteAccounts.value.kugou ?? favoriteAccounts.value.kuwo
-)
-const identity = computed(
-  () => playbackAccount.value ?? latest.value ?? favoriteIdentity.value
-)
-const name = computed(
-  () => identity.value?.displayName || (identity.value ? '音乐账号' : '访客')
-)
+
 const checkStatus = 'M9 12l2 2 4-4 M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z'
 const statusIcons = {
   signedIn: checkStatus,
@@ -76,22 +67,73 @@ const statusIcons = {
   publicProfile:
     'M10 13a4 4 0 0 0 6 .3l3-3a4 4 0 0 0-6-6l-2 2m2 5a4 4 0 0 0-6-.3l-3 3a4 4 0 0 0 6 6l2-2',
 }
-// 账号登录、收藏连接和公开资料关联各自显示实际状态。
-const rows = computed(() =>
-  platforms.map(platform => {
-    const status =
-      platform === 'netease' && playbackAccount.value
-        ? 'signedIn'
-        : platform !== 'netease' && favoriteAccounts.value[platform]
-          ? 'favorites'
-          : props.profiles[platform]
-            ? 'linked'
-            : platform === 'kuwo'
-              ? 'publicProfile'
-              : 'scan'
-    return { platform, status, icon: statusIcons[status] }
-  })
+type AccountRow = {
+  platform: MusicPlatform
+  status: keyof typeof statusIcons
+  userId?: string
+  displayName?: string
+}
+
+// 同一行的状态、昵称和退出操作使用同一身份，其他曲库只在已登录时追加。
+const rows = computed(() => {
+  const entries: AccountRow[] = []
+  for (const platform of linkedMusicPlatforms) {
+    const session =
+      platform === 'netease'
+        ? playbackAccount.value
+        : tuneWeaveAccounts[platform]
+    const account = session ?? props.profiles[platform]
+    entries.push({
+      platform,
+      status: session
+        ? platform === 'netease'
+          ? 'signedIn'
+          : 'favorites'
+        : account
+          ? 'linked'
+          : platform === 'kuwo'
+            ? 'publicProfile'
+            : 'scan',
+      userId: account?.userId,
+      displayName: account && (account.displayName || `UID ${account.userId}`),
+    })
+  }
+  for (const platform of catalogAccountPlatforms) {
+    const account = catalogAccounts[platform]
+    if (account)
+      entries.push({
+        platform,
+        status: 'signedIn',
+        userId: account.uid,
+        displayName: account.name || `UID ${account.uid}`,
+      })
+  }
+  return entries
+})
+// 多平台同时连接时在每一行展示昵称，便于确认将要退出的账号。
+const multipleAccounts = computed(
+  () => rows.value.filter(row => row.userId).length > 1
 )
+// 仅登录其他曲库时也展示真实昵称，退出后回退到下一位已连接的账号。
+const identity = computed(() => {
+  const current = playbackAccount.value ?? latest.value
+  if (current)
+    return {
+      name: current.displayName || '音乐账号',
+      detail: playbackAccount.value ? '网易云播放账号' : '已关联的公开账号',
+    }
+  const account = rows.value.find(row => row.userId)
+  if (!account) return { name: '访客', detail: '音乐平台账号' }
+  return {
+    name: account.displayName,
+    detail:
+      account.platform === 'kugou'
+        ? '酷狗收藏账号'
+        : account.platform === 'kuwo'
+          ? '酷我收藏账号'
+          : platformNames[account.platform],
+  }
+})
 
 // 网关确认或窗口重新聚焦后，只同步已开启的原生账号摘要。
 function refreshFavoriteAccounts(): void {
@@ -107,6 +149,8 @@ useEventListener(window, 'focus', refreshFavoriteAccounts)
 const state = reactive({
   // 头像气泡是否展开，鼠标悬停与键盘点击共享同一个状态。
   open: false,
+  // 原生退出完成前锁定重复操作，只在对应平台的按钮显示等待状态。
+  signingOut: null as MusicPlatform | null,
   // 图片失败时只显示中性用户图标，不伪造登录头像。
   avatarFailed: false,
   // 气泡在所属播放器根层中的位置，随窗口大小更新。
@@ -161,17 +205,37 @@ function leave(): void {
   }, 140)
 }
 // 关闭气泡并打开选中平台的关联方式。
-function select(platform: LinkedMusicPlatform): void {
+function select(platform: MusicPlatform): void {
   hide()
   emit('platform', platform)
 }
-// 退出网易云时连同公开关联资料一起清除，头像与账号信息不残留，之后必须重新扫码登录。
-function signOutNetease(): void {
-  if (!playbackAccount.value) return
-  hide()
+// 按平台结束会话，只解除同一 UID 的公开关联，保留其他人的主页和已导入歌单。
+async function signOut({ platform, userId }: AccountRow): Promise<void> {
+  if (!state.open || state.signingOut || !userId) return
+  const menu = panel.value
+  state.signingOut = platform
   trigger.value?.focus({ preventScroll: true })
-  setLinkedProfile('netease', null)
-  clearPlaybackGrant()
+  try {
+    if (!isLinkedMusicPlatform(platform)) {
+      await logoutCatalogAccount(platform)
+    } else {
+      if (platform !== 'netease' && tuneWeaveAccounts[platform])
+        await logoutTuneWeave(platform)
+      // 布局会在网易云解除关联时撤销播放授权，单独登录时在这里直接撤销。
+      if (props.profiles[platform]?.userId === userId)
+        setLinkedProfile(platform, null)
+      else if (platform === 'netease') clearPlaybackGrant()
+    }
+    // 等待期间用户可能已关闭并重新打开菜单，或用键盘移到了其他入口。
+    if (menu === panel.value && document.activeElement === trigger.value) hide()
+  } catch {
+    notify(
+      t('accountMenu.signOutFailed', { platform: platformNames[platform] }),
+      'error'
+    )
+  } finally {
+    state.signingOut = null
+  }
 }
 // 在菜单里移动焦点，Escape 返回头像入口。
 async function keydown(event: KeyboardEvent): Promise<void> {
@@ -191,7 +255,9 @@ async function keydown(event: KeyboardEvent): Promise<void> {
   show()
   await nextTick()
   const items = Array.from(
-    panel.value?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') || []
+    panel.value?.querySelectorAll<HTMLButtonElement>(
+      '[role="menuitem"]:not(:disabled)'
+    ) || []
   )
   if (!items.length) return
   const index = items.indexOf(document.activeElement as HTMLButtonElement)
@@ -238,7 +304,7 @@ onBeforeUnmount(hide)
       aria-haspopup="menu"
       :aria-expanded="open"
       :aria-controls="open ? menuId : undefined"
-      :title="name"
+      :title="identity.name"
       @click.stop="show"
     >
       <span
@@ -293,6 +359,7 @@ onBeforeUnmount(hide)
           role="menu"
           aria-label="音乐平台账号"
           class="account-bubble panel-scroll absolute z-[90] overflow-y-auto rounded-[18px] border p-1.5 text-white"
+          :class="{ 'account-calm': !motion }"
           @pointerenter="show"
           @pointerleave="leave"
           @keydown="keydown"
@@ -327,20 +394,10 @@ onBeforeUnmount(hide)
             <div class="min-w-0">
               <b
                 class="block truncate text-sm"
-                :title="name"
-                >{{ name }}</b
+                :title="identity.name"
+                >{{ identity.name }}</b
               >
-              <span class="text-xs text-white/70">{{
-                playbackAccount
-                  ? '网易云播放账号'
-                  : latest
-                    ? '已关联的公开账号'
-                    : favoriteIdentity
-                      ? tuneWeaveAccounts.kugou
-                        ? '酷狗收藏账号'
-                        : '酷我收藏账号'
-                      : '音乐平台账号'
-              }}</span>
+              <span class="text-xs text-white/70">{{ identity.detail }}</span>
             </div>
             <span
               v-if="playbackAccount?.badge"
@@ -360,52 +417,78 @@ onBeforeUnmount(hide)
               {{ playbackAccount.badge }}
             </span>
           </div>
-          <BaseButton
-            v-for="{ platform, status, icon } in rows"
-            :key="platform"
-            type="button"
-            role="menuitem"
-            class="account-row flex min-h-11 w-full items-center gap-2.5 rounded-xl px-2.5 text-left text-[13px] hover:bg-white/10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white/75"
-            @click="select(platform)"
+          <div
+            v-for="row in rows"
+            :key="row.platform"
+            :data-account-platform="row.platform"
+            role="none"
+            class="account-row flex items-center gap-1"
           >
-            <PlatformIcon :platform="platform" />
-            <span>{{ platformNames[platform] }}</span>
-            <span
-              class="account-status"
-              :class="{
-                linked:
-                  status === 'signedIn' ||
-                  status === 'linked' ||
-                  status === 'favorites',
-              }"
-            >
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.7"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path :d="icon" /></svg
-              >{{ t('accountMenu.' + status) }}
-            </span>
-          </BaseButton>
-          <template v-if="playbackAccount">
-            <div
-              role="separator"
-              class="mx-1 my-1 border-t border-white/15"
-            />
             <BaseButton
               role="menuitem"
-              icon="log-out"
-              data-account-logout
-              class="flex min-h-11 w-full items-center gap-2.5 rounded-xl px-2.5 text-left text-[13px] text-red-200 hover:bg-red-400/10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white/75"
-              @click="signOutNetease"
-              >{{ t('accountMenu.signOutNetease') }}</BaseButton
+              :disabled="
+                state.signingOut === row.platform ||
+                (!isLinkedMusicPlatform(row.platform) &&
+                  !platformAccountPlatforms.includes(row.platform))
+              "
+              class="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-xl px-2.5 py-1 text-left text-[13px] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white/75 enabled:hover:bg-white/10 disabled:opacity-60"
+              @click="select(row.platform)"
             >
-          </template>
+              <PlatformIcon :platform="row.platform" />
+              <span
+                class="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5"
+              >
+                <span>{{ platformNames[row.platform] }}</span>
+                <span
+                  class="account-status"
+                  :class="{ linked: row.userId }"
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path :d="statusIcons[row.status]" />
+                  </svg>
+                  {{ t('accountMenu.' + row.status) }}
+                </span>
+                <span
+                  v-if="
+                    row.displayName &&
+                    (multipleAccounts || row.displayName !== identity.name)
+                  "
+                  class="w-full truncate text-[11px] leading-4 text-white/65"
+                  :title="row.displayName"
+                  >{{ row.displayName }}</span
+                >
+              </span>
+            </BaseButton>
+            <BaseButton
+              v-if="row.userId"
+              role="menuitem"
+              :data-account-logout="row.platform"
+              :aria-label="
+                t('accountMenu.signOutNamed', {
+                  platform: platformNames[row.platform],
+                  name: row.displayName,
+                })
+              "
+              :loading="state.signingOut === row.platform"
+              :disabled="!!state.signingOut"
+              class="account-logout inline-grid h-8 min-w-11 shrink-0 place-items-center rounded-lg bg-red-400/10 px-2 text-xs leading-4 text-red-200 focus-visible:outline-2 focus-visible:outline-white/75 enabled:hover:bg-red-400/20 enabled:active:bg-red-400/25 disabled:opacity-60"
+              @click="signOut(row)"
+            >
+              <span
+                class="col-start-1 row-start-1"
+                :class="{ invisible: state.signingOut === row.platform }"
+                >{{ t('accountMenu.signOut') }}</span
+              >
+            </BaseButton>
+          </div>
         </div>
       </Transition>
     </Teleport>
@@ -484,6 +567,12 @@ onBeforeUnmount(hide)
   width: 25px;
   height: 25px;
 }
+.account-logout :deep(.base-button-spinner) {
+  grid-area: 1 / 1;
+}
+.account-bubble:not(.account-calm) .account-row button {
+  transition: background-color 150ms ease;
+}
 .account-status {
   margin-left: auto;
   color: #ffffffbb;
@@ -511,6 +600,7 @@ onBeforeUnmount(hide)
   transition: none;
 }
 @media (prefers-reduced-motion: reduce) {
+  .account-bubble:not(.account-calm) .account-row button,
   .account-avatar,
   .account-avatar > span,
   .account-bubble-enter-active,

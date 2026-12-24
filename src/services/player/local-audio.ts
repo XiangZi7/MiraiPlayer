@@ -10,6 +10,8 @@ export interface LocalAudioTrack {
   title: string
   artist: string | null
   album: string | null
+  /** 从已完成的下载登记到本机曲库时沿用离线封面。 */
+  coverUrl?: string | null
   fileName: string
   format: string
   bytes: number
@@ -91,7 +93,7 @@ export function toLocalSourceTrack(track: LocalAudioTrack): SourceTrack {
     artist: track.artist || '未知歌手',
     album: track.album || '—',
     subtitle: track.available ? null : '文件不可用，可重新定位',
-    cover: defaultCover,
+    cover: track.coverUrl || defaultCover,
     q: track.format.toUpperCase() + ' · 本机音频',
     dur: 0,
     glow: 'rgba(110,140,255,.55)',

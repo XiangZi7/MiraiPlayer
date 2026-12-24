@@ -1,9 +1,39 @@
 <script setup lang="ts">
 import { useTemplateRef, watch } from 'vue'
-import { notification, notificationDialog } from '@/services/notification'
+import {
+  dismissNotification,
+  notification,
+  notificationDialog,
+  setNotificationPaused,
+} from '@/services/notification'
 
 const host = useTemplateRef<HTMLElement>('host')
 const supportsPopover = typeof HTMLElement.prototype.showPopover === 'function'
+
+// 鼠标和键盘都离开后才恢复计时，连续入队替换链接时重新核对停留状态。
+function syncTimeout(): void {
+  if (notification.link)
+    setNotificationPaused(!!host.value?.matches(':hover, :focus-within'))
+}
+watch(() => notification.link, syncTimeout, { flush: 'post' })
+
+// 普通点击和键盘激活走应用导航，带修饰键的操作保留原生链接行为。
+function followLink(event: MouseEvent): void {
+  if (
+    event.defaultPrevented ||
+    event.button !== 0 ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.altKey ||
+    event.shiftKey
+  )
+    return
+  event.preventDefault()
+  const link = notification.link
+  if (!link) return
+  dismissNotification()
+  link.open()
+}
 
 // 通知随弹窗层级移动，检查 DOM 已挂载后再放到浏览器顶层。
 watch(
@@ -39,14 +69,18 @@ function hideToast(): void {
       role="status"
       aria-atomic="true"
     >
-      {{ notification.message }}
+      {{ notification.message }} {{ notification.link?.label }}
     </div>
     <div
       ref="host"
       class="notification-host pointer-events-none absolute inset-x-4 top-[104px] z-[140] flex justify-center"
       :popover="supportsPopover ? 'manual' : undefined"
       :data-in-dialog="notificationDialog ? '' : undefined"
-      aria-hidden="true"
+      :aria-hidden="notification.link ? undefined : true"
+      @mouseenter="syncTimeout"
+      @mouseleave="syncTimeout"
+      @focusin="syncTimeout"
+      @focusout="syncTimeout"
     >
       <Transition
         name="toast"
@@ -55,6 +89,7 @@ function hideToast(): void {
         <div
           v-if="notification.message"
           class="notification-toast flex max-w-[420px] min-w-0 items-start gap-2.5 rounded-2xl border px-4 py-2.5 text-[13px] leading-5 font-semibold [overflow-wrap:anywhere] text-white"
+          :class="{ 'pointer-events-auto': notification.link }"
         >
           <span
             :class="
@@ -62,7 +97,16 @@ function hideToast(): void {
             "
             class="mt-[7px] size-1.5 shrink-0 rounded-full"
           />
-          <span>{{ notification.message }}</span>
+          <span class="min-w-0">
+            <span aria-hidden="true">{{ notification.message }}</span>
+            <a
+              v-if="notification.link"
+              class="notification-link ml-1 inline-block rounded-sm whitespace-nowrap text-emerald-200 underline underline-offset-3 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              :href="notification.link.href"
+              @click="followLink"
+              >{{ notification.link.label }}</a
+            >
+          </span>
         </div>
       </Transition>
     </div>
@@ -114,6 +158,12 @@ function hideToast(): void {
     opacity 180ms ease,
     transform 180ms ease;
 }
+.toast-leave-active {
+  pointer-events: none;
+}
+.notification-link {
+  transition: color 150ms ease;
+}
 
 .toast-enter-from,
 .toast-leave-to {
@@ -121,12 +171,14 @@ function hideToast(): void {
   transform: translateY(-6px);
 }
 
+.calm .notification-link,
 .calm .toast-enter-active,
 .calm .toast-leave-active {
   transition: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .notification-link,
   .toast-enter-active,
   .toast-leave-active {
     transition: none;

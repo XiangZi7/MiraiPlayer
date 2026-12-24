@@ -3,6 +3,7 @@ import { watch } from 'vue'
 import type { MusicPlatform } from '@/api'
 import type { SourceTrack } from '@/types/prototype'
 import { isLinkedMusicPlatform } from '@/constants/music'
+import { coverThumbnail } from '@/services/player/cover-thumbnail'
 import { downloadAccess } from '@/services/player/download-access'
 import {
   playbackBearer,
@@ -33,6 +34,8 @@ export interface DownloadedTrack {
   title: string
   artist: string
   album: string
+  /** 本地保存的封面缩略图，旧记录和没有封面的歌曲可以为空。 */
+  coverUrl?: string | null
   fileName: string
   path: string
   bytes: number
@@ -152,8 +155,12 @@ export async function downloadCatalogTrack(
       id: catalog.id,
       ...(token ? { playback: { server: apiBaseUrl, token } } : {}),
       title: track.title,
-      artist: track.artist,
-      album: track.album,
+      artist: track.artist === '未知歌手' ? '' : track.artist,
+      album: track.album && track.album !== '—' ? track.album : catalog.albumRef?.name ?? '',
+      // 仅传平台封面，原生层按平台核验来源，记录中只保留离线缩略图。
+      coverUrl: /^https?:\/\//i.test(track.cover)
+        ? coverThumbnail(track.cover, 640)
+        : null,
       quality: options.quality ?? null,
     },
   })

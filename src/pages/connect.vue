@@ -40,7 +40,10 @@ import {
   playbackAccount,
   playbackRevision,
 } from '@/services/player/playback-session'
-import type { CatalogAccountPlatform } from '@/services/player/catalog-account-session'
+import {
+  catalogAccountPlatforms,
+  type CatalogAccountPlatform,
+} from '@/services/player/catalog-account-session'
 import { tuneWeaveAccounts } from '@/services/player/tuneweave-session'
 import { notify } from '@/services/notification'
 
@@ -389,17 +392,18 @@ watch(() => state.dialogPlatform, cancelProfileConnection)
 watch(
   () => [route.path, route.query.platform, route.query.account] as const,
   ([path, platform, account]) => {
-    if (
-      path === '/connect' &&
-      platform === 'netease' &&
-      account === 'collections'
-    ) {
+    if (path !== '/connect') return
+    if (platform === 'netease' && account === 'collections') {
       openDirectoryConnection('collections')
       return
     }
-    if (
-      path === '/connect' &&
-      (platform === 'netease' || platform === 'kugou' || platform === 'kuwo')
+    const catalog = catalogAccountPlatforms.find(item => item === platform)
+    if (catalog && account && platformAccountPlatforms.value.includes(catalog))
+      openConnectionDialog(catalog, 'catalog')
+    else if (
+      platform === 'netease' ||
+      platform === 'kugou' ||
+      platform === 'kuwo'
     )
       openConnectionDialog(
         platform,

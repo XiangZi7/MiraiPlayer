@@ -156,6 +156,7 @@ fn track() -> DownloadInput {
         title: "fixture".into(),
         artist: "fixture".into(),
         album: "fixture".into(),
+        cover_url: None,
         quality: Some("exhigh".into()),
         playback: None,
     }

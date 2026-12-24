@@ -44,6 +44,8 @@ struct AudioRecord {
     format: String,
     artist: Option<String>,
     album: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cover_url: Option<String>,
     status: Option<String>,
 }
 
@@ -58,6 +60,7 @@ pub(crate) struct LocalAudioTrack {
     available: bool,
     artist: Option<String>,
     album: Option<String>,
+    cover_url: Option<String>,
     status: Option<String>,
 }
 
@@ -349,6 +352,7 @@ fn prepare(path: &Path, folder: Option<&Path>) -> Option<AudioRecord> {
         format,
         artist: None,
         album: None,
+        cover_url: None,
         status: None,
     })
 }
@@ -364,6 +368,7 @@ fn track(record: &AudioRecord, available: bool) -> LocalAudioTrack {
         available,
         artist: record.artist.clone(),
         album: record.album.clone(),
+        cover_url: record.cover_url.as_ref().filter(|url| super::download_cover::valid_thumbnail(url)).cloned(),
         status: record.status.clone(),
     }
 }
@@ -750,6 +755,7 @@ pub(crate) async fn register_downloaded_local_audio(
         selected.title = download.title;
         selected.artist = (!download.artist.is_empty()).then_some(download.artist);
         selected.album = (!download.album.is_empty()).then_some(download.album);
+        selected.cover_url = download.cover_url;
         selected.status = Some(download.status);
         register(&index_root(&app)?, vec![selected])?
             .pop()

@@ -26,6 +26,7 @@ import {
   requestedDownloadQuality,
 } from '@/services/player/download-queue'
 import { usePlayerStore } from '@/stores/player'
+import type { SourceTrack } from '@/types/prototype'
 import { openSettingsWindow } from '@/services/desktop'
 import {
   listDownloads,
@@ -42,6 +43,15 @@ const supported = isNativeStorageSupported()
 const current = computed(() => {
   const track = player.tracks[player.state.idx]
   return track?.catalog || track?.localAudio ? track : undefined
+})
+// 当前歌曲保留来源，歌手和专辑缺失时不显示多余的分隔符。
+const currentCredits = computed(() => {
+  const track = current.value
+  if (!track) return ''
+  const source = track.catalog
+    ? platformNames[track.catalog.platform]
+    : '本地曲目'
+  return [trackCredits(track), source].filter(Boolean).join(' · ')
 })
 // 下载管理和曲目菜单按同一档位识别当前请求。
 const requestedQuality = computed(() =>
@@ -82,12 +92,12 @@ const currentHint = computed(() => {
     ? 'QQ 音乐当前仅提供在线播放试听。'
     : '该来源目前仅支持在线播放。'
 })
-// 在已记录的歌曲信息和本机文件名中匹配搜索词。
+// 在歌名、歌手、专辑和本机文件名中匹配搜索词。
 const visibleRecords = computed(() => {
   const value = state.query.trim().toLocaleLowerCase()
   if (!value) return state.records
   return state.records.filter(item =>
-    [item.title, item.artist, item.fileName].some(field =>
+    [item.title, trackCredits(item), item.fileName].some(field =>
       field.toLocaleLowerCase().includes(value)
     )
   )
@@ -99,6 +109,20 @@ const phaseName = {
   failed: '下载失败',
   cancelled: '已取消',
 } as const
+
+// 下载队列和本机记录统一忽略平台或旧版本填入的歌手、专辑占位符。
+function trackCredits(
+  track: Pick<SourceTrack, 'artist' | 'album' | 'catalog'>
+): string {
+  const artist = track.artist?.trim()
+  const album = [
+    track.album?.trim(),
+    track.catalog?.albumRef?.name?.trim(),
+  ].find(name => name && name !== '—' && name !== '未知专辑')
+  return [artist !== '—' && artist !== '未知歌手' ? artist : '', album]
+    .filter(Boolean)
+    .join(' · ')
+}
 
 // 显示实际字节数，不沿用演示任务的固定容量。
 function formatBytes(value: number): string {
@@ -243,6 +267,7 @@ onActivated(refresh)
           </div>
         </div>
         <div class="mt-3 flex flex-wrap items-center gap-3">
+          <!-- 当前曲目与队列共用封面加载和缺图回退。 -->
           <CoverThumbnail
             v-if="current"
             class="download-cover object-cover"
@@ -261,19 +286,18 @@ onActivated(refresh)
             />
           </span>
           <div class="download-current-info min-w-0 flex-1 basis-40">
-            <p class="line-clamp-2 text-sm font-semibold wrap-anywhere">
+            <p
+              class="line-clamp-2 text-sm font-semibold wrap-anywhere"
+              :title="current?.title"
+            >
               {{ current?.title || '尚未选择歌曲' }}
             </p>
             <p
               v-if="current"
               class="truncate text-xs leading-5 text-white/72"
+              :title="currentCredits"
             >
-              {{ current.artist || '未知歌手' }} ·
-              {{
-                current.catalog
-                  ? platformNames[current.catalog.platform]
-                  : '本地曲目'
-              }}
+              {{ currentCredits }}
             </p>
             <p
               id="download-current-hint"
@@ -326,7 +350,8 @@ onActivated(refresh)
             <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
               <h4
                 id="download-queue-title"
-                class="text-sm font-bold"
+                tabindex="-1"
+                class="scroll-mt-5 rounded-sm text-sm font-bold"
               >
                 下载队列
               </h4>
@@ -356,15 +381,30 @@ onActivated(refresh)
             <article
               v-for="task in queue.state.tasks"
               :key="task.id"
-              class="flex flex-wrap items-center gap-x-3 gap-y-2 py-2.5 last:pb-0"
+              class="download-entry grid items-center gap-x-3 gap-y-2 py-2.5 last:pb-0"
               data-download-task
               :data-download-phase="task.phase"
             >
-              <div class="min-w-0 flex-1 basis-40">
+              <!-- 排队、失败和重试时始终显示同一首歌的封面。 -->
+              <CoverThumbnail
+                class="download-item-cover self-start object-cover"
+                :src="task.track.cover"
+                :size="44"
+                loading="lazy"
+                alt=""
+              />
+              <div class="min-w-0">
                 <strong
                   class="line-clamp-2 text-[13px] font-semibold wrap-anywhere"
+                  :title="task.track.title"
                   >{{ task.track.title }}</strong
                 >
+                <p
+                  class="mt-0.5 truncate text-xs leading-5 text-white/72 empty:hidden"
+                  :title="trackCredits(task.track)"
+                >
+                  {{ trackCredits(task.track) }}
+                </p>
                 <div
                   class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5"
                 >
@@ -426,7 +466,9 @@ onActivated(refresh)
                   :max="task.total ?? 1"
                 />
               </div>
-              <div class="flex flex-wrap items-center gap-1.5">
+              <div
+                class="download-entry-actions flex flex-wrap items-center gap-1.5"
+              >
                 <BaseButton
                   v-if="
                     task.phase === 'queued' ||
@@ -470,7 +512,8 @@ onActivated(refresh)
           <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
             <h4
               id="download-records-title"
-              class="text-sm font-bold"
+              tabindex="-1"
+              class="scroll-mt-5 rounded-sm text-sm font-bold"
             >
               下载记录
             </h4>
@@ -499,7 +542,7 @@ onActivated(refresh)
                 type="text"
                 class="min-w-0 flex-1 bg-transparent text-xs text-white outline-none placeholder:text-white/60"
                 aria-label="搜索下载记录"
-                placeholder="搜索歌曲或歌手"
+                placeholder="搜索歌曲、歌手或专辑"
                 @keydown.esc.stop="clearSearch"
               />
               <BaseButton
@@ -591,26 +634,31 @@ onActivated(refresh)
           <li
             v-for="item in visibleRecords"
             :key="item.key"
-            class="flex flex-wrap items-center gap-x-3 gap-y-2 py-2.5"
+            class="download-entry grid items-center gap-x-3 gap-y-2 py-2.5"
           >
-            <span
-              class="download-file-icon"
-              aria-hidden="true"
-              ><Icon
-                :icon="uiIcons.music"
-                class="size-4"
-            /></span>
-            <div class="min-w-0 flex-1 basis-36">
-              <b class="line-clamp-2 text-[13px] font-semibold wrap-anywhere">{{
-                item.title
-              }}</b>
-              <p
-                class="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs leading-5 text-white/72"
+            <!-- 旧下载没有封面时由缩略图组件显示默认封面。 -->
+            <CoverThumbnail
+              class="download-item-cover object-cover"
+              :src="item.coverUrl || ''"
+              :size="44"
+              loading="lazy"
+              alt=""
+            />
+            <div class="min-w-0">
+              <b
+                class="line-clamp-2 text-[13px] font-semibold wrap-anywhere"
+                :title="item.title"
+                >{{ item.title }}</b
               >
-                <span class="min-w-0 truncate">{{
-                  item.artist || '未知歌手'
-                }}</span>
-                <span aria-hidden="true">·</span>
+              <p
+                class="mt-0.5 truncate text-xs leading-5 text-white/72 empty:hidden"
+                :title="trackCredits(item)"
+              >
+                {{ trackCredits(item) }}
+              </p>
+              <p
+                class="flex flex-wrap items-center gap-x-1.5 text-xs leading-5 text-white/70"
+              >
                 <span>{{ formatBytes(item.bytes) }}</span>
                 <span aria-hidden="true">·</span>
                 <span>{{
@@ -620,7 +668,9 @@ onActivated(refresh)
                 }}</span>
               </p>
             </div>
-            <div class="flex flex-wrap items-center gap-2">
+            <div
+              class="download-entry-actions flex flex-wrap items-center gap-2"
+            >
               <span
                 class="download-badge"
                 :data-phase="item.status"
@@ -691,8 +741,12 @@ onActivated(refresh)
   backdrop-filter: blur(20px) saturate(145%);
 }
 
+.download-entry {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
 .download-cover,
-.download-file-icon {
+.download-item-cover {
   flex: none;
   border: 1px solid rgb(255 255 255 / 14%);
   background: rgb(185 194 255 / 9%);
@@ -705,15 +759,14 @@ onActivated(refresh)
   border-radius: 12px;
 }
 
-.download-placeholder,
-.download-file-icon {
+.download-placeholder {
   display: grid;
   place-items: center;
 }
 
-.download-file-icon {
-  width: 34px;
-  height: 34px;
+.download-item-cover {
+  width: 44px;
+  height: 44px;
   border-radius: 10px;
 }
 
@@ -734,6 +787,7 @@ onActivated(refresh)
   cursor: pointer;
 }
 
+.download-glass h4[tabindex]:focus-visible,
 .download-button:focus-visible,
 .download-search:has(input:focus-visible) {
   outline: 2px solid #c6d1ff;
@@ -854,6 +908,16 @@ onActivated(refresh)
   margin-top: 8px;
   border-top: 1px solid rgb(255 255 255 / 10%);
   padding-top: 8px;
+}
+
+@container (max-width: 440px) {
+  .download-entry {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .download-entry-actions {
+    grid-column: 2;
+  }
 }
 
 @container (max-width: 405px) {
