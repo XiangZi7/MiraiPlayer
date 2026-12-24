@@ -124,9 +124,6 @@ const metadata = computed(() =>
 )
 const motionPreference = usePreferredReducedMotion()
 const duration = computed(() => player.controller()?.currentDuration() ?? 0)
-const progress = computed(() =>
-  duration.value && stage.value ? player.state.t / duration.value : NaN
-)
 const ticketTime = computed(() => formatTime(player.state.t).padStart(5, '0'))
 const lrcInput = useTemplateRef<HTMLInputElement>('lrcInput')
 
@@ -538,7 +535,8 @@ const dust = [
     >
       <FullscreenRail
         v-if="theme === 'ticket'"
-        :progress="progress"
+        :duration="duration"
+        :tint="art.rgb"
         :seed="seed"
         :moving="stage && settings.motion && motionPreference !== 'reduce'"
       />

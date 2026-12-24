@@ -28,7 +28,7 @@ float coast(vec2 p) {
 }
 
 // 从右侧落日向左过渡到蓝调暮色。云层朝向地平线的一侧透出暖光。
-vec3 sky(vec2 p, float sun, float altitude) {
+vec3 sky(vec2 p, float sun) {
   float t = max(0.0,p.y);
   float dusk = 1.0 - smoothstep(.0,.85,abs(p.x));
   float g = exp(-4.6*t);
@@ -99,7 +99,7 @@ void main(){
   vec2 p = vec2((vUv.x-.887)*aspect, vUv.y-.365);
   float altitude = .101-.072*travel;
   float sun = length(vec2(p.x,p.y-altitude));
-  vec3 col = p.y > .0 ? sky(p,sun,altitude) : sea(p);
+  vec3 col = p.y > .0 ? sky(p,sun) : sea(p);
   float shelter = (1.-smoothstep(.66,.91,vUv.x))*smoothstep(.34,.56,vUv.y);
   col *= (1.-.37*shelter);
   col *= .54+.46*smoothstep(.0,.22,vUv.y);

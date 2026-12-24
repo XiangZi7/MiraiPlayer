@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createServer } from 'vite'
@@ -13,7 +13,7 @@ import { renderSVG } from 'uqr'
 // --playlist-selection-only 在同一个浏览器进程验证酷狗、网易云勾选导入、侧栏右键及曲目多选。
 // --library-multiselect-only 单独检查音乐库多选，MIRAI_CAPTURE_MULTISELECT=1 保存双材质宽窄截图。
 // --fullscreen-header-only 检查全屏顶栏和舞台切换，MIRAI_CAPTURE_MULTISELECT=1 保存宽窄截图。
-// --editorial-only 检查画册、车票、构成与缺词版式，设置 MIRAI_TEST_OUTPUT_DIR 保存各状态截图。
+// --editorial-only 检查画册、车票、构成与缺词版式，MIRAI_TEST_OUTPUT_DIR 保存截图，MIRAI_TEST_STAGE_COVER 可指定测试 PNG。
 // --sidebar-order-only 检查侧栏歌单混排，MIRAI_CAPTURE_MULTISELECT=1 保存两种材质下的默认与悬停截图。
 // --content-import-ui-only 检查本地曲目与下载管理，MIRAI_CAPTURE_CONTENT_IMPORT=1 会保存页面截图。
 // --download-only 同一浏览器进程覆盖独立设置窗验证、下载菜单、队列与锁定。
@@ -74,6 +74,9 @@ const pendingPublicShare = Promise.withResolvers()
 const slowPublicShareUrl = 'https://music.163.com/playlist?id=87022'
 let failedSearch = false
 let failNextStageLyrics = false
+const editorialTest = process.argv.includes('--editorial-only')
+const stageArt = editorialTest && process.env.MIRAI_TEST_STAGE_COVER
+  ? await readFile(process.env.MIRAI_TEST_STAGE_COVER, 'base64') : undefined
 let legacyNeteaseHome = false
 
 // 测试接口使用真实分页和标识格式，跨平台的搜索结果可以使用相同 ID。
@@ -872,6 +875,11 @@ async function open(width, height, theme, profiles, imports = [playlist('kuwo', 
   const call = (method, params) => send(method, params, sessionId)
   interceptors.set(sessionId, async ({ requestId, request }) => {
     try {
+      if (stageArt && request.url === origin + '/mirai-test-stage-cover.png') {
+        await call('Fetch.fulfillRequest', { requestId, responseCode: 200,
+          responseHeaders: [{ name: 'Content-Type', value: 'image/png' }], body: stageArt })
+        return
+      }
       if (request.url.endsWith(kugouTestAvatar)) {
         await call('Fetch.fulfillRequest', { requestId, responseCode: 200,
           responseHeaders: [{ name: 'Content-Type', value: 'image/gif' }],
@@ -918,6 +926,7 @@ async function open(width, height, theme, profiles, imports = [playlist('kuwo', 
     }
   })
   await call('Fetch.enable', { patterns: [
+    ...(stageArt ? [{ urlPattern: origin + '/mirai-test-stage-cover.png' }] : []),
     { urlPattern: '*/api/v1/*' }, { urlPattern: '*/mirai-test-local-audio/*' }, { urlPattern: '*:' + kugouTestAvatar },
   ] })
   await call('Runtime.enable')
@@ -1345,7 +1354,8 @@ try {
   await Promise.all([mkdir(resolve('.tmp'), { recursive: true }), mkdir(outputDir, { recursive: true })])
   const profile = await mkdtemp(resolve('.tmp/library-playlists-edge-'))
   browser = spawn(process.env.MIRAI_TEST_BROWSER || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', [
-    '--headless=new', '--mute-audio', '--no-first-run', '--disable-background-networking', '--disable-gpu',
+    '--headless=new', '--mute-audio', '--no-first-run', '--disable-background-networking',
+    ...(editorialTest ? ['--use-angle=swiftshader'] : ['--disable-gpu']),
     '--disable-features=SpareRendererForSitePerProcess,AutofillAiWalletPrivatePasses,AutofillAmbientAutofill', '--remote-debugging-pipe',
     '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--user-data-dir=' + profile, 'about:blank',
   ], { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] })
@@ -1722,7 +1732,7 @@ async function checkEditorialStages() {
   const sample = playlist('netease', '98430', '海岸慢车')
   Object.assign(sample.tracks[0], {
     title: '海岸慢车', artists: ['七月放映室'], album: '蓝色时刻', durationMs: 30000,
-    coverUrl: origin + '/images/pop-radio.webp',
+    coverUrl: origin + (stageArt ? '/mirai-test-stage-cover.png' : '/images/pop-radio.webp'),
   })
   const longTitle = '当沿海列车穿过夏天最后一场雨（Acoustic Session）'
   sample.tracks.push({ ...sample.tracks[0], id: '984302', title: longTitle, coverUrl: null })
@@ -1784,16 +1794,24 @@ async function checkEditorialStages() {
           return rect.width && rect.left >= -1 && rect.right <= innerWidth + 1
         }) && ${content}`
       await page.wait(`${material} / ${name} / ${suffix}`, ready)
-      if (name === 'ticket' && suffix === 'wide') {
-        await page.wait('票根与列车跟随播放进度，减少动态效果时列车静止', `(() => {
-          const train = ${stage}.querySelector('.fs-rail .train')
-          const stub = ${stage}.querySelector('.fs-stub')
-          return stub?.innerText.includes('00:12 → 00:30') &&
-            train?.style.transform === 'translateX(${material === 'liquid' ? 805 : 684}px)'
-        })()`)
-      }
+      if (name === 'ticket') await page.wait('车票的三维画布已绘制', `!!${stage}.querySelector('.fs-rail canvas.ready')`)
       if (process.env.MIRAI_TEST_OUTPUT_DIR)
         await page.screenshot(`editorial-${material}-${name}-${suffix}`, ready)
+      if (name === 'ticket' && suffix === 'wide') {
+        const rail = select('.fs-rail canvas')
+        const stub = select('.fs-stub')
+        await page.wait('票根与列车同步', `${stub}?.innerText.includes('00:12 → 00:30') && ${rail}.dataset.progress === '0.4000'`)
+        for (const value of [600, 400]) {
+          await page.evaluate(`{
+            const seek = document.querySelector('.fs-dock [data-seek]')
+            seek.value = '${value}'
+            seek.dispatchEvent(new Event('input', { bubbles: true }))
+          }`)
+          await page.wait('拖动时更新车票进度，减少动态效果时列车静止', `
+            ${stub}?.innerText.includes('${value === 600 ? '00:18' : '00:12'} → 00:30') &&
+            ${rail}.dataset.progress === '${material === 'liquid' ? '0.4000' : (value/1000).toFixed(4)}'`)
+        }
+      }
     }
     for (const name of themes) await display(name, withArt, 'wide')
     await page.wait('构成使用真实队列序号', `${stage}.querySelector('.fs-imprint b')?.innerText === '01 / 02'`)
