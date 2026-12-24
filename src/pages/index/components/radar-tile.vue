@@ -20,9 +20,9 @@ const view = reactive({
   generated: 0,
 })
 const subtitle = computed(() => {
-  if (view.building) return '正在查找相似歌曲…'
-  if (view.generated) return `已生成 ${view.generated} 首歌曲`
-  return '从今日推荐中探索更多新歌'
+  if (view.building) return '雷达扫描中 · 正在按你的口味现算歌单…'
+  if (view.generated) return `已生成 ${view.generated} 首 · 点按重新扫描一份`
+  return '按今日推荐现算 · 每次都不同'
 })
 
 // 生成私人雷达：多颗种子的相似歌曲合并去重，排除种子本身后整队播放。
@@ -92,13 +92,23 @@ async function startRadar(): Promise<void> {
       <i class="radar-blip radar-blip-4"></i>
     </span>
     <span class="radar-text">
+      <span class="radar-kicker">RADAR · 私人雷达</span>
       <b>雷达歌单</b>
+      <span class="radar-sub">{{ subtitle }}</span>
+      <!-- 来源 chips：把雷达的算法来源明示成两枚小签，生成后补一枚数量签。 -->
       <span
-        class="radar-sub"
-        :title="subtitle"
-        >{{ subtitle }}</span
+        class="radar-chips"
+        aria-hidden="true"
       >
-      <!-- 与心动模式并排，操作位置保持一致。 -->
+        <span class="radar-chip">推荐种子</span>
+        <span class="radar-chip">相似扩展</span>
+        <span
+          v-if="view.generated"
+          class="radar-chip radar-chip-on"
+          >{{ view.generated }} 首</span
+        >
+      </span>
+      <!-- 行动行落在文字流底部：圆钮加文字，不再孤立飘右。 -->
       <span
         class="radar-action"
         aria-hidden="true"
@@ -133,6 +143,8 @@ async function startRadar(): Promise<void> {
   display: flex;
   align-items: stretch;
   width: 100%;
+  min-height: 150px;
+  padding: 20px 22px;
   overflow: hidden;
   color: inherit;
   text-align: start;
@@ -221,15 +233,21 @@ async function startRadar(): Promise<void> {
   position: relative;
   z-index: 2;
   min-width: 0;
-  width: calc(100% - 100px);
+  max-width: 68%;
   display: grid;
-  grid-template-rows: auto 1fr auto;
+  grid-template-rows: auto auto auto 1fr auto;
   gap: 2px;
   align-items: start;
   justify-items: start;
 }
+.radar-kicker {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: rgb(46 196 182 / 85%);
+}
 .radar-text b {
-  font-size: 21px;
+  font-size: 24px;
   font-weight: 800;
   line-height: 1.22;
   color: #fff;
@@ -238,28 +256,49 @@ async function startRadar(): Promise<void> {
   font-size: 12.5px;
   line-height: 1.45;
   color: rgb(255 255 255 / 62%);
-  max-width: 100%;
   overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
 }
+/* 来源 chips：细边小签成排，数量签生成后以薄荷色点亮。 */
+.radar-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 9px;
+}
+.radar-chip {
+  padding: 3px 8px;
+  border: 1px solid rgb(255 255 255 / 14%);
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 1.3;
+  color: rgb(255 255 255 / 62%);
+}
+.radar-chip-on {
+  border-color: rgb(46 196 182 / 45%);
+  color: #2ec4b6;
+}
+/* 行动行：薄荷圆钮加文字标签，落在 chips 下方。 */
 .radar-action {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  min-height: 30px;
-  margin-top: 10px;
-  padding-inline: 14px;
-  border-radius: 999px;
-  background: #2ec4b6;
-  box-shadow: 0 4px 12px rgb(46 196 182 / 22%);
-  color: #0b201d;
+  gap: 9px;
+  margin-top: 11px;
   font-size: 12.5px;
-  font-weight: 700;
+  font-weight: 650;
+  color: rgb(255 255 255 / 88%);
 }
 .radar-play {
   display: grid;
   place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: #2ec4b6;
+  color: #0b201d;
+  box-shadow: 0 4px 12px rgb(46 196 182 / 30%);
 }
 .radar-spin {
   width: 14px;
@@ -267,11 +306,9 @@ async function startRadar(): Promise<void> {
   border: 2px solid rgb(11 32 29 / 30%);
   border-top-color: #0b201d;
   border-radius: 50%;
+  animation: radar-rotate 0.7s linear infinite;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .radar-anim .radar-spin {
-    animation: radar-rotate 0.7s linear infinite;
-  }
   .radar-anim .radar-sweep {
     animation: radar-rotate 5s linear infinite;
   }

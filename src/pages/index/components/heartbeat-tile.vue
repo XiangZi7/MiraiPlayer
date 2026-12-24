@@ -50,15 +50,25 @@ const seedCovers = computed(() => {
     .filter(Boolean) as string[]
   return [...liked, ...daily].slice(0, 3)
 })
-// 按实际来源说明心动模式的起点，生成后优先显示本次队列的数量。
+// 种子说明：展示第一颗种子的歌名，让用户点之前就知道从哪首歌出发。
+const seedNote = computed(() => {
+  if (official.value) return '种子 · 网易云账号红心歌单'
+  const first = likedCatalog.value[0]?.title ?? props.seeds[0]?.title
+  return first ? `种子 · 《${first}》等` : '种子 · 今日推荐'
+})
 const subtitle = computed(() => {
-  if (view.building) return '正在准备心动歌单…'
-  if (view.generated) return `心动队列已生成 · ${view.generated} 首`
-  if (official.value) return '网易云账号推荐 · 根据红心歌单选曲'
-  if (likedCatalog.value.length)
-    return `从 ${likedCatalog.value.length} 首红心歌曲发现相似曲目`
-  const first = props.seeds[0]?.title
-  return first ? `从《${first}》发现相似曲目` : '根据今日推荐发现相似曲目'
+  if (official.value) {
+    if (view.building) return '正在读取网易云心动推荐…'
+    return view.generated
+      ? `网易云心动队列 · ${view.generated} 首`
+      : '网易云账号推荐 · 以红心歌单为种子'
+  }
+  if (view.building) return '正在按你的红心现算心动队列…'
+  if (view.generated)
+    return `心动队列已生成 · ${view.generated} 首，喜欢与相似交替续播`
+  return likedCatalog.value.length
+    ? `以你的 ${likedCatalog.value.length} 首红心为种子 · 喜欢与相似交替续播`
+    : '从今日推荐出发 · 喜欢与相似交替续播'
 })
 
 // 组装心动种子：优先红心曲目的完整目录信息，不足时回退今日推荐。
@@ -168,13 +178,11 @@ async function startHeartbeat(): Promise<void> {
     @click="startHeartbeat"
   >
     <span class="hb-text">
+      <span class="hb-kicker">HEARTBEAT · 智能续播</span>
       <b>心动模式</b>
-      <span
-        class="hb-sub"
-        :title="subtitle"
-        >{{ subtitle }}</span
-      >
-      <!-- 行动钮和雷达使用一致的文字基线。 -->
+      <span class="hb-sub">{{ subtitle }}</span>
+      <span class="hb-seed-note">{{ seedNote }}</span>
+      <!-- 行动钮做成白色胶囊落在文字流里，不再孤立地飘在最右。 -->
       <span
         class="hb-action"
         aria-hidden="true"
@@ -245,10 +253,11 @@ async function startHeartbeat(): Promise<void> {
 /* 心动 tile：背景沿用项目 tile 的暗玻璃（父级 .tile 统一提供），粉色只作点缀。 */
 .tile.heartbeat-tile {
   position: relative;
-  container: heartbeat / inline-size;
   display: flex;
   align-items: stretch;
   width: 100%;
+  min-height: 150px;
+  padding: 20px 22px;
   overflow: hidden;
   color: #fff;
   text-align: start;
@@ -269,15 +278,21 @@ async function startHeartbeat(): Promise<void> {
   position: relative;
   z-index: 2;
   min-width: 0;
-  width: calc(100% - 172px);
+  max-width: 62%;
   display: grid;
-  grid-template-rows: auto 1fr auto;
+  grid-template-rows: auto auto auto 1fr auto;
   gap: 2px;
   align-items: start;
   justify-items: start;
 }
+.hb-kicker {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: #ef5d87;
+}
 .hb-text b {
-  font-size: 21px;
+  font-size: 24px;
   font-weight: 800;
   line-height: 1.22;
 }
@@ -286,17 +301,25 @@ async function startHeartbeat(): Promise<void> {
   line-height: 1.45;
   color: rgb(255 255 255 / 62%);
   overflow: hidden;
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.hb-seed-note {
+  font-size: 12px;
+  color: rgb(255 255 255 / 55%);
+  overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
   max-width: 100%;
 }
 /* 行动胶囊：波普粉平涂作点缀，与封面扇的心形徽章呼应。 */
 .hb-action {
   display: inline-flex;
   align-items: center;
-  min-height: 30px;
+  min-height: 34px;
   gap: 7px;
-  margin-top: 10px;
+  margin-top: 11px;
   padding-inline: 14px;
   border-radius: 999px;
   background: #e83e6b;
@@ -311,6 +334,7 @@ async function startHeartbeat(): Promise<void> {
   border: 2px solid rgb(255 255 255 / 35%);
   border-top-color: #fff;
   border-radius: 50%;
+  animation: hb-rotate 0.7s linear infinite;
 }
 /* 封面扇：三张封面以扇形错角叠在右侧，中间一张在最上层。 */
 .hb-fan {
@@ -320,17 +344,8 @@ async function startHeartbeat(): Promise<void> {
   right: 26px;
   width: 150px;
   height: 110px;
-  transform: translateY(-54%) scale(0.9);
+  transform: translateY(-54%);
   pointer-events: none;
-}
-@container heartbeat (max-width: 460px) {
-  .hb-text {
-    width: calc(100% - 114px);
-  }
-  .hb-fan {
-    right: -7px;
-    transform: translateY(-54%) scale(0.65);
-  }
 }
 .hb-fan img {
   position: absolute;
@@ -387,9 +402,6 @@ async function startHeartbeat(): Promise<void> {
   pointer-events: none;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .hb-anim .hb-spin {
-    animation: hb-rotate 0.7s linear infinite;
-  }
   .hb-anim .hb-fan-heart svg {
     animation: hb-beat 1.6s ease-in-out infinite;
     transform-origin: center;

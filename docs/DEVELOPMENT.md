@@ -175,7 +175,7 @@ try {
 
 `node scripts/library-playlists.browser.mjs --song-tables-only` 检查两种玻璃材质下歌曲电台及播客入口的移除、旧地址回退、曲目表头和菜单焦点。按钮可直接传入 `icon="search"`，名称来自本地图标表。
 
-`node scripts/charts.browser.mjs --home-preview-only` 使用模拟数据检查两种玻璃材质下的首页。横幅展开或收起时共用播放和查看按钮。今日曲目最多预览 8 首，与旁边的榜单逐行对齐。测试覆盖 6 首和 8 首日推、0～4 首榜单、长标题、缺失封面及键盘焦点，并检查 1354 × 854 窗口中心动和雷达的操作是否露出。设置 `MIRAI_CHART_SCREENSHOTS` 为截图目录可保留预览。
+`node scripts/charts.browser.mjs --home-preview-only` 使用模拟榜单检查首页 0～4 首的双材质排版、窄窗高度、长标题、缺失封面及键盘焦点。设置 `MIRAI_CHART_SCREENSHOTS` 为截图目录可保留预览。
 
 `node scripts/charts.browser.mjs --language-only` 验证榜单、最近播放以及共享控件的英文界面。`node scripts/track-comments.browser.mjs --with-actions` 覆盖评论独立授权、提交回执、主评论与楼中楼回复和点赞读回。账号授权可用 `--ordinary-qr-only` 或 `--authorization-only` 单独检查。写操作全部由浏览器夹具提供响应。
 

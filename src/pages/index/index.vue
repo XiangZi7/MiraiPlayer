@@ -2,6 +2,7 @@
 import { computed, reactive, watch } from 'vue'
 import { useIntervalFn, useNow } from '@vueuse/core'
 import { useRoute } from 'vue-router'
+import BaseButton from '@/components/ui/BaseButton.vue'
 import FeaturedBanner from '@/pages/index/components/featured-banner.vue'
 import DailyPlaylist from '@/pages/index/components/daily-playlist.vue'
 import DailyTile from '@/pages/index/components/daily-tile.vue'
@@ -12,6 +13,7 @@ import RecommendedAlbums from '@/pages/index/components/recommended-albums.vue'
 import HeartbeatTile from '@/pages/index/components/heartbeat-tile.vue'
 import RadarTile from '@/pages/index/components/radar-tile.vue'
 import RecommendedPlaylists from '@/pages/index/components/recommended-playlists.vue'
+import TrackRow from '@/components/player/TrackRow.vue'
 import { usePlayer } from '@/composables/usePlayer'
 import { useActiveMusicPlatform } from '@/composables/useActiveMusicPlatform'
 import {
@@ -273,10 +275,10 @@ const greeting = computed(() => {
         ? '下午好'
         : '晚上好'
 })
-// 主推横幅使用本地日历，跨日自动更新。
+// 日期行按本地日历组装：月日、星期与一句推荐语。
 const dateline = computed(() => {
   const date = now.value
-  return `${date.getMonth() + 1}月${date.getDate()}日 · 星期${'日一二三四五六'[date.getDay()]}`
+  return `${date.getMonth() + 1}月${date.getDate()}日 · 星期${'日一二三四五六'[date.getDay()]} · 今日推荐已为你备好`
 })
 
 // 点播时才把公开曲目登记到播放队列，浏览首页不会创建或导入个人歌单。
@@ -340,22 +342,26 @@ function focusDailyView(element: Element): void {
           :songs="dailySongs"
           :source-label="sourceLabel"
           :loading="dailyLoading"
+          :retry-account="account.failed"
           :greeting="greeting"
           :dateline="dateline"
+          @retry="account.retry++"
           @play="playDaily()"
           @open="controller()?.navigate('daily')"
         />
         <!-- 宽窗主打与榜单、心动与雷达分别并排，窄窗按阅读顺序堆叠。 -->
         <div class="home-featured">
-          <!-- 日推预览与完整曲目行共用歌手链接、歌曲菜单及播放顺序。 -->
+          <!-- 今日主打提供日推点播和已授权账号的私人 FM。 -->
           <DailyTile
             :songs="dailySongs"
+            :source-label="sourceLabel"
             :loading="dailyLoading"
             :retry-account="account.failed"
-            :retry-public="!playbackAccount && discovery.incomplete"
             :current-key="currentKey"
-            @retry="playbackAccount ? account.retry++ : discovery.retry++"
+            @retry="account.retry++"
+            @play="playDaily()"
             @play-track="playDaily"
+            @open="controller()?.navigate('daily')"
           />
           <!-- 榜单卡与今日主打同高，保留平台榜单预览和跳转。 -->
           <ChartTile
@@ -407,6 +413,35 @@ function focusDailyView(element: Element): void {
             />
           </div>
         </div>
+        <!-- 今日曲目完整列表保留日推顺序，收进 tile 紧跟主区下方。 -->
+        <section
+          v-if="dailySongs.length"
+          class="tile home-picks"
+          aria-labelledby="home-picks-title"
+        >
+          <div
+            class="feat-head m-[0_2px_12px] flex items-center justify-between gap-2"
+          >
+            <h5 id="home-picks-title">今日曲目</h5>
+            <BaseButton
+              v-if="dailySongs.length > 8"
+              class="rounded-md px-2 py-1 text-xs text-white/75 hover:bg-white/10 focus-visible:outline-2"
+              @click="controller()?.navigate('daily')"
+              >查看全部 {{ dailySongs.length }} 首 ›</BaseButton
+            >
+          </div>
+          <div class="home-pick-list">
+            <TrackRow
+              v-for="(song, position) in dailySongs.slice(0, 8)"
+              :key="preferenceTrackKey(song) + '-' + position"
+              :track="song"
+              :number="position + 1"
+              :active="preferenceTrackKey(song) === currentKey"
+              :title="song.title + ' · ' + song.artist"
+              @play="playDaily(position)"
+            />
+          </div>
+        </section>
         <!-- 推荐歌单：网易云推荐接口的真实歌单，与发现区热门歌单分开成区。 -->
         <RecommendedPlaylists
           v-if="neteaseCatalogAvailable"
@@ -456,10 +491,9 @@ function focusDailyView(element: Element): void {
   margin-top: 16px;
 }
 .home-featured > .tile:is(.heartbeat-tile, .radar-tile) {
-  min-height: 132px;
-  padding: 16px clamp(16px, 1.8cqw, 22px);
+  min-height: 190px;
 }
-@container (min-width: 760px) {
+@container (min-width: 800px) {
   .home-featured {
     grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
     grid-template-areas: 'daily chart' 'heartbeat radar';
@@ -494,30 +528,26 @@ function focusDailyView(element: Element): void {
   );
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 30%);
 }
-/* 首页第一排统一标题基线，曲目封面与榜单封面沿同一行对齐。 */
-.home-featured > .tile:is(.daily-tile, .chart-tile) {
-  padding: 14px clamp(12px, 1.7cqw, 22px) 12px;
-}
-.home-featured :deep(:is(.daily-head, .chart-head) h3) {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  margin: 0;
-  white-space: nowrap;
-}
-.home-featured :deep(:is(.daily-head, .chart-head) h3::before) {
-  content: '';
-  width: 5px;
-  height: 14px;
-  border-radius: 1px;
-  transform: skew(-13deg);
-  background: #60ccff;
-}
-.home-featured :deep(.chart-head h3::before) {
-  background: var(--pop-yellow);
-}
 /* 宽 tile 内的发现区去掉自带上边距，与 tile 内边距对齐。 */
 .bento-rail :deep(.feat-head) {
   margin: 0 2px 16px;
+}
+/* 今日曲目卡片沿用首页区块间距。 */
+.home-picks {
+  margin-top: 16px;
+}
+.home-pick-list {
+  display: grid;
+  gap: 2px 20px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+}
+.home-pick-list :deep(.trow) {
+  grid-template-columns: minmax(0, 1fr) 40px;
+  --track-signal-x: 18px;
+  --track-signal-bg: rgb(10 12 24 / 68%);
+}
+.home-pick-list :deep(.num),
+.home-pick-list :deep(.alb) {
+  display: none;
 }
 </style>

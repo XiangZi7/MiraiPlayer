@@ -28,12 +28,13 @@ import type { SourceTrack } from '@/types/prototype'
 const props = defineProps<{
   songs: SourceTrack[]
   sourceLabel: string
+  retryAccount: boolean
   loading: boolean
   // 顶部问候语与日期行，由首页按本地时间组装。
   greeting: string
   dateline: string
 }>()
-const emit = defineEmits<{ play: []; open: [] }>()
+const emit = defineEmits<{ play: []; retry: []; open: [] }>()
 
 // 横幅点阵引擎开关：'three' 为 three.js 覆盖场版（当前展示版），改回 'aligned'
 // 即恢复同位点叠加版——两版共用 spectrum.ts 的同一条音频平滑通路，可直接回退对比。
@@ -146,14 +147,24 @@ const cover = computed(() => {
   const source = props.songs[0]?.cover
   return source && !state.failedCovers.includes(source) ? source : defaultCover
 })
-// 只保留一个主标题，时间、来源与曲单数据分别排在标题上下。
+// kicker 行对齐参照 hero：时段问候领起，其后是今日推荐的中英双语小字（拉丁部分靠
+// text-transform 与字距呈现大写跟踪效果），问候不另占一行。
+const kickerLine = computed(
+  () => `${props.greeting} · 今日推荐 · TODAY'S RECOMMENDATION`
+)
+// 大标题对齐参照 hero 用歌单名做题：日推歌单在主打 tile 里的定名就是「今日主打歌单」，
+// 横幅与 tile 同名同指；尚无曲目时回退到栏目名「每日推荐」。
 const mixTitle = computed(() =>
   props.songs.length ? '今日主打歌单' : '每日推荐'
 )
-const songStats = computed(() => {
-  if (!props.songs.length) return ''
-  const count = props.songs.length + ' 首歌'
-  return duration.value ? count + ' · ' + duration.value : count
+// 摘要行对齐参照 hero 的 meta 结构：日期打头，其后是首数、来源与总时长；时长只在全部
+// 曲目可计时时由 useDailyMix 给出。日期从 dateline 里取月日与星期两段，不带推荐语尾巴。
+const metaLine = computed(() => {
+  const parts = props.dateline.split(' · ').slice(0, 2)
+  if (props.songs.length) parts.push(`${props.songs.length} 首歌`)
+  parts.push(props.sourceLabel)
+  if (props.songs.length && duration.value) parts.push(`共 ${duration.value}`)
+  return parts.join(' · ')
 })
 
 // 记录加载失败的封面地址，顶部条内所有使用处随之回退通用封面。
@@ -266,18 +277,10 @@ function onPlay(): void {
       />
     </div>
 
-    <!-- 问候、日期和实频在同一行，给标题和插画各自留出完整的空间。 -->
+    <!-- 展开态文案列：kicker、日推歌单名大标题、日期与曲单摘要、主操作自上而下排布，
+         折叠时整列让位给迷你条。 -->
     <div class="banner-content">
-      <div class="banner-kicker">
-        <span>{{ greeting }}</span>
-        <span>{{ dateline }}</span>
-        <canvas
-          class="banner-spectrum"
-          data-banner-spectrum
-          :data-banner-suspended="!spectrumVisible || undefined"
-          aria-hidden="true"
-        />
-      </div>
+      <p class="banner-kicker">{{ kickerLine }}</p>
       <h2
         id="home-banner-title"
         data-banner-title
@@ -289,26 +292,8 @@ function onPlay(): void {
         data-banner-meta
         data-banner-sub
       >
-        <span>{{ sourceLabel }}</span>
-        <span v-if="songStats">{{ songStats }}</span>
+        {{ metaLine }}
       </p>
-      <!-- 折叠时用小封面代替大标题，两种布局共享可聚焦的播放和详情按钮。 -->
-      <div class="banner-mini">
-        <CoverThumbnail
-          :key="cover"
-          data-banner-mini-cover
-          :src="cover"
-          :size="48"
-          loading="lazy"
-          decoding="async"
-          alt=""
-          @error="fallbackCover"
-        />
-        <div class="banner-mini-caption">
-          {{ songs.length ? songs.length + ' 首歌' : sourceLabel }}
-          <span data-banner-mini-title>每日推荐</span>
-        </div>
-      </div>
       <div class="banner-actions">
         <BaseButton
           class="banner-play"
@@ -333,7 +318,7 @@ function onPlay(): void {
             <path d="M6 5h4v14H6zM14 5h4v14h-4z" />
           </svg>
           <svg
-            v-else-if="!loading"
+            v-else
             viewBox="0 0 24 24"
             fill="currentColor"
             aria-hidden="true"
@@ -351,10 +336,57 @@ function onPlay(): void {
         </BaseButton>
       </div>
     </div>
+
+    <!-- 横幅频谱：移到左下与文案列同侧呈现为 EQ 条带，继续走既有频谱绑定，折叠时随全局规则隐藏。 -->
+    <div class="banner-caption">
+      <canvas
+        class="banner-spectrum"
+        data-banner-spectrum
+        :data-banner-suspended="!spectrumVisible || undefined"
+        aria-hidden="true"
+      />
+    </div>
+
+    <div class="banner-mini">
+      <CoverThumbnail
+        :key="cover"
+        data-banner-mini-cover
+        :src="cover"
+        :size="48"
+        loading="lazy"
+        decoding="async"
+        alt=""
+        @error="fallbackCover"
+      />
+      <div class="banner-mini-caption">
+        {{ songs.length ? songs.length + ' 首歌' : sourceLabel
+        }}<span data-banner-mini-title>每日推荐</span>
+      </div>
+      <BaseButton
+        class="banner-play"
+        data-banner-play
+        :loading="loading"
+        :disabled="!songs.length"
+        :aria-busy="pending || loading"
+        :title="pending ? '正在获取音频，点击取消' : undefined"
+        @click="onPlay"
+      >
+        <span
+          v-if="pending"
+          class="banner-pending"
+          aria-hidden="true"
+        ></span>
+        {{ actionLabel }}
+      </BaseButton>
+    </div>
   </section>
 </template>
 
 <style scoped>
+.banner-caption {
+  pointer-events: none;
+}
+
 /* 离屏时停住横幅自己的动画和过渡，包括公共按钮内部的加载图标及材质伪元素。 */
 .home-topbar[data-banner-suspended],
 .home-topbar[data-banner-suspended]::before,
@@ -388,17 +420,18 @@ function onPlay(): void {
   visibility: hidden;
 }
 
-/* 画面随可用宽度调整，保留文字与右侧人物之间的间隔。 */
+/* ---------- 展开态 hero ---------- */
+/* 展开高度约 272px 承载完整文案列与左下频谱，滚动折叠时仍回到全局迷你条高度。 */
 .banner.home-topbar {
-  height: clamp(208px, 20cqw, 234px);
-}
-@container (max-width: 480px) {
-  .banner.home-topbar {
-    height: 184px;
-  }
+  height: 272px;
 }
 .main.compact .banner.home-topbar {
   height: var(--banner-compact-height);
+}
+@container (max-width: 700px) {
+  .banner.home-topbar {
+    height: 238px;
+  }
 }
 /* 迷你条里的人物裁切单独对准眼睛带：原图眼睛带在纵向 35%–42%、中心约 38.5%，
    58px 通栏 cover 裁切下横向 50%、纵向取 36% 时眼睛正落在条的中线一带；
@@ -442,194 +475,81 @@ function onPlay(): void {
     object-position: var(--banner-art-pos-narrow, 88% 36%);
   }
 }
-/* 标题、曲单数据和主操作沿同一左边线排布。 */
+/* 文案列加宽到左半区，底部留出左下频谱条带的高度，整列垂直居中。 */
 .home-topbar .banner-content {
-  width: min(56%, 560px);
+  width: min(54%, 500px);
+  padding-bottom: 38px;
 }
+@container (max-width: 700px) {
+  .home-topbar .banner-content {
+    width: 62%;
+  }
+}
+/* kicker 对齐参照 hero：11px 大写跟踪小字、字距 .18em、白 55%，前导横线保留全局样式。 */
 .home-topbar .banner-kicker {
-  gap: 12px;
-  font-size: 12px;
-  font-weight: 650;
-  color: rgb(255 255 255 / 82%);
-  letter-spacing: 0.045em;
-  line-height: 20px;
-  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: rgb(255 255 255 / 55%);
+  text-transform: uppercase;
 }
-.home-topbar .banner-kicker::before {
-  width: 19px;
-  height: 3px;
-  background: var(--pop-yellow);
-  border-radius: 1px;
-}
-.home-topbar .banner-kicker span:first-child {
-  color: white;
-}
-.home-topbar .banner-spectrum {
-  width: clamp(72px, 9cqw, 110px);
-  height: 20px;
-  pointer-events: none;
-}
+/* 大标题对齐参照 hero：约 40px 无衬线 800 粗的歌单名。参照里拉丁部分是斜体，中文歌单名
+   用伪斜体会糊字形，这里保持正体，只借它的字重与字号气质。 */
 .home-topbar .banner-content h2 {
-  margin: 10px 0 0;
-  padding: 0;
+  margin: 12px 0 0;
   font-family: inherit;
   font-style: normal;
-  font-size: clamp(34px, 4.6cqw, 54px);
+  font-size: clamp(34px, 4.6cqw, 44px);
   font-weight: 800;
-  line-height: 1.14;
-  letter-spacing: 0.005em;
+  line-height: 1.15;
+  letter-spacing: 0.01em;
 }
+/* 摘要行对齐参照 hero 的 meta：14px、白 75%，与大标题拉开约 10px。 */
 .banner-meta-line {
-  display: flex;
-  gap: 12px;
   max-width: 100%;
-  margin: 9px 0 0;
-  font-size: 13px;
-  font-weight: 550;
-  line-height: 20px;
-  color: rgb(255 255 255 / 80%);
-  font-variant-numeric: tabular-nums;
-}
-.banner-meta-line span {
-  white-space: nowrap;
+  margin: 10px 0 0;
   overflow: hidden;
+  font-size: 14px;
+  font-weight: 550;
+  line-height: 1.5;
+  color: rgb(244 242 250 / 75%);
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.banner-meta-line span + span {
-  flex-shrink: 0;
-  padding-left: 12px;
-  background: linear-gradient(#ffffff5c, #ffffff5c) left center / 1px 12px
-    no-repeat;
-}
+/* 主操作一行对齐参照 hero：白色播放胶囊在前，描边玻璃查看胶囊在后，高约 40px、
+   间距 12px，与上方摘要拉开约 22px（参照 54px 高按钮按横幅高度比例折算）。 */
 .banner-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-top: 19px;
+  gap: 12px;
+  margin-top: 22px;
 }
 .home-topbar .banner-actions .banner-play {
   margin-top: 0;
-  padding: 0 21px;
-  font-size: 13px;
+  padding: 0 24px;
+  font-size: 14px;
 }
+/* 查看歌单走描边玻璃胶囊：8% 白底、28% 白边加背景模糊，对齐参照 ghost 按钮。 */
 .home-topbar .banner-open {
-  background: rgb(255 255 255 / 9%);
+  background: rgb(255 255 255 / 8%);
   color: #fff;
-  border-color: rgb(255 255 255 / 30%);
+  border-color: rgb(255 255 255 / 28%);
   backdrop-filter: blur(8px);
 }
 .liquid-win .home-topbar .banner-open {
-  background: linear-gradient(145deg, #ffffff36, #ffffff12);
+  background: rgb(255 255 255 / 16%);
   color: #fff;
   box-shadow: inset 0 1px 1px rgb(255 255 255 / 35%);
 }
-.home-topbar .banner-open:hover {
-  background-color: #ffffff30;
+/* 频谱条带与文案列同侧落在左下，左缘与文案列对齐同一 inset。 */
+.home-topbar .banner-caption {
+  right: auto;
+  left: var(--banner-inset);
+  bottom: 16px;
+  align-items: flex-start;
 }
-.home-topbar .banner-play:disabled {
-  opacity: 0.64;
-  cursor: default;
-}
-.main.compact .home-topbar .banner-content {
-  display: flex;
-  flex-direction: row;
-  inset: 0 14px;
-  width: auto;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-.main.compact
-  .home-topbar
-  .banner-content
-  > :is(h2, .banner-kicker, .banner-meta-line) {
-  display: none;
-}
-.main.compact .home-topbar .banner-mini {
-  position: static;
-  min-width: 0;
-}
-.main.compact .home-topbar .banner-mini-caption {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.main.compact .home-topbar .banner-actions {
-  flex: none;
-  margin: 0;
-}
-.main.compact .home-topbar .banner-actions .banner-play {
-  min-height: 32px;
-  padding: 0 13px;
-  font-size: 12px;
-}
-@container (max-width: 630px) {
-  .home-topbar .banner-content {
-    width: 80%;
-  }
-  .home-topbar .banner-bg::after {
-    background: linear-gradient(
-      90deg,
-      #090e2aeb,
-      #0d173d88 52%,
-      transparent 94%
-    );
-  }
-  .home-topbar .banner-content h2 {
-    font-size: clamp(26px, 7.5cqw, 34px);
-  }
-  .home-topbar .banner-kicker {
-    font-size: 11px;
-    gap: 8px;
-  }
-  .home-topbar .banner-spectrum {
-    width: 52px;
-  }
-  .home-topbar .banner-actions .banner-play {
-    min-height: 35px;
-    padding: 0 14px;
-    font-size: 12px;
-  }
-  .banner-meta-line {
-    font-size: 12px;
-    gap: 6px;
-  }
-  .banner-meta-line span + span {
-    padding-left: 7px;
-  }
-}
-@container (max-width: 430px) {
-  .home-topbar .banner-spectrum {
-    display: none;
-  }
-  .home-topbar .banner-actions {
-    gap: 8px;
-    margin-top: 14px;
-  }
-  .home-topbar .banner-actions .banner-play {
-    padding-inline: 11px;
-  }
-}
-@container (max-width: 355px) {
-  .home-topbar .banner-mini-caption {
-    display: none;
-  }
-  .home-topbar .banner-kicker::before {
-    display: none;
-  }
-  .home-topbar .banner-content {
-    width: calc(100% - 36px);
-  }
-  .banner-meta-line {
-    flex-direction: column;
-    gap: 0;
-  }
-  .banner-meta-line span + span {
-    background: none;
-    padding-left: 0;
-  }
-  .main.compact .home-topbar .banner-actions .banner-play {
-    padding-inline: 9px;
-  }
+.home-topbar .banner-spectrum {
+  width: clamp(128px, 15cqw, 176px);
+  height: 28px;
 }
 </style>
