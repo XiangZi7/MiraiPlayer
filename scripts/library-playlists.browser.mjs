@@ -13,7 +13,8 @@ import { renderSVG } from 'uqr'
 // --playlist-selection-only 在同一个浏览器进程验证酷狗、网易云勾选导入、侧栏右键及曲目多选。
 // --library-multiselect-only 单独检查音乐库多选，MIRAI_CAPTURE_MULTISELECT=1 保存双材质宽窄截图。
 // --fullscreen-header-only 检查全屏顶栏和舞台切换，MIRAI_CAPTURE_MULTISELECT=1 保存宽窄截图。
-// --editorial-only 检查九个舞台与缺词版式，MIRAI_TEST_OUTPUT_DIR 保存截图，MIRAI_TEST_STAGE_COVER 可指定测试 PNG。
+// --netease-playback-only 检查账号日推的点播授权、取源失败和时长未确认时的播放。
+// --editorial-only 检查七个舞台与缺词版式，MIRAI_TEST_OUTPUT_DIR 保存截图，MIRAI_TEST_STAGE_COVER 可指定测试 PNG。
 // --soda-only 只检查汽水英文曲名与方形封面，MIRAI_TEST_SODA_COVER 可为此用例指定本地 PNG。
 // --sidebar-order-only 检查侧栏歌单混排，MIRAI_CAPTURE_MULTISELECT=1 保存两种材质下的默认与悬停截图。
 // --content-import-ui-only 检查本地曲目与下载管理，MIRAI_CAPTURE_CONTENT_IMPORT=1 会保存页面截图。
@@ -75,6 +76,7 @@ const pendingPublicShare = Promise.withResolvers()
 const slowPublicShareUrl = 'https://music.163.com/playlist?id=87022'
 let failedSearch = false
 let failNextStageLyrics = false
+const neteasePlaybackTest = process.argv.includes('--netease-playback-only')
 const editorialTest = process.argv.includes('--editorial-only')
 const sodaOnly = process.argv.includes('--soda-only')
 const testCovers = new Map()
@@ -222,6 +224,11 @@ async function mockPlatform(method, url, headers, postData, accountAuth) {
     return [200, { platform, items }]
   }
   if (platform === 'netease' && api === 'auth' && first === 'recommendations' && last === 'daily') {
+    if (neteasePlaybackTest) {
+      const [sample] = playlist(platform, '98440', '日推取源失败').tracks
+      return [200, [sample, { ...sample, id: '984402', title: 'Lovely Space', artists: ['Couple N'],
+        album: 'Lovely Space', coverUrl: origin + '/images/pop-radio.webp', durationMs: 30000 }]]
+    }
     return [200, playlist(platform, dailyPlaylistId, '账号每日推荐测试').tracks]
   }
   if (platform === 'netease' && api === 'auth' && first === 'recommendations' && last === 'modes') {
@@ -329,6 +336,9 @@ async function mockPlatform(method, url, headers, postData, accountAuth) {
     return [200, [related, related]]
   }
   if (api === 'tracks' && last === 'playback') {
+    if (platform === 'netease' && first === '984401') return [404, { detail: { code: 'not_found' } }]
+    if (platform === 'netease' && first === '984402')
+      return [200, { status: 'unknown', url: origin + '/mirai-test-local-audio/authorized.wav', quality: 'standard' }]
     if (platform === 'netease' && ['984201', '984202', '984301', '984302', '984311'].includes(first))
       return [200, { status: 'full', url: origin + '/mirai-test-local-audio/header-' + first + '.wav',
         accountPlayback: true, quality: 'standard', bitrateKbps: 128 }]
@@ -336,6 +346,7 @@ async function mockPlatform(method, url, headers, postData, accountAuth) {
       sourceUrl: 'https://music.163.com/song?id=' + first }]
   }
   if (api === 'tracks' && last === 'lyrics') {
+    if (platform === 'netease' && first === '984402') return [200, { lrc: '[00:00.00]纯音乐，请欣赏' }]
     if (platform === 'netease' && first === '984302' && failNextStageLyrics) {
       failNextStageLyrics = false
       return [502, { detail: { code: 'upstream_error' } }]
@@ -1390,8 +1401,11 @@ try {
   else if (process.argv.includes('--profile-import-only')) await checkProfileImport()
   else if (process.argv.includes('--playlist-removal-only')) await checkPlaylistRemoval()
   else if (process.argv.includes('--library-multiselect-only')) await checkLibraryMultiSelect()
-  else if (process.argv.includes('--fullscreen-header-only')) await checkFullscreenHeader()
-  else if (editorialTest || sodaOnly) await checkEditorialStages()
+  else if (process.argv.includes('--fullscreen-header-only') || editorialTest || sodaOnly || neteasePlaybackTest) {
+    if (process.argv.includes('--fullscreen-header-only')) await checkFullscreenHeader()
+    if (editorialTest || sodaOnly) await checkEditorialStages()
+    if (neteasePlaybackTest) await checkNeteasePlayback()
+  }
   else if (process.argv.includes('--sidebar-order-only')) await checkSidebarOrder()
   else if (process.argv.includes('--playlist-selection-only')) {
     // 一次启动核对所有独立场景，某个场景失败也继续采集其余窗口的结果。
@@ -1659,6 +1673,45 @@ async function checkSharedPlaylists() {
   console.log('通过两标签页并发新建、实时同步、取消、删除与刷新验证')
 }
 
+// 从首页两次点播同一账号的日推，曲目级 404 不能影响下一首的授权或播放。
+async function checkNeteasePlayback() {
+  for (const material of ['frosted', 'liquid']) {
+    const page = await open(1360, 860, material, {})
+    await page.wait('首页已经挂载', `!!${dailyDetail}`)
+    await page.evaluate(`(async () => {
+      const { acceptPlaybackGrant } = await ${loadPlaybackSession}
+      await acceptPlaybackGrant({ userId: '801', displayName: '点播测试账号', avatarUrl: null }, {
+        token: 'V'.repeat(43), expiresAt: new Date(Date.now() + 60000).toISOString(), isVip: true, vipLevel: 1,
+      })
+    })()`)
+    await page.wait('账号日推已就绪', `${dailyPreview}?.textContent.includes('日推取源失败')`)
+    const start = requests.length
+    await page.click(dailyPreview)
+    await page.wait('点播失败不误报公开资源缺失', `document.body.innerText.includes('暂未获取到这首歌的播放地址') &&
+      !document.body.innerText.includes('平台未找到该公开资源')`)
+    await page.click(`[...document.querySelectorAll('.daily-row')].find(row => row.textContent.includes('Lovely Space'))`)
+    await page.wait('时长未核实的音源仍能播放', `${select('audio[src]')}?.currentTime > 0`)
+    assert.deepEqual(requests.slice(start).filter(r => r.last === 'playback').map(r => [r.first, r.hasAuthorization]),
+      [['984401', true], ['984402', true]])
+    await page.click(select('.win-bottom [data-stage-toggle]'))
+    const original = `(() => {
+      const root = document.querySelector('.fs-open [data-fs]')
+      if (!root || root.dataset.lyricTheme !== 'magazine' || root.querySelector('.fs-poster-info, .fs-missing')) return false
+      const cover = root.querySelector('.fs-cover').getBoundingClientRect()
+      const title = root.querySelector('.fs-titleblock h4')
+      const line = root.querySelector('.fs-lyrics .fl-line.on .fl-o')
+      return title.innerText === 'Lovely Space' && Math.abs(cover.right - title.getBoundingClientRect().left - 58) < 1 &&
+        root.querySelector('.fs-reflect').offsetHeight === 38 && !root.querySelector('.fs-dock').getAnimations().length &&
+        line?.innerText.includes('纯音乐') && line.getBoundingClientRect().left > title.getBoundingClientRect().right
+    })()`
+    await page.wait('时尚纯音乐沿用跨封面标题、倒影与原歌词列', original)
+    if (process.env.MIRAI_TEST_OUTPUT_DIR) await page.screenshot('magazine-instrumental-' + material, original)
+    await page.click(select('.fs-dock [data-play]'))
+    await page.click(select('.fs-topleft [data-stage-toggle]'))
+  }
+  console.log('通过网易云日推模拟会员点播、失败提示、授权保留和双材质时尚纯音乐布局')
+}
+
 // 用本地模拟音源、封面和歌词核对真实全屏顶栏的对齐、避让、舞台切换和返回。
 async function checkFullscreenHeader() {
   const sample = playlist('netease', '98420', '周末电台')
@@ -1673,7 +1726,7 @@ async function checkFullscreenHeader() {
   const stage = select('.fs-open [data-fs]')
   const bar = select('.fs-top .fs-themebar')
   const back = select('.fs-topleft [data-stage-toggle]')
-  const chat = select('.fs-themebar [data-slide-value="chat"]')
+  const swiss = select('.fs-themebar [data-slide-value="swiss"]')
   const magazine = select('.fs-themebar [data-slide-value="magazine"]')
   const soda = select('.fs-themebar [data-slide-value="soda"]')
   // 旧版主题迁移后，实际舞台、胶囊选中项和写回的偏好必须一致。
@@ -1713,7 +1766,7 @@ async function checkFullscreenHeader() {
         label.textContent.trim() !== '正在播放 · NOW PLAYING') return false
     const buttons = [...tabs.querySelectorAll('button')]
     const options = buttons.map(el => el.dataset.slideValue + '/' + el.textContent.trim())
-    if (options.join(',') !== 'magazine/时尚,chat/对话,book/画册,swiss/构成,riso/套印,fragment/切片,margin/留白,flow/流光,soda/汽水') return false
+    if (options.join(',') !== 'magazine/时尚,swiss/构成,riso/套印,fragment/切片,margin/留白,flow/流光,soda/汽水') return false
     const frame = header.getBoundingClientRect()
     const segment = tabs.getBoundingClientRect()
     const exit = left.getBoundingClientRect()
@@ -1733,12 +1786,12 @@ async function checkFullscreenHeader() {
     if (process.env.MIRAI_CAPTURE_MULTISELECT === '1')
       await page.screenshot('fullscreen-header-' + width, aligned)
   }
-  await page.click(chat)
-  await page.wait('对话主题生效', `${stage}?.dataset.lyricTheme === 'chat' && ${chat}?.getAttribute('aria-pressed') === 'true'`)
+  await page.click(swiss)
+  await page.wait('构成主题生效', `${stage}?.dataset.lyricTheme === 'swiss' && ${swiss}?.getAttribute('aria-pressed') === 'true'`)
   await page.key('ArrowLeft')
-  await page.wait('方向键只切换主题焦点', `document.activeElement === ${magazine} && ${stage}.dataset.lyricTheme === 'chat'`)
+  await page.wait('方向键只切换主题焦点', `document.activeElement === ${magazine} && ${stage}.dataset.lyricTheme === 'swiss'`)
   await page.key('End')
-  await page.wait('End 聚焦最后一个舞台，当前舞台仍为对话', `document.activeElement === ${soda} && ${stage}.dataset.lyricTheme === 'chat'`)
+  await page.wait('End 聚焦最后一个舞台，当前舞台仍为构成', `document.activeElement === ${soda} && ${stage}.dataset.lyricTheme === 'swiss'`)
   await page.key('Enter')
   await page.wait('窄窗键盘切换到汽水', `${stage}?.dataset.lyricTheme === 'soda' && ${soda}?.getAttribute('aria-pressed') === 'true' && ${aligned}`)
   await page.key('Home')
@@ -1756,7 +1809,7 @@ async function checkFullscreenHeader() {
   await page.wait('减动模式直接切换曲目信息', `${cleanTitle} && ${secondTrack} && !${title}.getAnimations().length`)
   await page.click(back)
   await page.wait('返回按钮退出全屏', `!${stage} && !!${select('[data-panel="library"].active')}`)
-  for (const old of ['cinema', 'ticket', 'orbit']) {
+  for (const old of ['cinema', 'ticket', 'orbit', 'chat', 'book']) {
     await page.evaluate(`localStorage.setItem('miraiMusic.lyricTheme', '${old}')`)
     await page.reload()
     await page.click(select('.win-bottom [data-stage-toggle]'))
@@ -1764,7 +1817,7 @@ async function checkFullscreenHeader() {
     await page.click(back)
     await page.wait('旧偏好迁移后仍可退出全屏', `!${stage}`)
   }
-  console.log('通过全屏顶栏宽窄布局、九种舞台顺序、旧偏好回退、键盘切换和返回')
+  console.log('通过全屏顶栏宽窄布局、七种舞台顺序、旧偏好回退、键盘切换和返回')
 }
 
 // 用双曲队列检查中文和缺词海报，另用隔离的英文单曲检查汽水排版，全程使用本地测试音。
@@ -1793,7 +1846,7 @@ async function checkEditorialStages() {
   const tab = name => select(`.fs-themebar [data-slide-value="${name}"]`)
   const printThemes = ['riso', 'fragment', 'margin']
   const layoutThemes = [...printThemes, 'flow', 'soda']
-  const themes = ['book', 'swiss', ...layoutThemes]
+  const themes = ['swiss', ...layoutThemes]
   // 主内容区以实际 DOM 坐标验收，切换期间先等稳定，再验证相邻文字和底栏不重叠。
   const settled = `!!${stage} && !${stage}.querySelector('.fs-main').getAnimations().length &&
     !${stage}.querySelector('.fs-xghost')`
@@ -1815,6 +1868,12 @@ async function checkEditorialStages() {
     !${stage}.querySelector('.fs-titleblock')?.getClientRects().length &&
     ${stage}.innerText.includes('当沿海列车') && !${stage}.innerText.includes('sea breeze') &&
     !${stage}.innerText.includes('暂无歌词')`
+  // 缺词和请求失败都保留时尚标题，操作留在原歌词栏。
+  const missing = `(${settled}) && !${stage}.classList.contains('fs-poster') &&
+    ${stage}.querySelector('.fs-titleblock h4')?.innerText.includes('当沿海列车') &&
+    ${stage}.querySelector('.fs-missing')?.innerText.includes('暂无歌词') &&
+    ${stage}.querySelector('.fs-missing button')?.innerText.includes('选择本地歌词') &&
+    !${stage}.innerText.includes('纯音乐')`
   // 核对主封面、曲名和双语歌词或海报按钮的位置，允许装饰图层在内容背后叠放。
   const stageLayout = `(() => {
     const root = ${stage}
@@ -1894,11 +1953,11 @@ async function checkEditorialStages() {
       })`)
       assert.equal(following, true, `${material} 缩放至 ${width}×${height} 不应触发歌词浏览`)
     }
-    // 点击真实胶囊核对所选主题与可见内容，窄窗也必须能看见全部九个入口。
+    // 点击真实胶囊核对所选主题与可见内容，窄窗也必须能看见全部七个入口。
     async function display(name, content, suffix) {
       await page.click(tab(name))
       const ready = `${stage}?.dataset.lyricTheme === '${name}' && ${tab(name)}?.getAttribute('aria-pressed') === 'true' &&
-        ${stage}.querySelectorAll('.fs-themebar [data-slide-value]').length === 9 &&
+        ${stage}.querySelectorAll('.fs-themebar [data-slide-value]').length === 7 &&
         [...${stage}.querySelectorAll('.fs-themebar [data-slide-value]')].every(el => {
           const rect = el.getBoundingClientRect()
           return rect.width && rect.left >= -1 && rect.right <= innerWidth + 1
@@ -1906,7 +1965,7 @@ async function checkEditorialStages() {
       await page.wait(`${material} / ${name} / ${suffix}`, ready)
       if (process.env.MIRAI_TEST_OUTPUT_DIR)
         await page.screenshot(`editorial-${material}-${name}-${suffix}`, ready)
-      if (name === 'magazine' && ['wide', 'narrow'].includes(suffix)) {
+      if (name === 'magazine') {
         // 原时尚在宽窗让曲名跨入封面，窄窗改为并排，单独检查倒影与背景的边界。
         await page.wait('时尚恢复原版构图与双层极光', `(() => {
           const root = ${stage}
@@ -1915,8 +1974,9 @@ async function checkEditorialStages() {
           const reflection = root.querySelector('.fs-reflect').getBoundingClientRect()
           if (!root.querySelector('.fs-halftone') || root.querySelector('.fs-issue') ||
               !root.querySelector('.fs-scenery[data-scene="magazine"] .second')) return false
+          if (!title.width || root.querySelector('.fs-poster-info')) return false
           if (innerWidth <= 640) return title.left > cover.right && !reflection.height
-          return Math.abs(cover.width - 292) < 1 && Math.abs(reflection.height - 38) < 1 &&
+          return Math.abs(cover.width - 292) < 1 && Math.abs(reflection.height - (root.classList.contains('fs-nocover') ? 0 : 38)) < 1 &&
             Math.abs(cover.right - title.left - 58) < 1 &&
             ['.fs-index', '.fs-side'].every(selector => root.querySelector(selector)?.offsetWidth > 0)
         })()`)
@@ -1945,32 +2005,6 @@ async function checkEditorialStages() {
             })
           })()`)
       }
-      if (name === 'chat' && suffix === 'wide') {
-        const lines = `[...${stage}.querySelectorAll('.fs-lyrics .fl-line')]`
-        const sizes = `${lines}.map(line => line.offsetHeight)`
-        const before = await page.evaluate(sizes)
-        await page.wait('气泡交替排列，正常跟随时不显示贴纸和逐行时间', `
-          !${stage}.querySelector('.fs-dialogue-art') &&
-          ${current}.dataset.chatTime === '0:10' &&
-          ${lines}[1].getBoundingClientRect().left > ${current}.getBoundingClientRect().left &&
-          ${lines}.every(el => getComputedStyle(el, '::after').opacity === '0')`)
-        await page.hover(current)
-        await page.wait('悬停只显示对应句的歌词时间', `getComputedStyle(${current}, '::after').content.includes('0:10') &&
-          ${lines}.filter(el => Number(getComputedStyle(el, '::after').opacity) > 0).length === 1`)
-        await page.hover(tab('chat'))
-        for (const [value, time] of [[600, '0:15'], [400, '0:10']]) {
-          await page.evaluate(`{
-            const seek = document.querySelector('.fs-dock [data-seek]')
-            seek.value = '${value}'
-            seek.dispatchEvent(new Event('input', { bubbles: true }))
-          }`)
-          await page.wait('进度定位后高亮对应气泡', `${current}?.dataset.chatTime === '${time}'`)
-          assert.deepEqual(await page.evaluate(sizes), before, '高亮切换不应改变各气泡行高')
-          if (material === 'liquid')
-            await page.wait('减动时气泡和背景保持静止', `!${current}.getAnimations().length &&
-              !${stage}.querySelector('.fs-scenery').getAnimations({ subtree: true }).length`)
-        }
-      }
     }
     if (library === english) {
       // 既验证真实渲染后的大小写和标点，也检查标题行是否被裁掉或强行挤压。
@@ -1997,7 +2031,7 @@ async function checkEditorialStages() {
       console.log('通过汽水英文歌名、歌手和专辑、方形封面与双语歌词的宽中窄窗检查')
       continue
     }
-    for (const name of ['magazine', 'chat', ...themes]) {
+    for (const name of ['magazine', ...themes]) {
       await display(name, withArt, 'wide')
       if (name !== 'flow' && name !== 'soda') continue
       await page.click(translate)
@@ -2010,8 +2044,8 @@ async function checkEditorialStages() {
       await page.click(reading)
       await page.wait('退出阅读恢复封面', withArt)
     }
-    await page.evaluate(`${tab('riso')}.click(); ${tab('fragment')}.click(); ${tab('margin')}.click(); ${tab('flow')}.click(); ${tab('soda')}.click(); ${tab('book')}.click()`)
-    await page.wait('快速切换保留最后一次选择并移除上一舞台装饰', `${stage}.dataset.lyricTheme === 'book' &&
+    await page.evaluate(`${tab('riso')}.click(); ${tab('fragment')}.click(); ${tab('margin')}.click(); ${tab('flow')}.click(); ${tab('soda')}.click(); ${tab('magazine')}.click()`)
+    await page.wait('快速切换保留最后一次选择并移除上一舞台装饰', `${stage}.dataset.lyricTheme === 'magazine' &&
       !${stage}.querySelector('.fs-print-art, .fs-flow-field, .fs-soda-caption') && ${withArt}`)
     await resizeDuringLyrics(900, 680)
     for (const name of printThemes) await display(name, withArt, 'medium')
@@ -2021,7 +2055,7 @@ async function checkEditorialStages() {
       await display(name, withArt, 'medium')
       await resizeDuringLyrics(600, 680)
     }
-    for (const name of ['magazine', 'chat', ...themes]) await display(name, withArt, 'narrow')
+    for (const name of ['magazine', ...themes]) await display(name, withArt, 'narrow')
     await page.wait('窄窗队列按钮与播放控制同排', `(() => {
       const play = ${stage}.querySelector('.dock-controls').getBoundingClientRect()
       const queue = ${stage}.querySelector('.dock-right').getBoundingClientRect()
@@ -2032,18 +2066,19 @@ async function checkEditorialStages() {
     await page.wait('换曲后缺词海报与几何封面生效', poster)
     await page.click(select('.fs-dock [data-play]'))
     await page.wait('暂停第二首歌', `${select('audio[src]')}?.paused`)
-    for (const name of ['magazine', 'chat']) await display(name, poster, 'poster')
+    await display('magazine', missing, 'missing-wide')
     for (const name of themes) await display(name, poster, 'poster')
     await page.resize(900, 680)
     await display('soda', poster, 'medium-poster')
     await page.resize(600, 680)
-    for (const name of ['chat', ...themes]) await display(name, poster, 'small-poster')
+    for (const name of themes) await display(name, poster, 'small-poster')
+    await display('magazine', missing, 'missing-narrow')
     const retry = select('.fs-poster-actions button:last-child')
     failNextStageLyrics = true
     await page.click(retry)
-    await page.wait('刷新失败后保留海报和重试入口', `${poster} && ${retry}?.innerText.includes('重试获取歌词')`)
+    await page.wait('刷新失败后在歌词列提供重试入口', `${stage}.querySelector('.fs-missing')?.innerText.includes('歌词加载失败') && ${retry}?.innerText.includes('重试获取歌词')`)
     await page.click(retry)
-    await page.wait('重新获取返回空歌词，恢复缺词状态', `${poster} && ${retry}?.innerText.includes('刷新歌词')`)
+    await page.wait('重新获取返回空歌词，恢复缺词状态', `${missing} && ${retry}?.innerText.includes('刷新歌词')`)
     // 用内存里的 LRC 验证真实文件读取及解析逻辑，测试文件不会保存到用户目录。
     const lrc = material === 'frosted' ? '[00:00.00]本地歌词，旅途的灯火沿着海岸亮起来，我们还在等下一班列车 | Local lyrics wrap across several lines without covering the original text.\n[00:10.00]第二句 | The next line' : '[00:00.00]纯音乐，请欣赏'
     await page.evaluate(`(() => {
@@ -2057,27 +2092,22 @@ async function checkEditorialStages() {
       await page.wait('本地双语 LRC 激活后保留几何封面', `!${stage}.classList.contains('fs-poster') &&
         ${original}?.textContent.includes('本地歌词') && ${translated}?.textContent.includes('Local lyrics') &&
         ${stage}.querySelector('.fs-geometry')?.getBoundingClientRect().width > 0`)
-      // 标题不跨到封面，长句气泡与完整译文都要留在歌词列内。
-      const conversation = `(${settled}) && ${original}?.textContent.includes('本地歌词') && (() => {
-        const art = ${stage}.querySelector('.fs-coverkb').getBoundingClientRect()
-        const title = ${stage}.querySelector('.fs-titleblock').getBoundingClientRect()
-        const bubble = ${current}.getBoundingClientRect()
-        const box = ${current}.closest('.fs-lyrics').getBoundingClientRect()
-        return (innerWidth > 760 ? title.top >= art.bottom : title.left >= art.right) &&
-          bubble.left >= box.left - 1 && bubble.right <= box.right + 1 && ${current}.dataset.chatTime === '0:00' &&
-          ${translated}.getBoundingClientRect().top >= ${original}.getBoundingClientRect().bottom - 1
-      })()`
       const localLyrics = `(${settled}) && ${original}?.textContent.includes('本地歌词') &&
         ${translated}?.textContent.includes('Local lyrics')`
       await display('soda', localLyrics, 'long-narrow')
-      await display('chat', conversation, 'long-narrow')
+      await display('magazine', localLyrics, 'long-narrow')
       await page.resize(1440, 864)
-      await display('chat', conversation, 'long-wide')
+      await display('magazine', localLyrics, 'long-wide')
       for (const name of ['margin', 'flow', 'soda']) await display(name, localLyrics, 'long-wide')
-    } else
-      await page.wait('纯音乐标记启用汽水海报，不显示刷新入口', `${poster} && ${stageLayout} &&
-        ${stage}.querySelector('.fs-poster-info')?.innerText.includes('INSTRUMENTAL') &&
-        !${stage}.querySelector('.fs-poster-actions')`)
+    } else {
+      const instrumental = `(${settled}) && ${original}?.innerText.includes('纯音乐，请欣赏') &&
+        ${original}.getBoundingClientRect().width > 0 && !${stage}.querySelector('.fs-poster-actions')`
+      await display('magazine', instrumental, 'instrumental-narrow')
+      await page.resize(1440, 864)
+      await display('magazine', instrumental, 'instrumental-wide')
+      await display('soda', `${poster} && ${stage}.querySelector('.fs-poster-info')?.innerText.includes('INSTRUMENTAL') &&
+        !${stage}.querySelector('.fs-poster-actions')`, 'instrumental')
+    }
     await page.click(select('.fs-topleft [data-stage-toggle]'))
     await page.wait('返回曲库', `!${stage}`)
     await page.reload()
@@ -2085,7 +2115,7 @@ async function checkEditorialStages() {
     await page.wait('重载恢复汽水主题，不自动播放或持久化导入的歌词', `${stage}?.dataset.lyricTheme === 'soda' &&
       !document.querySelector('.win.playing') && ${poster} && !!${retry} && ${stageLayout}`)
   }
-  if (!sodaOnly) console.log('通过双材质九种舞台的双语歌词与缺词海报、留白歌名排版、流光和汽水宽窄布局、缩窗歌词跟随、阅读模式、快速切换、失败重试、本地 LRC、纯音乐与主题恢复')
+  if (!sodaOnly) console.log('通过双材质七种舞台的双语歌词与缺词海报、留白歌名排版、流光和汽水宽窄布局、缩窗歌词跟随、阅读模式、快速切换、失败重试、本地 LRC、纯音乐与主题恢复')
 }
 
 // 从默认浏览状态进入音乐库或本地曲目的多选模式，确认原生复选框按需出现。

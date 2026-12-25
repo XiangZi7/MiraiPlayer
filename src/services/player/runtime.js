@@ -1183,7 +1183,7 @@ export function mountSourcePlayer(root, options = {}) {
     }
   }
 
-  // 全屏歌词仅在曲目或时间轴替换时创建；固定的时间标签只生成一次。
+  // 全屏歌词仅在曲目或时间轴替换时创建，行标签保留可访问的时间提示。
   function updateStageLyrics(fl, lines, index, realign) {
     if (!fl) return
     const reading = lyricsReadOnly()
@@ -1213,8 +1213,6 @@ export function mountSourcePlayer(root, options = {}) {
               (reading ? '' : ' type="button"') +
               ' class="fl-line" tabindex="-1" aria-current="false" data-lj="' +
               i +
-              '" data-chat-time="' +
-              (reading ? '' : fmt(line.t)) +
               '" style="' +
               magazineLineStyle(state.idx, i) +
               '">' +
@@ -1978,7 +1976,7 @@ export function mountSourcePlayer(root, options = {}) {
               lnR = lyricRow(fl, j).getBoundingClientRect()
             var y = lnR.top - colR.top + lnR.height / 2
             const top = Math.max(52, Math.min(colR.height - 26, y))
-            chip.style.top = `var(--lyric-seek-top, ${top}px)`
+            chip.style.top = `${top}px`
             chip.hidden = false
             chip.classList.add('show')
           }

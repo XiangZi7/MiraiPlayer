@@ -77,8 +77,6 @@ const { width: coverWidth } = useElementSize(coverBox)
 const { pixelRatio } = useDevicePixelRatio()
 const themes = [
   { value: 'magazine', label: '时尚' },
-  { value: 'chat', label: '对话' },
-  { value: 'book', label: '画册' },
   { value: 'swiss', label: '构成' },
   { value: 'riso', label: '套印' },
   { value: 'fragment', label: '切片' },
@@ -105,15 +103,12 @@ const state = reactive({
     themes.find(option => option.value === savedTheme.value)?.value ??
     themes[0].value,
 })
-const { showTranslation, showRomanization, reading, theme } = toRefs(state)
+const { showTranslation, showRomanization, theme } = toRefs(state)
 const current = computed(() => player.tracks[player.state.idx])
 const printTheme = computed(() =>
   ['riso', 'fragment', 'margin'].includes(theme.value)
 )
-const editorial = computed(
-  () =>
-    printTheme.value || ['book', 'swiss', 'flow', 'soda'].includes(theme.value)
-)
+const editorial = computed(() => theme.value !== 'magazine')
 // 短中日文标题用单列竖排，混合拉丁文字、长标题和小窗保留横向阅读。
 const verticalHeading = computed(
   () =>
@@ -123,10 +118,15 @@ const verticalHeading = computed(
     )
 )
 const status = computed(() => player.state.lyricsStatus)
-const poster = computed(
+const noLyrics = computed(
   () =>
     !!current.value && status.value !== 'ready' && status.value !== 'loading'
 )
+// 时尚沿用原歌词栏显示平台的纯音乐原文，缺词或失败时只在该栏提供操作。
+const showFallback = computed(
+  () => noLyrics.value && (editorial.value || status.value !== 'instrumental')
+)
+const reading = computed(() => state.reading && !noLyrics.value)
 // 同一首歌的版式与几何封面共用一个种子，换队列或调序不影响图案。
 const seed = computed(() =>
   metaSeed([current.value?.title, current.value?.artist].join('\u0000'))
@@ -178,13 +178,6 @@ const backdropCover = computed(
   () =>
     `url("${CSS.escape(coverThumbnail(trackCover.value, blurredCoverSize))}")`
 )
-// 对话头像只需要小尺寸封面，和台前大图分别按实际用途请求。
-const chatCover = computed(() => {
-  const cover = player.tracks[player.state.idx]?.cover
-  return state.theme === 'chat' && cover
-    ? `url("${CSS.escape(coverThumbnail(cover, 64))}")`
-    : 'none'
-})
 
 // 封面和倒影共享请求及回退状态，切歌期间保留原来的动画节点。
 const art = reactive({
@@ -525,18 +518,17 @@ const dust = [
     ref="fullscreen"
     :data-lyric-theme="theme"
     :style="{
-      '--chat-cover': chatCover,
       '--print-letters': heading.width,
       ...palette,
       ...printStyle,
     }"
     :class="{
       qopen: fsQ,
-      'fs-reading': reading && !poster,
+      'fs-reading': reading,
       'fs-editorial': editorial,
       'fs-paper': !!inks || theme === 'margin' || theme === 'soda',
       'fs-vertical-title': verticalHeading,
-      'fs-poster': poster,
+      'fs-poster': editorial && noLyrics,
       'fs-no-translation': !showTranslation,
       'fs-no-romanization': !showRomanization,
       'fs-paused': !playing && !audioLoading,
@@ -597,7 +589,7 @@ const dust = [
     >
       <!-- 汽水瓶的双弧线只划分背景，避免裁切封面。 -->
       <svg
-        v-if="theme === 'soda' && (!reading || poster)"
+        v-if="theme === 'soda' && !reading"
         class="fs-soda-wave absolute inset-y-0 left-0 h-full"
         viewBox="0 0 100 100"
         preserveAspectRatio="none"
@@ -636,8 +628,7 @@ const dust = [
       />
       <FullscreenScenery
         v-if="!editorial"
-        :theme="theme"
-        :moving="stage && settings.motion && playing && (!reading || poster)"
+        :moving="stage && settings.motion && playing && !reading"
       />
     </div>
     <div
@@ -708,7 +699,7 @@ const dust = [
         class="fs-topright flex min-w-0 items-center justify-end gap-2"
         data-tauri-drag-region
       >
-        <!-- 译文与阅读操作收进顶栏，歌词列留给对话与定位。 -->
+        <!-- 译文与阅读操作收进顶栏，歌词列保留浏览和定位操作。 -->
         <Transition
           name="romanization-control"
           :css="settings.motion"
@@ -726,7 +717,7 @@ const dust = [
         <BaseButton
           class="fs-tool grid size-7.5 flex-none place-items-center rounded-[9px]"
           :aria-pressed="showTranslation"
-          :disabled="poster"
+          :disabled="noLyrics"
           aria-label="显示译文"
           :title="showTranslation ? '隐藏译文' : '显示译文'"
           @click="toggleLyricsView('showTranslation')"
@@ -748,7 +739,7 @@ const dust = [
         <BaseButton
           class="fs-tool grid size-7.5 flex-none place-items-center rounded-[9px]"
           :aria-pressed="reading"
-          :disabled="poster"
+          :disabled="noLyrics"
           aria-label="歌词阅读模式"
           :title="reading ? '返回封面与歌词' : '专注阅读歌词'"
           @click="toggleLyricsView('reading')"
@@ -815,9 +806,7 @@ const dust = [
     >
       <!-- 切片的边栏与留白的图注均跟随真实播放队列和曲目时长。 -->
       <div
-        v-if="
-          (theme === 'fragment' || theme === 'margin') && (!reading || poster)
-        "
+        v-if="(theme === 'fragment' || theme === 'margin') && !reading"
         class="fs-print-caption pointer-events-none"
         aria-hidden="true"
       >
@@ -825,18 +814,8 @@ const dust = [
         <i />
         <span v-if="duration">{{ formatTime(duration) }}</span>
       </div>
-      <!-- 唱片内页沿用队列序号和专辑名。 -->
       <div
-        v-if="theme === 'book' && (!reading || poster)"
-        class="fs-folio"
-        aria-hidden="true"
-      >
-        <Icon :icon="disc" />
-        <span class="truncate">{{ album || current?.artist }}</span>
-        <i /><span v-if="sequence">{{ sequence }}</span>
-      </div>
-      <div
-        v-if="theme === 'swiss' && (!reading || poster)"
+        v-if="theme === 'swiss' && !reading"
         class="fs-mast"
       >
         <b
@@ -849,7 +828,7 @@ const dust = [
           :icon="disc"
         />
         <div
-          v-if="!poster"
+          v-if="!noLyrics"
           class="min-w-0"
         >
           <h4
@@ -877,19 +856,9 @@ const dust = [
       <div
         class="fs-artwork flex min-w-0 items-center"
         :class="{
-          'fs-artwork-floating':
-            stage && settings.motion && (!reading || poster),
+          'fs-artwork-floating': stage && settings.motion && !reading,
         }"
       >
-        <div
-          v-if="theme === 'book'"
-          class="fs-record"
-          aria-hidden="true"
-        >
-          <i
-            :style="{ backgroundImage: noCover ? undefined : backdropCover }"
-          />
-        </div>
         <div class="fs-coverwrap relative w-[min(328px,100%)]">
           <div
             ref="coverBox"
@@ -923,7 +892,7 @@ const dust = [
             </div>
           </div>
           <FullscreenPrintArt
-            v-if="printTheme && (!reading || poster)"
+            v-if="printTheme && !reading"
             :key="theme + seed"
             :theme="theme"
             :cover="noCover ? '' : stageCover || ''"
@@ -944,11 +913,11 @@ const dust = [
           </div>
           <!-- 专辑图注随封面一起浮动，纯音乐的专辑名已在右页显示。 -->
           <div
-            v-if="theme === 'soda' && (!reading || poster)"
+            v-if="theme === 'soda' && !reading"
             class="fs-soda-caption pointer-events-none"
           >
             <span
-              v-if="album && !poster"
+              v-if="album && !noLyrics"
               class="truncate"
               >{{ album }}</span
             >
@@ -980,37 +949,46 @@ const dust = [
           <b>{{ sequence }}</b>
         </div>
       </div>
-      <!-- 无歌词时让曲名接替歌词区。仅明确标记的纯音乐显示对应字样。 -->
+      <!-- 时尚保留封面上的标题，其他舞台用曲目信息海报替换歌词。 -->
       <section
-        v-if="poster"
-        class="fs-poster-info"
+        v-if="showFallback"
+        :class="editorial ? 'fs-poster-info' : 'fs-missing justify-center'"
       >
-        <div>
-          {{
-            status === 'instrumental'
-              ? '纯音乐 · INSTRUMENTAL'
-              : '曲目信息 · NOW PLAYING'
-          }}
-        </div>
-        <h4
-          :title="current?.title"
-          :class="heading.tier"
-        >
-          {{ heading.main
-          }}<small v-if="heading.version">{{ heading.version }}</small>
-        </h4>
-        <strong :title="current?.artist">{{ current?.artist }}</strong>
+        <template v-if="editorial">
+          <div>
+            {{
+              status === 'instrumental'
+                ? '纯音乐 · INSTRUMENTAL'
+                : '曲目信息 · NOW PLAYING'
+            }}
+          </div>
+          <h4
+            :title="current?.title"
+            :class="heading.tier"
+          >
+            {{ heading.main
+            }}<small v-if="heading.version">{{ heading.version }}</small>
+          </h4>
+          <strong :title="current?.artist">{{ current?.artist }}</strong>
+          <p
+            v-if="album"
+            :title="album"
+          >
+            {{ album }}
+          </p>
+          <p
+            v-if="current?.subtitle"
+            :title="current.subtitle"
+          >
+            {{ current.subtitle }}
+          </p>
+        </template>
         <p
-          v-if="album"
-          :title="album"
+          v-else
+          role="status"
+          class="text-[15px] font-semibold text-white/60"
         >
-          {{ album }}
-        </p>
-        <p
-          v-if="current?.subtitle"
-          :title="current.subtitle"
-        >
-          {{ current.subtitle }}
+          {{ status === 'error' ? '歌词加载失败' : '暂无歌词' }}
         </p>
         <div
           v-if="status !== 'instrumental'"
@@ -1038,7 +1016,7 @@ const dust = [
         </div>
       </section>
       <div
-        v-show="!poster"
+        v-show="!showFallback"
         class="fs-lyrcol"
       >
         <div
@@ -1646,27 +1624,6 @@ const dust = [
   text-shadow: none;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .fs[data-lyric-theme='chat']:not(.fs-calm)
-    .fs-lyrics:not(.lyrics-unavailable)
-    :deep(.fl-line.on) {
-    animation: bubble-arrive 340ms cubic-bezier(0.2, 0.8, 0.25, 1) both;
-  }
-}
-@keyframes bubble-arrive {
-  from {
-    opacity: 0.68;
-    transform: translateY(7px) scale(0.96);
-  }
-  70% {
-    transform: translateY(-1px) scale(1.025);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
 @media (max-width: 640px) {
   .fs:not(.fs-reading) .fs-main {
     padding-top: clamp(10px, 2.2vh, 16px);
@@ -1761,7 +1718,6 @@ const dust = [
 </style>
 
 <style scoped src="@/components/player/fullscreen-editions.css"></style>
-<style scoped src="@/components/player/fullscreen-chat.css"></style>
 <style scoped src="@/components/player/fullscreen-print.css"></style>
 <style scoped src="@/components/player/fullscreen-flow.css"></style>
 <style scoped src="@/components/player/fullscreen-soda.css"></style>

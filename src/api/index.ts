@@ -409,7 +409,7 @@ export function getPublicUserPlaylists(
   )
 }
 
-// 点歌时获取短期音频地址，地址只用于当前播放。
+// 点歌时获取短期音频地址。取源失败与登录过期分别提示，只有过期才撤销授权。
 export async function getCatalogPlayback(
   platform: MusicPlatform,
   id: string,
@@ -429,6 +429,13 @@ export async function getCatalogPlayback(
     )
     return { ...result, accountPlayback: !!token }
   } catch (error) {
+    if (
+      platform === 'netease' &&
+      error instanceof Error &&
+      error.name === 'not_found'
+    )
+      error.message =
+        '暂未获取到这首歌的播放地址，请稍后重试或在网易云音乐中播放。'
     if (
       token &&
       token === playbackBearer() &&

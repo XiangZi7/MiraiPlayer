@@ -40,7 +40,7 @@ MiraiPlayer is a desktop player for online catalogs and local music, with synchr
 | 📂 [Content import and library](docs/platforms.md) | Import public playlist links in batches, choose playlists from authorized accounts, and build playlists from local music |
 | 💬 [Discovery and comments](docs/playback.md#阅读和回复评论) | Browse daily recommendations, charts, and MVs. Expand NetEase comment threads, and post, reply, or like with permission where supported |
 | 🎧 [Playback and sound](docs/playback.md) | Search and reorder the playback queue, use the 10-band equalizer, and set a sleep timer. Compatible local WAV tracks support gapless transitions or crossfade |
-| 🎤 [Synchronized lyrics](docs/lyrics.md) | Follow word-by-word lyrics, translations, and romanization where available across four fullscreen layouts (Fashion, Handwritten, Subtitles, and Dialogue) |
+| 🎤 [Synchronized lyrics](docs/lyrics.md) | Follow word-by-word lyrics, translations, and romanization where available across seven fullscreen layouts |
 | 🎨 [Appearance](docs/appearance.md) | Switch between frosted glass and Liquid Glass with album-based colors and a live audio visualizer |
 | 🖥️ [Desktop windows](docs/desktop.md) | Open desktop lyrics, the desktop island, the mini player, and the media card. Windows supports system media controls and global shortcuts |
 | 💾 [Cache and local files](docs/storage.md) | Manage playback cache, import local audio and check disk usage |
@@ -60,8 +60,8 @@ Captured in the installed Windows v0.1.20 release, with account avatars, persona
 | [![Playback queue](docs/images/feature-queue.png)](docs/images/feature-queue.png) | [![Platform connections and content import](docs/images/feature-platforms.png)](docs/images/feature-platforms.png) |
 | **Comments** | **Charts** |
 | [![NetEase comments](docs/images/feature-comments.png)](docs/images/feature-comments.png) | [![Online charts](docs/images/feature-charts.png)](docs/images/feature-charts.png) |
-| **General settings** | **Dialogue lyrics** |
-| [![General settings and playback options](docs/images/feature-general.png)](docs/images/feature-general.png) | [![Dialogue lyrics layout](docs/images/feature-chat.png)](docs/images/feature-chat.png) |
+| **General settings** | **Fashion lyrics** |
+| [![General settings and playback options](docs/images/feature-general.png)](docs/images/feature-general.png) | [![Fashion lyrics layout](docs/images/feature-fashion.png)](docs/images/feature-fashion.png) |
 
 ## 💻 Local development
 

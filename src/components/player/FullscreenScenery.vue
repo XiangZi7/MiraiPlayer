@@ -1,15 +1,15 @@
 <script setup lang="ts">
-defineProps<{ theme: string; moving: boolean }>()
+defineProps<{ moving: boolean }>()
 </script>
 
 <template>
   <div
     class="fs-scenery pointer-events-none absolute inset-0 z-[1] overflow-hidden"
-    :data-scene="theme"
+    data-scene="magazine"
     :class="{ moving }"
     aria-hidden="true"
   >
-    <i class="shape first" /><i class="shape second" /><i class="shape third" />
+    <i class="shape first" /><i class="shape second" />
   </div>
 </template>
 
@@ -19,14 +19,14 @@ defineProps<{ theme: string; moving: boolean }>()
   display: block;
 }
 /* 时尚的两道极光从封面后展开，留下右侧的歌词阅读空间。 */
-[data-scene='magazine'] {
+.fs-scenery {
   background: radial-gradient(
     ellipse at 14% 70%,
     transparent 20%,
     rgb(4 8 22 / 30%) 85%
   );
 }
-[data-scene='magazine'] .shape {
+.fs-scenery .shape {
   inset: -35% -20%;
   background: radial-gradient(
     ellipse 60% 14% at 25% 60%,
@@ -37,42 +37,10 @@ defineProps<{ theme: string; moving: boolean }>()
   rotate: -18deg;
   opacity: 0.65;
 }
-[data-scene='magazine'] .second {
+.fs-scenery .second {
   rotate: -28deg;
   translate: 9% 13%;
   opacity: 0.35;
-}
-[data-scene='magazine'] .third {
-  display: none;
-}
-/* 对话只留随封面变化的柔光，文字侧保持稳定的暗底。 */
-[data-scene='chat'] {
-  background: linear-gradient(
-    120deg,
-    color-mix(in srgb, var(--stage-base) 58%, #1e1d2c),
-    #101421 72%
-  );
-}
-[data-scene='chat'] .first {
-  inset: -15% 30% -10% -25%;
-  background: radial-gradient(
-    ellipse at 50% 48%,
-    color-mix(in srgb, var(--stage-glow) 68%, #8888ae),
-    transparent 66%
-  );
-  opacity: 0.68;
-}
-[data-scene='chat'] .second {
-  inset: 15% -35% -60% 40%;
-  background: radial-gradient(
-    ellipse at center,
-    var(--stage-signal),
-    transparent 64%
-  );
-  opacity: 0.12;
-}
-[data-scene='chat'] .third {
-  display: none;
 }
 @media (prefers-reduced-motion: no-preference) {
   .moving .shape {

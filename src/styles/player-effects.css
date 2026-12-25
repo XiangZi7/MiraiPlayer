@@ -2350,7 +2350,7 @@ input[type='range']::-moz-range-thumb {
   @apply m-[14px_0_0] overflow-hidden text-[15px] font-semibold text-ellipsis whitespace-nowrap opacity-[.72];
 }
 
-.fs-main .fs-lyrcol {
+.fs-main :is(.fs-lyrcol, .fs-missing) {
   @apply relative ml-auto flex min-h-0 min-w-0 flex-col self-stretch;
   flex: 0 0 52%;
   padding-inline-start: clamp(18px, 3.5vw, 54px);
@@ -2593,7 +2593,7 @@ input[type='range']::-moz-range-thumb {
   .fs-titleblock h4 {
     font-size: 42px;
   }
-  .fs-main .fs-lyrcol {
+  .fs-main :is(.fs-lyrcol, .fs-missing) {
     padding-inline-start: 18px;
   }
   .fs-main .fl-line.on {
@@ -2650,7 +2650,7 @@ input[type='range']::-moz-range-thumb {
     font-size: 13px;
     margin-top: 8px;
   }
-  .fs-main .fs-lyrcol {
+  .fs-main :is(.fs-lyrcol, .fs-missing) {
     grid-column: 1 / -1;
     margin: 0;
     align-self: stretch;
