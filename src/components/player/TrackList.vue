@@ -50,6 +50,7 @@ const emit = defineEmits<{
 const { state, tracks, controller } = usePlayer()
 const reorderable = computed(() => !!props.reorder)
 const viewport = useTemplateRef<HTMLElement>('viewport')
+const scrollArea = useTemplateRef<HTMLElement>('scrollArea')
 const height = ref(0)
 const trackRowHeight = 52
 const paginationHeight = 70
@@ -91,6 +92,21 @@ const visible = computed(() =>
     current.value * pageSize.value
   )
 )
+// 窗口缩放只在已有实测尺寸时调整页码，首次挂载沿用该列表的历史页。
+watch([pageSize, height], ([size, measured], [oldSize, previous]) => {
+  if (!previous || measured === previous || size === oldSize) return
+  const page = state.pg[props.listKey] || 1
+  if (page <= 1) return
+  const first = Math.min(
+    (page - 1) * oldSize,
+    Math.max(0, sorted.value.length - 1)
+  )
+  current.value = Math.floor(first / size) + 1
+})
+// 只复位列表内部的滚动位置，不影响外层页面和键盘焦点。
+watch([current, () => state.sorts[props.listKey]], () => {
+  if (props.fitHeight && scrollArea.value) scrollArea.value.scrollTop = 0
+})
 const selectedPosition = computed(() => {
   if (!props.preserveOccurrences) return -1
   const queue = state.queue
@@ -235,11 +251,14 @@ async function moveRow(from: number, to: number): Promise<void> {
 // 翻页、切换排序、过滤或外部同步后，取消基于旧位置的拖放。
 watch([reorderable, current, sorted], endReorder)
 
-// 从列表当前排序中的第一个可播放位置开始，保留曲目的表内位置。
+// 按钮状态和实际起播位置使用同一份排序，避免本机与在线列表各自判断。
+const firstPlayable = computed(() =>
+  sorted.value.findIndex(index => isPlayableTrack(rows.value[index]))
+)
+
+// 从第一首可播放曲目开始，保留列表中的真实位置。
 function playFirst(): void {
-  const position = sorted.value.findIndex(index =>
-    isPlayableTrack(rows.value[index])
-  )
+  const position = firstPlayable.value
   if (position >= 0) play(sorted.value[position]!, position)
 }
 // 随机播放只打乱能播放的曲目，资料暂缺的行继续留在原歌单中。
@@ -255,13 +274,14 @@ function playShuffled(): void {
   else if (props.playAsQueue) controller()?.playTracks(order, first)
   else controller()?.selectTrack(first, true)
 }
-defineExpose({ playFirst, playShuffled })
+defineExpose({ playFirst, playShuffled, firstPlayable })
 </script>
 
 <template>
   <div :class="{ 'flex min-h-0 flex-1 flex-col': fitHeight }">
     <TrackTableHeader
       v-if="indices.length"
+      :class="{ 'panel-scroll library-scroll overflow-y-hidden': fitHeight }"
       :selectable="selectable"
       :reorderable="reorderable"
     />
@@ -275,9 +295,13 @@ defineExpose({ playFirst, playShuffled })
       "
     >
       <div
+        ref="scrollArea"
         data-vue-tracklist
         tabindex="-1"
-        :class="{ 'flex min-h-0 flex-1 flex-col overflow-y-auto': fitHeight }"
+        :class="{
+          'panel-scroll library-scroll flex min-h-0 flex-1 flex-col overflow-y-auto':
+            fitHeight,
+        }"
       >
         <!-- 满页平分剩余高度，短页保持原始行高，不把空白留在满页末尾。 -->
         <TrackRow
@@ -320,21 +344,24 @@ defineExpose({ playFirst, playShuffled })
         />
         <!-- 空态波普贴纸：页面传入插画时以 framed 贴纸图加文案呈现，未传时沿用原图标空态。 -->
         <div
-          v-if="!indices.length && emptyArt"
+          v-if="!indices.length && (emptyArt || $slots['empty-art'])"
           class="tl-empty"
           data-empty-state
-          role="img"
+          role="group"
           :aria-label="empty || '暂无歌曲'"
         >
-          <img
-            class="pop-sticker pop-sticker--framed tl-empty-art"
-            style="--pop-sticker-angle: -3deg"
-            :src="emptyArt"
-            alt=""
-            loading="lazy"
-            decoding="async"
-          />
+          <slot name="empty-art">
+            <img
+              class="pop-sticker pop-sticker--framed tl-empty-art"
+              style="--pop-sticker-angle: -3deg"
+              :src="emptyArt"
+              alt=""
+              loading="lazy"
+              decoding="async"
+            />
+          </slot>
           <p>{{ empty || '暂无歌曲' }}</p>
+          <slot name="empty-action" />
         </div>
         <EmptyState
           v-else-if="!indices.length"
@@ -362,6 +389,7 @@ defineExpose({ playFirst, playShuffled })
   align-items: center;
   justify-content: center;
   gap: 12px;
+  margin-block: auto;
   padding: 28px 16px;
 }
 .tl-empty-art {
@@ -375,6 +403,6 @@ defineExpose({ playFirst, playShuffled })
   font-size: 12.5px;
   line-height: 1.6;
   text-align: center;
-  opacity: 0.62;
+  opacity: 0.76;
 }
 </style>

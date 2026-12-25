@@ -2,9 +2,9 @@
 import { computed, nextTick, reactive, useTemplateRef, watch } from 'vue'
 import QueueList, { queueRowHeight } from '@/components/player/QueueList.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
-import EmptyState from '@/components/ui/EmptyState.vue'
 import { usePlayer } from '@/composables/usePlayer'
 
+const emit = defineEmits<{ browse: [] }>()
 const props = defineProps<{ compact?: boolean; showCurrent?: boolean }>()
 const { state, tracks, controller } = usePlayer()
 const search = reactive({
@@ -254,12 +254,20 @@ defineExpose({ browse, containsMenu })
         没有匹配的歌曲
       </p>
     </div>
-    <EmptyState
+    <div
       v-if="!total && compact"
-      class="min-h-[120px]"
-      icon="playlist"
-      label="播放队列为空"
-    />
+      class="panel-scroll grid min-h-0 justify-items-center gap-2 overflow-y-auto py-4 text-[13px]"
+      data-empty-state
+      role="group"
+      aria-label="播放队列为空"
+    >
+      <p class="text-white/70">播放队列为空</p>
+      <BaseButton
+        class="rounded-full bg-white/10 px-4 py-1.5 font-medium hover:bg-white/15 focus-visible:ring-2"
+        @click="emit('browse')"
+        >去曲库选歌</BaseButton
+      >
+    </div>
   </div>
 </template>
 

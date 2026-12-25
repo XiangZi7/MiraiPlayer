@@ -48,6 +48,7 @@ import FullscreenPrintArt from '@/components/player/FullscreenPrintArt.vue'
 import { isQueueNavigationKey } from '@/components/player/QueueList.vue'
 import QueuePanelContent from '@/components/player/QueuePanelContent.vue'
 import LocalWeather from '@/components/player/LocalWeather.vue'
+import { restorePanelFocus } from '@/composables/useAppTooltip'
 import { usePlayer } from '@/composables/usePlayer'
 
 defineProps<{ trackCommentsAvailable: boolean; trackCommentsOpen: boolean }>()
@@ -365,7 +366,7 @@ function focusTheme(event: KeyboardEvent): void {
 // 关闭队列并将焦点交回这次使用的入口，舞台退出时由播放器恢复主窗口焦点。
 function closeQueue(): void {
   fsQ.value = false
-  if (stage.value) queueOpening?.trigger.focus({ preventScroll: true })
+  if (stage.value) restorePanelFocus(queueOpening?.trigger)
   queueOpening = undefined
 }
 

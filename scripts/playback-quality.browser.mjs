@@ -143,6 +143,8 @@ function fixture(url, method) {
     if (route === 'netease/auth/qr/cancel' || route === 'netease/auth/playback/end') return {}
     return null
   }
+  // 桌面账号只有在网关公布支持的平台后才会读入本次模拟会话。
+  if (route === 'platforms/account-auth') return { platforms: ['kugou', 'kuwo'] }
   if (route === 'platforms/track-comments') return { netease: { comments: true } }
   if (platform === 'netease' && group === 'users' && id === account.userId)
     return { platform, ...account, pageNum: 1, pageSize: 20, hasMore: false, playlists: [] }
@@ -412,7 +414,7 @@ try {
   const profile = await mkdtemp(resolve('.tmp/playback-quality-edge-'))
   browser = spawn(process.env.MIRAI_TEST_BROWSER || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', [
     '--headless=new', '--no-first-run', '--disable-background-networking', '--disable-gpu',
-    '--disable-features=SpareRendererForSitePerProcess',
+    '--disable-features=SpareRendererForSitePerProcess,AutofillAiWalletPrivatePasses,AutofillAmbientAutofill',
     '--remote-debugging-pipe', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost',
     '--user-data-dir=' + profile, 'about:blank',
   ], { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] })

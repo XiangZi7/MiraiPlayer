@@ -335,16 +335,17 @@ try {
     }`,
   })
   await send('Page.navigate', { url: origin + '/#/search' })
-  await wait('标题栏和页内搜索分别使用各自的表单字号与行高', `(() => {
+  await wait('搜索页只保留一个输入框，来源和类型共用一行', `(() => {
     const top = ${topInput}
     const page = ${pageInput}
     if (!top || !page) return false
     const topStyle = getComputedStyle(top)
-    const pageStyle = getComputedStyle(page)
+    const toolbar = document.querySelector('[data-search-toolbar]')
+    if (!toolbar || toolbar.offsetHeight > 40 || top !== page || document.querySelectorAll('form[role=search]').length !== 1) return false
     const windowsFrame = !!top.closest('.windows-titlebar')
     return topStyle.fontSize === (windowsFrame && innerWidth > 640 ? '14px' : windowsFrame ? '13px' : '12px') &&
       topStyle.lineHeight === (windowsFrame ? '20px' : '16px') &&
-      pageStyle.fontSize === '14px' && pageStyle.lineHeight === '20px'
+      !document.querySelector('[data-panel=search] h2')
   })()`)
   await click(topInput)
   await wait('空输入显示最近搜索', `!!(${option(topInput, history)})`)
@@ -367,7 +368,7 @@ try {
   await wait('平台按钮上方的联想已关闭', `(${pageInput}).getAttribute('aria-expanded') === 'false'`)
   await click(platformButton('酷狗'))
   await typeText(pageInput, '周杰')
-  await wait('页内框跟随酷狗平台', `!!(${option(pageInput, kugouWord)})`)
+  await wait('统一输入框跟随酷狗平台', `!!(${option(pageInput, kugouWord)})`)
   lateResponse.resolve()
   await wait('迟到响应已完成', () => Promise.race([lateFinished.promise.then(() => true), delay(25, false)]))
   await delay(260)

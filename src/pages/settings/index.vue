@@ -15,6 +15,7 @@ import { isTauri } from '@tauri-apps/api/core'
 import { emitTo, listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import PlayerWindowFrame from '@/components/player/PlayerWindowFrame.vue'
+import type { UiIconName } from '@/components/ui/icon-data'
 import WindowControls from '@/components/ui/WindowControls.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import SettingsPanel from '@/pages/settings/components/settings-panel.vue'
@@ -69,53 +70,22 @@ const updater = useAppUpdaterStore()
 const router = useRouter()
 const navigation = useTemplateRef<HTMLElement>('navigation')
 const content = useTemplateRef<HTMLElement>('content')
-const sections: {
-  key: SettingsSection
-  icon: string
-  // 分类图标的平涂底色，七个分组沿用原有色板。
-  chip: string
-}[] = [
-  {
-    key: 'general',
-    icon: 'M4 7h16M4 17h16M8 4v6m8 4v6',
-    chip: 'var(--pop-blue)',
-  },
-  {
-    key: 'audio',
-    icon: 'M5 9H2v6h3l5 4V5L5 9zm9-1a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14',
-    chip: 'var(--pop-pink)',
-  },
-  {
-    key: 'storage',
-    icon: 'M3 7h18v13H3zM3 7V4h7l2 3M12 10v7m-3-3 3 3 3-3',
-    chip: 'var(--pop-yellow)',
-  },
-  {
-    key: 'appearance',
-    icon: 'M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 0-4h-1a1.5 1.5 0 0 1 0-3h3a6 6 0 0 0 0-12zM7 9h.01M10 6h.01M15 6h.01M7 13h.01',
-    chip: 'var(--pop-violet)',
-  },
-  {
-    key: 'desktop',
-    icon: 'M3 4h18v12H3zM8 21h8m-4-5v5',
-    chip: 'var(--pop-mint)',
-  },
-  {
-    key: 'shortcuts',
-    icon: 'M3 5h18v14H3zM6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M7 16h10',
-    chip: 'var(--pop-coral)',
-  },
-  {
-    key: 'about',
-    icon: 'M12 8h.01M11 12h1v5m9-5a9 9 0 1 1-18 0 9 9 0 0 1 18 0',
-    chip: 'var(--pop-blue)',
-  },
+// 左侧导航直接复用播放器的离线线性图标，选中位置由同一个滑块指示。
+const sections: { key: SettingsSection; icon: UiIconName }[] = [
+  { key: 'general', icon: 'settings-2' },
+  { key: 'audio', icon: 'audio-lines' },
+  { key: 'storage', icon: 'folder-open' },
+  { key: 'appearance', icon: 'palette' },
+  { key: 'desktop', icon: 'monitor' },
+  { key: 'shortcuts', icon: 'keyboard' },
+  { key: 'about', icon: 'info' },
 ]
 
 // 响应式状态：分类导航、设置草稿和主窗口同步快照集中管理。
 const state = reactive({
   /** 首次接收主窗口状态后开放表单。 */ ready: !isTauri(),
   /** 提交期间禁止重复点击。 */ saving: false,
+  /** 区分保存和应用，等待反馈只显示在实际触发的按钮上。 */ saveAndClose: false,
   /** 当前曲目，窗口底图与灵动岛预览共用同一份封面和曲名。 */ track:
     tracks[playerState.idx] || emptyTrack,
   /** 主窗口当前账号对应的平台，供独立设置窗口使用。 */ qualityPlatform:
@@ -189,6 +159,28 @@ function selectSection(key: SettingsSection): void {
   state.history = state.history.slice(0, state.historyIndex + 1)
   state.history.push(key)
   state.historyIndex = state.history.length - 1
+}
+
+// 仅在分类栏内处理方向键，保留表单和快捷键录入的原生按键行为。
+function navigateSections(event: KeyboardEvent): void {
+  if (event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return
+  const buttons = Array.from(
+    navigation.value?.querySelectorAll<HTMLButtonElement>('button') ?? []
+  )
+  const index = buttons.findIndex(button => button === event.target)
+  if (index < 0) return
+  const last = buttons.length - 1
+  const target: Record<string, number> = {
+    ArrowDown: index === last ? 0 : index + 1,
+    ArrowUp: index === 0 ? last : index - 1,
+    Home: 0,
+    End: last,
+  }
+  const next = buttons[target[event.key]]
+  if (!next) return
+  event.preventDefault()
+  next.focus()
+  next.click()
 }
 
 // 标题栏前进和后退只切换设置分类。
@@ -300,7 +292,7 @@ function applySnapshot(snapshot: SettingsSnapshot): void {
 }
 
 // 一次提交整份草稿；成功后更新基线，让取消只撤销之后的修改。
-async function applySettings(): Promise<boolean> {
+async function applySettings(saveAndClose = false): Promise<boolean> {
   if (!state.ready || state.saving) return false
   const proxy = playerState.settings.updateDownloadProxy.trim()
   if (
@@ -317,6 +309,7 @@ async function applySettings(): Promise<boolean> {
   playerState.settings.updateDownloadProxy = isValidUpdateProxy(proxy)
     ? proxy
     : ''
+  state.saveAndClose = saveAndClose
   state.saving = true
   autostartRead++
   const outputChanged = playerState.settings.output !== state.baseline.output
@@ -433,7 +426,7 @@ async function applySettings(): Promise<boolean> {
 
 // 保存先应用草稿，再关闭当前设置窗；主播放器继续运行。
 async function saveSettings(): Promise<void> {
-  if (await applySettings()) await closeSettings()
+  if (await applySettings(true)) await closeSettings()
 }
 
 // 取消或 Escape 丢弃未应用草稿，浏览器预览返回播放器首页。
@@ -460,7 +453,12 @@ watch(
 )
 // 弹窗提交时按钮可能暂时失焦，Escape 仍交给对话框，避免连设置窗一起关闭。
 useEventListener('keydown', event => {
-  if (event.key === 'Escape' && !document.querySelector('dialog[open]'))
+  if (
+    event.key === 'Escape' &&
+    !event.defaultPrevented &&
+    !event.isComposing &&
+    !document.querySelector('dialog[open]')
+  )
     void closeSettings()
 })
 
@@ -521,7 +519,10 @@ onUnmounted(() => {
   <PlayerWindowFrame
     class="settings-window"
     :motion="playerState.settings.motion"
-    :class="{ 'settings-calm': !playerState.settings.motion }"
+    :class="{
+      'settings-calm': !playerState.settings.motion,
+      'settings-liquid': glassStyle === 'liquid',
+    }"
     :cover="track.cover"
     :glass-style="glassStyle"
   >
@@ -559,17 +560,27 @@ onUnmounted(() => {
         class="h-full flex-1"
         data-tauri-drag-region
       />
+      <!-- 仅在有草稿时显示状态，不改变侧栏或操作区的位置。 -->
+      <Transition name="draft">
+        <span
+          v-if="ready && hasChanges"
+          class="draft-status"
+          role="status"
+          >{{ t('settings.pending') }}</span
+        >
+      </Transition>
       <!-- 关闭窗口组件：复用 Windows 标题栏控件，只关闭设置窗。 -->
       <WindowControls close-only />
     </header>
     <!-- 设置主体：左侧固定分类，右侧分组内容和独立滚动区域。 -->
     <div class="relative z-[3] flex min-h-0 flex-1">
       <aside
-        class="sidebar settings-sidebar panel-scroll shrink-0 overflow-y-auto p-[14px_12px]"
+        class="sidebar settings-sidebar panel-scroll settings-scroll shrink-0 overflow-y-auto p-[14px_12px]"
         :aria-label="t('settings.categories')"
       >
         <nav
           ref="navigation"
+          @keydown="navigateSections"
           class="relative flex flex-col gap-[4px]"
           :aria-label="t('settings.categoryNav')"
         >
@@ -577,6 +588,8 @@ onUnmounted(() => {
           <BaseButton
             v-for="item in sections"
             :key="item.key"
+            :icon="item.icon"
+            :aria-label="t(`settings.groups.${groupName(item.key)}.label`)"
             class="navitem flex min-h-[38px] w-full items-center gap-[10px] rounded-[11px] border-none bg-transparent p-[9px_10px] text-left text-[13.5px] font-bold text-inherit"
             :class="{ on: section === item.key }"
             :data-slide-value="item.key"
@@ -584,23 +597,6 @@ onUnmounted(() => {
             :aria-current="section === item.key ? 'page' : undefined"
             @click="selectSection(item.key)"
           >
-            <!-- 分类图标用原有平涂色块与白色字形区分分组。 -->
-            <span
-              class="nav-chip"
-              :style="{ backgroundColor: item.chip }"
-            >
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.7"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path :d="item.icon" />
-              </svg>
-            </span>
             {{ t(`settings.groups.${groupName(item.key)}.label`) }}
           </BaseButton>
           <span
@@ -617,7 +613,7 @@ onUnmounted(() => {
         <!-- 分类由侧栏标识，滚动区保留当前分类的无障碍名称。 -->
         <div
           ref="content"
-          class="panel-scroll relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
+          class="panel-scroll settings-scroll relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
           role="region"
           tabindex="0"
           :aria-label="sectionTitle"
@@ -637,6 +633,7 @@ onUnmounted(() => {
           <div
             v-if="ready"
             class="settings-body"
+            :inert="saving"
           >
             <Transition
               name="settings-section"
@@ -660,7 +657,8 @@ onUnmounted(() => {
         >
           <!-- 重置操作：只改当前草稿，点击应用或保存后才写回主播放器。 -->
           <BaseButton
-            class="newpl-btn min-h-[30px] shrink-0 rounded-full px-[12px] text-[11.5px] font-bold disabled:opacity-40"
+            class="reset-settings"
+            icon="rotate-ccw"
             :disabled="!ready || saving"
             @click="resetSettings"
             >{{ t('settings.reset') }}</BaseButton
@@ -668,23 +666,24 @@ onUnmounted(() => {
           <div class="main-chips flex items-center gap-[7px]">
             <!-- 取消操作：放弃未应用的修改并关闭设置窗口。 -->
             <BaseButton
-              class="min-h-[30px] rounded-full px-[13px] py-[6px] text-[11.5px] font-bold disabled:opacity-40"
+              class="disabled:opacity-40"
               :disabled="saving"
               @click="closeSettings"
               >{{ t('settings.cancel') }}</BaseButton
             >
             <!-- 应用操作：写回主播放器并继续停留在设置窗口。 -->
             <BaseButton
-              class="min-h-[30px] rounded-full px-[13px] py-[6px] text-[11.5px] font-bold disabled:opacity-40"
+              class="apply-settings disabled:opacity-40"
               :disabled="!ready || !hasChanges || saving"
-              @click="applySettings"
+              :loading="saving && !state.saveAndClose"
+              @click="applySettings()"
               >{{ t('settings.apply') }}</BaseButton
             >
             <!-- 保存操作：应用全部修改后关闭当前设置窗口。 -->
             <BaseButton
-              class="on flex min-h-[30px] items-center gap-[6px] rounded-full px-[13px] py-[6px] text-[11.5px] font-bold disabled:opacity-40"
-              :loading="saving"
-              :disabled="!ready"
+              class="on disabled:opacity-40"
+              :loading="saving && state.saveAndClose"
+              :disabled="!ready || saving"
               @click="saveSettings"
               >{{ t('settings.save') }}</BaseButton
             >
@@ -696,32 +695,118 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-/* 窗口、侧栏、主区与卡片的背景由播放器原有双材质样式提供。 */
+/* 沿用窗口的封面渐变；主区保留深色衬底，亮封面下文字也有足够对比。 */
 .settings-window {
-  --rail: 190px;
-  --gutter: clamp(18px, 3vw, 32px);
+  --rail: clamp(152px, 21vw, 188px);
+  --gutter: clamp(16px, 2.5vw, 28px);
   --serif: Georgia, 'Times New Roman', serif;
+  --settings-line: rgb(255 255 255 / 10%);
+  --settings-card: rgb(255 255 255 / 5%);
 }
-.settings-sidebar {
+.settings-window.settings-liquid {
+  --settings-line: rgb(255 255 255 / 16%);
+  --settings-card: linear-gradient(155deg, #ffffff1f, #ffffff0b);
+}
+.settings-window .settings-chrome {
+  background: rgb(12 13 21 / 57%);
+  border-color: var(--settings-line);
+}
+.draft-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: #fffc;
+  white-space: nowrap;
+}
+.draft-status::before {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f8c478;
+  content: '';
+}
+.draft-enter-active,
+.draft-leave-active {
+  transition: opacity 160ms ease;
+}
+.draft-enter-from,
+.draft-leave-to {
+  opacity: 0;
+}
+.settings-window .settings-sidebar {
   width: var(--rail);
+  padding: 16px 6px 16px 12px;
+  border-right: 1px solid var(--settings-line);
+  background: rgb(12 14 22 / 53%);
 }
-/* 分类沿用 24px 圆角平涂底衬及 14px 白色图标。 */
-.nav-chip {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  flex: none;
-  border-radius: 8px;
-  color: #fff;
+.settings-window.settings-liquid .settings-sidebar {
+  background:
+    linear-gradient(150deg, #ffffff10, transparent 58%), rgb(13 15 23 / 54%);
+  backdrop-filter: blur(10px) saturate(1.12);
 }
-.nav-chip svg {
-  width: 14px;
-  height: 14px;
-  opacity: 1;
+/* 使用整栏渐变，避免鼠标高光在滚动槽边缘形成亮色截线。 */
+.settings-window.settings-liquid .settings-sidebar::after {
+  content: none;
+}
+.settings-sidebar .navitem {
+  min-height: 39px;
+  font-size: 13px;
+  font-weight: 520;
+  line-height: 19px;
+  padding: 9px 12px;
+  gap: 11px;
+  color: #fffc;
+}
+.settings-sidebar .navitem :deep(svg) {
+  width: 17px;
+  height: 17px;
+  opacity: 0.87;
+}
+.settings-window .settings-sidebar .navitem.on {
+  font-weight: 680;
+  color: white;
+}
+.settings-window .settings-sidebar .side-pill {
+  border: 1px solid var(--settings-line);
+  border-radius: 11px;
+  background: #ffffff1c;
+  box-shadow: inset 0 1px 0 #ffffff0e;
+  transition:
+    transform 200ms ease,
+    opacity 160ms ease;
+}
+.settings-liquid .settings-sidebar .side-pill {
+  background: linear-gradient(160deg, #ffffff3b, #ffffff18);
+  box-shadow:
+    inset 0 1px 0 #ffffff45,
+    0 4px 12px #0001;
+}
+.settings-window .settings-main {
+  background: rgb(13 14 21 / 82%);
+  overflow: hidden;
+}
+.settings-liquid .settings-main {
+  background: rgb(12 13 20 / 74%);
 }
 .settings-body {
-  padding: 16px calc(var(--gutter) - 8px) 18px var(--gutter);
+  padding: 16px calc(var(--gutter) - 6px) 20px var(--gutter);
+  max-width: 920px;
+  margin-inline: auto;
+}
+.settings-body :deep(.set-card) {
+  border: 1px solid var(--settings-line);
+  border-radius: 15px;
+  background: var(--settings-card);
+  box-shadow:
+    inset 0 1px 0 #ffffff06,
+    0 4px 16px #0000000b;
+  padding-inline: 16px;
+}
+.settings-liquid .settings-body :deep(.set-card) {
+  box-shadow:
+    inset 0 1px 0 #ffffff3b,
+    0 5px 18px #0000000f;
 }
 /* 各分类共享分隔线和行距，内嵌表单及弹窗保留原有尺寸。 */
 .settings-body :deep([data-panel='settings']) {
@@ -730,11 +815,21 @@ onUnmounted(() => {
   grid-template-columns: minmax(0, 1fr);
 }
 .settings-body :deep(.pg-secttl) {
-  margin: 0 0 5px 2px;
-  font-size: 11px;
-  color: inherit;
-  opacity: 0.68;
-  letter-spacing: 0.11em;
+  margin: 0 0 8px 3px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  color: #ffffffbd;
+  opacity: 1;
+  letter-spacing: 0.025em;
+}
+/* 设置栏的选择器遵循菜单字号，窄窗长设备名截断但保留完整标题。 */
+.settings-body :deep(.choice-trigger) {
+  min-height: 36px;
+  max-width: min(100%, 260px);
+  line-height: 20px;
+  font-size: 13px;
+  border-radius: 11px;
 }
 .settings-body :deep(.set-row) {
   padding-block: 10px;
@@ -744,11 +839,11 @@ onUnmounted(() => {
 }
 /* 通用页面板保留完整行间距，小窗为操作控件留出空间。 */
 .settings-body :deep([data-section='general'] .set-row) {
-  padding-block: clamp(10px, 2.1vh, 16px);
+  padding-block: clamp(9px, 1.65vh, 13px);
 }
 .settings-body :deep(.set-txt b) {
-  font-size: 13.5px;
-  font-weight: 700;
+  font-size: 13px;
+  font-weight: 650;
   line-height: 1.45;
 }
 .settings-body :deep(.set-txt > span) {
@@ -759,27 +854,87 @@ onUnmounted(() => {
   color: rgb(255 255 255 / 74%);
   margin-top: 2px;
 }
-/* 设置开关使用原有绿色轨道，滑块位置与焦点样式沿用公共控件。 */
-.main :deep(.switch.on) {
-  border-color: transparent;
-  background: #34c759;
+/* 开关通过位置和颜色反馈状态，禁用时仍可读出当前值。 */
+.settings-body :deep(.switch) {
+  width: 38px;
+  height: 22px;
+  border: 1px solid #ffffff24;
+  background: #ffffff26;
+  box-shadow: inset 0 1px 2px #0002;
+}
+.settings-body :deep(.switch i) {
+  height: 16px;
+  width: 16px;
+}
+.settings-body :deep(.switch.on) {
+  background: var(--pop-mint);
+  border-color: #ffffff26;
+}
+.settings-body :deep(.switch.on i) {
+  transform: translateX(16px);
+}
+.settings-body :deep(.switch[aria-busy='true']) {
+  display: grid;
+  place-items: center;
+}
+.settings-body :deep(.switch[aria-busy='true'] i) {
+  visibility: hidden;
+}
+.settings-body :deep(.switch:disabled) {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.settings-body :deep(.set-row:has(.switch:disabled) .set-txt) {
+  color: #fffd;
 }
 /* 按键沿用播放器的双材质样式，同列只统一宽度和文字对齐。 */
 .settings-body :deep(.key-row kbd) {
   min-width: 46px;
   text-align: center;
 }
+/* 底栏独立于滚动内容，菜单和确认弹窗不继承页面按钮外观。 */
 .settings-main > .panel-actions {
-  padding-inline: var(--gutter);
+  padding: 11px var(--gutter);
+  border-color: var(--settings-line);
+  background: #0c0d1438;
 }
 .settings-main > .panel-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 6px 15px;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 20px;
+  color: white;
+  box-shadow: none;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
   transition:
     background-color 150ms ease,
     transform 150ms ease,
     opacity 150ms ease;
 }
+.settings-main > .panel-actions .reset-settings {
+  padding-inline: 8px;
+  margin-left: -8px;
+  color: #fffc;
+}
+.settings-main > .panel-actions .apply-settings {
+  border-color: var(--settings-line);
+  background: #ffffff12;
+}
 .settings-main > .panel-actions button:enabled:hover {
-  filter: brightness(1.1);
+  background: #ffffff1c;
+}
+.settings-main > .panel-actions .main-chips button.on {
+  background: #fafafa;
+  color: #17171d;
+  border-color: #fff8;
+  box-shadow: 0 3px 9px #0002;
 }
 .settings-main > .panel-actions button:enabled:active {
   transform: scale(0.97);
@@ -787,6 +942,21 @@ onUnmounted(() => {
 .settings-window :deep(:is(button, input, a):focus-visible) {
   outline: 2px solid white;
   outline-offset: 2px;
+}
+/* 低高度窗口保留两组完整选项，长说明换行时仍可在内容区滚动。 */
+@media (max-height: 590px) {
+  .settings-body :deep([data-section='general']) {
+    gap: 12px;
+  }
+  .settings-body :deep([data-section='general'] .pg-secttl) {
+    margin-bottom: 5px;
+  }
+  .settings-body :deep([data-section='general'] .set-card) {
+    padding-block: 0;
+  }
+  .settings-body :deep([data-section='general'] .set-row) {
+    padding-block: 6px;
+  }
 }
 @media (max-width: 760px) {
   .settings-window {
@@ -798,7 +968,7 @@ onUnmounted(() => {
     --rail: 62px;
     --gutter: 14px;
   }
-  .settings-sidebar {
+  .settings-window .settings-sidebar {
     overflow-y: auto;
     padding-inline: 8px 2px;
   }
@@ -806,9 +976,6 @@ onUnmounted(() => {
     font-size: 0;
     gap: 0;
     justify-content: center;
-  }
-  .settings-sidebar .side-pill {
-    display: block;
   }
   .settings-main > .panel-actions button {
     min-width: unset;

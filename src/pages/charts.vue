@@ -373,7 +373,7 @@ function disableLeavingRows(element: Element): void {
       aria-labelledby="charts-title"
     >
       <!-- 榜单页标题与平台切换沿用播放器的滑动胶囊。 -->
-      <header class="flex min-w-0 flex-wrap items-center justify-between gap-3">
+      <header class="np-safe-header flex min-w-0 flex-wrap items-center justify-between gap-3">
         <h2
           id="charts-title"
           class="m-0 text-2xl font-extrabold"

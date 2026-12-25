@@ -60,7 +60,7 @@ import LibraryTabs from '@/components/player/LibraryTabs.vue'
 .coll-head-star {
   position: absolute;
   top: 50%;
-  right: 4px;
+  right: calc(var(--np-header-inset) + 4px);
   width: 20px;
   height: 20px;
   margin-top: -10px;

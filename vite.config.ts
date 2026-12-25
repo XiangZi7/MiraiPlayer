@@ -17,6 +17,16 @@ export default defineConfig(() => ({
     },
   },
   optimizeDeps: { entries: ['index.html'] },
+  // 将 Three 的核心类型与渲染器分块缓存，仍然只在首页启用动态点阵时加载。
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [{ name: 'three-core', test: /[\\/]three[\\/]build[\\/]three\.core\.js$/ }],
+        },
+      },
+    },
+  },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //

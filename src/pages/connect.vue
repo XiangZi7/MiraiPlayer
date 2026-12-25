@@ -507,7 +507,7 @@ onDeactivated(() => {
       </div>
     </dl>
 
-    <!-- 彩色平台卡统一为一个可点击入口。 -->
+    <!-- 品牌图标保留平台颜色，统一卡片材质并突出关联状态。 -->
     <section
       class="platform-grid mt-4 grid gap-2.5"
       aria-label="音乐平台与分享导入"
@@ -516,12 +516,8 @@ onDeactivated(() => {
         v-for="card in platformCards"
         :key="card.id"
         :data-plat-card="card.id"
-        class="platform-card"
+        class="import-surface platform-card"
       >
-        <span
-          class="platform-halftone pop-halftone"
-          aria-hidden="true"
-        />
         <!-- 支持账号的平台打开同一个连接弹窗，公开入口沿用相同的卡片布局。 -->
         <BaseButton
           class="plat-btn platform-card-button"
@@ -551,7 +547,8 @@ onDeactivated(() => {
               platformNames[card.id]
             }}</strong>
             <span
-              class="platform-caption mt-0.5 block truncate text-[11px] leading-4"
+              class="platform-caption mt-1 block truncate text-xs leading-4"
+              :class="{ 'is-linked': !!card.account }"
               :title="card.caption"
               >{{ card.caption }}</span
             >
@@ -559,7 +556,7 @@ onDeactivated(() => {
         </BaseButton>
       </article>
       <!-- 分享导入作为同组入口，表单在独立玻璃弹窗内展开。 -->
-      <article class="platform-card share-entry">
+      <article class="import-surface platform-card share-entry">
         <BaseButton
           class="plat-btn platform-card-button"
           icon="chevron-right"
@@ -972,10 +969,14 @@ onDeactivated(() => {
 <style scoped>
 /* 平台卡随内容宽度换列，侧栏和小窗口下始终保留可点按的控件。 */
 .platform-grid {
-  grid-template-columns: repeat(
-    auto-fit,
-    minmax(min(100%, max(198px, calc((100% - 30px) / 4))), 1fr)
-  );
+  container-type: inline-size;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+@container (max-width: 850px) {
+  .platform-card { grid-column: span 2; }
+}
+@container (max-width: 410px) {
+  .platform-card { grid-column: span 4; }
 }
 .platform-stats div {
   display: flex;
@@ -989,76 +990,10 @@ onDeactivated(() => {
   margin: 0;
   font-weight: 750;
 }
-.platform-card {
-  position: relative;
-  min-width: 0;
-  isolation: isolate;
-  border: 1px solid rgb(255 255 255 / 18%);
-  border-radius: 14px;
-  background:
-    linear-gradient(110deg, rgb(13 10 27 / 25%), transparent 80%),
-    var(--platform-color);
-}
-.liquid-win .platform-card {
-  border-color: rgb(255 255 255 / 37%);
-  background:
-    linear-gradient(
-      150deg,
-      rgb(15 11 27 / 21%),
-      rgb(255 255 255 / 10%) 55%,
-      rgb(16 14 32 / 8%)
-    ),
-    color-mix(in srgb, var(--platform-color) 91%, transparent);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 24%);
-}
-.platform-card.share-entry {
-  border-color: rgb(178 189 235 / 24%);
-  background:
-    linear-gradient(115deg, rgb(129 146 211 / 12%), transparent 72%),
-    rgb(255 255 255 / 3%);
-}
-.liquid-win .platform-card.share-entry {
-  border-color: rgb(197 209 255 / 34%);
-  background: linear-gradient(
-    150deg,
-    rgb(149 168 231 / 20%),
-    rgb(255 255 255 / 5%) 82%
-  );
-  box-shadow: inset 0 1px 0 rgb(226 233 255 / 21%);
-}
 .share-entry-icon {
   border: 1px solid rgb(176 194 255 / 22%);
   background: rgb(143 160 223 / 14%);
   color: #d1dcff;
-}
-[data-plat-card='netease'] {
-  --platform-color: var(--pop-pink);
-}
-[data-plat-card='kugou'] {
-  --platform-color: var(--pop-blue);
-}
-[data-plat-card='kuwo'] {
-  --platform-color: var(--pop-violet);
-}
-[data-plat-card='qq'] {
-  --platform-color: #167f5a;
-}
-[data-plat-card='bilibili'] {
-  --platform-color: #b2336b;
-}
-[data-plat-card='migu'] {
-  --platform-color: #a82d84;
-}
-[data-plat-card='soda'] {
-  --platform-color: #434d82;
-}
-.platform-halftone {
-  position: absolute;
-  z-index: -1;
-  inset: 0 0 0 32%;
-  border-radius: 0 13px 13px 0;
-  --pop-halftone-size: 13px;
-  --pop-halftone-color: rgb(255 255 255 / 16%);
 }
 .platform-card :deep(.plat-logo) {
   display: block;
@@ -1066,17 +1001,25 @@ onDeactivated(() => {
   height: 34px;
 }
 .platform-caption {
-  color: rgb(255 255 255 / 88%);
+  color: rgb(255 255 255 / 68%);
   font-weight: 500;
+}
+.platform-caption.is-linked {
+  color: #a4f3d0;
+  width: fit-content;
+  max-width: 100%;
+  padding: 2px 7px;
+  border-radius: 8px;
+  background: rgb(33 185 119 / 14%);
 }
 .platform-card .platform-card-button {
   display: flex;
   width: 100%;
   min-width: 0;
-  min-height: 68px;
+  min-height: 78px;
   align-items: center;
   gap: 10px;
-  padding: 9px 11px;
+  padding: 12px 14px;
   border: 0;
   border-radius: 13px;
   background: transparent;
@@ -1086,7 +1029,7 @@ onDeactivated(() => {
 }
 .platform-card-button :deep(> svg) {
   order: 1;
-  opacity: 0.85;
+  opacity: 0.62;
 }
 .platform-card .platform-card-button:hover:not(:disabled) {
   background: rgb(255 255 255 / 12%);

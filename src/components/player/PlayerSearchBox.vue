@@ -31,14 +31,24 @@ import {
 import { usePlayer } from '@/composables/usePlayer'
 import { platformNames } from '@/services/player/catalog'
 
-const props = defineProps<{ variant: 'titlebar' | 'page'; label?: string }>()
-const searchLabel = computed(
-  () =>
-    props.label ??
-    (props.variant === 'titlebar' ? '搜索曲库' : '搜索歌曲、歌手')
-)
+const props = defineProps<{ label: string }>()
 const { state, tracks, controller } = usePlayer()
 const platform = useSearchCatalogPlatform(state)
+// 进入搜索页后，唯一的顶栏输入框随可用平台和结果类型给出提示。
+const searchLabel = computed(() => {
+  if (state.page !== 'search') return props.label
+  if (platform.value === 'bilibili') return '搜索 B 站音频编号或链接'
+  if (platform.value === 'soda') return '搜索汽水音乐歌曲编号或链接'
+  if (platform.value === 'local') return '搜索本地曲库'
+  const labels = {
+    tracks: '歌曲、歌手',
+    albums: '专辑',
+    artists: '歌手',
+    playlists: '歌单',
+    mvs: 'MV、歌手',
+  }
+  return '搜索' + labels[state.searchKind]
+})
 const identifierLabel = computed(() =>
   platform.value === 'bilibili'
     ? 'B 站音频编号或链接'
@@ -378,20 +388,27 @@ useResizeObserver(() => {
     ? Array.from(chrome.querySelectorAll<HTMLElement>(':scope > *'))
     : [anchor.value]
 }, align)
-watch(() => [state.page, state.stage], close)
+// 从侧栏进入搜索时直接接受键盘输入，不让历史弹层挡住来源栏。
+watch(
+  () => state.page,
+  page => {
+    if (page === 'search' && !state.stage && !state.query) {
+      input.value?.focus({ preventScroll: true })
+    }
+    close()
+  },
+  { flush: 'post' }
+)
+watch(() => state.stage, close)
 onDeactivated(close)
 </script>
 
 <template>
-  <!-- 搜索表单只在提交时更新搜索词，继续使用原有的页内与标题栏样式。 -->
+  <!-- 所有页面共用顶栏搜索，提交后才更新查询。 -->
   <form
     ref="anchor"
     role="search"
-    :class="
-      variant === 'titlebar'
-        ? 'chrome-search ml-auto flex h-[30px] w-[196px] flex-none items-center gap-[7px] rounded-full px-[10px] text-inherit'
-        : 'search-box mt-[16px] flex min-h-[46px] items-center gap-[10px] rounded-[14px] px-[14px]'
-    "
+    class="chrome-search ml-auto flex h-[30px] w-[196px] flex-none items-center gap-[7px] rounded-full px-[10px] text-inherit"
     @submit.prevent="submit()"
     @keydown="keydown"
     @focusout="dismissOutside($event.relatedTarget)"
@@ -421,8 +438,8 @@ onDeactivated(close)
       v-model="draft"
       maxlength="100"
       type="text"
-      :data-top-search="variant === 'titlebar' ? '' : null"
-      :data-search-input="variant === 'page' ? '' : null"
+      data-top-search
+      :data-search-input="state.page === 'search' ? '' : null"
       :aria-label="searchLabel"
       :placeholder="
         identifierLabel ||

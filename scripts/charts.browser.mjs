@@ -572,6 +572,16 @@ async function checkCharts(origin) {
   await wait('下一页保留真正排名', `${rankText(chartPane)}.join(',') === '29,42'`)
   assert.ok(paths.some(item => item.path.endsWith('/netease/charts/3101/tracks') && item.page === '2'))
 
+  // 三种曾被右侧浮动按钮遮挡的宽度都要留出完整平台点击区。
+  for (const width of [1024, 1100, 1360, 1280]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 640, mobile: false, deviceScaleFactor: 1 })
+    await wait('平台按钮避开正在播放箭头 ' + width, `(() => {
+      const platform = ${platformButton('kuwo')}.getBoundingClientRect()
+      const arrow = document.querySelector('[data-np-toggle]').getBoundingClientRect()
+      return platform.width > 0 && (platform.right <= arrow.left || platform.top >= arrow.bottom)
+    })()`)
+  }
+
   const held = { started: Promise.withResolvers(), release: Promise.withResolvers() }
   slowPage = held
   await click(select('[data-chart-select] button'))
@@ -665,8 +675,9 @@ async function checkFeatureLanguage(origin) {
   await evaluate('location.hash = "/recent"')
   const recent = '[data-panel="recent"].active'
   await wait('英文最近播放显示本机历史空态和操作', `${select(recent)}?.innerText.includes('No listening history yet.')
-    && ${select(recent + ' [data-clear-recent]')}?.textContent.trim() === 'Clear history'
-    && !!${select(recent + ' [aria-label="Sort history"]')}`)
+    && !${select(recent + ' [data-clear-recent]')}
+    && !${select(recent + ' [aria-label="Sort history"]')}
+    && ${select(recent + ' .empty-action')}?.textContent.trim() === 'Explore daily picks'`)
   await evaluate('location.hash = "/charts/kugou/8201"')
   await wait('英文榜单恢复可点播的原页', `!!${select(chartPane + ' [data-chart-tracks] .track-row-play')}`)
   assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'))

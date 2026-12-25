@@ -117,11 +117,6 @@ export const router = createRouter({
           component: () => import('@/pages/downloads.vue'),
           meta: { playerPage: 'downloads' },
         },
-        {
-          path: 'hub',
-          component: () => import('@/pages/hub.vue'),
-          meta: { playerPage: 'hub' },
-        },
       ],
     },
     {

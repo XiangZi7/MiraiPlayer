@@ -403,7 +403,7 @@ onActivated(refresh)
 
     <div class="mt-4 space-y-4">
       <section
-        class="download-current download-glass relative isolate grid items-center gap-3 overflow-hidden"
+        class="download-current import-surface relative isolate grid items-center gap-3 overflow-hidden"
         data-download-current
         aria-labelledby="download-current-title"
       >
@@ -511,7 +511,7 @@ onActivated(refresh)
       >
         <section
           v-if="queue.state.tasks.length || queue.state.paused"
-          class="download-glass download-queue"
+          class="import-surface download-queue"
           aria-labelledby="download-queue-title"
         >
           <div class="flex flex-wrap items-center justify-between gap-2">
@@ -948,33 +948,12 @@ onActivated(refresh)
 </template>
 
 <style scoped>
-.download-glass {
-  min-width: 0;
-  border: 1px solid rgb(255 255 255 / 11%);
-  border-radius: 16px;
-  background: rgb(34 35 46 / 65%);
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 5%),
-    0 8px 24px rgb(5 5 10 / 12%);
-  backdrop-filter: blur(16px);
+.download-current .download-current-action {
+  min-height: 36px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
 }
-
-.liquid-win .download-glass {
-  border-color: rgb(255 255 255 / 20%);
-  background:
-    linear-gradient(
-      145deg,
-      rgb(156 165 239 / 20%),
-      rgb(255 255 255 / 5%) 50%,
-      rgb(24 26 39 / 30%)
-    ),
-    rgb(23 25 36 / 63%);
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 20%),
-    0 10px 26px rgb(5 5 10 / 20%);
-  backdrop-filter: blur(20px) saturate(145%);
-}
-
 .download-current {
   grid-template-columns: auto minmax(0, 1fr) auto;
   padding: 14px 18px 14px 14px;

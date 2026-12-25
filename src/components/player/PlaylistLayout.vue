@@ -417,39 +417,13 @@ watch(
 .pl-head > :not(.pl-head-dots):not(.pl-head-glow) {
   position: relative;
 }
-/* 类型 kicker 改波普平涂 chip：pop-blue 实底白字，歌单/发现/每日三处详情页头统一。 */
-.pl-kicker {
-  width: fit-content;
-  padding: 3px 10px;
-  border-radius: 999px;
-  background: var(--pop-blue);
-  color: #fff;
-  opacity: 1;
-}
 .pl-info {
   max-width: 100%;
 }
 .pl-info h3:focus {
   outline: none;
 }
-/* 歌单来源和歌曲数使用同一套正文字体与基线，长来源优先省略。 */
-.pl-info h3 {
-  margin: 7px 0 0;
-  font-size: clamp(21px, 2.1cqw, 26px);
-  line-height: 1.32;
-  font-weight: 750;
-}
 .pl-summary {
-  display: flex;
-  align-items: baseline;
-  gap: 9px;
-  margin-top: 6px;
-  color: rgb(255 255 255 / 74%);
-  font-family: var(--font-sans);
-  font-size: clamp(12px, 0.94vw, 13px);
-  font-weight: 500;
-  letter-spacing: normal;
-  line-height: 1.5;
   white-space: nowrap;
 }
 .pl-summary [data-pl-desc] {

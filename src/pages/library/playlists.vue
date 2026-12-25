@@ -7,6 +7,7 @@ import {
   useTemplateRef,
   watch,
 } from 'vue'
+import { useElementSize } from '@vueuse/core'
 import LibraryTabs from '@/components/player/LibraryTabs.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseChoiceMenu from '@/components/ui/BaseChoiceMenu.vue'
@@ -49,6 +50,10 @@ const {
 const searchInput = useTemplateRef<HTMLInputElement>('searchInput')
 const list = useTemplateRef<HTMLElement>('list')
 const platformHeading = useTemplateRef<HTMLElement>('platformHeading')
+const { width: toolbarWidth } = useElementSize(platformHeading)
+const compactPlatforms = computed(
+  () => toolbarWidth.value > 0 && toolbarWidth.value < 620
+)
 const filterContext = computed(() => [
   platform.value,
   query.value.trim(),
@@ -90,6 +95,27 @@ const emptyMessage = computed(() =>
       : '此平台暂无歌单'
 )
 
+// 右栏展开或收起时，键盘焦点跟随平台选择器，搜索框和其他控件不受影响。
+watch(compactPlatforms, async () => {
+  const focused = document.activeElement
+  const menuId = platformHeading.value
+    ?.querySelector('.playlist-platform [aria-expanded="true"]')
+    ?.getAttribute('aria-controls')
+  if (
+    !focused?.closest('.playlist-platform') &&
+    !(menuId && document.getElementById(menuId)?.contains(focused))
+  )
+    return
+  await nextTick()
+  if (document.activeElement === document.body) {
+    platformHeading.value
+      ?.querySelector<HTMLElement>(
+        '.playlist-platform [aria-pressed="true"], .playlist-platform .choice-trigger'
+      )
+      ?.focus({ preventScroll: true })
+  }
+})
+
 // 平台下线或关键词搜索关闭时，把已聚焦的控件交给可用的平台或标题。
 watch([onlineCatalogPlatforms, canSearch], async ([options, searchable]) => {
   const focused = document.activeElement
@@ -107,7 +133,7 @@ watch([onlineCatalogPlatforms, canSearch], async ([options, searchable]) => {
     return
   const next =
     platformHeading.value?.querySelector<HTMLElement>(
-      '[aria-pressed="true"]'
+      '.playlist-platform [aria-pressed="true"], .playlist-platform .choice-trigger'
     ) ?? platformHeading.value?.querySelector<HTMLElement>('h2')
   if (next?.getClientRects().length) next.focus({ preventScroll: true })
 })
@@ -207,176 +233,180 @@ function enableEnteringResults(element: Element): void {
       <!-- 音乐库分类：与其他曲库页共用选中胶囊和路由。 -->
       <LibraryTabs flush />
 
-      <!-- 歌单页头：标题和平台切换定义当前浏览范围。 -->
+      <!-- 标题只供读屏和平台下线后的焦点恢复，页面分类已经标明当前位置。 -->
       <div
         ref="platformHeading"
-        class="playlist-heading flex flex-none flex-wrap items-center justify-between gap-x-4 gap-y-2"
+        class="playlist-toolbar flex flex-none flex-wrap items-center gap-2"
+        role="group"
+        aria-label="歌单查询条件"
       >
-        <h2 tabindex="-1">{{ searchMode ? '歌单搜索' : '发现歌单' }}</h2>
+        <h2
+          class="sr-only"
+          tabindex="-1"
+        >
+          {{ searchMode ? '歌单搜索' : '发现歌单' }}
+        </h2>
         <!-- 平台选择沿用双材质分段控件。 -->
+        <BaseChoiceMenu
+          v-if="platform && compactPlatforms"
+          class="playlist-platform"
+          variant="field"
+          align="start"
+          label="歌单平台"
+          :value="platform"
+          :options="platformOptions"
+          :motion="state.settings.motion"
+          @select="setPlatform"
+        />
         <SlidingTabs
-          v-if="platform"
+          v-else-if="platform"
+          arrow-navigation
           :model-value="platform"
           :options="platformOptions"
           kind="segment"
-          class="sort-seg inline-flex w-fit max-w-full flex-wrap gap-[3px] rounded-full p-[3px]"
+          class="playlist-platform set-seg mr-auto inline-flex max-w-full flex-wrap"
           role="group"
           aria-label="歌单平台"
           @update:model-value="setPlatform"
         />
-      </div>
 
-      <!-- 查询栏：关键词搜索独立于平台热门目录的分类和排序。 -->
-      <div
-        v-if="platform"
-        class="playlist-toolbar flex flex-none flex-wrap items-end gap-x-3 gap-y-2"
-        role="group"
-        aria-label="歌单查询条件"
-      >
-        <div class="min-w-0 flex-1 basis-56">
-          <label
-            class="playlist-field-label"
-            for="playlist-query"
-            >{{ canSearch ? '关键词' : '当前平台暂不支持关键词搜索' }}</label
-          >
-          <!-- 歌单搜索和清除入口保持同一行。 -->
-          <div
-            class="playlist-search flex min-h-9 min-w-0 items-center gap-2 rounded-[9px] px-2.5"
-            role="search"
-          >
-            <svg
-              class="size-4 shrink-0 text-white/50"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-              aria-hidden="true"
-            >
-              <circle
-                cx="11"
-                cy="11"
-                r="6.5"
-              />
-              <path
-                d="m16 16 4 4"
-                stroke-linecap="round"
-              />
-            </svg>
-            <input
-              id="playlist-query"
-              ref="searchInput"
-              v-model="query"
-              class="min-w-0 flex-1 bg-transparent text-white outline-none placeholder:text-white/45"
-              type="search"
-              autocomplete="off"
-              maxlength="100"
-              :disabled="!canSearch"
-              placeholder="搜索平台公开歌单"
-              aria-label="筛选歌单"
-              @keydown.esc="handleSearchEscape"
-            />
-            <!-- 清除关键词后回到当前平台的热门歌单。 -->
-            <BaseButton
-              v-if="query && canSearch"
-              class="playlist-clear grid size-6 shrink-0 place-items-center rounded-full"
-              aria-label="清除歌单搜索"
-              @click="clearQuery"
+        <template v-if="platform">
+          <div class="playlist-query min-w-0">
+            <!-- 歌单搜索和清除入口保持同一行。 -->
+            <div
+              class="playlist-search flex min-h-9 min-w-0 items-center gap-2 rounded-[9px] px-2.5"
+              role="search"
             >
               <svg
-                viewBox="0 0 16 16"
+                class="size-4 shrink-0 text-white/50"
+                viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
-                stroke-width="1.5"
+                stroke-width="1.8"
                 aria-hidden="true"
               >
+                <circle
+                  cx="11"
+                  cy="11"
+                  r="6.5"
+                />
                 <path
-                  d="m4 4 8 8M12 4l-8 8"
+                  d="m16 16 4 4"
                   stroke-linecap="round"
                 />
               </svg>
-            </BaseButton>
+              <input
+                id="playlist-query"
+                ref="searchInput"
+                v-model="query"
+                class="min-w-0 flex-1 bg-transparent text-white outline-none placeholder:text-white/45"
+                type="search"
+                autocomplete="off"
+                maxlength="100"
+                :disabled="!canSearch"
+                :placeholder="canSearch ? '搜索公开歌单' : '此平台不支持搜索'"
+                aria-label="筛选歌单"
+                @keydown.esc="handleSearchEscape"
+              />
+              <!-- 清除关键词后回到当前平台的热门歌单。 -->
+              <BaseButton
+                v-if="query && canSearch"
+                class="playlist-clear grid size-6 shrink-0 place-items-center rounded-full"
+                aria-label="清除歌单搜索"
+                @click="clearQuery"
+              >
+                <svg
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="m4 4 8 8M12 4l-8 8"
+                    stroke-linecap="round"
+                  />
+                </svg>
+              </BaseButton>
+            </div>
           </div>
-        </div>
 
-        <!-- 分类和排序使用服务端公布的真实可选值。 -->
-        <div v-if="categoryOptions.length > 1">
-          <span
-            class="playlist-field-label"
-            aria-hidden="true"
-            >分类</span
+          <!-- 分类和排序使用服务端公布的真实可选值。 -->
+          <div
+            v-if="categoryOptions.length > 1"
+            class="playlist-option min-w-0"
           >
-          <BaseChoiceMenu
-            variant="field"
-            label="歌单分类"
-            :value="category"
-            :options="categoryOptions"
-            :display-value="searchMode ? '全部分类' : undefined"
-            :enabled="!searchMode"
-            :motion="state.settings.motion"
-            @select="setCategory"
-          />
-        </div>
-        <div v-if="orderOptions.length > 1 || filterPhase === 'loading'">
-          <span
-            class="playlist-field-label"
-            aria-hidden="true"
-            >排序</span
-          >
-          <BaseChoiceMenu
-            variant="field"
-            label="歌单排序"
-            :value="order"
-            :options="orderOptions"
-            :display-value="
-              searchMode
-                ? '平台搜索顺序'
-                : categoryOrderLocked
-                  ? '分类默认顺序'
-                  : undefined
-            "
-            :enabled="
-              orderOptions.length > 1 && !searchMode && !categoryOrderLocked
-            "
-            :motion="state.settings.motion"
-            @select="setOrder"
-          />
-        </div>
-        <!-- 重置回当前平台的默认热门列表。 -->
-        <BaseButton
-          class="playlist-reset flex min-h-9 items-center gap-1.5 rounded-[9px] px-2.5 text-xs font-semibold disabled:opacity-40"
-          :disabled="!hasActiveFilters"
-          aria-label="重置筛选"
-          @click="clearFilters"
-        >
-          <svg
-            class="size-3.5"
-            viewBox="0 0 16 16"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.4"
-            aria-hidden="true"
-          >
-            <path
-              d="M3 4v4h4M3.3 7.8a4.7 4.7 0 1 1 .9 3.2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
+            <BaseChoiceMenu
+              variant="field"
+              label="歌单分类"
+              :value="category"
+              :options="categoryOptions"
+              :display-value="searchMode ? '全部分类' : undefined"
+              :enabled="!searchMode"
+              :motion="state.settings.motion"
+              @select="setCategory"
             />
-          </svg>
-          重置
-        </BaseButton>
-        <!-- 筛选项读取失败时可单独重试，当前结果仍可浏览。 -->
-        <BaseButton
-          v-if="filterPhase === 'failed'"
-          class="playlist-action imp-pick min-h-9 rounded-[9px] px-3 text-xs"
-          @click="retryFilters"
-          >重试筛选项</BaseButton
-        >
+          </div>
+          <div
+            v-if="orderOptions.length > 1 || filterPhase === 'loading'"
+            class="playlist-option min-w-0"
+          >
+            <BaseChoiceMenu
+              variant="field"
+              label="歌单排序"
+              :value="order"
+              :options="orderOptions"
+              :display-value="
+                searchMode
+                  ? '平台搜索顺序'
+                  : categoryOrderLocked
+                    ? '分类默认顺序'
+                    : undefined
+              "
+              :enabled="
+                orderOptions.length > 1 && !searchMode && !categoryOrderLocked
+              "
+              :motion="state.settings.motion"
+              @select="setOrder"
+            />
+          </div>
+          <!-- 重置回当前平台的默认热门列表。 -->
+          <BaseButton
+            class="playlist-reset grid size-9 shrink-0 place-items-center rounded-full disabled:opacity-40"
+            title="重置筛选"
+            :disabled="!hasActiveFilters"
+            aria-label="重置筛选"
+            @click="clearFilters"
+          >
+            <svg
+              class="size-3.5"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.4"
+              aria-hidden="true"
+            >
+              <path
+                d="M3 4v4h4M3.3 7.8a4.7 4.7 0 1 1 .9 3.2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </BaseButton>
+          <!-- 筛选项读取失败时可单独重试，当前结果仍可浏览。 -->
+          <BaseButton
+            v-if="filterPhase === 'failed'"
+            class="playlist-action imp-pick min-h-9 rounded-[9px] px-3 text-xs"
+            @click="retryFilters"
+            >重试筛选项</BaseButton
+          >
+        </template>
       </div>
 
       <!-- 歌单结果占用剩余高度，筛选、状态与分页仍可操作。 -->
       <div
         ref="list"
-        class="panel-scroll min-h-0 flex-1 overflow-y-auto"
+        class="panel-scroll library-scroll min-h-0 flex-1 overflow-y-auto"
         role="region"
         aria-label="歌单列表"
         :aria-busy="loading"
@@ -498,44 +528,62 @@ function enableEnteringResults(element: Element): void {
 </template>
 
 <style scoped>
-.playlist-heading {
-  margin-block: 17px 11px;
-}
-.playlist-heading h2 {
-  margin: 0;
-  font-size: 25px;
-  font-weight: 800;
-  letter-spacing: -0.035em;
-  line-height: 1.25;
+[data-panel='playlists'] {
+  container-type: inline-size;
 }
 .playlist-toolbar {
-  margin-bottom: 14px;
-  padding: 10px 12px 11px;
-  border: 1px solid rgb(255 255 255 / 10%);
-  border-radius: 15px;
-  background: rgb(255 255 255 / 4%);
+  margin-block: 12px 14px;
 }
-.liquid-win .playlist-toolbar {
-  border-color: rgb(255 255 255 / 23%);
-  background: linear-gradient(
-    155deg,
-    rgb(255 255 255 / 13%),
-    rgb(255 255 255 / 4%)
-  );
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 22%);
+.playlist-query {
+  flex: 0 1 clamp(168px, 24cqi, 300px);
 }
-.playlist-field-label {
-  display: block;
-  margin-bottom: 4px;
-  padding-inline: 2px;
-  color: rgb(255 255 255 / 70%);
-  font-size: 11px;
-  font-weight: 650;
-  line-height: 16px;
+.playlist-option {
+  max-width: min(140px, 24cqi);
+}
+.playlist-option :deep(.choice-trigger) {
+  width: 100%;
+  min-width: min(96px, 100%);
+}
+@container (max-width: 760px) {
+  .playlist-toolbar {
+    column-gap: 6px;
+  }
+  .playlist-query {
+    flex: 1 1 120px;
+  }
+}
+@container (max-width: 619px) {
+  .playlist-toolbar {
+    column-gap: 5px;
+  }
+  .playlist-platform :deep(.choice-trigger),
+  .playlist-option :deep(.choice-trigger) {
+    min-width: 0;
+    gap: 4px;
+    padding-inline: 8px;
+  }
+  .playlist-option {
+    max-width: 20cqi;
+  }
+  .playlist-query {
+    flex-basis: 112px;
+  }
+  .playlist-reset {
+    width: 30px;
+  }
 }
 .playlist-search {
   border: 1px solid rgb(255 255 255 / 14%);
-  background: rgb(0 0 0 / 20%);
+  background: rgb(0 0 0 / 15%);
+}
+.liquid-win .playlist-search {
+  background: linear-gradient(
+    155deg,
+    rgb(255 255 255 / 10%),
+    rgb(255 255 255 / 4%)
+  );
+  border-color: rgb(255 255 255 / 22%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 18%);
 }
 .playlist-search input {
   font-size: 12px;
@@ -545,7 +593,7 @@ function enableEnteringResults(element: Element): void {
   appearance: none;
 }
 .playlist-search:has(input:focus-visible),
-.sort-seg :deep(button:focus-visible),
+.set-seg :deep(button:focus-visible),
 .playlist-clear:focus-visible,
 .playlist-reset:focus-visible,
 .playlist-action:focus-visible {

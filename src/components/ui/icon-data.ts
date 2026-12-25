@@ -14,6 +14,10 @@ import folderOpen from '@iconify-icons/lucide/folder-open'
 import gripVertical from '@iconify-icons/lucide/grip-vertical'
 import heart from '@iconify-icons/lucide/heart'
 import house from '@iconify-icons/lucide/house'
+import keyboard from '@iconify-icons/lucide/keyboard'
+import info from '@iconify-icons/lucide/info'
+import palette from '@iconify-icons/lucide/palette'
+import rotateCcw from '@iconify-icons/lucide/rotate-ccw'
 import link from '@iconify-icons/lucide/link'
 import list from '@iconify-icons/lucide/list'
 import listChecks from '@iconify-icons/lucide/list-checks'
@@ -61,6 +65,10 @@ export const uiIcons = {
   'grip-vertical': gripVertical,
   heart,
   house,
+  keyboard,
+  info,
+  palette,
+  'rotate-ccw': rotateCcw,
   link,
   'list-checks': listChecks,
   'list-plus': listPlus,

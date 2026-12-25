@@ -103,7 +103,7 @@ const sleepClock = new Intl.DateTimeFormat('zh-CN', {
 })
 const sleepDescription = computed(() =>
   state.sleepDeadline === null
-    ? '应用所选时间后开始计时，到期暂停歌曲。'
+    ? '应用后开始计时，到时暂停播放。'
     : `预计 ${sleepClock.format(state.sleepDeadline)} 暂停歌曲。`
 )
 
@@ -184,15 +184,14 @@ function pickBannerCharacter(value: string): void {
   >
     <!-- 设置分组：保留原稿控件，按左侧分类展示。 -->
     <template v-if="section === 'general'">
-      <section aria-label="窗口与播放">
-        <div
-          class="set-card rounded-[16px] border border-transparent p-[4px_14px]"
-        >
+      <section>
+        <h3 class="pg-secttl">窗口与定时</h3>
+        <div class="set-card rounded-2xl px-4 py-1">
           <div class="set-row flex items-center gap-[14px] p-[12px_0]">
             <div class="set-txt min-w-0 flex-1">
               <b>关闭时收起到系统托盘</b>
               <span id="close-to-tray-help"
-                >开启后，关闭窗口仍会继续播放。关掉此选项，关闭窗口时将退出播放器。</span
+                >开启后，关闭窗口时继续播放。关闭此选项后，关窗即退出。</span
               >
             </div>
             <!-- 设置开关：只修改草稿，应用或保存后生效。 -->
@@ -207,7 +206,29 @@ function pickBannerCharacter(value: string): void {
               ><i></i
             ></BaseButton>
           </div>
-
+          <div
+            class="set-row flex flex-wrap items-center gap-x-[14px] gap-y-2 p-[12px_0]"
+          >
+            <div class="set-txt min-w-0 flex-1 basis-40">
+              <b>睡眠定时器</b
+              ><span data-sleep-timer-status>{{ sleepDescription }}</span>
+            </div>
+            <!-- 页面分类与排序组件：复用公共标签条和原稿滑动胶囊。 -->
+            <PlayerTabs
+              kind="segment"
+              class="set-seg flex flex-none flex-wrap justify-end gap-[4px]"
+              setting-key="sleep"
+              role="group"
+              aria-label="睡眠定时器"
+              hook="data-set-seg"
+              :options="sleepTimerOptions"
+            />
+          </div>
+        </div>
+      </section>
+      <section>
+        <h3 class="pg-secttl">本地播放</h3>
+        <div class="set-card rounded-2xl px-4 py-1">
           <div class="set-row flex items-center gap-[14px] p-[12px_0]">
             <div class="set-txt min-w-[0] flex-1">
               <b>无缝播放</b>
@@ -296,23 +317,9 @@ function pickBannerCharacter(value: string): void {
               ><i></i
             ></BaseButton>
           </div>
-
-          <div class="set-row flex items-center gap-[14px] p-[12px_0]">
-            <div class="set-txt min-w-[0] flex-1">
-              <b>睡眠定时器</b
-              ><span data-sleep-timer-status>{{ sleepDescription }}</span>
-            </div>
-            <!-- 页面分类与排序组件：复用公共标签条和原稿滑动胶囊。 -->
-            <PlayerTabs
-              kind="segment"
-              class="set-seg flex flex-none flex-wrap justify-end gap-[4px]"
-              setting-key="sleep"
-              hook="data-set-seg"
-              :options="sleepTimerOptions"
-            />
-          </div>
-        </div></section
-    ></template>
+        </div>
+      </section>
+    </template>
     <!-- 设置分组：保留原稿控件，按左侧分类展示。 -->
     <template v-if="section === 'audio'"
       ><section>
@@ -650,36 +657,36 @@ function pickBannerCharacter(value: string): void {
     <!-- 设置分组：保留原稿控件，按左侧分类展示。 -->
     <template v-if="section === 'desktop'"
       ><section>
-        <!-- 按原生小窗的收起状态预览，不接管真实灵动岛的拖动和播放操作。 -->
-        <div
-          class="island-preview mx-auto mb-4 flex items-center gap-[9px] rounded-full px-2 text-[12.5px] font-bold text-white"
-          role="img"
-          :aria-label="'桌面灵动岛预览，' + track.title"
-        >
-          <IslandCover
-            :src="track.cover"
-            :motion="settings.motion"
-          />
-          <span
-            class="min-w-0 flex-1 truncate"
-            :title="track.title"
-            >{{ track.title }}</span
-          >
-          <span
-            class="cap-eq flex h-3 flex-none items-end gap-[2.5px]"
-            aria-hidden="true"
-          >
-            <i /><i /><i />
-          </span>
-          <span
-            class="grid size-6 shrink-0 place-items-center text-[11px] opacity-70"
-            aria-hidden="true"
-            >▸</span
-          >
-        </div>
-        <div
-          class="set-card rounded-[16px] border border-transparent p-[4px_14px]"
-        >
+        <div class="set-card rounded-2xl px-4 py-1">
+          <div class="island-scene">
+            <!-- 按原生小窗的收起状态预览，不接管真实灵动岛的拖动和播放操作。 -->
+            <div
+              class="island-preview mx-auto flex items-center gap-[9px] rounded-full px-2 text-[12.5px] font-bold text-white"
+              role="img"
+              :aria-label="'桌面灵动岛预览，' + track.title"
+            >
+              <IslandCover
+                :src="track.cover"
+                :motion="settings.motion"
+              />
+              <span
+                class="min-w-0 flex-1 truncate"
+                :title="track.title"
+                >{{ track.title }}</span
+              >
+              <span
+                class="cap-eq flex h-3 flex-none items-end gap-[2.5px]"
+                aria-hidden="true"
+              >
+                <i /><i /><i />
+              </span>
+              <span
+                class="grid size-6 shrink-0 place-items-center text-[11px] opacity-70"
+                aria-hidden="true"
+                >▸</span
+              >
+            </div>
+          </div>
           <!-- 桌面灵动岛及其拖动吸附设置。 -->
           <div class="set-row flex items-center gap-[14px] p-[12px_0]">
             <div class="set-txt min-w-0 flex-1">
@@ -711,6 +718,10 @@ function pickBannerCharacter(value: string): void {
               ><i
             /></BaseButton>
           </div>
+        </div>
+      </section>
+      <section>
+        <div class="set-card rounded-2xl px-4 py-1">
           <div class="set-row flex items-center gap-[14px] p-[12px_0]">
             <div class="set-txt min-w-[0] flex-1">
               <b>桌面歌词</b><span>在桌面置顶显示歌词，可拖动调整位置</span>
@@ -744,6 +755,10 @@ function pickBannerCharacter(value: string): void {
               ><i></i
             ></BaseButton>
           </div>
+        </div>
+      </section>
+      <section>
+        <div class="set-card rounded-2xl px-4 py-1">
           <div class="set-row flex items-center gap-[14px] p-[12px_0]">
             <div class="set-txt min-w-[0] flex-1">
               <b>托盘迷你播放器</b
@@ -1084,9 +1099,15 @@ function pickBannerCharacter(value: string): void {
 }
 @container (max-width: 550px) {
   .theme-choice {
-    flex-wrap: wrap;
+    padding: 10px;
     gap: 8px;
   }
+  .theme-preview {
+    width: 62px;
+    height: 42px;
+  }
+}
+@container (max-width: 420px) {
   .theme-preview {
     display: none;
   }
@@ -1116,7 +1137,7 @@ function pickBannerCharacter(value: string): void {
   display: grid;
   place-items: center;
   width: 100%;
-  height: clamp(88px, 15vh, 144px);
+  height: clamp(80px, 13vh, 122px);
   border-radius: 14px;
   border: 1px solid rgb(255 255 255 / 20%);
   background: rgb(255 255 255 / 5%) url('@/pages/settings/dusk.jpg') left 79% /
@@ -1133,10 +1154,10 @@ function pickBannerCharacter(value: string): void {
   grid-area: 1/1;
   width: 62%;
   height: 72%;
-  border-radius: 15%;
+  border-radius: 13px;
 }
 .material-art::before {
-  background: rgb(24 24 32 / 36%);
+  background: rgb(26 25 32 / 56%);
   backdrop-filter: blur(9px);
   box-shadow:
     inset 0 0 0 1px rgb(255 255 255 / 22%),
@@ -1211,6 +1232,15 @@ function pickBannerCharacter(value: string): void {
   transform: translateY(-1px) rotate(45deg);
 }
 /* 对齐桌面灵动岛的收起尺寸及两种玻璃材质。 */
+.island-scene {
+  margin: 10px 0 4px;
+  padding: 22px 12px;
+  border-radius: 11px;
+  background:
+    radial-gradient(ellipse at 35% 0%, #baadff3b, transparent 72%),
+    linear-gradient(130deg, #6290f320, #e589ae24);
+  box-shadow: inset 0 0 0 1px #ffffff0c;
+}
 .island-preview {
   width: min(320px, 100%);
   height: 40px;

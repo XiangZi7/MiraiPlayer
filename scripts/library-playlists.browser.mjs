@@ -496,6 +496,7 @@ function installReplayGainProbe() {
 function installLocalAudioIpc(format = 'wav', transition = false, mode = 'local') {
   const track = { id: 'a'.repeat(32), title: '本机测试 ' + format.toUpperCase(), artist: null, album: null, fileName: 'test.' + format,
     format, bytes: 480044, available: true, status: null }
+  if (mode === 'local-collection') Object.assign(track, { artist: '陆夏', album: '风的晴天' })
   const current = () => ({ ...track, available: !sessionStorage.getItem('test-local-moved'),
     fileName: sessionStorage.getItem('test-local-relocated') ? 'relocated.wav' : track.fileName })
   // 用本机色块模拟原生返回的离线封面，无需访问任何平台图片服务器。
@@ -976,7 +977,7 @@ async function open(width, height, theme, profiles, imports = [playlist('kuwo', 
     source: source + (native.startsWith('local-replaygain')
       ? `\n(${installLocalAudioIpc})('flac');\n(${installReplayGainProbe})()`
       : native === 'local-transition' ? `\n(${installLocalAudioIpc})('wav', true);\n(${installLocalTransitionProbe})()`
-        : native.startsWith('download-') ? `\n(${installLocalAudioIpc})('wav', false, ${JSON.stringify(native)})`
+        : (native.startsWith('download-') || native === 'local-collection') ? `\n(${installLocalAudioIpc})('wav', false, ${JSON.stringify(native)})`
         : native === 'catalog-accounts' || native === 'account-menu'
           ? `\n(${installCatalogAccountIpc})(${JSON.stringify(testQrCode)}, ${native === 'account-menu'})`
           : native === 'playback' ? `\n(${installPlaybackIpc})()`
@@ -1220,6 +1221,35 @@ async function checkSidebar(view) {
   assert.equal(requests.some(request => request.api === 'podcasts'), false)
 }
 
+// 在同一个隔离浏览器中复查本机详情播放和搜索栏窄窗切换。
+async function checkPageControls() {
+  const view = await open(1280, 780, 'frosted', {}, [], 'local-collection')
+  await view.wait('本机曲库核验完成', '!!window.localAudioIpc && window.localAudioIpc.localReads === 1')
+  await view.evaluate("location.hash = '/upload'")
+  await view.click(select('[data-native-local-pick]'))
+  await view.wait('已导入本机音频', '!!(' + control('播放《本机测试 WAV》') + ')')
+  for (const page of ['artists', 'albums']) {
+    await view.evaluate('location.hash = ' + JSON.stringify('/' + page))
+    await view.click(select('[data-position="0"]'))
+    const play = select('main .pl-head .banner-play')
+    await view.wait('详情有歌曲时允许播放全部', `!!${play} && !${play}.disabled && document.querySelectorAll('main .track-table-row').length === 1`)
+    await view.click(play)
+    await view.wait('本机曲目可解码播放', "document.querySelector('audio[src]')?.currentTime > 0.05 && !document.querySelector('audio[src]').paused")
+    await view.click(select('.win-bottom [data-play]'))
+    await view.wait('暂停后切换到下一处入口', "document.querySelector('audio')?.paused")
+  }
+  await view.evaluate("location.hash = '/search'")
+  for (const width of [1360, 900, 620, 410]) {
+    await view.resize(width, 720)
+    await view.wait('平台与类型一行内可见 ' + width, `(() => {
+      const el = document.querySelector('[data-search-toolbar]')
+      return el && el.clientHeight <= 40 && el.scrollWidth <= el.clientWidth + 1 &&
+        document.querySelectorAll('form[role=search]').length === 1 && !!document.querySelector('[data-top-search][data-search-input]')
+    })()`)
+  }
+  console.log('本机详情播放、单行搜索与窄窗检查通过')
+}
+
 // 用同一导入曲库验证随机重温的表头、空态、播放菜单以及真实队列排序。
 async function checkSongTables() {
   const smart = '[data-panel="smart"] .smart-card'
@@ -1320,11 +1350,8 @@ async function checkSongTables() {
   await empty.navigate('/recent')
   await empty.wait('最近播放保留空态', `${select('[data-panel="recent"].active [data-empty-state]')}?.textContent.includes('还没有播放记录')`)
   await empty.navigate('/smart')
-  await empty.click(smartToggle)
-  await empty.wait('无曲库时随机重温展开显示空态', `${select(smart + ' [data-empty-state]')}?.textContent.includes('暂无可推荐的曲目') && ${smartPlay}?.disabled`)
+  await empty.wait('无可用歌曲时直接展示导入入口', `${select(smart + ' [data-empty-state]')}?.textContent.includes('暂无可推荐的曲目') && ${smartPlay}?.disabled && !!${select(smart + ' .empty-action')} && !${smartToggle}`)
   assert.equal(await empty.evaluate(`${smartRows}.length`), 0)
-  await empty.click(smartToggle)
-  await empty.wait('收起后折叠随机重温内容', `${smartToggle}.getAttribute('aria-expanded') === 'false' && !${select(smart + ' [data-empty-state]')}`)
 
   const library = playlist('netease', '72120', '统一列表夹具')
   library.tracks = Array.from({ length: 10 }, (_, index) => ({
@@ -1334,6 +1361,7 @@ async function checkSongTables() {
   library.total = library.tracks.length
   const frosted = await open(440, 620, 'frosted', {}, [library])
   await frosted.navigate('/smart')
+  await frosted.wait('默认预览前四首', `${smartRows}.length === 4 && ${smartToggle}.getAttribute('aria-expanded') === 'false'`)
   await frosted.click(smartToggle)
   await frosted.wait('毛玻璃窄窗显示标准曲目行', `${smartRows}.length === 8`)
   await checkRowSurface(frosted)
@@ -1362,6 +1390,43 @@ async function checkSongTables() {
   await member.wait('随机重温标准菜单提供下一首播放', `${menuNext}?.textContent.trim() === '下一首播放'`)
   await member.click(menuNext)
   await member.wait('从随机重温菜单调整真实队列顺序', queueMatches([selectedIds[0], selectedIds[2], selectedIds[1], ...selectedIds.slice(3)]))
+  // 常规高度下副标题与歌名同排，强制缩短视口后再验证滚动槽与末行可达性。
+  for (const view of [frosted, member]) {
+    await view.evaluate(`(async () => {
+      const { usePlayerStore } = await import('/src/stores/player.ts')
+      const { tracks, state } = usePlayerStore()
+      tracks.forEach(track => { track.subtitle = '现场版' })
+      state.recent = Array.from({ length: 10 }, (_, index) => 9 - index)
+    })()`)
+    await view.navigate('/recent')
+    await view.wait('最近播放的稳定滚动槽与时长列对齐', `(() => {
+      const panel = document.querySelector('[data-panel="recent"].active')
+      const list = panel?.querySelector('[data-vue-tracklist]')
+      if (!list || list.clientHeight <= 0 || list.scrollHeight > list.clientHeight + 1) return false
+      const header = panel.querySelector('.table-head')
+      const time = list.querySelector('.dur')
+      const title = list.querySelector('.track-row-play b')
+      const sub = list.querySelector('.track-subtitle')
+      return sub && title && sub.getBoundingClientRect().top < title.getBoundingClientRect().bottom &&
+        panel.querySelector('[data-clear-recent]')?.textContent.trim() === '清空历史' &&
+        list.querySelector('.num')?.textContent === '01' &&
+        getComputedStyle(list, '::-webkit-scrollbar').width === '6px' &&
+        getComputedStyle(list, '::-webkit-scrollbar-button').display === 'none' &&
+        Math.abs(header.lastElementChild.getBoundingClientRect().right - time.getBoundingClientRect().right) < 1
+    })()`)
+    assert.ok(await view.evaluate(`(() => {
+      const list = document.querySelector('[data-panel="recent"] [data-vue-tracklist]')
+      list.style.maxHeight = '140px'
+      list.scrollTop = list.scrollHeight
+      if (!list.scrollTop) return false
+      const last = list.querySelector('.track-table-row:last-child [aria-haspopup="menu"]')
+      const bounds = list.getBoundingClientRect()
+      const button = last.getBoundingClientRect()
+      const reachable = button.bottom <= bounds.bottom + 1 && button.right <= bounds.left + list.clientWidth + 1
+      list.style.maxHeight = ''
+      return reachable
+    })()`))
+  }
   console.log('通过双材质侧栏与旧地址回退、最近播放、随机重温、曲目菜单及键盘焦点回归')
 }
 
@@ -1396,7 +1461,11 @@ try {
     }
   })
 
-  if (process.argv.includes('--tooltip-only')) await checkTooltips()
+  if (process.argv.includes('--ui-review-only')) {
+    await checkPageControls()
+    await checkSongTables()
+    await checkPlatformConnections()
+  } else if (process.argv.includes('--tooltip-only')) await checkTooltips()
   else if (process.argv.includes('--platform-connect-only')) await checkPlatformConnections()
   else if (process.argv.includes('--profile-import-only')) await checkProfileImport()
   else if (process.argv.includes('--playlist-removal-only')) await checkPlaylistRemoval()
@@ -2698,11 +2767,11 @@ async function checkPlatformConnections() {
       assert.equal(await page.evaluate(platformAccountCount), '1/3')
       const artworkReady = `${platformCards}.every(card => {
         const logo = card.querySelector('.plat-logo')
-        const dots = card.querySelector('.platform-halftone')
+        const surface = getComputedStyle(card)
         const hasArtwork = logo?.matches('svg') || (logo?.matches('img') && logo.naturalWidth > 0 && logo.src.endsWith('/' + card.dataset.platCard + '.png'))
-        return hasArtwork && dots && getComputedStyle(dots).backgroundImage.startsWith('radial-gradient(')
+        return hasArtwork && card.classList.contains('import-surface') && !!card.querySelector('.platform-caption') && (surface.backgroundColor !== 'rgba(0, 0, 0, 0)' || surface.backgroundImage !== 'none')
       })`
-      await page.wait('七张卡片都有对应图标和点阵底纹 ' + theme, artworkReady)
+      await page.wait('平台图标、状态和共享玻璃衬底完整 ' + theme, artworkReady)
       const layout = `(() => {
         const cards = ${platformCards}
         const boxes = cards.map(card => card.getBoundingClientRect())
@@ -2737,15 +2806,15 @@ async function checkPlatformConnections() {
 
       for (const platform of publicMusicPlatforms) {
         await page.click(select(`[data-platform-search="${platform}"]`))
-        const pressed = select(`[data-panel="search"] [data-search-source="${platform}"][aria-pressed="true"]`)
+        const pressed = select(`[data-panel="search"] [data-active-source="${platform}"]`)
         await page.wait('公开曲库卡片打开对应歌曲搜索 ' + platform,
           `location.hash === '#/search?platform=${platform}&kind=tracks' && !!${pressed}`)
         if (identifierLabels[platform]) {
-          const input = select(`[data-panel="search"] input[aria-label="${identifierLabels[platform]}"]`)
+          const input = select(`input[data-search-input][aria-label="${identifierLabels[platform]}"]`)
           await page.wait('编号或链接搜索输入与平台一致 ' + platform, `!!${input}`)
         }
         if (theme === 'frosted') {
-          const input = select('[data-panel="search"] [data-search-input]')
+          const input = select('[data-top-search][data-search-input]')
           const { query } = publicPlatformQueries[platform]
           await page.evaluate(`{
             const input = ${input}; input.focus(); input.value = ${JSON.stringify(query)};
@@ -3029,7 +3098,7 @@ async function checkAccountAvailability() {
     await page.key('Enter')
     await page.wait('公开曲库入口从键盘直达当前平台 ' + platform,
       `location.hash === '#/search?platform=${platform}&kind=tracks' && !${platformConnectionDialog} &&
-      !!${select(`[data-panel="search"] [data-search-source="${platform}"][aria-pressed="true"]`)}`)
+      !!${select(`[data-panel="search"] [data-active-source="${platform}"]`)}`)
     await page.navigate('/connect')
   }
   // 打开资料与歌单扫码，不应自动退到未配置的桌面播放与收藏登录。
@@ -3363,6 +3432,11 @@ async function checkLibraryPlaylists() {
   await guest.click(more)
   await guest.wait('进入音乐库歌单页', `location.hash.startsWith("#/playlists") && ${hasPlaylist('netease')}`)
   await guest.wait('网易云提供分类条件', `${categoryTrigger}?.disabled === false && !${orderTrigger}`)
+  await guest.wait('常规宽度下歌单筛选保持一行，重复页标题仅供读屏', `(() => {
+    const toolbar = document.querySelector('[data-panel="playlists"] .playlist-toolbar')
+    return toolbar?.clientHeight <= 40 && toolbar.scrollWidth <= toolbar.clientWidth &&
+      toolbar.querySelector('h2')?.offsetHeight <= 1 && !!toolbar.querySelector('#playlist-query')
+  })()`)
   await guest.wait('完整页码在列表和播放栏之间居中', playlistPagerCentered)
   assert.equal(await guest.evaluate(noOverflow), true)
   await guest.screenshot('frosted')
@@ -3389,6 +3463,28 @@ async function checkLibraryPlaylists() {
   assert.equal(requests.some(request => request.api === 'users'), false)
   await guest.wait('酷我分类和排序均可用', `${categoryTrigger}?.disabled === false && ${orderTrigger}?.disabled === false`)
   await guest.screenshot('kuwo-frosted')
+  // 右侧栏占用空间时只折叠平台入口，分类、搜索、排序和重置保持同一排。
+  const asideToggle = select('[data-np-toggle]')
+  const platformMenu = select('[data-panel="playlists"] .playlist-platform .choice-trigger')
+  await guest.resize(1024, 690)
+  await guest.click(asideToggle)
+  await guest.wait('右侧栏展开后两行工具各自不换行', `(() => {
+    const panel = document.querySelector('[data-panel="playlists"]')
+    const filters = panel.querySelector('.playlist-toolbar')
+    return ${platformMenu}?.textContent.includes('酷我音乐') &&
+      filters.clientHeight <= 40 && filters.scrollWidth <= filters.clientWidth &&
+      panel.querySelector('.pg-tabs').clientHeight < 50 && !${orderTrigger}.disabled
+  })()`)
+  await guest.click(platformMenu)
+  await guest.wait('紧凑入口勾选当前平台', `${option('kuwo')}?.getAttribute('aria-selected') === 'true'`)
+  await guest.key('Escape')
+  await guest.wait('关闭后恢复紧凑入口焦点', `document.activeElement === ${platformMenu}`)
+  await guest.click(platformMenu)
+  await guest.wait('再次打开平台列表', `!!${option('kuwo')}`)
+  await guest.resize(1360, 860)
+  await guest.wait('还原分段选择时焦点和当前平台一起保留', `!${platformMenu} &&
+    document.activeElement === ${platformButton('kuwo')} && ${platformButton('kuwo')}.getAttribute('aria-pressed') === 'true'`)
+  await guest.click(asideToggle)
   await guest.evaluate(`${orderTrigger}.focus()`)
   await guest.key('End')
   await guest.wait('键盘打开酷我排序并聚焦最新', 'document.activeElement.dataset.choice === "new"')
@@ -3608,7 +3704,7 @@ async function checkLibraryPlaylists() {
   const accountHistory = await open(950, 680, 'frosted', {})
   const accountTab = control('网易云账号', select('[aria-label="最近播放来源"]'))
   await accountHistory.evaluate('location.hash = "/recent"')
-  await accountHistory.wait('默认使用本机历史', `!!${select('[data-clear-recent]')} && !!(${accountTab})`)
+  await accountHistory.wait('默认使用本机历史', `!${select('[data-clear-recent]')} && !!${select('[data-panel="recent"] [data-empty-state]')} && !!(${accountTab})`)
   await accountHistory.click(accountTab)
   const prompt = control('前往扫码授权', select('[data-netease-recent]'))
   await accountHistory.wait('无独立授权时引导扫码', '!!' + prompt)
@@ -4493,8 +4589,13 @@ async function checkPanelSpacing() {
         !document.querySelector('.settings-head, .settings-caption, [data-heading]') &&
         ${body}.closest('[role="region"]').getAttribute('aria-label') &&
         Math.abs(${body}.getBoundingClientRect().top - document.querySelector('.settings-chrome').getBoundingClientRect().bottom - 16) < 1 &&
-        document.querySelector('.settings-main .panel-actions').getBoundingClientRect().bottom <= innerHeight`
+        document.querySelector('.settings-main > .panel-actions').getBoundingClientRect().bottom <= innerHeight &&
+        !document.querySelector('.draft-status')`
       await settings.wait('设置分类去掉重复标题并保留区域名称 ' + key, compact)
+      if (key === 'storage') {
+        await settings.wait('浏览缓存目录不更改草稿', `document.querySelector('#cache-directory')?.value &&
+          !document.querySelector('.draft-status') && document.querySelector('.settings-main > footer .apply-settings').disabled`)
+      }
       if (key === 'desktop') await settings.screenshot('spacing-desktop-' + theme, compact)
     }
     await settings.resize(600, 490)
@@ -4502,9 +4603,20 @@ async function checkPanelSpacing() {
     await settings.wait('窄窗返回快捷键并能滚到最后', `!!${select('[data-section="shortcuts"]')} && (() => {
       const area = document.querySelector('.settings-main [role="region"]')
       area.scrollTop = area.scrollHeight
-      return area.getBoundingClientRect().bottom <= document.querySelector('.settings-main .panel-actions').getBoundingClientRect().top + 1 &&
+      return area.getBoundingClientRect().bottom <= document.querySelector('.settings-main > .panel-actions').getBoundingClientRect().top + 1 &&
         area.scrollHeight - area.scrollTop <= area.clientHeight + 1
     })()`)
+    await settings.evaluate("document.querySelector('.settings-sidebar [aria-current=page]').focus()")
+    await settings.key('ArrowDown')
+    await settings.key('ArrowDown')
+    await settings.wait('快速切换仅显示最终分类，焦点跟随所选按钮', `document.activeElement?.dataset.slideValue === 'general' &&
+      !!document.querySelector('.settings-body [data-section="general"]') && document.querySelector('.settings-main > [role="region"]').scrollTop === 0`)
+    const sleep = '.settings-body [aria-label="睡眠定时器"]'
+    await settings.evaluate(`document.querySelector('${sleep} [aria-pressed="true"]').focus()`)
+    await settings.key('ArrowRight')
+    await settings.wait('睡眠定时器方向键更新待应用标记', `!!document.querySelector('.draft-status') && document.activeElement.ariaPressed === 'true'`)
+    await settings.key('ArrowLeft')
+    await settings.wait('回到已应用值时自动移除待应用标记', `!document.querySelector('.draft-status') && document.activeElement.ariaPressed === 'true'`)
   }
   console.log('通过侧栏收展、下载操作避让、歌单留白、设置七个分类与窄窗回退')
 }
@@ -4531,7 +4643,7 @@ async function checkDownloadRecords(page, theme) {
   await page.wait('刷新后汇总所有文件和容量', `${list}?.innerText.includes('6 个文件') &&
     ${list}.innerText.includes('146.4 MiB') && ${first}?.querySelector('img').naturalWidth > 0 &&
     !!(${control('播放试听《玻璃花房》')})`)
-  for (const width of [1500, 1230, 460]) {
+  for (const width of [1500, 1230, 760, 460]) {
     await page.resize(width, 820)
     await page.evaluate(`${panel}.closest('.main').scrollTo({ top: 0, behavior: 'instant' })`)
     await page.wait('封面、音质与播放键对齐，长名称不撑宽下载页', `(() => {
@@ -4539,7 +4651,10 @@ async function checkDownloadRecords(page, theme) {
       const rows = [...panel.querySelectorAll('[data-download-key]')]
       const anchor = rows[0].querySelector('.download-play').getBoundingClientRect()
       const album = rows[0].querySelector('.download-album')
-      return (album.clientWidth > 0) === (${width} === 1500) &&
+      const credits = rows[0].querySelector('.download-credits')
+      // 以下载内容区的容器断点为准，折叠侧栏后同一窗口宽度能显示更多列。
+      const showAlbum = parseFloat(getComputedStyle(panel).width) > 810
+      return (album.clientWidth > 0) === showAlbum && (credits.clientWidth > 0) !== showAlbum &&
         panel.scrollWidth <= panel.clientWidth + 1 && rows.every(row => {
         const button = row.querySelector('.download-play').getBoundingClientRect()
         const art = row.querySelector('img').getBoundingClientRect()

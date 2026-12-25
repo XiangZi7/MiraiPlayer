@@ -235,7 +235,7 @@ onBeforeUnmount(close)
 
 <template>
   <BaseDialog
-    class="download-quality-dialog"
+    class="download-quality-dialog player-surface"
     :model-value="!!request"
     labelled-by="download-quality-title"
     data-download-quality-dialog
@@ -247,7 +247,7 @@ onBeforeUnmount(close)
       @submit.prevent="confirm"
     >
       <header
-        class="flex shrink-0 items-center justify-between gap-3 px-5 pt-4 pb-2"
+        class="panel-heading"
       >
         <h3
           id="download-quality-title"
@@ -257,13 +257,13 @@ onBeforeUnmount(close)
         </h3>
         <BaseButton
           icon="x"
-          class="quality-close"
+          class="quality-close shrink-0 bg-white/5 hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-white/60"
           data-quality-close
           aria-label="取消选择下载音质"
           @click="close"
         />
       </header>
-      <div class="panel-scroll min-h-0 overflow-y-auto px-5 pb-4">
+      <div class="panel-scroll min-h-0 overflow-y-auto px-5 py-4">
         <div
           v-if="state.track"
           class="mb-4 flex min-w-0 items-center gap-3"
@@ -370,18 +370,6 @@ onBeforeUnmount(close)
 .download-quality-dialog {
   max-width: 440px;
   overflow: hidden;
-  background: rgb(25 26 36 / 94%);
-  backdrop-filter: blur(20px);
-}
-.liquid-win .download-quality-dialog {
-  border-color: rgb(255 255 255 / 28%);
-  background:
-    linear-gradient(150deg, rgb(146 158 207 / 15%), transparent 56%),
-    rgb(23 25 36 / 87%);
-  backdrop-filter: blur(24px) saturate(1.4);
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 26%),
-    0 18px 70px rgb(0 0 0 / 44%);
 }
 .quality-option,
 .quality-button {
@@ -394,11 +382,11 @@ onBeforeUnmount(close)
   justify-content: center;
   align-items: center;
   border-radius: 999px;
-  height: 34px;
+  height: 32px;
   cursor: pointer;
 }
 .quality-close {
-  width: 34px;
+  width: 32px;
   color: rgb(255 255 255 / 72%);
 }
 .quality-button {

@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { Icon } from '@iconify/vue/offline'
+import { uiIcons } from '@/components/ui/icon-data'
+import BaseButton from '@/components/ui/BaseButton.vue'
 import LibraryTabs from '@/components/player/LibraryTabs.vue'
 import PlayerTabs from '@/components/player/PlayerTabs.vue'
 import { computed, ref } from 'vue'
@@ -6,7 +9,7 @@ import SlidingTabs from '@/components/ui/SlidingTabs.vue'
 import { usePlayerStore } from '@/stores/player'
 import TrackList from '@/components/player/TrackList.vue'
 import { usePlayer } from '@/composables/usePlayer'
-const { state, tracks } = usePlayer()
+const { state, tracks, controller } = usePlayer()
 const library = usePlayerStore()
 const source = ref('current')
 const sources = [
@@ -16,6 +19,7 @@ const sources = [
 const likedIndices = computed(() =>
   tracks.map((_, index) => index).filter(index => state.liked[index])
 )
+const visibleIndices = computed(() => source.value === 'legacy' ? library.legacyFavoriteIndices : likedIndices.value)
 </script>
 
 <template>
@@ -35,6 +39,7 @@ const likedIndices = computed(() =>
         <LibraryTabs flush />
         <!-- 收藏与最近播放共用紧凑排序布局，分类标签已说明当前页面。 -->
         <div
+          v-if="visibleIndices.length || library.legacyFavoriteIndices.length"
           class="sortbar mt-3 mb-1 flex flex-none flex-wrap items-center gap-2"
         >
           <!-- 升级前保存在本机的在线曲目仍可点播，红心始终反映当前账号。 -->
@@ -48,6 +53,7 @@ const likedIndices = computed(() =>
             :options="sources"
           />
           <PlayerTabs
+            v-if="visibleIndices.length"
             kind="segment"
             class="sort-seg inline-flex gap-[3px] rounded-full p-[3px]"
             role="group"
@@ -70,21 +76,53 @@ const likedIndices = computed(() =>
       >
         <TrackList
           :key="source"
-          :indices="
-            source === 'legacy' ? library.legacyFavoriteIndices : likedIndices
-          "
+          :indices="visibleIndices"
           list-key="liked"
           fit-height
           empty-icon="heart"
-          empty-art="/images/pop-hero.webp"
-          empty="当前曲库中还没有已确认喜欢的歌曲。"
-        />
+          empty="点击歌曲旁的爱心，就能在这里找到喜欢的音乐。"
+        >
+          <template #empty-art>
+            <!-- 独立的方形波普图标，避免从横版海报裁掉主体。 -->
+            <div class="favorite-art pop-sticker pop-sticker--framed" aria-hidden="true">
+              <Icon :icon="uiIcons.heart" />
+            </div>
+          </template>
+          <template #empty-action>
+            <!-- 未收藏时可直接跳回首页发现歌曲。 -->
+            <BaseButton class="empty-action" @click="controller()?.navigate('home')">去发现音乐</BaseButton>
+          </template>
+        </TrackList>
       </Transition>
     </div>
   </div>
 </template>
 
 <style scoped>
+.favorite-art {
+  --pop-sticker-angle: -6deg;
+  display: grid;
+  place-items: center;
+  width: 124px;
+  aspect-ratio: 1;
+  border-radius: 20px;
+  margin-bottom: 8px;
+  background:
+    radial-gradient(#14152a55 1px, transparent 1.5px) 0 0 / 7px 7px,
+    linear-gradient(135deg,#ffe55a,#ffa832);
+}
+.favorite-art :deep(path) {
+  fill: var(--pop-pink);
+}
+.favorite-art svg {
+  width: 68%;
+  height: 68%;
+  fill: var(--pop-pink);
+  color: var(--pop-ink);
+  stroke-width: 1.6px;
+  filter: drop-shadow(2px 4px 0 white) drop-shadow(2px 4px 0 var(--pop-ink));
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .favorite-source-enter-active,
   .favorite-source-leave-active {

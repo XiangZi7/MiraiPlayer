@@ -321,6 +321,7 @@ function hideCover(event: Event): void {
 
         <!-- 资料卡呈现平台返回的真实元数据，长简介可在原位展开。 -->
         <section
+          v-if="detailStatus !== 'unsupported' && (detailStatus !== 'missing' || playbackEnabled)"
           class="mv-card grid min-w-0 gap-2.5 px-4 py-3.5"
           data-mv-details
           :aria-labelledby="sectionId + '-details'"
@@ -360,12 +361,6 @@ function hideCover(event: Event): void {
             class="text-xs leading-5 text-white/69"
           >
             原平台暂未返回该 MV 的公开详情。
-          </p>
-          <p
-            v-else-if="detailStatus === 'unsupported'"
-            class="text-xs leading-5 text-white/69"
-          >
-            当前音乐服务暂未提供该 MV 信息。
           </p>
           <template v-else-if="detail">
             <dl
@@ -455,6 +450,7 @@ function hideCover(event: Event): void {
 
         <!-- 评论始终处于主列，以已有分页与排序读取该视频的评论。 -->
         <section
+          v-if="capabilities?.comments"
           class="grid min-w-0 gap-2.5"
           data-mv-comments
           :aria-labelledby="sectionId + '-comments'"
@@ -468,7 +464,6 @@ function hideCover(event: Event): void {
           </h2>
           <MusicComments
             resource="mvs"
-            v-if="capabilities?.comments"
             :key="platform + ':' + id"
             :platform="platform"
             :id="id"
@@ -477,24 +472,12 @@ function hideCover(event: Event): void {
             :motion="motion"
             active
           />
-          <p
-            v-else
-            class="mv-card mv-placeholder"
-            :role="capabilityStatus === 'loading' ? 'status' : undefined"
-          >
-            {{
-              capabilityStatus === 'loading'
-                ? '正在确认评论可用性。'
-                : capabilityStatus === 'error'
-                  ? '暂时无法加载 MV 评论。'
-                  : '当前平台暂未提供 MV 评论。'
-            }}
-          </p>
         </section>
       </div>
 
       <!-- 宽窗常驻推荐栏，窄窗下放到评论之后。 -->
       <aside
+        v-if="capabilities?.related"
         class="mv-card grid min-w-0 content-start gap-2.5 p-3"
         data-mv-related
         :aria-labelledby="sectionId + '-related'"
@@ -508,21 +491,8 @@ function hideCover(event: Event): void {
         >
           相关推荐
         </h2>
-        <p
-          v-if="!capabilities?.related"
-          class="mv-placeholder"
-          :role="capabilityStatus === 'loading' ? 'status' : undefined"
-        >
-          {{
-            capabilityStatus === 'loading'
-              ? '正在确认相关推荐可用性。'
-              : capabilityStatus === 'error'
-                ? '暂时无法加载相关推荐。'
-                : '当前平台暂未提供相关推荐。'
-          }}
-        </p>
         <div
-          v-else-if="relatedStatus === 'loading'"
+          v-if="relatedStatus === 'loading'"
           class="mv-placeholder"
           role="status"
         >
@@ -627,6 +597,9 @@ function hideCover(event: Event): void {
   gap: clamp(1.25rem, 2.1cqi, 1.75rem);
 }
 
+.mv-layout:not(:has([data-mv-related])) {
+  max-width: min(100%, 1060px);
+}
 .mv-title {
   font-size: clamp(1.35rem, 3cqi, 1.875rem);
   font-weight: 760;
@@ -725,7 +698,7 @@ function hideCover(event: Event): void {
 }
 
 @container (min-width: 49rem) {
-  .mv-layout {
+  .mv-layout:has([data-mv-related]) {
     grid-template-columns: minmax(0, 1fr) clamp(17rem, 30cqi, 24rem);
   }
 }

@@ -39,7 +39,9 @@ function select(value: string): void {
 </script>
 <template>
   <SlidingTabs
+    :class="{ 'track-sort': hook === 'data-sort' }"
     :model-value="selected"
+    :arrow-navigation="hook === 'data-sort' || !!settingKey"
     :options="options"
     :kind="kind"
     :group="kind === 'segment' ? undefined : hook"

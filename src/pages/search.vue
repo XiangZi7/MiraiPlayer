@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import BaseButton from '@/components/ui/BaseButton.vue'
-import PlayerSearchBox from '@/components/player/PlayerSearchBox.vue'
+import BaseChoiceMenu from '@/components/ui/BaseChoiceMenu.vue'
 import { computed, nextTick, useTemplateRef, watch } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { useElementSize } from '@vueuse/core'
+import PlatformIcon from '@/components/player/PlatformIcon.vue'
 import { useRoute, useRouter } from 'vue-router'
 import { musicPlatforms, type MvSummary } from '@/api'
 import type {
@@ -32,7 +33,6 @@ import { formatTime } from '@/utils/format'
 
 const router = useRouter()
 const route = useRoute()
-const { t } = useI18n()
 const { state, tracks, controller } = usePlayer()
 const { registerCatalogTracks } = usePlayerStore()
 const linkedSource = computed(() => {
@@ -79,25 +79,32 @@ const sourceNames = {
   migu: '咪咕音乐 · 公开曲目',
   soda: '汽水音乐 · 编号/链接',
 }
-const sourceButtons = useTemplateRef<HTMLElement>('sourceButtons')
-// 后端移除已聚焦的平台时，把焦点交给当前有效曲库。
-watch(sources, async options => {
-  const focused = document.activeElement
-  const previous =
-    focused instanceof HTMLElement && focused.dataset.searchSource
+// 保留本地和常用来源，深链接或更多菜单选中的来源始终在主行可见。
+const primarySources = computed(() => {
+  if (sources.value.length <= 5) return sources.value
+  const online = sources.value.filter(key => key !== 'local')
+  const current = platform.value
+  const pinned = online.slice(0, 3)
   if (
-    !previous ||
-    !sourceButtons.value?.contains(focused) ||
-    options.some(source => source === previous)
+    current !== 'local' &&
+    !pinned.includes(current) &&
+    online.includes(current)
   )
-    return
-  await nextTick()
-  if (document.activeElement !== document.body) return
-  const next = sourceButtons.value?.querySelector<HTMLElement>(
-    '[aria-pressed="true"]'
-  )
-  if (next?.getClientRects().length) next.focus({ preventScroll: true })
+    pinned[2] = current
+  return [...pinned, 'local' as const]
 })
+const extraSources = computed(() =>
+  sources.value
+    .filter(value => !primarySources.value.includes(value))
+    .map(value => ({ value, label: sourceNames[value] }))
+)
+
+// 菜单展开期间平台能力可能更新，选择前重新检查当前服务声明。
+function selectSource(value: string): void {
+  const source = sources.value.find(key => key === value)
+  if (source) platform.value = source
+}
+
 const kindLabels: Record<CatalogSearchKind, string> = {
   tracks: '歌曲',
   playlists: '歌单',
@@ -108,6 +115,47 @@ const kindLabels: Record<CatalogSearchKind, string> = {
 const kinds = computed(() =>
   supportedKinds.value.map(value => ({ label: kindLabels[value], value }))
 )
+
+// 只观察可用内容宽度，右侧面板和滚动条变化也能及时折叠筛选项。
+const toolbar = useTemplateRef<HTMLElement>('toolbar')
+const { width: available } = useElementSize(toolbar)
+// 按平台名称、图标和结果标签估算一行需要的宽度，常用来源优先直接展示。
+const compactSources = computed(() => {
+  const sourceWidth = primarySources.value.reduce(
+    (width, key) => width + 49 + sourceNames[key].length * 13,
+    extraSources.value.length ? 96 : 0
+  )
+  return (
+    available.value > 0 &&
+    available.value <
+      sourceWidth + (kinds.value.length > 1 ? 24 + kinds.value.length * 50 : 0)
+  )
+})
+const compactKinds = computed(
+  () => available.value > 0 && available.value < 450
+)
+const allSources = computed(() =>
+  sources.value.map(value => ({ value, label: sourceNames[value] }))
+)
+const sourceButtons = useTemplateRef<HTMLElement>('sourceButtons')
+// 窗口收窄、展开或服务移除来源时，把焦点交给替代入口，不抢走其他控件的焦点。
+watch([primarySources, compactSources], async () => {
+  const focused = document.activeElement
+  const menuId = sourceButtons.value
+    ?.querySelector('[aria-expanded="true"]')
+    ?.getAttribute('aria-controls')
+  if (
+    !sourceButtons.value?.contains(focused) &&
+    !(menuId && document.getElementById(menuId)?.contains(focused))
+  )
+    return
+  await nextTick()
+  if (document.activeElement !== document.body) return
+  const next = sourceButtons.value?.querySelector<HTMLElement>(
+    '[aria-pressed="true"], .choice-trigger'
+  )
+  if (next?.getClientRects().length) next.focus({ preventScroll: true })
+})
 const resultLabel = computed(() => kindLabels[activeKind.value])
 const emptyInputLabel = computed(() =>
   platform.value === 'bilibili'
@@ -118,13 +166,6 @@ const emptyInputLabel = computed(() =>
         ? '输入关键词搜索本地曲库'
         : '输入关键词搜索' + platformNames[platform.value]
 )
-const searchInputLabel = computed(() => {
-  if (platform.value === 'bilibili') return '搜索 B 站音频编号或链接'
-  if (platform.value === 'soda') return '搜索汽水音乐歌曲编号或链接'
-  if (activeKind.value === 'tracks') return '搜索歌曲、歌手'
-  if (activeKind.value === 'mvs') return '搜索 MV、歌手'
-  return `搜索${resultLabel.value}`
-})
 const songPage = computed(() =>
   result.value && 'tracks' in result.value ? result.value : null
 )
@@ -257,50 +298,76 @@ const searchLabel = computed(() =>
     class="page-panel hidden"
     data-panel="search"
   >
-    <h3 class="sr-only">{{ t('nav.search') }}</h3>
-    <!-- 搜索框直接放在页首，桌面宽度下留出右侧面板按钮的位置。 -->
-    <PlayerSearchBox
-      class="search-page-box"
-      variant="page"
-      :label="searchInputLabel"
-    />
-    <div class="mt-3 flex flex-wrap items-center justify-between gap-3">
-      <!-- 曲库选择区：使用服务端公布的在线平台，并保留本地曲库筛选。 -->
+    <!-- 搜索页只提供数据源和结果类型，关键词由顶栏统一管理。 -->
+    <div
+      ref="toolbar"
+      class="np-safe-header search-toolbar flex items-center justify-between gap-3"
+      data-search-toolbar
+    >
+      <!-- 宽窗平铺高频来源。可用空间缩小时，同一入口提供所有来源。 -->
       <div
         ref="sourceButtons"
-        class="search-tags flex flex-wrap items-center gap-[7px]"
+        class="search-sources flex min-w-0 items-center gap-1"
         role="group"
         aria-label="搜索曲库"
+        :data-active-source="platform"
       >
-        <BaseButton
-          v-for="key in sources"
-          :key="key"
-          :data-search-source="key"
-          class="src-chip"
-          :class="{ on: platform === key }"
-          :aria-pressed="platform === key"
-          @click="platform = key"
-          >{{ sourceNames[key]
-          }}<span
-            v-if="key === 'netease'"
-            class="pop-hot-tag pop-sticker"
-            style="--pop-sticker-angle: 6deg"
-            aria-hidden="true"
-            >热门</span
-          ></BaseButton
-        >
+        <template v-if="!compactSources">
+          <BaseButton
+            v-for="key in primarySources"
+            :key="key"
+            :data-search-source="key"
+            class="src-chip"
+            :aria-pressed="platform === key"
+            :title="sourceNames[key]"
+            :icon="key === 'local' ? 'music' : undefined"
+            @click="platform = key"
+          >
+            <PlatformIcon
+              v-if="key !== 'local'"
+              :platform="key"
+            />
+            <span class="truncate">{{ sourceNames[key] }}</span>
+          </BaseButton>
+        </template>
+        <!-- 菜单复用现有键盘、焦点与浮层定位逻辑。 -->
+        <BaseChoiceMenu
+          v-if="compactSources || extraSources.length"
+          class="source-menu min-w-0"
+          align="start"
+          :action-menu="!compactSources"
+          :label="compactSources ? '搜索曲库' : '更多搜索来源'"
+          :value="compactSources ? platform : ''"
+          :display-value="compactSources ? sourceNames[platform] : '更多来源'"
+          :options="compactSources ? allSources : extraSources"
+          :motion="state.settings.motion"
+          :enabled="state.page === 'search'"
+          @select="selectSource"
+        />
       </div>
-      <!-- 搜索类型切换复用双材质滑动胶囊，按当前平台能力显示入口。 -->
+      <!-- 仅有一种结果时不再展示切换工具，极窄窗口下折叠为选择菜单。 -->
       <Transition
         name="search-fade"
         :css="state.settings.motion"
+        mode="out-in"
       >
+        <BaseChoiceMenu
+          v-if="kinds.length > 1 && compactKinds"
+          class="kind-menu"
+          label="搜索类型"
+          :value="activeKind"
+          :options="kinds"
+          :motion="state.settings.motion"
+          :enabled="state.page === 'search'"
+          @select="selectKind"
+        />
         <SlidingTabs
-          v-if="kinds.length > 1"
-          class="set-seg inline-flex"
+          v-else-if="kinds.length > 1"
+          class="set-seg search-kinds inline-flex shrink-0"
           role="group"
           aria-label="搜索类型"
           kind="segment"
+          arrow-navigation
           :model-value="activeKind"
           :options="kinds"
           @update:model-value="selectKind"
@@ -316,7 +383,7 @@ const searchLabel = computed(() =>
       <div
         v-if="platform !== 'local'"
         :key="platform + ':' + activeKind"
-        class="mt-4 min-h-[220px]"
+        class="mt-2 min-h-[220px]"
         :aria-busy="loading"
       >
         <div
@@ -555,6 +622,7 @@ const searchLabel = computed(() =>
           :indices="searchIndices"
           list-key="search"
           empty-icon="search"
+          empty-art="/images/pop-boombox.webp"
           empty="没有找到匹配的歌曲"
         />
         <div
@@ -586,20 +654,65 @@ const searchLabel = computed(() =>
 </template>
 
 <style scoped>
-.search-page-box {
-  margin-block-start: 0;
+.search-toolbar {
+  min-height: 36px;
+  white-space: nowrap;
 }
-@media (min-width: 1021px) {
-  .search-page-box {
-    margin-inline-end: 26px;
+.search-sources .src-chip,
+.search-toolbar :deep(.choice-trigger) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-width: 0;
+  height: 34px;
+  padding: 0 11px;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  color: rgb(255 255 255 / 79%);
+  background: transparent;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 20px;
+}
+.search-sources .src-chip :deep(.plat-logo) {
+  width: 17px;
+  height: 17px;
+  border-radius: 5px;
+}
+.search-toolbar :deep(.choice-trigger) {
+  font-size: 12px;
+  border-color: rgb(255 255 255 / 11%);
+  background: rgb(255 255 255 / 6%);
+}
+.search-sources .src-chip:is(:hover, :focus-visible),
+.search-toolbar :deep(.choice-trigger:enabled:hover) {
+  background-color: rgb(255 255 255 / 10%);
+  color: white;
+}
+.search-sources .src-chip[aria-pressed='true'] {
+  background: rgb(255 255 255 / 15%);
+  border-color: rgb(255 255 255 / 15%);
+  color: white;
+  font-weight: 650;
+}
+.liquid-win .src-chip[aria-pressed='true'],
+.liquid-win .search-toolbar :deep(.choice-trigger) {
+  background-image: linear-gradient(160deg, #ffffff1f, transparent);
+  box-shadow: inset 0 1px 0 #fff4;
+}
+.search-toolbar .search-kinds :deep(button) {
+  padding-inline: 12px;
+  font-size: 12px;
+  font-weight: 600;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .win:not(.calm) .src-chip {
+    transition:
+      color 140ms,
+      background-color 140ms,
+      border-color 140ms;
   }
-}
-/* 来源 chip 本体保持玻璃，首个 chip 右上角压一枚黄色小贴纸作唯一波普点缀。 */
-.src-chip {
-  position: relative;
-}
-.src-chip[aria-pressed='true'] {
-  outline: 1px solid rgb(255 255 255 / 0.65);
 }
 .playlist-hit {
   display: flex;
@@ -685,21 +798,6 @@ const searchLabel = computed(() =>
   .search-fade-leave-to {
     opacity: 0;
   }
-}
-.pop-hot-tag {
-  position: absolute;
-  top: -9px;
-  right: -8px;
-  z-index: 1;
-  padding: 2px 6px;
-  border: 1.5px solid var(--pop-ink);
-  border-radius: 999px;
-  background: var(--pop-yellow);
-  color: var(--pop-ink);
-  font-size: 9.5px;
-  font-weight: 800;
-  line-height: 1.3;
-  white-space: nowrap;
 }
 /* 在线搜索空态：贴纸框插画居中，文案在其下，与原空态占位高度相当。 */
 .pop-search-empty {

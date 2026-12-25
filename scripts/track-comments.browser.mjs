@@ -670,7 +670,9 @@ async function assertDockToolAlignment(volumeVisible = true) {
     const { x, y, width, height } = element.getBoundingClientRect()
     return [x + width / 2, y + height / 2]
   })`)
-  assert.equal(centers.length, volumeVisible ? 5 : 3)
+  // 全屏输出设备入口已经合并到底栏设置，评论和队列常驻，宽窗再显示音量键与滑轨。
+  assert.ok(await evaluate(`!!${dock}.querySelector('.dock-right [data-track-comments-trigger]') && !!${dock}.querySelector('.dock-right [data-fsq-toggle]') && !${dock}.querySelector('.dock-right [aria-label*="输出设备"]')`))
+  assert.equal(centers.length, volumeVisible ? 4 : 2)
   const [[firstX, centerY], [secondX]] = centers
   const buttons = volumeVisible ? centers.slice(0, -1) : centers
   const step = secondX - firstX

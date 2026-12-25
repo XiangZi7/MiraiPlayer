@@ -455,7 +455,7 @@ try {
   await expectLens('.main-queue')
   await escape()
   await wait('关闭队列后检查页面圆角', `!${select('.main-queue')}`)
-  await verifyWindowCorners('/search', '.search-page-box')
+  await verifyWindowCorners('/search', '[data-search-toolbar]')
   await verifyWindowCorners('/connect', '.platform-grid .platform-card')
   console.log(`液态玻璃浏览器回归通过，实际轮廓平均像素变化 ${delta.rim.toFixed(2)}，表面中心 ${delta.center.toFixed(2)}`)
 } finally {

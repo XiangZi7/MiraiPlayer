@@ -24,7 +24,7 @@ const toggleLabel = computed(() =>
 )
 const reducedMotion = useMediaQuery('(prefers-reduced-motion: reduce)')
 // 矮窗和窄窗留给整页滚动，避免页签、操作栏与分页挤掉全部歌曲行。
-const compact = useMediaQuery('(max-width: 640px), (max-height: 720px)')
+const compact = useMediaQuery('(max-width: 640px), (max-height: 550px)')
 const {
   selected,
   selectedCount,

@@ -887,22 +887,23 @@ h1 .thin {
 }
 
 .track-table-columns {
+  --track-details: minmax(0, 1.6fr) minmax(0, 1fr) 52px;
   display: grid;
-  grid-template-columns: 28px minmax(0, 1.6fr) minmax(0, 1fr) 52px;
+  grid-template-columns: 28px var(--track-details);
   column-gap: 10px;
   padding-inline: var(--track-table-inset);
 }
 
 .track-table-columns.has-selection {
-  grid-template-columns: 22px 28px minmax(0, 1.6fr) minmax(0, 1fr) 52px;
+  grid-template-columns: 22px 28px var(--track-details);
 }
 
 .track-table-columns.has-reorder {
-  grid-template-columns: 24px 28px minmax(0, 1.6fr) minmax(0, 1fr) 52px;
+  grid-template-columns: 24px 28px var(--track-details);
 }
 
 .track-table-columns.has-reorder.has-selection {
-  grid-template-columns: 24px 22px 28px minmax(0, 1.6fr) minmax(0, 1fr) 52px;
+  grid-template-columns: 24px 22px 28px var(--track-details);
 }
 
 .track-table-row.dragging {
@@ -980,6 +981,25 @@ h1 .thin {
   @apply block truncate text-[11px] leading-[1.35] font-medium opacity-80;
 }
 
+/* 分页列表按 52px 计算容量。副标题与歌名同一行，给歌手单独留一行。 */
+.library-scroll .trow .track-row-play {
+  display: flex;
+  align-items: baseline;
+  column-gap: 7px;
+  line-height: 20px;
+}
+.library-scroll .track-row-play b {
+  min-width: 0;
+}
+.library-scroll .track-row-play .track-subtitle {
+  flex: 0 0 auto;
+  max-width: 38%;
+  color: rgb(255 255 255 / 78%);
+}
+.library-scroll .trow .track-row-artists {
+  line-height: 16px;
+  overflow: hidden;
+}
 .fs-titleblock .track-subtitle:not([hidden]),
 .r-ttl .track-subtitle:not([hidden]) {
   @apply mt-1.5 text-[13px] text-wrap;
@@ -2691,31 +2711,6 @@ input[type='range']::-moz-range-thumb {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5);
 }
 
-.search-tags > span {
-  @apply text-[12px] font-bold opacity-[.55];
-}
-
-.search-tags button {
-  @apply min-h-[30px] rounded-full p-[6px_12px] text-[12px] font-bold;
-}
-
-.glass-win .search-tags button {
-  @apply text-white;
-  background: rgba(255, 255, 255, 0.09);
-  border: 1px solid rgba(255, 255, 255, 0.15);
-}
-
-.liquid-win .search-tags button {
-  @apply text-white;
-  background: linear-gradient(
-    160deg,
-    rgba(255, 255, 255, 0.2),
-    rgba(255, 255, 255, 0.05)
-  );
-  border: 1px solid rgba(255, 255, 255, 0.34);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5);
-}
-
 .artist-card {
   font-family: inherit;
 }
@@ -2766,8 +2761,34 @@ input[type='range']::-moz-range-thumb {
   box-shadow: 0 18px 36px rgba(0, 0, 0, 0.4);
 }
 
+.pl-kicker {
+  width: fit-content;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--pop-blue);
+  color: #fff;
+  opacity: 1;
+}
+/* 歌单来源和歌曲数使用同一套正文字体与基线，长来源优先省略。 */
 .pl-info h3 {
-  @apply m-[8px_0_0] overflow-hidden text-[26px] font-extrabold tracking-[-.02em] text-ellipsis whitespace-nowrap;
+  @apply overflow-hidden tracking-[-.02em] text-ellipsis whitespace-nowrap;
+  margin: 7px 0 0;
+  font-size: clamp(21px, 2.1cqw, 26px);
+  line-height: 1.32;
+  font-weight: 750;
+}
+.pl-summary {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  margin-top: 6px;
+  color: rgb(255 255 255 / 74%);
+  font-family: var(--font-sans);
+  font-size: clamp(12px, 0.94vw, 13px);
+  font-weight: 500;
+  letter-spacing: normal;
+  line-height: 1.5;
+  white-space: normal;
 }
 
 .pl-info p {
@@ -2811,6 +2832,17 @@ input[type='range']::-moz-range-thumb {
   .spec-under {
     grid-template-columns: 1fr 1fr;
   }
+}
+
+/* 右侧收展按钮覆盖内容边缘，随同一断点释放标题行的安全区。 */
+.win-body {
+  --np-header-inset: 36px;
+}
+@media (max-width: 1020px) {
+  .win-body { --np-header-inset: 0px; }
+}
+.np-safe-header {
+  padding-inline-end: var(--np-header-inset);
 }
 
 /* narrow window reflow */
@@ -4089,10 +4121,41 @@ body.calm .fs-giant {
     background 0.2s ease;
 }
 
+/* 搜索筛选条与右侧收展按钮共用水平中线。 */
+.win-body:has([data-search-toolbar]) > .np-toggle {
+  top: 37px;
+  translate: 0 -50%;
+}
+
 /* 下载页的标签和工具共用一行，固定箭头与首行中心对齐。 */
 .downloads-layout .np-toggle {
   top: 39.5px;
   translate: 0 -50%;
+}
+
+/* 展开正在播放后按主栏实际宽度收紧分类，在 1024px 桌面窗口中仍保持一行。 */
+.library-layout > .main {
+  container: library / inline-size;
+}
+@container library (max-width: 558px) {
+  .pg-tabs {
+    border-radius: 20px;
+    gap: 1px;
+  }
+  .pg-tabs button {
+    padding-inline: clamp(6px, 2cqi, 11px);
+    font-size: 12px;
+  }
+  .sortbar .track-sort button {
+    padding-inline: 8px;
+  }
+  /* 保留排序与勾选列，隐藏专辑列，将空间留给歌名和副标题。 */
+  .track-table-columns {
+    --track-details: minmax(0, 1fr) 48px;
+  }
+  .track-table-columns :is(.alb, .track-table-title + span) {
+    display: none;
+  }
 }
 
 /* 音乐库收展按钮跟随分类栏的实际中心，标签换行时也保持对齐。 */

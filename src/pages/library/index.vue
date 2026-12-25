@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import BaseButton from '@/components/ui/BaseButton.vue'
 import LibraryTabs from '@/components/player/LibraryTabs.vue'
 import PlayerTabs from '@/components/player/PlayerTabs.vue'
 import SelectableTrackList from '@/components/player/SelectableTrackList.vue'
 import { usePlayer } from '@/composables/usePlayer'
 import { formatTime } from '@/utils/format'
 
-const { tracks } = usePlayer()
+const { tracks, controller } = usePlayer()
 const { t } = useI18n()
 const indices = computed(() => tracks.map((_, index) => index))
 const totalTime = computed(() =>
@@ -26,7 +27,7 @@ const totalTime = computed(() =>
       <!-- 空库状态：贴纸框插画作空态视觉，替代排序行与列表。 -->
       <div
         v-if="!indices.length"
-        class="lib-pop-empty"
+        class="lib-pop-empty panel-scroll overflow-y-auto"
       >
         <img
           class="pop-sticker pop-sticker--framed lib-pop-empty-art"
@@ -37,6 +38,12 @@ const totalTime = computed(() =>
         />
         <b>曲库还是空的</b>
         <p>去「内容导入」关联平台歌单或登记本地曲目，歌曲会出现在这里。</p>
+        <!-- 空曲库可直接进入内容导入。 -->
+        <BaseButton
+          class="empty-action"
+          @click="controller()?.navigate('connect')"
+          >导入音乐</BaseButton
+        >
       </div>
       <!-- 排序、曲目统计和多选共用工具栏。 -->
       <SelectableTrackList
@@ -77,7 +84,7 @@ const totalTime = computed(() =>
   flex: 1;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: safe center;
   gap: 10px;
   padding: 24px 16px;
   text-align: center;

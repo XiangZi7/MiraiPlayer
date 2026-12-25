@@ -136,6 +136,7 @@ async function startBrowser() {
       '--no-first-run',
       '--disable-background-networking',
       '--disable-gpu',
+      '--disable-features=AutofillAiWalletPrivatePasses,AutofillAmbientAutofill',
       '--remote-debugging-pipe',
       '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
       '--user-data-dir=' + profile,
@@ -627,7 +628,7 @@ try {
   )
   await click("document.querySelector('[data-slide-value=mvs]')")
   await evaluate(
-    "document.querySelector('[data-panel=search] [data-search-input]').focus()"
+    "document.querySelector('[data-top-search][data-search-input]').focus()"
   )
   await send('Input.insertText', { text: '测试 MV' })
   await send('Input.dispatchKeyEvent', {
@@ -651,7 +652,7 @@ try {
   await evaluate("history.back()")
   await wait('返回时恢复同一关键词和 MV 分类', "!!document.querySelector('[data-panel=search].active .mv-hit')")
   assert.equal(mvSearchCount(), initialSearches, '返回搜索不重复请求这页结果')
-  await evaluate("document.querySelector('[data-panel=search] form').requestSubmit()")
+  await evaluate("document.querySelector('[data-top-search]').form.requestSubmit()")
   await wait('重新提交后仍有 MV 结果', "!!document.querySelector('[data-panel=search] .mv-hit')")
   assert.equal(mvSearchCount(), initialSearches + 1, '主动提交同一关键词会重新搜索')
   await click("document.querySelector('.mv-hit')")
@@ -1099,7 +1100,8 @@ try {
   )
   await click(text('播放 MV'))
   await wait('未获授权时显示不可播', body('该 MV 当前不可播放'))
-  await wait('未接通的平台明确显示评论状态', body('当前平台暂未提供 MV 评论。'))
+  await wait('不可播放时收起无效控制栏和未开放的评论区，保留返回入口',
+    "!document.querySelector('[data-mv-controls], [data-mv-comments]') && !!document.querySelector('.mv-center [data-mv-return]')")
 
   await send('Emulation.setDeviceMetricsOverride', {
     width: 1400,
@@ -1145,7 +1147,11 @@ try {
   await pressKey('ContextMenu', 'ContextMenu', 93)
   await wait('键盘菜单显示查找 MV 命令', `${watchMv}?.textContent.includes('查找 MV')`)
   assert.equal(requests.includes(trackLookupPath), false)
-  await pressKey('End', 'End', 35)
+  // 查找 MV 之后还有歌单操作，按实际可用项顺序逐项导航。
+  await pressKey('Home', 'Home', 36)
+  const mvPosition = await evaluate(`[...${watchMv}.closest('[role="menu"]').querySelectorAll('button:enabled')].indexOf(${watchMv})`)
+  assert.ok(mvPosition >= 0)
+  for (let i = 0; i < mvPosition; i++) await pressKey('ArrowDown', 'ArrowDown', 40)
   await wait('查找 MV 可通过键盘聚焦', `document.activeElement === ${watchMv}`)
   await pressKey('Enter', 'Enter', 13)
   await wait('从曲目查询到 MV 后沿用播放器历史打开', `location.hash.endsWith('/netease/${related.id}')`)

@@ -19,7 +19,7 @@ import SmartPlaylists from '@/pages/library/components/smart-playlists.vue'
         <LibraryTabs flush />
       </div>
       <!-- 智能歌单：展开预览时只滚动歌单内容区。 -->
-      <div class="mt-4 min-h-0 flex-1 overflow-y-auto">
+      <div class="panel-scroll mt-4 min-h-0 flex-1 overflow-y-auto">
         <SmartPlaylists />
       </div>
     </div>

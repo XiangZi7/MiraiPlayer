@@ -25,7 +25,7 @@ const label = computed(() => (playlist.value ? '歌单评论' : '歌曲评论'))
   <!-- 同一个评论面板悬在播放器根层，标题、关闭键和页码留在滚动区外。 -->
   <section
     :id="playlist ? 'playlist-comments-panel' : 'track-comments-panel'"
-    class="track-comments absolute z-[42] flex min-w-0 flex-col overflow-hidden rounded-2xl border text-white"
+    class="track-comments player-surface absolute z-[42] flex min-w-0 flex-col overflow-hidden rounded-2xl border text-white"
     :class="{ 'track-comments-stage': stage }"
     :aria-labelledby="heading"
     role="dialog"
@@ -100,24 +100,10 @@ const label = computed(() => (playlist.value ? '歌单评论' : '歌曲评论'))
     688px,
     calc(100% - var(--track-comments-bottom) - var(--track-comments-top))
   );
-  border-color: rgb(255 255 255 / 16%);
-  background: rgb(23 24 33 / 91%);
-  box-shadow: 0 15px 42px rgb(0 0 0 / 36%);
-  backdrop-filter: blur(24px) saturate(1.14);
 }
 .track-comments-stage {
   --track-comments-bottom: 145px;
   --track-comments-side: 18px;
-}
-.liquid-win .track-comments {
-  border-color: rgb(243 252 255 / 31%);
-  background:
-    linear-gradient(156deg, rgb(255 255 255 / 17%), rgb(234 248 255 / 4%) 63%),
-    rgb(19 23 30 / 85%);
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 33%),
-    0 16px 40px rgb(0 0 0 / 38%);
-  backdrop-filter: blur(22px) saturate(1.45);
 }
 .track-comments-close {
   transition:

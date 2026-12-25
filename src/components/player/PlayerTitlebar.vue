@@ -155,10 +155,7 @@ function connectPlatform(platform: MusicPlatform): void {
     >
       {{ title }}
     </div>
-    <PlayerSearchBox
-      variant="titlebar"
-      :label="t('nav.catalogSearch')"
-    />
+    <PlayerSearchBox :label="t('nav.catalogSearch')" />
     <LocalWeather
       :enabled="settings.weather"
       :motion="settings.motion"

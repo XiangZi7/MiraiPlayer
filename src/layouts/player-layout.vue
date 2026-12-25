@@ -43,6 +43,7 @@ import {
   playlistCommentsKey,
   type PlaylistCommentTarget,
 } from '@/components/player/comments/playlist-comments'
+import { restorePanelFocus } from '@/composables/useAppTooltip'
 import { playerKey, type PlayerController } from '@/composables/usePlayer'
 import { useActiveMusicPlatform } from '@/composables/useActiveMusicPlatform'
 import {
@@ -232,7 +233,7 @@ function closeComments(restoreFocus = true): void {
       trigger?.isConnected && trigger.closest(selector)
         ? trigger
         : root.value?.querySelector<HTMLButtonElement>(selector + ' ' + hook)
-    button?.focus({ preventScroll: true })
+    restorePanelFocus(button)
   })
 }
 

@@ -341,6 +341,8 @@ onUnmounted(() => {
     ref="root"
     id="desk"
     class="desk native-desktop border-line relative h-[400px] overflow-hidden rounded-[20px] border text-left"
+    :data-material="snapshot.glassStyle"
+    :class="{ 'desktop-motion': snapshot.motion }"
     data-context-menu-root
     tabindex="-1"
     @contextmenu="openContextMenu"
@@ -559,11 +561,13 @@ onUnmounted(() => {
       v-else
       class="desk-smtc absolute top-[26px] right-[22px] z-[3] flex w-[min(368px,calc(100%_-_44px))] items-center gap-[12px] rounded-[16px] p-[12px_14px] text-white"
       id="deskSmtc"
+      aria-label="系统媒体控制"
+      role="group"
       ref="surface"
       data-tauri-drag-region="deep"
     >
       <span
-        class="smtc-tag absolute top-[-9px] left-[12px] rounded-[99px] bg-white p-[2px_8px] text-[9px] font-extrabold tracking-[.08em]"
+        class="sr-only"
         >系统媒体控制 · SMTC</span
       >
       <CoverThumbnail
@@ -719,5 +723,31 @@ onUnmounted(() => {
 .native-desktop .tray-pop-ctl .tray-play {
   background: var(--pop-pink);
   color: #fff;
+}
+/* 由主窗快照同步材质。高光在不透明衬底之上淡入，保证桌面文字不会透出。 */
+.native-desktop :is(.desk-lyr, .tray-pop, .desk-smtc) {
+  isolation: isolate;
+}
+.native-desktop :is(.desk-lyr, .tray-pop, .desk-smtc)::after {
+  content: '';
+  pointer-events: none;
+  position: absolute;
+  inset: -1px;
+  z-index: -1;
+  border-radius: inherit;
+  opacity: 0;
+  background: linear-gradient(148deg, #c5d9ff2e, #d4bbff0c 63%, #99d9ff17);
+  box-shadow: inset 0 1.5px 1px #fff8, inset 0 0 0 1px #fff3;
+}
+.native-desktop[data-material='liquid'] :is(.desk-lyr, .tray-pop, .desk-smtc)::after {
+  opacity: 1;
+}
+.native-desktop[data-material='liquid'] :is(.tray-play, .smtc-btns button) {
+  box-shadow: inset 0 1px 0 #fff7, 0 3px 8px #0002;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .native-desktop.desktop-motion :is(.desk-lyr, .tray-pop, .desk-smtc)::after {
+    transition: opacity 200ms ease;
+  }
 }
 </style>

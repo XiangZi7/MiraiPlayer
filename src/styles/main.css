@@ -73,33 +73,76 @@
     0 4px 12px rgb(0 0 0 / 16%),
     0 16px 44px rgb(0 0 0 / 32%);
 }
+/* 复用已加载的液态光学滤镜，未就绪时继续使用上方的渐变玻璃。 */
+.liquid-win .player-popover[data-liquid-optics] {
+  backdrop-filter: blur(6px) var(--liquid-optics-filter) saturate(1.45);
+}
+/* 长文本、扫码和下载选择共用稍深的衬底，仍在所属窗口取景。 */
+.player-surface {
+  border: 1px solid rgb(255 255 255 / 15%);
+  border-radius: 18px;
+  background: rgb(29 28 34 / 88%);
+  box-shadow:
+    inset 0 1px 0 #ffffff0d,
+    0 16px 48px #0006;
+  backdrop-filter: blur(28px) saturate(1.15);
+}
+.liquid-win .player-surface {
+  border-color: rgb(255 255 255 / 28%);
+  background:
+    linear-gradient(148deg, #ffffff1c, transparent 58%), rgb(24 23 29 / 81%);
+  backdrop-filter: blur(24px) saturate(1.5);
+  box-shadow:
+    inset 0 1px 0 #ffffff50,
+    inset 0 0 0 1px #ffffff08,
+    0 16px 48px #0006;
+}
+.player-surface .panel-heading {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid rgb(255 255 255 / 10%);
+}
 .panel-scroll.player-popover {
   scrollbar-color: rgb(255 255 255 / 20%) transparent;
   scrollbar-gutter: auto;
   scroll-padding-block: 6px;
   overscroll-behavior: contain;
 }
-/* Chromium 的系统滚动条会在圆角内显示上下箭头；只为这两类浮层绘制细滑块。 */
+.panel-scroll:is(.library-scroll, .settings-scroll) {
+  --scroll-track-margin: 2px;
+}
+/* Chromium 的系统滚动条会在圆角内显示上下箭头；表头和歌曲列表使用相同的稳定槽宽。 */
 @supports selector(::-webkit-scrollbar) {
-  .panel-scroll.player-popover {
+  .panel-scroll:is(.player-popover, .library-scroll, .settings-scroll) {
     scrollbar-width: auto;
     scrollbar-color: auto;
   }
-  .panel-scroll.player-popover::-webkit-scrollbar {
+  .panel-scroll:is(.player-popover, .library-scroll, .settings-scroll)::-webkit-scrollbar {
     width: 6px;
   }
-  .panel-scroll.player-popover::-webkit-scrollbar-button {
+  .panel-scroll:is(.player-popover, .library-scroll, .settings-scroll)::-webkit-scrollbar-button {
     display: none;
   }
-  .panel-scroll.player-popover::-webkit-scrollbar-track {
-    margin-block: 12px;
+  .panel-scroll:is(.player-popover, .library-scroll, .settings-scroll)::-webkit-scrollbar-track {
+    margin-block: var(--scroll-track-margin, 12px);
     background: transparent;
   }
-  .panel-scroll.player-popover::-webkit-scrollbar-thumb {
+  .panel-scroll:is(.player-popover, .library-scroll, .settings-scroll)::-webkit-scrollbar-thumb {
     border-right: 3px solid transparent;
     border-radius: 8px;
     background: rgb(255 255 255 / 21%);
     background-clip: padding-box;
+  }
+  .panel-scroll:is(.library-scroll, .settings-scroll)::-webkit-scrollbar-thumb {
+    border: 0;
+    background: rgb(255 255 255 / 27%);
+  }
+  .panel-scroll:is(.library-scroll, .settings-scroll)::-webkit-scrollbar-thumb:hover {
+    background: rgb(255 255 255 / 46%);
   }
 }
 .player-popover .popover-row {
@@ -216,4 +259,70 @@ html[data-window-frame='windows10'] #app {
   box-shadow:
     0 4px 12px rgb(0 0 0 / 24%),
     0 1px 4px rgb(0 0 0 / 12%);
+}
+
+/* 一级分类保留明亮滑块，排序只用轻底表示所选次序。 */
+.win .sort-seg.track-sort {
+  background: transparent;
+  box-shadow: none;
+  border-color: transparent;
+  padding-inline: 0;
+}
+.win .sort-seg.track-sort .tab-pill {
+  background: rgb(255 255 255 / 14%);
+  border: 1px solid rgb(255 255 255 / 9%);
+  box-shadow: none;
+}
+.win .sort-seg.track-sort button {
+  color: rgb(255 255 255 / 70%);
+  font-size: 12px;
+  font-weight: 500;
+}
+.win .sort-seg.track-sort button:is(.on, :hover, :focus-visible) {
+  color: white;
+  font-weight: 600;
+}
+.empty-action {
+  padding: 8px 17px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  color: #191820;
+  background: #fffaf2;
+  border: none;
+  border-radius: 999px;
+}
+.empty-action:hover {
+  background: #fff;
+}
+.empty-action:focus-visible {
+  outline: 2px solid white;
+  outline-offset: 3px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .win:not(.calm) .empty-action {
+    transition: transform 140ms ease;
+  }
+  .win:not(.calm) .empty-action:active {
+    transform: scale(0.97);
+  }
+}
+
+/* 同组内容导入页在相同衬底上展示品牌、文件和下载进度。 */
+.import-surface {
+  min-width: 0;
+  border: 1px solid rgb(255 255 255 / 13%);
+  border-radius: 16px;
+  background: rgb(255 255 255 / 6%);
+  backdrop-filter: blur(12px);
+}
+.liquid-win .import-surface {
+  backdrop-filter: blur(16px) saturate(1.35);
+  border-color: rgb(255 255 255 / 24%);
+  background: linear-gradient(
+    145deg,
+    rgb(255 255 255 / 14%),
+    rgb(255 255 255 / 5%)
+  );
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 21%);
 }

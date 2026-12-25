@@ -361,7 +361,7 @@ function fallbackCover(event: Event): void {
       <LibraryTabs flush />
       <div
         ref="scrollArea"
-        class="panel-scroll mt-4 min-h-0 flex-1 overflow-y-auto"
+        class="panel-scroll @container mt-4 min-h-0 flex-1 overflow-y-auto"
       >
         <header class="pl-head flex items-center gap-[18px]">
           <span
@@ -381,11 +381,8 @@ function fallbackCover(event: Event): void {
             @error="fallbackCover"
           />
           <div class="pl-info min-w-0">
-            <div
-              class="pl-kicker font-mono text-[10.5px] font-bold tracking-[.14em] opacity-70"
-            >
-              {{ artist ? '歌手 · ARTIST' : '专辑 · ALBUM'
-              }}<span v-if="platformLabel"> · {{ platformLabel }}</span>
+            <div class="pl-kicker text-[11px] font-semibold tracking-[.05em]">
+              {{ artist ? '歌手 · ARTIST' : '专辑 · ALBUM' }}
             </div>
             <h3
               :[hooks.name]="''"
@@ -393,6 +390,11 @@ function fallbackCover(event: Event): void {
             >
               {{ title }}
             </h3>
+            <div class="pl-summary flex-wrap">
+              <span v-if="platformLabel">{{ platformLabel }}</span>
+              <span v-if="platformLabel && meta" aria-hidden="true">·</span>
+              <span :[hooks.meta]="''">{{ meta }}</span>
+            </div>
             <template v-if="description">
               <Transition
                 name="collection-content"
@@ -422,7 +424,7 @@ function fallbackCover(event: Event): void {
               <BaseButton
                 class="banner-play inline-flex min-h-[38px] items-center gap-2 rounded-full border-none p-[9px_18px] text-[13px] font-extrabold"
                 :[hooks.play]="''"
-                :disabled="!remote.songs.length || !list"
+                :disabled="remote.loading || !!remote.error || !list || list.firstPlayable < 0"
                 @click="list?.playFirst()"
               >
                 <svg
@@ -440,7 +442,6 @@ function fallbackCover(event: Event): void {
                 :platform="remote.metadata.platform"
                 :resource-id="remote.metadata.id"
               />
-              <span :[hooks.meta]="''">{{ meta }}</span>
             </div>
           </div>
         </header>
@@ -502,7 +503,7 @@ function fallbackCover(event: Event): void {
               :indices="indices"
               :list-key="listKey"
               :source-tracks="local ? undefined : rows"
-              :play-as-queue="!local"
+              play-as-queue
               @play-source="playSource"
             />
           </div>
@@ -543,7 +544,7 @@ function fallbackCover(event: Event): void {
 }
 .pl-info .collection-description {
   max-width: 66ch;
-  margin-top: 10px;
+  margin-top: 4px;
   line-height: 1.75;
   overflow-wrap: anywhere;
   white-space: pre-line;

@@ -131,7 +131,7 @@ onActivated(() => refreshLocalFiles())
     <ContentImportHeader />
 
     <section
-      class="local-import-card mt-4 flex flex-wrap items-center justify-between gap-4 rounded-2xl p-4"
+      class="import-surface local-import-card mt-4 flex flex-wrap items-center justify-between gap-4 rounded-2xl p-4"
       aria-labelledby="local-import-title"
       :data-drop="native ? undefined : ''"
     >
@@ -495,33 +495,10 @@ onActivated(() => refreshLocalFiles())
 </template>
 
 <style scoped>
-.local-import-card {
-  border: 1px solid rgb(255 255 255 / 13%);
-  background:
-    radial-gradient(
-      ellipse at top left,
-      rgb(140 146 234 / 13%),
-      transparent 65%
-    ),
-    rgb(29 29 39 / 78%);
-  box-shadow: 0 8px 22px rgb(0 0 0 / 13%);
-  backdrop-filter: blur(16px);
-  transition: border-color 160ms ease;
-}
-
-.liquid-win .local-import-card {
-  border-color: rgb(226 230 255 / 25%);
-  background:
-    radial-gradient(
-      ellipse at top left,
-      rgb(143 157 248 / 21%),
-      transparent 63%
-    ),
-    linear-gradient(155deg, rgb(77 81 113 / 42%), rgb(23 24 37 / 73%));
-  box-shadow:
-    inset 0 1px 0 rgb(248 249 255 / 14%),
-    0 8px 22px rgb(0 0 0 / 17%);
-  backdrop-filter: blur(20px) saturate(145%);
+@media (prefers-reduced-motion: no-preference) {
+  .win:not(.calm) .local-import-card {
+    transition: border-color 160ms ease;
+  }
 }
 
 .local-import-card.drag {
@@ -558,13 +535,13 @@ onActivated(() => refreshLocalFiles())
 
 .local-action {
   display: inline-flex;
-  min-height: 38px;
+  min-height: 36px;
   align-items: center;
   justify-content: center;
   gap: 6px;
   padding: 7px 14px;
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 600;
   line-height: 20px;
   white-space: nowrap;
   transition:

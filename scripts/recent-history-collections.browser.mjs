@@ -146,7 +146,7 @@ async function authorize(page) {
 // 检查同一个类别控件在玻璃材质、账号授权和导航生命周期下的行为。
 async function inspectModern(glassStyle, width) {
   const page = await open(true, glassStyle, width)
-  await page.wait(`!!document.querySelector(${JSON.stringify(account)}) && !!document.querySelector('[data-clear-recent]')`)
+  await page.wait(`!!document.querySelector(${JSON.stringify(account)}) && !document.querySelector('[data-clear-recent]') && !!document.querySelector('[data-panel="recent"] [data-empty-state]')`)
   assert.equal(await page.evaluate(`!!document.querySelector(${JSON.stringify(group)})`), false)
   const before = requests.length
   await page.click(account)

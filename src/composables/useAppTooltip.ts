@@ -13,6 +13,19 @@ import { positionTooltip, tooltipOutline } from '@/utils/tooltip-geometry'
 
 const triggerSelector = '[data-tooltip], [data-native-tooltip], [title]'
 
+let restoringTrigger: HTMLElement | undefined
+
+// 面板关闭时只恢复焦点，避免新弹出的提示抢走用户下一次 Escape。
+export function restorePanelFocus(trigger?: HTMLElement | null): void {
+  if (!trigger) return
+  restoringTrigger = trigger
+  try {
+    trigger.focus({ preventScroll: true })
+  } finally {
+    restoringTrigger = undefined
+  }
+}
+
 // MiraiHub 同样只为每个窗口挂载一份提示，所有可见触发器通过事件委托共享。
 export function useAppTooltip(
   bubble: Ref<HTMLElement | null>,
@@ -306,6 +319,10 @@ export function useAppTooltip(
 
   // 键盘焦点显示提示，关闭菜单交还焦点时避免立即弹出气泡遮挡相邻行。
   function focusIn(event: FocusEvent): void {
+    if (event.target === restoringTrigger) {
+      hide()
+      return
+    }
     const element = findAnchor(event.target)
     if (
       element?.matches('[aria-haspopup="menu"]') &&
@@ -331,8 +348,16 @@ export function useAppTooltip(
     if (source === 'focus') hide()
   }
 
-  // 只消费具备可见气泡的 Esc，下一次 Esc 留给原有播放器和对话框。
+  // 选择菜单和行内说明共用一次 Esc，其他提示仍优先于底层对话框关闭。
   function handleKeys(event: KeyboardEvent): void {
+    if (
+      event.key === 'Escape' &&
+      event.target instanceof Element &&
+      event.target.closest('.choice-panel:not([inert])')
+    ) {
+      dismiss()
+      return
+    }
     if (event.key === 'Escape' && state.open && state.positioned) {
       event.preventDefault()
       event.stopPropagation()

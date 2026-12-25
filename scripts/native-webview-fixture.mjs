@@ -77,7 +77,7 @@ export async function buildNativeFixture(fixture, page, permissions, buildEnviro
     identifier: fixture.identifier,
     build: { devUrl: null, frontendDist: relative(resolve(workspace, 'src-tauri'), fixture.assets) },
     app: { security: { capabilities: [{
-      identifier: 'native-fixture', windows: ['main'], permissions: ['core:default', ...permissions],
+      identifier: 'native-fixture', windows: fixture.windows ?? ['main'], permissions: ['core:default', ...permissions],
     }] } },
   }
   const child = spawn('cargo', [

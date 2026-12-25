@@ -9,6 +9,7 @@ import {
   watch,
 } from 'vue'
 import { useEventListener, useTimeoutFn } from '@vueuse/core'
+import { useRouter } from 'vue-router'
 import type { MusicPlatform } from '@/api'
 import { getMvPlayback, type MvPlayback } from '@/api/mv'
 import BaseButton from '@/components/ui/BaseButton.vue'
@@ -28,6 +29,13 @@ const props = defineProps<{
   detailFailed: boolean
 }>()
 const { state: mainPlayer, controller } = usePlayer()
+const router = useRouter()
+
+// 独立深链没有站内历史时回到搜索，正常入口使用播放器原有的后退栈。
+function leaveUnavailable(): void {
+  if (router.options.history.state.back) router.back()
+  else controller()?.navigate('search')
+}
 const frame = useTemplateRef<HTMLElement>('frame')
 const video = useTemplateRef<HTMLVideoElement>('video')
 const controls = useTemplateRef<HTMLElement>('controls')
@@ -120,6 +128,10 @@ const playLabel = computed(() => {
   if (state.problem) return '重新检查播放'
   return '播放 MV'
 })
+// 无播放授权时保留重查入口，隐藏无法操作的进度、音量和倍速。
+const unavailable = computed(() => props.ready && (!props.enabled ||
+  state.problem === 'unavailable' || state.problem === 'rights_restricted'))
+
 // 在视频区域说明平台限制或加载结果。
 const stageStatus = computed(() => {
   if (!props.ready) return '正在加载 MV'
@@ -539,7 +551,7 @@ useEventListener(document, 'fullscreenchange', () => {
       @error="markMediaFailure"
     />
     <div
-      v-if="ready && enabled && !pending"
+      v-if="ready && !unavailable && !pending"
       class="mv-surface absolute inset-0 touch-manipulation"
       aria-hidden="true"
       @pointerdown="captureSurfacePointer"
@@ -590,6 +602,14 @@ useEventListener(document, 'fullscreenchange', () => {
           >
             {{ stageStatus }}
           </p>
+          <!-- 限制状态提供明确的退出路径，播放失败仍可通过中央按钮重试。 -->
+          <BaseButton
+            v-if="unavailable"
+            data-mv-return
+            icon="chevron-left"
+            class="pointer-events-auto inline-flex items-center gap-1 rounded-full bg-white/15 px-4 py-2 text-[13px] font-medium hover:bg-white/25 focus-visible:outline-2"
+            @click="leaveUnavailable"
+          >{{ router.options.history.state.back ? '返回上一页' : '返回搜索' }}</BaseButton>
         </div>
       </div>
       <div
@@ -624,6 +644,7 @@ useEventListener(document, 'fullscreenchange', () => {
 
     <!-- 从画面底部消隐的渐变控制栏，分层显示播放范围与缓存。 -->
     <div
+      v-if="ready && !unavailable"
       ref="controls"
       class="mv-chrome mv-controls absolute inset-x-0 bottom-0 z-20"
       data-mv-controls

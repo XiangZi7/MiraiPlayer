@@ -71,16 +71,12 @@ function bytes(value: number): string {
   return `${(value / 1024 ** index).toFixed(index ? 1 : 0)} ${units[index]}`
 }
 
-// 读取目录和实际占用，只填充缺失的目录草稿，不覆盖用户刚选择的路径。
+// 只读取已生效的目录和实际占用，浏览存储页不产生未保存的改动。
 async function refresh(): Promise<void> {
   if (!supported || busy.value) return
   state.pending = 'refresh'
   try {
     state.info = await getStorageInfo()
-    if (!player.state.settings.cacheDirectory)
-      player.setSetting('cacheDirectory', state.info.cacheDirectory)
-    if (downloadAccess.allowed && !player.state.settings.downloadDirectory)
-      player.setSetting('downloadDirectory', state.info.downloadDirectory)
   } catch (error) {
     notify(
       error instanceof Error ? error.message : '无法读取存储信息。',
@@ -227,15 +223,15 @@ onMounted(refresh)
         <BaseButton
           class="imp-pick storage-action grid size-8 place-items-center rounded-full"
           icon="folder-open"
-          :disabled="!supported || busy"
+          :disabled="!supported || busy || !info"
           :aria-label="'打开已应用的' + directory.label"
           :title="'打开已应用的' + directory.label"
           @click="openDirectory(directory.kind)"
         />
         <input
           :id="directory.kind + '-directory'"
-          :value="settings[directory.key]"
-          :title="settings[directory.key]"
+          :value="settings[directory.key] || info?.[directory.key] || ''"
+          :title="settings[directory.key] || info?.[directory.key] || ''"
           aria-describedby="storage-directory-help"
           readonly
           :placeholder="

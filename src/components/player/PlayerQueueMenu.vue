@@ -37,6 +37,12 @@ function close(restoreFocus = false): void {
   if (restoreFocus) trigger.value?.focus()
 }
 
+// 从空队列进入曲库，关闭面板并将键盘焦点还给可见入口。
+function browseLibrary(): void {
+  close(true)
+  player.controller()?.navigate('library')
+}
+
 // 焦点随队列展开进入面板，内部虚拟列表负责定位当前曲目。
 async function toggle(): Promise<void> {
   state.open = !state.open
@@ -164,13 +170,13 @@ onBeforeUnmount(() => close())
           role="dialog"
           aria-label="播放队列"
           tabindex="-1"
-          class="main-queue absolute right-[14px] bottom-[88px] z-[12] flex max-h-[calc(100%-176px)] w-[352px] max-w-[calc(100%-28px)] flex-col rounded-[18px] p-[12px] text-left text-white outline-none"
+          class="main-queue player-popover absolute right-[14px] bottom-[88px] z-[12] flex max-h-[calc(100%-176px)] w-[352px] max-w-[calc(100%-28px)] flex-col rounded-[18px] p-[12px] text-left text-white outline-none"
           :class="{ 'queue-calm': !settings.motion }"
           @keydown="keydown"
         >
           <!-- 气泡标题区：当前队列计数与关闭操作。 -->
           <header class="m-[2px_4px_10px] flex shrink-0 items-center gap-[8px]">
-            <h3 class="m-0 text-[12px] font-extrabold tracking-[.1em]">
+            <h3 class="m-0 text-[14px] font-bold">
               播放队列 · QUEUE
             </h3>
             <!-- 波普星星贴纸：只做面板识别点缀，倾斜与投影走共享 .pop-sticker。 -->
@@ -195,7 +201,7 @@ onBeforeUnmount(() => close())
               >私人 FM 续播中</span
             >
             <span
-              class="ml-auto font-mono text-[10.5px] font-bold tracking-[.02em] whitespace-nowrap text-white/55"
+              class="ml-auto text-xs font-medium whitespace-nowrap text-white/65 tabular-nums"
               >{{ count }} 首</span
             >
             <BaseButton
@@ -220,6 +226,7 @@ onBeforeUnmount(() => close())
           <QueuePanelContent
             ref="content"
             compact
+            @browse="browseLibrary"
           />
         </section>
       </Transition>
@@ -248,24 +255,6 @@ onBeforeUnmount(() => close())
   stroke-width: 1.4;
   transform: scale(0.76);
   transform-origin: center;
-}
-.main-queue {
-  border: 1px solid rgb(255 255 255 / 18%);
-  background: rgb(18 18 26 / 94%);
-  backdrop-filter: blur(20px);
-  box-shadow: 0 24px 48px rgb(0 0 0 / 45%);
-}
-.liquid-win .main-queue {
-  border-color: rgb(255 255 255 / 38%);
-  background: linear-gradient(165deg, rgb(30 42 46 / 93%), rgb(14 20 22 / 95%));
-  backdrop-filter: blur(12px) saturate(1.7);
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 45%),
-    0 24px 48px rgb(0 0 0 / 45%);
-}
-.liquid-win .main-queue[data-liquid-optics] {
-  background: linear-gradient(165deg, rgb(30 42 46 / 80%), rgb(14 20 22 / 87%));
-  backdrop-filter: blur(6px) var(--liquid-optics-filter) saturate(1.7);
 }
 .liquid-win .mq-close {
   border-color: rgb(255 255 255 / 45%);

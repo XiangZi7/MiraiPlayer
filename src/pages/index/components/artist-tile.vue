@@ -25,6 +25,7 @@ function fallbackCover(event: Event): void {
 
 <template>
   <article
+    v-if="picks.length || loading"
     class="home-artists artist-tile"
     aria-labelledby="home-artist-title"
   >
@@ -81,7 +82,7 @@ function fallbackCover(event: Event): void {
       </BaseButton>
     </div>
     <div
-      v-else-if="loading"
+      v-else
       class="artist-strip"
       aria-hidden="true"
     >
@@ -91,12 +92,6 @@ function fallbackCover(event: Event): void {
         class="artist-pick artist-skeleton"
       ></div>
     </div>
-    <p
-      v-else
-      class="artist-empty"
-    >
-      暂无歌手选听，公开歌单恢复后这里会按歌手聚合曲目。
-    </p>
   </article>
 </template>
 
@@ -264,13 +259,6 @@ function fallbackCover(event: Event): void {
       background-color 150ms ease,
       color 150ms ease;
   }
-}
-.artist-empty {
-  margin: 0;
-  padding: 14px 2px 4px;
-  font-size: max(13px, var(--item-meta));
-  line-height: 1.6;
-  color: rgb(255 255 255 / 58%);
 }
 .artist-skeleton {
   border-style: dashed;

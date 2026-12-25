@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, useId, useTemplateRef, watch } from 'vue'
 import { useEventListener, useResizeObserver } from '@vueuse/core'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import { restorePanelFocus } from '@/composables/useAppTooltip'
 import type { UiIconName } from '@/components/ui/icon-data'
 
 const props = withDefaults(
@@ -18,6 +19,8 @@ const props = withDefaults(
       title?: string
     }[]
     above?: boolean
+    /** 左侧筛选入口向右展开，右侧工具默认贴齐右边。 */
+    align?: 'start' | 'end'
     hint?: string
     displayValue?: string
     contextKey?: string
@@ -103,9 +106,10 @@ function alignMenu(): void {
   const flip = preferredRoom < height && otherRoom > preferredRoom
   const above = flip ? !props.above : props.above
   const maxHeight = above ? roomAbove : roomBelow
+  const anchorLeft = props.align === 'start' ? button.left : button.right - width
   const left = Math.max(
     inset,
-    Math.min(button.right - originX - width, frame.clientWidth - width - inset)
+    Math.min(anchorLeft - originX, frame.clientWidth - width - inset)
   )
 
   panel.style.left = `${left}px`
@@ -120,8 +124,7 @@ useEventListener(scrollport, 'scroll', alignMenu, { passive: true })
 // 关闭气泡，主动选择或按 Escape 时将焦点还给入口。
 function close(restoreFocus = false): void {
   open.value = false
-  if (restoreFocus)
-    root.value?.querySelector('button')?.focus({ preventScroll: true })
+  if (restoreFocus) restorePanelFocus(root.value?.querySelector('button'))
 }
 
 // 将键盘目标滚入弹层可视区，保留设置表单原有的滚动位置。
@@ -267,7 +270,7 @@ watch(() => props.options, alignMenu, { flush: 'post' })
       "
       :aria-label="actionMenu ? visibleValue : `${label}，${visibleValue}`"
       :aria-describedby="descriptionId"
-      :title="hint || label"
+      :title="hint || (field ? visibleValue : label)"
       :aria-haspopup="field ? 'listbox' : 'menu'"
       :aria-expanded="open"
       :loading="actionMenu && busy"
@@ -321,8 +324,8 @@ watch(() => props.options, alignMenu, { flush: 'post' })
           :role="field ? 'listbox' : 'menu'"
           :aria-label="label"
           :inert="!open"
-          class="choice-panel panel-scroll absolute z-20 flex w-max flex-col gap-0.5 overflow-y-auto rounded-xl border p-1.5 text-white"
-          :class="{ 'choice-calm': !motion, 'choice-panel-stage': stageLayer }"
+          class="choice-panel player-popover panel-scroll absolute z-20 flex w-max flex-col gap-0.5 overflow-y-auto p-1.5"
+          :class="{ 'choice-calm': !motion, 'popover-calm': !motion, 'choice-panel-stage': stageLayer }"
           @pointerdown.capture="keepDisabledOptionFocus"
           @keydown="keydown"
         >
@@ -334,13 +337,14 @@ watch(() => props.options, alignMenu, { flush: 'post' })
             tabindex="-1"
             :disabled="option.disabled"
             :title="option.title ?? (actionMenu ? option.label : undefined)"
+            :data-tooltip-overflow="!option.title || option.title === option.label || undefined"
             :aria-checked="
               field || actionMenu ? undefined : value === option.value
             "
             :aria-selected="field ? value === option.value : undefined"
             :data-selected="actionMenu ? undefined : value === option.value"
             :data-choice="option.value"
-            class="choice-option flex min-h-8 shrink-0 items-center gap-2 rounded-md px-2 py-1 text-left text-xs font-semibold text-white/85 enabled:cursor-pointer disabled:opacity-55"
+            class="choice-option popover-row shrink-0 disabled:cursor-not-allowed disabled:opacity-50"
             @click="choose(option.value)"
           >
             <svg
@@ -399,34 +403,14 @@ watch(() => props.options, alignMenu, { flush: 'post' })
 .choice-trigger {
   background-color: rgb(255 255 255 / 5%);
 }
-.choice-panel {
-  border-color: rgb(255 255 255 / 24%);
-  background: rgb(22 22 31 / 74%);
-  backdrop-filter: blur(16px);
-  box-shadow: 0 14px 28px rgb(0 0 0 / 38%);
-}
 .choice-panel-stage {
   z-index: 35;
-}
-.liquid-win .choice-panel {
-  background:
-    linear-gradient(165deg, rgb(255 255 255 / 22%), rgb(255 255 255 / 7%) 55%),
-    rgb(14 20 24 / 76%);
-  border-color: rgb(255 255 255 / 48%);
-  backdrop-filter: blur(14px) saturate(1.25);
-  box-shadow:
-    inset 0 1.5px 1px rgb(255 255 255 / 70%),
-    0 16px 30px rgb(0 0 0 / 34%);
-}
-.liquid-win .choice-panel[data-liquid-optics] {
-  backdrop-filter: blur(6px) var(--liquid-optics-filter) saturate(1.25);
 }
 .glass-win .choice-trigger {
   background-color: rgb(255 255 255 / 9%);
   border-color: rgb(255 255 255 / 20%);
 }
-.liquid-win .choice-trigger,
-.liquid-win .choice-option[data-selected='true'] {
+.liquid-win .choice-trigger {
   background-image: linear-gradient(
     160deg,
     rgb(255 255 255 / 20%),
@@ -444,13 +428,13 @@ watch(() => props.options, alignMenu, { flush: 'post' })
 .choice-trigger[aria-expanded='true'] .choice-indicator {
   transform: rotate(180deg);
 }
-.choice-option[data-selected='true'] {
-  background-color: rgb(255 255 255 / 10%);
+.choice-panel .choice-option[data-selected='true'] {
+  background-color: var(--popover-highlight);
   color: white;
+  font-weight: 600;
 }
-.choice-option:enabled:is(:hover, :focus-visible) {
-  background-color: rgb(255 255 255 / 15%);
-  color: white;
+.choice-panel .choice-option[data-selected='true']:enabled:hover {
+  background-color: var(--popover-press);
 }
 .choice-trigger:focus-visible,
 .choice-trigger-icon:focus-visible {
@@ -461,8 +445,7 @@ watch(() => props.options, alignMenu, { flush: 'post' })
   outline: 1px solid rgb(255 255 255 / 75%);
   outline-offset: -1px;
 }
-.choice-trigger,
-.choice-option {
+.choice-trigger {
   transition: background-color 140ms ease;
 }
 .choice-indicator {

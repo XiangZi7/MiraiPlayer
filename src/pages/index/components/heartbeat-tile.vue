@@ -44,9 +44,11 @@ const likedCatalog = computed(() =>
 )
 // 未登录且没有红心时，说明实际采用的推荐来源。
 const subtitle = computed(() =>
-  official.value || likedCatalog.value.length
-    ? '从喜欢的歌出发'
-    : '从今日推荐出发'
+  official.value
+    ? '网易云账号推荐'
+    : likedCatalog.value.length
+      ? '从喜欢的歌出发'
+      : '从今日推荐出发'
 )
 
 // 组装心动种子：优先红心曲目的完整目录信息，不足时回退今日推荐。

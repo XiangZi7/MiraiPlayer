@@ -205,12 +205,12 @@ function focusProfile(element: Element): void {
   <BaseDialog
     id="platform-connection-dialog"
     v-model="open"
-    class="connection-dialog"
+    class="connection-dialog player-surface"
     :labelled-by="titleId"
     :described-by="descriptionId"
   >
     <header
-      class="flex shrink-0 items-start justify-between gap-3 border-b border-white/10 px-5 py-4"
+      class="panel-heading"
     >
       <div class="flex min-w-0 items-center gap-3">
         <PlatformIcon
@@ -220,7 +220,7 @@ function focusProfile(element: Element): void {
         <div class="min-w-0">
           <h2
             :id="titleId"
-            class="m-0 text-[17px] font-extrabold break-words"
+            class="m-0 text-base font-bold break-words"
           >
             {{ `连接${platformLabel}` }}
           </h2>
@@ -353,21 +353,6 @@ function focusProfile(element: Element): void {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-}
-
-.glass-win .connection-dialog {
-  border-color: rgb(255 255 255 / 18%);
-  background: rgb(25 25 33 / 91%);
-  backdrop-filter: blur(18px);
-}
-
-.liquid-win .connection-dialog {
-  border-color: rgb(255 255 255 / 36%);
-  background: linear-gradient(145deg, rgb(58 57 73 / 90%), rgb(21 22 31 / 89%));
-  backdrop-filter: blur(16px) saturate(1.4);
-  box-shadow:
-    inset 0 1px 1px #ffffff55,
-    0 20px 72px #0007;
 }
 
 @media (prefers-reduced-motion: no-preference) {

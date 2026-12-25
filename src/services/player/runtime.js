@@ -1006,9 +1006,6 @@ export function mountSourcePlayer(root, options = {}) {
         var pr = b.getAttribute('data-sort').split(':')
         b.classList.toggle('on', (state.sorts[pr[0]] || 'def') === pr[1])
       })
-      p.querySelectorAll('[data-clear-recent]').forEach(function (b) {
-        b.style.display = state.recent.length ? '' : 'none'
-      })
       positionPill(p)
     })
   }

@@ -294,11 +294,13 @@ function playHistory(index: number, order: number[]): void {
         <LibraryTabs flush />
         <!-- 紧凑工具栏：排序与清空历史共用一行，不重复页面标题。 -->
         <div
-          class="sortbar mt-3 mb-1 flex flex-none flex-wrap items-center justify-between gap-2"
+          v-if="historySupported || recent.length"
+          class="sortbar mt-3 mb-1 flex flex-none flex-wrap items-center gap-3"
         >
           <SlidingTabs
             v-if="historySupported"
             class="set-seg inline-flex"
+            arrow-navigation
             kind="segment"
             role="group"
             :aria-label="t('recent.source')"
@@ -310,6 +312,7 @@ function playHistory(index: number, order: number[]): void {
           <SlidingTabs
             v-if="showPlatform && kindOptions.length > 1"
             class="set-seg inline-flex"
+            arrow-navigation
             kind="segment"
             role="group"
             :aria-label="t('recent.kind')"
@@ -318,7 +321,7 @@ function playHistory(index: number, order: number[]): void {
             @update:model-value="chooseKind"
           />
           <PlayerTabs
-            v-if="!showPlatform"
+            v-if="!showPlatform && recent.length"
             kind="segment"
             class="sort-seg inline-flex gap-[3px] rounded-full p-[3px]"
             role="group"
@@ -332,8 +335,8 @@ function playHistory(index: number, order: number[]): void {
             ]"
           />
           <BaseButton
-            v-if="!showPlatform"
-            class="clear-btn min-h-[28px] flex-none rounded-full p-[6px_13px] text-[11.5px] font-extrabold"
+            v-if="!showPlatform && recent.length"
+            class="clear-btn ml-auto min-h-[28px] flex-none rounded-full p-[6px_13px] text-[11.5px] font-extrabold"
             data-clear-recent
             type="button"
             >{{ t('recent.clear') }}</BaseButton
@@ -485,11 +488,21 @@ function playHistory(index: number, order: number[]): void {
           key="device"
           :indices="recent"
           list-key="recent"
+          number-by-position
           fit-height
           empty-icon="history"
           empty-art="/images/pop-radio.webp"
           :empty="t('recent.emptyDevice')"
-        />
+        >
+          <template #empty-action>
+            <!-- 没有本机记录时直接进入每日推荐。 -->
+            <BaseButton
+              class="empty-action"
+              @click="controller()?.navigate('daily')"
+              >{{ t('recent.explore') }}</BaseButton
+            >
+          </template>
+        </TrackList>
       </Transition>
     </div>
   </div>
