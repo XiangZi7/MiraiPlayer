@@ -14,7 +14,17 @@
 
 构成、套印、切片、留白、流光和汽水从当前封面取色。没有可用封面时，根据歌名和歌手生成几何图案。
 
-![时尚歌词舞台](images/feature-fashion.png)
+![时尚歌词舞台的封面倒影、跨封面标题和双语歌词](images/feature-fashion.png)
+
+同一首歌在其他六种舞台上的效果如下。点击缩略图可查看原图。
+
+| 构成 | 套印 |
+| --- | --- |
+| [![构成歌词舞台](images/feature-swiss.png)](images/feature-swiss.png) | [![套印歌词舞台](images/feature-riso.png)](images/feature-riso.png) |
+| **切片** | **留白** |
+| [![切片歌词舞台](images/feature-fragment.png)](images/feature-fragment.png) | [![留白歌词舞台](images/feature-margin.png)](images/feature-margin.png) |
+| **流光** | **汽水** |
+| [![流光歌词舞台](images/feature-flow.png)](images/feature-flow.png) | [![汽水歌词舞台](images/feature-soda.png)](images/feature-soda.png) |
 
 有作品标注的曲目在全屏时仍会显示这条信息。
 

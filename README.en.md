@@ -1,6 +1,6 @@
 # 🎵 MiraiPlayer
 
-MiraiPlayer is a desktop player for online catalogs and local music, with synchronized fullscreen lyrics. Choose between frosted glass and Liquid Glass, both with Pop Art accents.
+MiraiPlayer is a desktop player for online catalogs and local music, with synchronized fullscreen lyrics. Browse recommendations and charts in Classic, or switch to Magazine for a pop art banner and colors drawn from the current album cover.
 
 <p align="center"><a href="#-download"><strong>Download desktop app ↓</strong></a> · <a href="#-features">Features</a> · <a href="#-local-development">Local development</a> · <a href="README.md">简体中文</a></p>
 
@@ -24,7 +24,7 @@ MiraiPlayer is a desktop player for online catalogs and local music, with synchr
 
 ## 📦 Download
 
-| OS | Stable release v0.1.21 |
+| OS | Stable release v0.1.31 |
 | --- | --- |
 | **Windows** | [![Setup x64](docs/images/badges/windows-setup.svg)][windows-setup] [![Portable ZIP x64](docs/images/badges/windows-portable.svg)][windows-portable] |
 | **macOS** | [![DMG Apple Silicon](docs/images/badges/macos-arm64.svg)][macos-arm64] [![DMG Intel x64](docs/images/badges/macos-x64.svg)][macos-x64] |
@@ -38,30 +38,34 @@ MiraiPlayer is a desktop player for online catalogs and local music, with synchr
 | --- | --- |
 | 🎵 [Online catalogs](docs/platforms.md) | Search NetEase Cloud Music, Kugou, and Kuwo. Look up tracks from QQ Music, Bilibili Audio, Migu, and Soda Music when enabled by the music service. Sources determine what can be played |
 | 📂 [Content import and library](docs/platforms.md) | Import public playlist links in batches, choose playlists from authorized accounts, and build playlists from local music |
-| 💬 [Discovery and comments](docs/playback.md#阅读和回复评论) | Browse daily recommendations, charts, and MVs. Expand NetEase comment threads, and post, reply, or like with permission where supported |
+| 💬 [Discovery and comments](docs/playback.md#阅读和回复评论) | Explore daily picks, mood stations, charts, and music videos. Expand NetEase comment threads, and post, reply, or like with permission where supported |
 | 🎧 [Playback and sound](docs/playback.md) | Search and reorder the playback queue, use the 10-band equalizer, and set a sleep timer. Compatible local WAV tracks support gapless transitions or crossfade |
 | 🎤 [Synchronized lyrics](docs/lyrics.md) | Follow word-by-word lyrics, translations, and romanization where available across seven fullscreen layouts |
-| 🎨 [Appearance](docs/appearance.md) | Switch between frosted glass and Liquid Glass with album-based colors and a live audio visualizer |
+| 🎨 [Appearance](docs/appearance.md) | Pair Classic or Magazine with frosted glass or Liquid Glass. Customize the banner, use album colors, and show a live audio visualizer |
 | 🖥️ [Desktop windows](docs/desktop.md) | Open desktop lyrics, the desktop island, the mini player, and the media card. Windows supports system media controls and global shortcuts |
 | 💾 [Cache and local files](docs/storage.md) | Manage playback cache, import local audio and check disk usage |
 
 ## 📷 Interface preview
 
-Captured in the installed Windows v0.1.20 release, with account avatars, personal playlists, and comment author details obscured.
+Captured from the v0.1.31 frontend with sample tracks, lyrics, and comments. Click any screenshot to open it at full size.
 
-![Home during playback, with the audio visualizer and open playback queue](docs/images/home-playback.gif)
+![Opening and closing the playback queue on the Magazine home screen](docs/images/home-playback.gif)
 
-![Switching between Fashion, Handwritten, Subtitles, and Dialogue during playback](docs/images/fullscreen-lyrics.gif)
+![Switching through all seven fullscreen lyric layouts during playback](docs/images/fullscreen-lyrics.gif)
 
-| Search | Public playlist |
+| Classic home | Magazine home |
 | --- | --- |
-| [![Search results](docs/images/feature-search.png)](docs/images/feature-search.png) | [![Public playlist details](docs/images/feature-playlist.png)](docs/images/feature-playlist.png) |
+| [![Daily picks and charts in Classic](docs/images/feature-classic.png)](docs/images/feature-classic.png) | [![Pop art banner and featured playlists in Magazine](docs/images/feature-home.png)](docs/images/feature-home.png) |
+| **Search** | **Public playlist** |
+| [![Search results and source filters](docs/images/feature-search.png)](docs/images/feature-search.png) | [![Public playlist details and tracks](docs/images/feature-playlist.png)](docs/images/feature-playlist.png) |
 | **Playback queue** | **Content import** |
-| [![Playback queue](docs/images/feature-queue.png)](docs/images/feature-queue.png) | [![Platform connections and content import](docs/images/feature-platforms.png)](docs/images/feature-platforms.png) |
+| [![Playback queue and current track](docs/images/feature-queue.png)](docs/images/feature-queue.png) | [![Platform connections and playlist import](docs/images/feature-platforms.png)](docs/images/feature-platforms.png) |
 | **Comments** | **Charts** |
-| [![NetEase comments](docs/images/feature-comments.png)](docs/images/feature-comments.png) | [![Online charts](docs/images/feature-charts.png)](docs/images/feature-charts.png) |
-| **General settings** | **Fashion lyrics** |
-| [![General settings and playback options](docs/images/feature-general.png)](docs/images/feature-general.png) | [![Fashion lyrics layout](docs/images/feature-fashion.png)](docs/images/feature-fashion.png) |
+| [![Song comments and replies alongside fullscreen lyrics](docs/images/feature-comments.png)](docs/images/feature-comments.png) | [![Online chart and track rankings](docs/images/feature-charts.png)](docs/images/feature-charts.png) |
+| **General settings** | **Appearance settings** |
+| [![Window behavior, sleep timer, and local playback](docs/images/feature-general.png)](docs/images/feature-general.png) | [![Theme and glass previews](docs/images/feature-appearance.png)](docs/images/feature-appearance.png) |
+
+[Mood stations](docs/platforms.md#场景电台) · [All seven lyric layouts](docs/lyrics.md) · [Themes and glass styles](docs/appearance.md)
 
 ## 💻 Local development
 
@@ -101,9 +105,9 @@ This project is for learning and research only. Use it at your own risk. Third p
 [latest]: https://github.com/XiangZi7/MiraiPlayer/releases/latest
 [releases]: https://github.com/XiangZi7/MiraiPlayer/releases
 [dev-builds]: https://github.com/XiangZi7/MiraiPlayer/actions/workflows/release.yml?query=branch%3Amain
-[windows-setup]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.21/MiraiPlayer_0.1.21_windows_x64_setup.exe
-[windows-portable]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.21/MiraiPlayer_0.1.21_windows_x64_portable.zip
-[macos-arm64]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.21/MiraiPlayer_0.1.21_macos_arm64.dmg
-[macos-x64]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.21/MiraiPlayer_0.1.21_macos_x64.dmg
-[linux-appimage]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.21/MiraiPlayer_0.1.21_linux_x64.AppImage
-[linux-deb]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.21/MiraiPlayer_0.1.21_linux_x64.deb
+[windows-setup]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.31/MiraiPlayer_0.1.31_windows_x64_setup.exe
+[windows-portable]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.31/MiraiPlayer_0.1.31_windows_x64_portable.zip
+[macos-arm64]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.31/MiraiPlayer_0.1.31_macos_arm64.dmg
+[macos-x64]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.31/MiraiPlayer_0.1.31_macos_x64.dmg
+[linux-appimage]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.31/MiraiPlayer_0.1.31_linux_x64.AppImage
+[linux-deb]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.31/MiraiPlayer_0.1.31_linux_x64.deb

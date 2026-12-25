@@ -1,6 +1,6 @@
 # 🎵 MiraiPlayer
 
-MiraiPlayer 是一款桌面音乐播放器，支持在线曲库、本机音乐和全屏同步歌词。界面可在毛玻璃与液态玻璃之间切换，保留波普艺术点缀。
+MiraiPlayer 是一款桌面音乐播放器，支持在线曲库、本机音乐和全屏同步歌词。可以用经典首页浏览推荐和榜单，也可以切换到破框杂志主题，让专辑封面为界面配色。
 
 <p align="center"><a href="#-下载"><strong>下载桌面版 ↓</strong></a> · <a href="#-功能">功能</a> · <a href="#-本地开发">本地开发</a> · <a href="README.en.md">English</a></p>
 
@@ -24,7 +24,7 @@ MiraiPlayer 是一款桌面音乐播放器，支持在线曲库、本机音乐�
 
 ## 📦 下载
 
-| 系统 | 正式版 v0.1.21 |
+| 系统 | 正式版 v0.1.31 |
 | --- | --- |
 | **Windows** | [![安装版 x64](docs/images/badges/windows-setup.svg)][windows-setup] [![免安装 ZIP x64](docs/images/badges/windows-portable.svg)][windows-portable] |
 | **macOS** | [![DMG Apple Silicon](docs/images/badges/macos-arm64.svg)][macos-arm64] [![DMG Intel x64](docs/images/badges/macos-x64.svg)][macos-x64] |
@@ -37,31 +37,35 @@ MiraiPlayer 是一款桌面音乐播放器，支持在线曲库、本机音乐�
 | 功能 | 支持内容 |
 | --- | --- |
 | 🎵 [在线曲库](docs/platforms.md) | 搜索网易云、酷狗和酷我。服务开放时可查询 QQ 音乐、哔哩哔哩音频、咪咕和汽水曲目，点播范围由来源决定 |
-| 📂 [内容导入与音乐库](docs/platforms.md) | 批量导入公开歌单分享链接，从已授权账号选择歌单，也可导入本机音乐并创建歌单 |
-| 💬 [发现与评论](docs/playback.md#阅读和回复评论) | 浏览每日推荐、榜单和 MV。网易云评论可展开楼中楼，授权后可在服务支持的范围内发表、回复和点赞 |
+| 📂 [内容导入与音乐库](docs/platforms.md) | 批量导入公开歌单、账号歌单或本机音乐，在音乐库中发现歌单、回看最近播放或创建自己的歌单 |
+| 💬 [发现与评论](docs/playback.md#阅读和回复评论) | 浏览每日推荐、场景电台、榜单和 MV。网易云评论可展开楼中楼，授权后可在服务支持的范围内发表、回复和点赞 |
 | 🎧 [播放与音效](docs/playback.md) | 搜索和整理播放队列、使用十段均衡器和睡眠定时。兼容的本机 WAV 可启用无缝衔接或交叉淡化 |
 | 🎤 [同步歌词](docs/lyrics.md) | 时尚、构成、套印、切片、留白、流光、汽水七种全屏舞台。支持逐字歌词、译文和平台提供的罗马音，缺词时可选择本地 LRC |
-| 🎨 [界面风格](docs/appearance.md) | 毛玻璃、液态玻璃、专辑配色和真实音频频谱 |
+| 🎨 [界面风格](docs/appearance.md) | 经典与破框杂志两种主题，可搭配毛玻璃或液态玻璃。支持自定义横幅人物、封面取色和底栏频谱 |
 | 🖥️ [桌面小窗](docs/desktop.md) | 桌面歌词、灵动岛、迷你播放器和媒体控制卡片。Windows 支持系统媒体控制与全局快捷键 |
 | 💾 [缓存与本机文件](docs/storage.md) | 管理桌面播放缓存、导入本机音乐、查看存储占用 |
 
 ## 📷 界面预览
 
-以下画面取自 Windows v0.1.20 正式包，账号头像、私人歌单和评论用户信息已遮挡。
+以下画面截自 v0.1.31 前端，使用示例曲库、歌词和评论。点击静态图可查看原图。
 
-![播放中的首页、底栏频谱和展开的播放队列](docs/images/home-playback.gif)
+![破框杂志首页，播放中展开和收起队列](docs/images/home-playback.gif)
 
-![历史演示，v0.1.20 播放中切换时尚、手书、字幕和时尚歌词舞台](docs/images/fullscreen-lyrics.gif)
+![全屏播放时依次切换时尚、构成、套印、切片、留白、流光和汽水七种歌词舞台](docs/images/fullscreen-lyrics.gif)
 
-| 搜索 | 公开歌单 |
+| 经典首页 | 破框杂志首页 |
 | --- | --- |
-| [![搜索结果](docs/images/feature-search.png)](docs/images/feature-search.png) | [![公开歌单详情](docs/images/feature-playlist.png)](docs/images/feature-playlist.png) |
+| [![经典主题的每日推荐与榜单](docs/images/feature-classic.png)](docs/images/feature-classic.png) | [![破框杂志主题的每日推荐横幅与推荐歌单](docs/images/feature-home.png)](docs/images/feature-home.png) |
+| **搜索** | **公开歌单** |
+| [![搜索结果与来源切换](docs/images/feature-search.png)](docs/images/feature-search.png) | [![公开歌单详情与曲目列表](docs/images/feature-playlist.png)](docs/images/feature-playlist.png) |
 | **播放队列** | **内容导入** |
-| [![播放队列](docs/images/feature-queue.png)](docs/images/feature-queue.png) | [![平台连接与内容导入](docs/images/feature-platforms.png)](docs/images/feature-platforms.png) |
+| [![播放队列与当前曲目](docs/images/feature-queue.png)](docs/images/feature-queue.png) | [![平台对接与链接导入](docs/images/feature-platforms.png)](docs/images/feature-platforms.png) |
 | **评论** | **榜单** |
-| [![网易云评论区](docs/images/feature-comments.png)](docs/images/feature-comments.png) | [![在线榜单](docs/images/feature-charts.png)](docs/images/feature-charts.png) |
-| **通用设置** | **时尚歌词** |
-| [![通用设置与播放选项](docs/images/feature-general.png)](docs/images/feature-general.png) | [![时尚歌词舞台](docs/images/feature-fashion.png)](docs/images/feature-fashion.png) |
+| [![全屏歌词旁的歌曲评论与回复](docs/images/feature-comments.png)](docs/images/feature-comments.png) | [![在线榜单与歌曲排名](docs/images/feature-charts.png)](docs/images/feature-charts.png) |
+| **通用设置** | **外观设置** |
+| [![窗口与定时、本地播放设置](docs/images/feature-general.png)](docs/images/feature-general.png) | [![界面主题和玻璃质感预览](docs/images/feature-appearance.png)](docs/images/feature-appearance.png) |
+
+[场景电台](docs/platforms.md#场景电台) · [七种歌词舞台](docs/lyrics.md) · [主题与玻璃质感](docs/appearance.md)
 
 ## 💻 本地开发
 
@@ -101,9 +105,9 @@ pnpm tauri dev
 [latest]: https://github.com/XiangZi7/MiraiPlayer/releases/latest
 [releases]: https://github.com/XiangZi7/MiraiPlayer/releases
 [dev-builds]: https://github.com/XiangZi7/MiraiPlayer/actions/workflows/release.yml?query=branch%3Amain
-[windows-setup]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.21/MiraiPlayer_0.1.21_windows_x64_setup.exe
-[windows-portable]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.21/MiraiPlayer_0.1.21_windows_x64_portable.zip
-[macos-arm64]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.21/MiraiPlayer_0.1.21_macos_arm64.dmg
-[macos-x64]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.21/MiraiPlayer_0.1.21_macos_x64.dmg
-[linux-appimage]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.21/MiraiPlayer_0.1.21_linux_x64.AppImage
-[linux-deb]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.21/MiraiPlayer_0.1.21_linux_x64.deb
+[windows-setup]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.31/MiraiPlayer_0.1.31_windows_x64_setup.exe
+[windows-portable]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.31/MiraiPlayer_0.1.31_windows_x64_portable.zip
+[macos-arm64]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.31/MiraiPlayer_0.1.31_macos_arm64.dmg
+[macos-x64]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.31/MiraiPlayer_0.1.31_macos_x64.dmg
+[linux-appimage]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.31/MiraiPlayer_0.1.31_linux_x64.AppImage
+[linux-deb]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.31/MiraiPlayer_0.1.31_linux_x64.deb
