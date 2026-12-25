@@ -7,10 +7,7 @@ import {
   systemAudioOutput,
 } from '@/services/player/audio-output'
 
-withDefaults(defineProps<{ variant?: 'icon' | 'compact'; above?: boolean }>(), {
-  variant: 'icon',
-  above: false,
-})
+defineProps<{ above?: boolean }>()
 const { state, setSetting, requestOutputDevice } = usePlayer()
 const authorization = '\u0000'
 const options = computed(() => {
@@ -44,12 +41,10 @@ function selectOutput(value: string): void {
 
 <template>
   <BaseChoiceMenu
-    :variant="variant"
+    variant="icon"
     label="歌曲输出设备"
     :value="state.audioOutput.active"
-    :display-value="
-      variant === 'compact' ? `输出 · ${activeLabel}` : activeLabel
-    "
+    :display-value="activeLabel"
     :hint="hint"
     :above="above"
     :context-key="String(state.stage)"
@@ -57,7 +52,7 @@ function selectOutput(value: string): void {
     :enabled="state.audioOutput.supported && options.length > 1"
     :busy="state.audioOutput.busy"
     :motion="state.settings.motion"
-    :trigger-icon="variant === 'icon' ? 'monitor' : undefined"
+    trigger-icon="monitor"
     @select="selectOutput"
   />
 </template>

@@ -161,10 +161,6 @@ export function mountSourcePlayer(root, options = {}) {
   function toggleFavorite() {
     return options.toggleFavorite(state.idx)
   }
-  // 平台对接页独立记录侧栏开关，其余页面共用常规侧栏设置。
-  function nowPlayingKey() {
-    return state.page === 'connect' ? 'npWideOpen' : 'npOpen'
-  }
   let catalogLyrics = null
   let hasTimedLyrics = false
   let stageRequest
@@ -907,8 +903,9 @@ export function mountSourcePlayer(root, options = {}) {
 
   // 测量侧栏选中入口并移动原稿高亮胶囊。
   function positionPill(p) {
-    var pill = p.querySelector('[data-pill]')
-    if (!pill) return
+    const navPill = p.querySelector('[data-pill]')
+    const listPill = p.querySelector('[data-collection-pill]')
+    if (!navPill || !listPill) return
     var target = null,
       kind = 'nav'
     if (state._util)
@@ -932,11 +929,14 @@ export function mountSourcePlayer(root, options = {}) {
       target = p.querySelector(
         '[data-nav="' + (NAVKEY[state.page] || state.page) + '"]'
       )
+    // 歌单滚动区与固定导航分别建立定位上下文，滚动时背景自然跟着选中行。
+    const pill = kind === 'pl' ? listPill : navPill
+    const other = kind === 'pl' ? navPill : listPill
+    other.style.opacity = '0'
     if (!target) {
       pill.style.opacity = '0'
       return
     }
-    pill.classList.toggle('pl', kind === 'pl')
     var first = !p._pillInit
     p._pillInit = true
     if (first) pill.style.transition = 'none'
@@ -1138,31 +1138,6 @@ export function mountSourcePlayer(root, options = {}) {
     if (element && element.textContent !== value) element.textContent = value
   }
 
-  // 右侧歌词展开后才创建行；换句只更新上次和本次的高亮。
-  function updateSidebarLyrics(box, lines, index) {
-    if (!box?.classList.contains('show')) return
-    const reading = lyricsReadOnly()
-    if (box._lines !== lines || box._lyricsReadOnly !== reading) {
-      box.classList.toggle('long-lyrics', lines.length >= 96)
-      box.innerHTML = lines
-        .map(
-          (line, i) =>
-            '<div class="' +
-            (reading || i === index ? '' : 'dim') +
-            '">' +
-            escHtml(line.o) +
-            '</div>'
-        )
-        .join('')
-      box._lines = lines
-      box._lyricsReadOnly = reading
-    } else if (box._activeLine !== index) {
-      box.children[box._activeLine]?.classList.add('dim')
-      box.children[index]?.classList.remove('dim')
-    }
-    box._activeLine = index
-  }
-
   // 换曲或离开舞台时结束歌词浏览，使下次打开直接定位到媒体时钟。
   function resetLyricBrowsing(fl) {
     if (!fl) return
@@ -1322,17 +1297,13 @@ export function mountSourcePlayer(root, options = {}) {
             seek.style.setProperty('--p', fill)
         }
       }
-      if (refreshLyrics || state._lyrKey !== key) {
-        if (state.stage)
-          updateStageLyrics(
-            p.querySelector('[data-fs-lyrics]'),
-            lines,
-            index,
-            !state._lyrKey
-          )
-        else if (state[nowPlayingKey()])
-          updateSidebarLyrics(p.querySelector('[data-lyric]'), lines, index)
-      }
+      if (state.stage && (refreshLyrics || state._lyrKey !== key))
+        updateStageLyrics(
+          p.querySelector('[data-fs-lyrics]'),
+          lines,
+          index,
+          !state._lyrKey
+        )
     })
     state._lyrKey = key
     syncLyricWords(lines, index)
@@ -1351,7 +1322,7 @@ export function mountSourcePlayer(root, options = {}) {
       normalize: state.settings.normalize,
     })
     audio.setSpectrumMotion(state.settings.motion && !state.stage)
-    const npOpen = state[nowPlayingKey()]
+    const npOpen = state.npOpen
     const current = TRACKS[state.idx]
     var tr = { ...(current || emptyTrack), dur: currentDuration() }
     audio.setSpectrumArtwork(tr.cover, tr.glow, isPlayableTrack(tr))
@@ -1361,11 +1332,11 @@ export function mountSourcePlayer(root, options = {}) {
       av = ambVars(tr.glow)
     }
     players().forEach(function (p) {
-      p.querySelectorAll(
-        '[data-like],[data-stage-toggle],[data-lyricbtn]'
-      ).forEach(function (el) {
-        el.disabled = !current
-      })
+      p.querySelectorAll('[data-like],[data-stage-toggle]').forEach(
+        function (el) {
+          el.disabled = !current
+        }
+      )
       p.querySelectorAll('[data-seek]').forEach(function (el) {
         el.disabled = !isPlayableTrack(current)
       })
@@ -1813,10 +1784,7 @@ export function mountSourcePlayer(root, options = {}) {
     p.querySelectorAll('[data-np-toggle],[data-np-switch]').forEach(
       function (el) {
         listenElement(el, 'click', function () {
-          const key = el.hasAttribute('data-np-switch')
-            ? 'npOpen'
-            : nowPlayingKey()
-          state[key] = !state[key]
+          state.npOpen = !state.npOpen
           render()
         })
       }
@@ -1882,14 +1850,6 @@ export function mountSourcePlayer(root, options = {}) {
           prow.classList.remove('tip-on')
         })
       }
-    })
-    p.querySelectorAll('[data-lyricbtn]').forEach(function (lb) {
-      listenElement(lb, 'click', function () {
-        var ly = p.querySelector('[data-lyric]')
-        ly.classList.toggle('show')
-        lb.classList.toggle('on')
-        if (ly.classList.contains('show')) renderClock(true)
-      })
     })
     /* fullscreen lyrics : drag / scroll to browse — the line at the column's centre
      is focused, a chip shows its start time, and clicking the chip (or the line
@@ -2533,11 +2493,20 @@ export function mountSourcePlayer(root, options = {}) {
     }
   })
 
-  listenWindow('resize', function () {
-    players().forEach(function (p) {
-      positionPill(p)
-    })
-  })
+  // 等导航、列表或字体完成布局后再对齐选中项，避免依赖路由提交时的旧坐标。
+  function alignSidebar() {
+    players().forEach(positionPill)
+  }
+  listenWindow('resize', alignSidebar)
+  if (nativeWindow.ResizeObserver) {
+    const observer = new nativeWindow.ResizeObserver(alignSidebar)
+    root
+      .querySelectorAll(
+        '.sidebar, .sidebar .navitem, .sidebar-collections, .playlist-stack'
+      )
+      .forEach(element => observer.observe(element))
+    cleanups.push(() => observer.disconnect())
+  }
 
   buildLists()
   render()

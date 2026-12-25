@@ -1,11 +1,11 @@
 import { computed, toValue } from 'vue'
 import type { MaybeRefOrGetter } from 'vue'
 import { usePlayer } from '@/composables/usePlayer'
-import { catalogKey } from '@/services/player/catalog'
+import { playbackPreferenceKey } from '@/services/player/preferences'
 import { formatTime } from '@/utils/format'
 import type { SourceTrack } from '@/types/prototype'
 
-// 每日推荐与当前队列的归属判断：顶部条与主打 tile 共用同一套主按钮状态，避免两处口径不一致。
+// 每日推荐与当前队列的归属判断：本地与平台队列均使用稳定标识。
 export function useDailyMix(
   songs: MaybeRefOrGetter<SourceTrack[]>,
   loading: MaybeRefOrGetter<boolean>
@@ -29,9 +29,13 @@ export function useDailyMix(
       !state.radioOn &&
       queue?.length === list.length &&
       queue.every((index, position) => {
-        const current = tracks[index]?.catalog
-        const pick = list[position]?.catalog
-        return current && pick && catalogKey(current) === catalogKey(pick)
+        const current = tracks[index]
+        const pick = list[position]
+        return (
+          current &&
+          pick &&
+          playbackPreferenceKey(current) === playbackPreferenceKey(pick)
+        )
       }) &&
       queue.includes(state.idx)
     )
@@ -43,7 +47,8 @@ export function useDailyMix(
     if (toValue(loading)) return '加载中'
     if (pending.value) return '取消加载'
     if (playing.value) return '暂停'
-    return currentMix.value && state.t > 0 ? '继续播放' : '播放歌单'
+    if (currentMix.value && state.t > 0) return '继续播放'
+    return state.settings.interfaceTheme === 'classic' ? '播放歌单' : '播放全部'
   })
 
   // 开始今日曲单，已在这份队列中时支持暂停、继续与取消加载，否则交给调用方按日推顺序起播。

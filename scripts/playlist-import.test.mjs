@@ -423,3 +423,53 @@ test('酷狗扫码批次校验或存储失败时不写入部分歌单，也不�
   assert.equal(player.state.imported, view)
   assert.equal(player.tracks.length, 1)
 })
+
+test('长队列只更新进度，重启保留重复曲目位置，旧进度不会覆盖下一份快照', async t => {
+  const memory = useMemoryStorage(t)
+  const { usePlayerStore } = await loadPlayerStore()
+  const player = usePlayerStore(createPinia())
+  const songs = Array.from({ length: 700 }, (_, index) => ({
+    platform: 'netease', id: String(index + 1), title: '测试曲目 ' + index, artists: ['测试歌手'],
+    durationMs: 210000, sourceUrl: 'https://example.test/song/' + (index + 1),
+    coverUrl: 'https://example.test/cover.jpg',
+  }))
+  const indices = player.registerCatalogTracks(songs)
+  player.state.settings.rememberPlayback = true
+  player.state.queue = [...indices, indices[0]]
+  player.state.queuePosition = indices.length
+  player.state.idx = indices[0]
+  player.state.t = 3
+  const prefs = 'miraiMusic.preferences.v1'
+  const progress = 'miraiMusic.playbackProgress.v1'
+  assert.ok(player.savePreferences())
+  const initial = memory.get(prefs)
+  for (const time of [10, 20, 7]) {
+    player.state.t = time
+    assert.ok(player.savePlaybackProgress())
+    assert.equal(memory.get(prefs), initial)
+    assert.ok(memory.get(progress).length < 128)
+  }
+  const restored = usePlayerStore(createPinia())
+  assert.equal(restored.state.t, 7)
+  assert.equal(restored.state.queuePosition, 700)
+  assert.equal(restored.state.playing, false)
+  player.state.queuePosition = 0
+  player.state.t = 1
+  assert.ok(player.savePreferences())
+  assert.equal(usePlayerStore(createPinia()).state.t, 1)
+  memory.set(progress, '{')
+  assert.equal(usePlayerStore(createPinia()).state.t, 1)
+  const write = localStorage.setItem
+  localStorage.setItem = (key, value) => {
+    if (key === progress) throw new Error('进度记录不可写')
+    write(key, value)
+  }
+  player.state.t = 22
+  assert.ok(player.savePlaybackProgress())
+  assert.equal(usePlayerStore(createPinia()).state.t, 22)
+  player.state.settings.rememberPlayback = false
+  assert.ok(player.savePreferences())
+  player.state.t = 45
+  assert.ok(player.savePlaybackProgress())
+  assert.equal(usePlayerStore(createPinia()).state.idx, -1)
+})

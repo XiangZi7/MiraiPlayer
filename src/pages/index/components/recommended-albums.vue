@@ -24,18 +24,26 @@ import {
 import { loadDiscoveryPlaylist } from '@/pages/index/public-playlists'
 import { notify } from '@/services/notification'
 
-const props = withDefaults(
-  defineProps<{
-    platform: MusicPlatform
-    playlists: PublicPlaylistSummary[]
-    loading: boolean
-    failed: boolean
-    heading?: string
-    feedLabel?: string
-    sourceLabel?: string
-    featured?: boolean
-  }>(),
-  { heading: '发现歌单', feedLabel: '热门歌单' }
+import PrivateFmCard from '@/pages/index/components/private-fm-card.vue'
+import {
+  accountRecommendationModes,
+  useCatalogCapabilities,
+} from '@/composables/useCatalogCapabilities'
+import { playbackAccount } from '@/services/player/playback-session'
+
+const props = defineProps<{
+  platform?: MusicPlatform
+  playlists: PublicPlaylistSummary[]
+  loading: boolean
+  failed: boolean
+  feedLabel: string
+}>()
+useCatalogCapabilities('accountRecommendations')
+const canPlayPrivateFm = computed(
+  () =>
+    state.settings.interfaceTheme === 'magazine' &&
+    !!playbackAccount.value &&
+    accountRecommendationModes.value.includes('private-fm')
 )
 type PlaylistRef = { platform: MusicPlatform; id: string }
 const emit = defineEmits<{ retry: []; playPublic: [songs: CatalogTrack[]] }>()
@@ -59,18 +67,30 @@ const reducedMotion = useMediaQuery('(prefers-reduced-motion: reduce)')
 const animated = computed(() => state.settings.motion && !reducedMotion.value)
 
 // 首页只显示所属平台的真实预览，点击后用同一平台和 ID 打开完整歌单。
-const cards = computed(() =>
-  props.playlists.map(list => ({
-    key: catalogKey({ platform: props.platform, id: list.id }),
-    name: list.title,
-    subtitle:
-      platformNames[props.platform] +
-      (list.trackCount != null ? ' · ' + list.trackCount + ' 首' : ''),
-    label: '查看《' + list.title + '》 · ' + platformNames[props.platform],
-    cover: list.coverUrl || defaultCover,
-    playlist: { platform: props.platform, id: list.id },
-  }))
-)
+const cards = computed(() => {
+  const platform = props.platform
+  if (!platform) return []
+  // 平台可能在同一批中重复推送同一歌单，保留它首次出现的位置与信息。
+  const seen = new Set<string>()
+  return props.playlists
+    .filter(list => {
+      if (seen.has(list.id)) return false
+      seen.add(list.id)
+      return true
+    })
+    .map(list => ({
+      key: catalogKey({ platform, id: list.id }),
+      name: list.title,
+      label:
+        '查看《' +
+        list.title +
+        '》 · ' +
+        platformNames[platform] +
+        (list.trackCount != null ? ' · ' + list.trackCount + ' 首' : ''),
+      cover: list.coverUrl || defaultCover,
+      playlist: { platform, id: list.id },
+    }))
+})
 
 // 点击封面读取同一平台的完整歌单，返回首页时恢复该卡片的键盘焦点。
 function openPlaylist(playlist: PlaylistRef): void {
@@ -157,7 +177,7 @@ useResizeObserver(rail, updateRailState)
 
 // 卡片数量或轨道尺寸变化后重新量测可滚动范围。
 watch(
-  [rail, () => cards.value.length],
+  [rail, canPlayPrivateFm, () => cards.value.length],
   async () => {
     await nextTick()
     updateRailState()
@@ -181,28 +201,26 @@ function turnPage(direction: number): void {
   <!-- 首页发现歌单：进入音乐库查看更多，也可横滑当前平台的歌单。 -->
   <section
     ref="root"
-    :class="{ 'recommend-section-featured': featured }"
+    class="recommend-section-featured"
     aria-labelledby="home-recommend-title"
   >
-    <div
-      class="feat-head relative z-[1] m-[22px_2px_12px] flex flex-wrap items-center justify-between gap-x-3 gap-y-2"
-    >
-      <div class="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
-        <h5 id="home-recommend-title">{{ heading }}</h5>
-        <span
-          v-if="sourceLabel && cards.length"
-          class="text-xs font-medium text-white/60"
-          >{{ sourceLabel }}</span
-        >
-      </div>
-      <div class="flex flex-wrap items-center gap-2">
-        <!-- 更多歌单沿用公共次操作按钮，直接打开音乐库歌单页。 -->
-        <BaseButton
-          class="recommend-link"
-          data-card-key="more-playlists"
-          @click="openLibraryPlaylists"
-          >更多歌单</BaseButton
-        >
+    <div class="deck-heading">
+      <h5 id="home-recommend-title">
+        {{
+          platform === 'netease' && feedLabel === '热门歌单' && cards.length
+            ? '网易云热门精选'
+            : '推荐歌单'
+        }}
+      </h5>
+      <BaseButton
+        icon="chevron-right"
+        class="deck-more"
+        data-card-key="more-playlists"
+        aria-label="更多歌单"
+        title="更多歌单"
+        @click="openLibraryPlaylists"
+      />
+      <div class="ml-auto flex items-center gap-1">
         <!-- 当前平台有失败来源时提供重试，已成功的卡片留在原位。 -->
         <BaseButton
           v-if="failed"
@@ -213,35 +231,20 @@ function turnPage(direction: number): void {
         >
         <!-- 推荐横滑按钮：边界状态保持可见，使用原有左右箭头。 -->
         <BaseButton
-          v-for="direction in cards.length > 1 ? [-1, 1] : []"
+          v-for="direction in railState.canPrev || railState.canNext
+            ? [-1, 1]
+            : []"
           :key="direction"
-          class="recommend-arrow grid size-8 shrink-0 place-items-center rounded-full border border-white/10 bg-white/[.07] text-white aria-disabled:cursor-default aria-disabled:opacity-35"
+          class="recommend-arrow grid size-7 shrink-0 place-items-center rounded-full text-white aria-disabled:cursor-default aria-disabled:opacity-35"
           :class="{ 'recommend-arrow-motion': animated }"
           :aria-label="direction === -1 ? '上一页推荐' : '下一页推荐'"
           :aria-disabled="
             direction === -1 ? !railState.canPrev : !railState.canNext
           "
+          :icon="direction === -1 ? 'chevron-left' : 'chevron-right'"
           aria-controls="home-recommend-albums"
           @click="turnPage(direction)"
         >
-          <svg
-            class="size-4"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2.4"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <path
-              :d="
-                direction === -1
-                  ? 'M14.5 5.5L8 12l6.5 6.5'
-                  : 'M9.5 5.5L16 12l-6.5 6.5'
-              "
-            />
-          </svg>
         </BaseButton>
       </div>
     </div>
@@ -251,36 +254,37 @@ function turnPage(direction: number): void {
         mode="out-in"
         :css="animated"
       >
-        <div :key="platform">
+        <!-- 授权变化时重新对齐首张，防止横滑吸附把新加入的私人 FM 滚到屏幕外。 -->
+        <div :key="[platform, canPlayPrivateFm].join(':')">
           <!-- 推荐卡片横滑轨道：全部卡片同排排布，箭头按屏横滑，卡片吸附停靠。 -->
           <div
-            v-if="cards.length"
+            v-if="cards.length || canPlayPrivateFm"
             ref="rail"
-            class="album-rail"
-            :class="{ 'featured-rail': featured, 'rail-motion': animated }"
-            :data-netease-recommended-rail="featured || undefined"
+            class="album-rail featured-rail"
+            :class="{ 'rail-motion': animated }"
+            :data-netease-recommended-rail="platform === 'netease' || undefined"
             @scroll="updateRailState"
           >
+            <PrivateFmCard v-if="canPlayPrivateFm" />
             <div
               v-for="card in cards"
               :key="card.key"
               class="discover-card relative min-w-0"
             >
               <BaseButton
-                class="feat relative w-full min-w-0 rounded-[18px] border border-transparent bg-transparent p-[10px_10px_12px] text-left text-inherit"
+                class="album-cover"
                 :data-card-key="card.key"
                 :title="card.label"
                 :aria-label="card.label"
                 @click="openPlaylist(card.playlist)"
               >
                 <CoverThumbnail
-                  :size="160"
+                  :size="320"
                   loading="lazy"
                   :src="card.cover"
                   alt=""
                 />
                 <b>{{ card.name }}</b>
-                <span class="block truncate">{{ card.subtitle }}</span>
               </BaseButton>
               <BaseButton
                 class="discover-play"
@@ -411,185 +415,85 @@ button:focus-visible {
 .discovery-platform-leave-active {
   pointer-events: none;
 }
-
-/* 卡片标题固定两行高：长短标题都截断对齐，整排卡片底边齐平。 */
-.album-rail .feat b {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  white-space: normal;
-  line-height: 1.4;
-  min-height: calc(13px * 1.4 * 2);
-}
-/* hover 时卡片上浮、封面轻放大，只动 transform/opacity 并受动效设置约束。 */
-.album-rail:not(.featured-rail).rail-motion .feat {
-  transition:
-    transform 220ms ease,
-    background-color 220ms ease,
-    border-color 220ms ease;
-}
-.album-rail:not(.featured-rail).rail-motion .feat img {
-  transition: transform 220ms ease;
-}
-.album-rail:not(.featured-rail).rail-motion .feat:hover,
-.album-rail:not(.featured-rail).rail-motion .feat:focus-visible {
-  transform: translateY(-2px);
-}
-.album-rail:not(.featured-rail).rail-motion .feat:hover img,
-.album-rail:not(.featured-rail).rail-motion .feat:focus-visible img {
-  transform: scale(1.04);
-}
-
-/* 横滑轨道：卡片定宽同排，隐藏滚动条并以卡片为单位吸附。 */
 .album-rail {
+  --album-gap: clamp(10px, 1.16cqw, 20px);
   display: flex;
-  gap: 14px;
+  gap: var(--album-gap);
   overflow-x: auto;
-  padding: 4px 2px 8px;
-  scroll-snap-type: x proximity;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x mandatory;
   scrollbar-width: none;
 }
-.album-rail::-webkit-scrollbar {
-  display: none;
-}
-.album-rail .discover-card {
-  flex: 0 0 clamp(132px, 15.5cqw, 168px);
+.discover-card {
+  flex: 0 0 calc((100% - 2 * var(--album-gap)) / 3);
+  container-type: inline-size;
   scroll-snap-align: start;
 }
-
-.recommend-section-featured {
-  container-type: inline-size;
-}
-.recommend-section-featured .feat-head {
-  margin: 4px 1px 12px;
-}
-.recommend-section-featured .feat-head h5 {
-  font-size: clamp(16px, 2.5cqi, 19px);
-  letter-spacing: 0;
-}
-.recommend-section-featured .feat-head span {
-  letter-spacing: 0;
-  opacity: 1;
-}
-.liquid-win .recommend-section-featured .recommend-arrow {
-  border-color: rgb(255 255 255 / 24%);
-  background-image: linear-gradient(
-    155deg,
-    rgb(255 255 255 / 14%),
-    transparent
-  );
-  box-shadow: inset 0 1px rgb(255 255 255 / 20%);
-}
-.featured-rail {
-  gap: clamp(8px, 1.6cqi, 14px);
-  overscroll-behavior-x: contain;
-  scroll-padding-inline: 2px;
-}
-/* 封面沿横轴保持统一尺寸，窄窗可露出下一张供继续滑动。 */
-.featured-rail .discover-card {
-  flex-basis: clamp(152px, 22cqi, 216px);
-  container-type: inline-size;
-  border: 1px solid rgb(255 255 255 / 11%);
-  border-radius: 16px;
-  background: linear-gradient(
-    165deg,
-    rgb(255 255 255 / 6%),
-    rgb(255 255 255 / 2%)
-  );
-}
-.liquid-win .featured-rail .discover-card {
-  border-color: rgb(255 255 255 / 23%);
-  background: linear-gradient(
-    150deg,
-    rgb(255 255 255 / 13%),
-    rgb(255 255 255 / 3%)
-  );
-  box-shadow: inset 0 1px rgb(255 255 255 / 15%);
-}
-.featured-rail .feat {
+.album-rail :deep(.album-cover) {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  min-height: 100%;
-  padding: 8px 8px 11px;
-  border: 0;
-  border-radius: 15px;
+  text-align: left;
+  width: 100%;
+  color: white;
+  border-radius: 12px;
   background: transparent;
-  box-shadow: none;
+  padding: 0;
 }
-.featured-rail.rail-motion .feat {
-  transition: background-color 160ms ease;
-}
-.featured-rail .feat:hover,
-.featured-rail .feat:focus-visible {
-  background: rgb(255 255 255 / 6%);
-}
-.featured-rail .feat:focus-visible {
-  outline-offset: -2px;
-}
-.featured-rail .feat img {
+.album-rail :deep(.album-cover img) {
   display: block;
   width: 100%;
   aspect-ratio: 1;
-  margin: 0 0 9px;
-  border-radius: 10px;
+  height: auto;
+  border-radius: clamp(8px, 6cqi, 16px);
   object-fit: cover;
 }
-.featured-rail .feat b {
-  margin: 0;
-  color: rgb(255 255 255 / 95%);
-  font-size: 13px;
+.album-rail :deep(.album-cover b) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-top: clamp(6px, 4cqi, 12px);
+  font-weight: 500;
+  font-size: var(--item-title);
+  line-height: 1.4;
+  padding-inline: 2px;
 }
-.featured-rail .feat span {
-  margin-top: 4px;
-  color: rgb(255 255 255 / 65%);
-  font-size: 11px;
-  opacity: 1;
+.album-rail :deep(.album-cover:focus-visible) {
+  outline: 2px solid white;
+  outline-offset: -2px;
+}
+.rail-motion :deep(.album-cover img) {
+  transition: filter 160ms ease;
+}
+.album-rail :deep(.album-cover:hover img) {
+  filter: brightness(1.1);
 }
 .featured-rail .discover-play {
-  top: calc(100cqi - 52px);
-  right: 15px;
+  top: calc(100cqi - 46px);
+  right: 10px;
   bottom: auto;
-  border-color: rgb(255 255 255 / 45%);
-  background: rgb(12 16 24 / 78%);
-  color: white;
-  opacity: 1;
-  pointer-events: auto;
-  transform: none;
 }
-.liquid-win .featured-rail .discover-play {
-  background: linear-gradient(155deg, rgb(12 16 24 / 66%), rgb(12 16 24 / 90%));
-}
-.featured-rail .discover-play:is(:hover, :focus-visible) {
-  background: white;
-  color: #17171e;
-}
-@media (hover: hover) {
-  .featured-rail
-    .discover-card:not(:hover):not(:focus-within)
-    .discover-play:not([aria-busy='true']) {
-    opacity: 1;
-    pointer-events: auto;
-    transform: none;
+/* 经典版独占一行，保留小封面横向浏览。 */
+@container (min-width: 760px) {
+  .classic-recommendations .discover-card {
+    flex-basis: calc((100% - 4 * var(--album-gap)) / 5);
   }
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .recommend-arrow-motion {
-    transition: none;
+@container (min-width: 1020px) {
+  .classic-recommendations .discover-card {
+    flex-basis: calc((100% - 5 * var(--album-gap)) / 6);
   }
-  .album-rail {
-    scroll-behavior: auto;
+}
+/* 大窗口增加一列，让封面与右侧四行曲目的高度接近。 */
+@container (min-width: 1190px) {
+  .discover-card {
+    flex-basis: calc((100% - 3 * var(--album-gap)) / 4);
   }
-  .album-rail .feat,
-  .album-rail .feat img {
-    transition: none;
-  }
-  .album-rail .feat:hover,
-  .album-rail .feat:focus-visible,
-  .album-rail .feat:hover img,
-  .album-rail .feat:focus-visible img {
-    transform: none;
+}
+@container (max-width:460px) {
+  .discover-card {
+    flex-basis: calc((100% - var(--album-gap)) / 2);
   }
 }
 </style>

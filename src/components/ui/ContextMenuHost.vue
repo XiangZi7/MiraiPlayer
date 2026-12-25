@@ -192,10 +192,10 @@ useEventListener(window, 'blur', () => {
     <div
       v-if="contextMenuState.open"
       ref="panel"
-      class="ctx-panel"
+      class="player-popover ctx-panel"
       :class="{
         'ctx-in': shown,
-        'ctx-calm': !motionOn,
+        'ctx-calm popover-calm': !motionOn,
         'ctx-liquid': isLiquid,
       }"
       :style="{
@@ -220,7 +220,7 @@ useEventListener(window, 'blur', () => {
         <button
           v-else
           type="button"
-          class="ctx-item"
+          class="ctx-item popover-row"
           :class="{
             'ctx-on': active === index,
             'ctx-danger': item.danger,
@@ -282,8 +282,8 @@ useEventListener(window, 'blur', () => {
       <div
         v-if="openSub >= 0 && contextMenuState.items[openSub]?.children?.length"
         ref="subPanel"
-        class="ctx-panel ctx-sub"
-        :class="{ 'ctx-calm': !motionOn, 'ctx-liquid': isLiquid }"
+        class="player-popover ctx-panel ctx-sub"
+        :class="{ 'ctx-calm popover-calm': !motionOn, 'ctx-liquid': isLiquid }"
         :style="{ left: subPos.left + 'px', top: subPos.top + 'px' }"
         role="menu"
       >
@@ -299,7 +299,7 @@ useEventListener(window, 'blur', () => {
           <button
             v-else
             type="button"
-            class="ctx-item"
+            class="ctx-item popover-row"
             :class="{
               'ctx-on': subActive === index,
               'ctx-danger': item.danger,
@@ -359,12 +359,6 @@ useEventListener(window, 'blur', () => {
   min-width: 224px;
   max-width: 300px;
   padding: 6px;
-  border: 1px solid #ffffff35;
-  border-radius: 14px;
-  background: rgb(25 25 34 / 89%);
-  backdrop-filter: blur(18px);
-  box-shadow: 0 12px 32px rgb(0 0 0 / 38%);
-  color: #fff;
   outline: none;
   opacity: 0;
   transform: scale(0.96) translateY(-2px);
@@ -381,42 +375,20 @@ useEventListener(window, 'blur', () => {
   opacity: 1;
   transform: none;
 }
-.ctx-panel.ctx-liquid {
-  background: linear-gradient(150deg, rgb(60 60 70 / 79%), rgb(20 22 31 / 82%));
-  border-color: #ffffff65;
-  backdrop-filter: blur(16px) saturate(1.45);
-  box-shadow:
-    inset 0 1px 1px #ffffff78,
-    0 12px 32px #0006;
-}
 /* 子菜单共用面板底色，定位独立计算，不再叠一层入场缩放。 */
 .ctx-sub {
   opacity: 1;
   transform: none;
 }
 .ctx-item {
-  display: flex;
-  align-items: center;
-  gap: 9px;
   width: 100%;
-  min-height: 34px;
-  padding: 0 10px;
   border: none;
-  border-radius: 9px;
   background: transparent;
-  color: inherit;
-  font-size: 13px;
-  font-weight: 550;
-  text-align: left;
-  cursor: pointer;
 }
-.ctx-item.ctx-on {
-  background: rgb(255 255 255 / 10%);
+.player-popover .ctx-item.ctx-danger {
+  color: #ff9eac;
 }
-.ctx-item.ctx-danger {
-  color: #ff8a7a;
-}
-.ctx-item.ctx-disabled {
+.player-popover .ctx-item.ctx-disabled {
   opacity: 0.42;
   cursor: default;
 }
@@ -452,7 +424,7 @@ useEventListener(window, 'blur', () => {
 .ctx-sep {
   height: 1px;
   margin: 5px 10px;
-  background: rgb(255 255 255 / 14%);
+  background: var(--popover-rule);
 }
 @media (prefers-reduced-motion: reduce) {
   .ctx-panel {

@@ -1,19 +1,16 @@
 <script setup lang="ts">
-import { computed, reactive, watch } from 'vue'
+import { computed, defineAsyncComponent, reactive, watch } from 'vue'
 import { useIntervalFn, useNow } from '@vueuse/core'
 import { useRoute } from 'vue-router'
-import BaseButton from '@/components/ui/BaseButton.vue'
 import FeaturedBanner from '@/pages/index/components/featured-banner.vue'
 import DailyPlaylist from '@/pages/index/components/daily-playlist.vue'
-import DailyTile from '@/pages/index/components/daily-tile.vue'
-import ChartTile from '@/pages/index/components/chart-tile.vue'
+import BaseButton from '@/components/ui/BaseButton.vue'
+import TrackRow from '@/components/player/TrackRow.vue'
 import ArtistTile from '@/pages/index/components/artist-tile.vue'
 import ListeningShelves from '@/pages/index/components/listening-shelves.vue'
 import RecommendedAlbums from '@/pages/index/components/recommended-albums.vue'
 import HeartbeatTile from '@/pages/index/components/heartbeat-tile.vue'
 import RadarTile from '@/pages/index/components/radar-tile.vue'
-import RecommendedPlaylists from '@/pages/index/components/recommended-playlists.vue'
-import TrackRow from '@/components/player/TrackRow.vue'
 import { usePlayer } from '@/composables/usePlayer'
 import { useActiveMusicPlatform } from '@/composables/useActiveMusicPlatform'
 import {
@@ -33,7 +30,7 @@ import {
   playbackAccount,
   playbackRevision,
 } from '@/services/player/playback-session'
-import { preferenceTrackKey } from '@/services/player/preferences'
+import { playbackPreferenceKey } from '@/services/player/preferences'
 import {
   loadPublicPlaylists,
   neteaseRecommendationDate,
@@ -47,9 +44,20 @@ import {
   useHomeFeed,
   useHomeReadTarget,
 } from '@/pages/index/use-home-feed'
+// 两套首页按需加载各自的预览卡，共用上游请求、播放队列与歌单详情。
+const DailyTile = defineAsyncComponent(
+  () => import('@/pages/index/components/daily-tile.vue')
+)
+const ClassicChartTile = defineAsyncComponent(
+  () => import('@/pages/index/components/classic-chart-tile.vue')
+)
+const ChartTile = defineAsyncComponent(
+  () => import('@/pages/index/components/chart-tile.vue')
+)
 defineProps<{ detail?: boolean }>()
 const { state, tracks, controller } = usePlayer()
 const { registerCatalogTracks, profileTracks } = usePlayerStore()
+const classic = computed(() => state.settings.interfaceTheme === 'classic')
 const activePlatform = useActiveMusicPlatform()
 useCatalogCapabilities('platforms')
 const popularPlatform = computed(
@@ -59,9 +67,6 @@ const popularPlatform = computed(
     ) ?? onlineCatalogPlatforms.value[0]
 )
 const neteaseHome = computed(() => popularPlatform.value === 'netease')
-const neteaseCatalogAvailable = computed(() =>
-  onlineCatalogPlatforms.value.includes('netease')
-)
 const route = useRoute()
 const homeVisible = computed(() => route.name === 'home')
 const dailyVisible = computed(() => homeVisible.value || route.name === 'daily')
@@ -94,7 +99,7 @@ const catalogVisible = computed(
 )
 const recommended = useHomeFeed(
   day,
-  () => (neteaseCatalogAvailable.value ? 'netease' : undefined),
+  () => (neteaseHome.value ? 'netease' : undefined),
   catalogVisible,
   readHomeRecommendations,
   covered
@@ -112,9 +117,6 @@ const popular = useHomeFeed(
 const featuredFeed = computed(() =>
   showRecommendations.value ? recommended : popular
 )
-const featuredPlaylists = computed(
-  () => featuredFeed.value.data?.slice(0, 8) ?? []
-)
 // 榜单预览由首页持有，打开日推详情卸载卡片时仍保留已确认的榜单和空态。
 const chart = useHomeFeed(
   day,
@@ -123,6 +125,10 @@ const chart = useHomeFeed(
   readHomeChart,
   covered
 )
+const preview = reactive({
+  // 返回首页时沿用用户上次查看的日推或榜单。
+  chart: false,
+})
 const chartPhase = computed(() =>
   !catalogPlatformsReady.value || chart.loading
     ? 'loading'
@@ -152,6 +158,22 @@ const discovery = reactive({
   incomplete: false,
   // 用户手动重试时重新读取失败来源。
   retry: 0,
+})
+// 推荐源不可用时只补同一平台已读取的公开歌单，不合成歌单或虚构封面。
+const featuredPlaylists = computed(() => {
+  const feed = featuredFeed.value
+  if (feed.data?.length || feed.loading) return feed.data ?? []
+  return discovery.playlists
+    .filter(
+      list => list.platform === popularPlatform.value && list.title?.trim()
+    )
+    .slice(0, 8)
+    .map(list => ({
+      id: list.id,
+      title: list.title!,
+      coverUrl: list.coverUrl || list.tracks[0]?.coverUrl || null,
+      trackCount: list.total,
+    }))
 })
 let completedDiscovery = ''
 let discoveryDay = ''
@@ -262,7 +284,7 @@ const sourceLabel = computed(() => {
 const currentTrack = computed(() => tracks[state.idx])
 // 用在线目录或本机文件的稳定标识高亮首页正在播放的曲目。
 const currentKey = computed(() =>
-  currentTrack.value ? preferenceTrackKey(currentTrack.value) : ''
+  currentTrack.value ? playbackPreferenceKey(currentTrack.value) : ''
 )
 // 顶部问候按本地时段切换，凌晨时段单独致意。
 const greeting = computed(() => {
@@ -275,10 +297,10 @@ const greeting = computed(() => {
         ? '下午好'
         : '晚上好'
 })
-// 日期行按本地日历组装：月日、星期与一句推荐语。
+// 日期行按本地日历组装：月日和星期。
 const dateline = computed(() => {
   const date = now.value
-  return `${date.getMonth() + 1}月${date.getDate()}日 · 星期${'日一二三四五六'[date.getDay()]} · 今日推荐已为你备好`
+  return `${date.getMonth() + 1}月${date.getDate()}日，星期${'日一二三四五六'[date.getDay()]}`
 })
 
 // 点播时才把公开曲目登记到播放队列，浏览首页不会创建或导入个人歌单。
@@ -303,7 +325,9 @@ function playDaily(position = 0, order?: number[]): void {
 function focusDailyView(element: Element): void {
   if (covered.value || !dailyVisible.value || !element.isConnected) return
   element
-    .querySelector<HTMLElement>('[data-pl-name], [data-open-daily]')
+    .querySelector<HTMLElement>(
+      '[data-pl-name], .main:not(.compact) [data-open-daily], .main.compact [data-banner-mini-open]'
+    )
     ?.focus({ preventScroll: true })
 }
 </script>
@@ -337,6 +361,7 @@ function focusDailyView(element: Element): void {
       <div
         v-else
         class="home-content"
+        :class="{ 'classic-home': classic }"
       >
         <FeaturedBanner
           :songs="dailySongs"
@@ -349,8 +374,42 @@ function focusDailyView(element: Element): void {
           @play="playDaily()"
           @open="controller()?.navigate('daily')"
         />
-        <!-- 宽窗主打与榜单、心动与雷达分别并排，窄窗按阅读顺序堆叠。 -->
-        <div class="home-featured">
+        <!-- 杂志首屏左侧横滑歌单，右侧切换日推与榜单，底部播放器独立于滚动区。 -->
+        <div
+          v-if="!classic"
+          class="magazine-deck"
+        >
+          <RecommendedAlbums
+            :platform="popularPlatform"
+            :feed-label="showRecommendations ? '推荐歌单' : '热门歌单'"
+            :playlists="featuredPlaylists"
+            :loading="!catalogPlatformsReady || featuredFeed.loading"
+            :failed="featuredFeed.failed"
+            @retry="featuredFeed.retry++"
+            @play-public="playPublic"
+          />
+          <ChartTile
+            v-model:show-chart="preview.chart"
+            :songs="dailySongs"
+            :loading="dailyLoading"
+            :failed="
+              account.failed ||
+              (!playbackAccount && discovery.incomplete && !dailySongs.length)
+            "
+            :current-key="currentKey"
+            :platform="popularPlatform"
+            :chart="chart.data?.chart"
+            :phase="chartPhase"
+            @retry-daily="playbackAccount ? account.retry++ : discovery.retry++"
+            @play-daily="playDaily"
+            @retry="chart.retry++"
+            @play="playPublic"
+          />
+        </div>
+        <div
+          v-if="classic"
+          class="home-featured"
+        >
           <!-- 今日主打提供日推点播和已授权账号的私人 FM。 -->
           <DailyTile
             :songs="dailySongs"
@@ -364,33 +423,35 @@ function focusDailyView(element: Element): void {
             @open="controller()?.navigate('daily')"
           />
           <!-- 榜单卡与今日主打同高，保留平台榜单预览和跳转。 -->
-          <ChartTile
+          <ClassicChartTile
             :platform="popularPlatform"
             :chart="chart.data?.chart"
             :phase="chartPhase"
             @retry="chart.retry++"
             @play="playPublic"
           />
-          <!-- 心动和雷达依次提供各自的推荐队列入口。 -->
+        </div>
+        <!-- 两种布局共用等宽黑胶入口，经典版的主打歌单与榜单保留原比例。 -->
+        <div
+          class="mode-deck"
+          :class="{ 'modes-motion': state.settings.motion }"
+        >
           <HeartbeatTile :seeds="dailyPicks" />
           <RadarTile :seeds="dailyPicks" />
         </div>
-        <!-- 发现歌单和歌手选听在两列下方使用整行宽度。 -->
         <div class="home-discovery">
-          <!-- 网易云公开推荐歌单横滑区。 -->
           <RecommendedAlbums
-            v-if="neteaseHome"
-            platform="netease"
-            heading="推荐歌单"
-            featured
+            v-if="classic"
+            class="classic-recommendations tile"
+            :platform="popularPlatform"
             :feed-label="showRecommendations ? '推荐歌单' : '热门歌单'"
-            :source-label="showRecommendations ? undefined : '网易云热门精选'"
             :playlists="featuredPlaylists"
             :loading="!catalogPlatformsReady || featuredFeed.loading"
             :failed="featuredFeed.failed"
             @retry="featuredFeed.retry++"
             @play-public="playPublic"
           />
+
           <ArtistTile
             class="bento-artists"
             :playlists="discovery.playlists"
@@ -398,24 +459,10 @@ function focusDailyView(element: Element): void {
             :loading="discovery.loading"
             @play="playPublic"
           />
-          <!-- 发现歌单横滑区：只展示当前平台，更多入口进入音乐库歌单。 -->
-          <div
-            v-if="!neteaseHome && popularPlatform"
-            class="tile bento-rail"
-          >
-            <RecommendedAlbums
-              :platform="popularPlatform"
-              :playlists="popular.data ?? []"
-              :loading="!catalogPlatformsReady || popular.loading"
-              :failed="popular.failed"
-              @retry="popular.retry++"
-              @play-public="playPublic"
-            />
-          </div>
         </div>
         <!-- 今日曲目完整列表保留日推顺序，收进 tile 紧跟主区下方。 -->
         <section
-          v-if="dailySongs.length"
+          v-if="classic && dailySongs.length"
           class="tile home-picks"
           aria-labelledby="home-picks-title"
         >
@@ -433,25 +480,21 @@ function focusDailyView(element: Element): void {
           <div class="home-pick-list">
             <TrackRow
               v-for="(song, position) in dailySongs.slice(0, 8)"
-              :key="preferenceTrackKey(song) + '-' + position"
+              :key="playbackPreferenceKey(song) + '-' + position"
               :track="song"
               :number="position + 1"
-              :active="preferenceTrackKey(song) === currentKey"
+              :active="playbackPreferenceKey(song) === currentKey"
               :title="song.title + ' · ' + song.artist"
               @play="playDaily(position)"
             />
           </div>
         </section>
-        <!-- 推荐歌单：网易云推荐接口的真实歌单，与发现区热门歌单分开成区。 -->
-        <RecommendedPlaylists
-          v-if="neteaseCatalogAvailable"
-          :playlists="recommended.data ?? []"
-          :loading="!catalogPlatformsReady || recommended.loading"
-          :failed="recommended.failed || recommended.data === null"
-          @retry="recommended.retry++"
-        />
+        <!-- 场景电台按需读取曲目，最近播放紧接其后。 -->
         <ListeningShelves
-          :playlists="discovery.playlists"
+          :platform="popularPlatform"
+          :day="day"
+          :visible="catalogVisible"
+          :current-key="currentKey"
           :preview="publicPreview"
           @play="playPublic"
         />
@@ -479,36 +522,185 @@ function focusDailyView(element: Element): void {
 .home-content {
   padding-bottom: 28px;
 }
-/* 窄窗将两列依次堆叠，键盘顺序跟随画面顺序。 */
+
+.magazine-deck,
+.mode-deck,
 .home-featured,
 .home-discovery {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 16px;
+  margin-top: 18px;
 }
-.home-featured,
-.home-discovery {
-  margin-top: 16px;
+.magazine-deck {
+  margin: clamp(16px, 1.75cqw, 26px) 0 clamp(22px, 2.8cqw, 40px);
+  gap: clamp(22px, 2.9cqw, 42px);
 }
-.home-featured > .tile:is(.heartbeat-tile, .radar-tile) {
+.home-content :deep(.deck-heading) {
+  display: flex;
+  align-items: center;
+  min-height: clamp(30px, 2.4cqw, 34px);
+  margin-bottom: clamp(9px, 1cqw, 14px);
+  gap: 5px;
+}
+.home-content :deep(.deck-heading h5),
+.home-content :deep(.deck-heading [aria-pressed='true']) {
+  font-weight: 720;
+  font-size: var(--section-title);
+  line-height: 1.3;
+  margin: 0;
+  color: white;
+}
+.home-content :deep(.deck-more) {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  place-items: center;
+  flex-shrink: 0;
+}
+.home-content :deep(.deck-more svg) {
+  width: 1.3em;
+  height: 1.3em;
+}
+.home-content :deep(.deck-more:hover) {
+  background: #ffffff1f;
+}
+.home-featured > .tile {
   min-height: 190px;
 }
-@container (min-width: 800px) {
+@container (min-width:800px) {
+  .magazine-deck {
+    grid-template-columns: minmax(0, 1.58fr) minmax(0, 1fr);
+  }
   .home-featured {
     grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
-    grid-template-areas: 'daily chart' 'heartbeat radar';
   }
-  .home-featured > .daily-tile {
-    grid-area: daily;
+}
+/* 两张黑胶封面共用一幅上下排列的原画，按钮、标题和加载状态均为原生控件。 */
+.mode-deck {
+  margin-top: 22px;
+}
+.mode-deck > button {
+  --mode-tint: #eb205e;
+  position: relative;
+  isolation: isolate;
+  text-align: left;
+  overflow: hidden;
+  min-height: clamp(150px, 14cqw, 192px);
+  padding: clamp(18px, 2cqw, 28px) clamp(20px, 2.6cqw, 34px);
+  border-radius: 16px;
+  background: #190d19;
+  box-shadow: inset 0 0 0 1px #ffffff12;
+}
+.mode-deck > .radar-tile {
+  --mode-tint: #24ddc9;
+  background: #031c28;
+}
+.mode-deck > button::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    linear-gradient(90deg, #08061733 18%, #08061766 29%, transparent 48%),
+    url('/images/vinyl-modes.jpg') top center / 100% 204% no-repeat;
+}
+.mode-deck > .radar-tile::before {
+  background-position: bottom;
+}
+.liquid-win .mode-deck > button {
+  border: 1px solid #ffffff38;
+}
+.liquid-win .mode-deck > button::before {
+  box-shadow: inset 0 1px #ffffff45;
+}
+.mode-deck > button:focus-visible {
+  outline: 2px solid white;
+  outline-offset: 3px;
+}
+.mode-deck :deep(.mode-copy) {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  color: white;
+  text-shadow: 0 2px 8px #0008;
+}
+.mode-deck :deep(.mode-copy b) {
+  font-size: clamp(21px, 2.35cqw, 29px);
+  line-height: 1.25;
+  font-weight: 800;
+  transform: skewX(-6deg);
+  text-shadow: 2px 2px #0b0618;
+}
+.mode-deck :deep(.mode-copy small) {
+  font-size: var(--item-title);
+  color: #ffffffc9;
+  line-height: 1.45;
+}
+.mode-deck :deep(.mode-action) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border-radius: 99px;
+  min-height: 34px;
+  padding-inline: 15px;
+  font-size: var(--item-title);
+  font-weight: 650;
+  text-shadow: none;
+  margin-top: clamp(12px, 1.6cqw, 22px);
+  background: var(--mode-tint);
+  box-shadow: 2px 2px 0 #090419;
+}
+.mode-deck :deep(.mode-action .fill-current path) {
+  fill: currentColor;
+}
+.mode-deck :deep(.radar-action) {
+  color: #061e23;
+}
+.mode-deck > button:is(:hover, :focus-visible)::before {
+  transform: scale(1.035);
+}
+.mode-deck > button:active :deep(.mode-action) {
+  transform: scale(0.96);
+}
+.mode-deck > button:disabled {
+  cursor: wait;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .modes-motion > button::before,
+  .modes-motion :deep(.mode-action) {
+    transition: transform 180ms ease;
   }
-  .home-featured > .chart-tile {
-    grid-area: chart;
+}
+@container (min-width: 740px) {
+  .mode-deck {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .home-featured > .heartbeat-tile {
-    grid-area: heartbeat;
+}
+@container (max-width: 739px) {
+  .mode-deck > button {
+    min-height: clamp(146px, 27cqw, 190px);
   }
-  .home-featured > .radar-tile {
-    grid-area: radar;
+}
+@container (max-width: 380px) {
+  .mode-deck > button {
+    padding-inline: 14px;
+  }
+  .mode-deck > button::before {
+    background-size:
+      100% 100%,
+      115% 204%;
+    background-position:
+      left,
+      32% top;
+  }
+  .mode-deck > .radar-tile::before {
+    background-position:
+      left,
+      32% bottom;
   }
 }
 /* tile 统一语言：20px 圆角、发丝边、顶部内高光与暗玻璃底，液态下换渐变并加强高光。 */
@@ -528,9 +720,13 @@ function focusDailyView(element: Element): void {
   );
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 30%);
 }
-/* 宽 tile 内的发现区去掉自带上边距，与 tile 内边距对齐。 */
-.bento-rail :deep(.feat-head) {
-  margin: 0 2px 16px;
+.classic-home :deep(.deck-heading) {
+  min-height: 28px;
+  margin-bottom: 12px;
+}
+.classic-home :deep(.deck-more) {
+  width: 24px;
+  height: 24px;
 }
 /* 今日曲目卡片沿用首页区块间距。 */
 .home-picks {

@@ -21,7 +21,7 @@ import {
 import { usePlayer } from '@/composables/usePlayer'
 import { defaultCover } from '@/constants/music'
 import { notify } from '@/services/notification'
-import { catalogKey } from '@/services/player/catalog'
+import { playbackPreferenceKey } from '@/services/player/preferences'
 import { artworkColor } from '@/services/player/artwork-color'
 import {
   playbackAccount,
@@ -155,8 +155,7 @@ function coverSource(source?: string): string {
 function isActive(song: SourceTrack): boolean {
   return (
     !!props.currentKey &&
-    !!song.catalog &&
-    catalogKey(song.catalog) === props.currentKey
+    playbackPreferenceKey(song) === props.currentKey
   )
 }
 

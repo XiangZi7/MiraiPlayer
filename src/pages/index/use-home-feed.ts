@@ -13,7 +13,7 @@ import {
 import { chartRouteUnavailable, getCharts, getChartTracks } from '@/api/charts'
 import { HttpError } from '@/utils/http'
 
-// 两个网易云推荐区共用平台排序；旧服务未发布推荐接口时，上方入口可回退到热门歌单。
+// 保留平台原序，旧服务未发布推荐接口时回退到热门歌单。
 export async function readHomeRecommendations(
   _platform: MusicPlatform,
   signal: AbortSignal

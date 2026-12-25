@@ -965,7 +965,7 @@ async function open(width, height, theme, profiles, imports = [playlist('kuwo', 
     return call('Emulation.setEmulatedMedia', { features: value ? [{ name: 'prefers-reduced-motion', value: 'reduce' }] : [] })
   }
   const setup = {
-    'miraiMusic.preferences.v1': { version: 1, settings: { glassStyle: theme, autoUpdate: false, weather: false, normalize: native === 'local-replaygain',
+    'miraiMusic.preferences.v1': { version: 1, settings: { glassStyle: theme, interfaceTheme: 'magazine', autoUpdate: false, weather: false, normalize: native === 'local-replaygain',
       ...(native === 'local-transition' ? { gapless: true, crossfadeOn: true, crossfade: 1 } : {}) } },
     'miraiMusic.publicPlatformProfiles.v1': profiles,
     'miraiMusic.publicPlaylists.v1': imports,
@@ -1006,9 +1006,9 @@ async function open(width, height, theme, profiles, imports = [playlist('kuwo', 
     throw Error(label + '：' + await evaluate('location.hash + " / " + document.body.innerText.slice(-950)') + '\n' + errors.join('\n'))
   }
   // 等目标在滚动后的可见位置稳定，再用同一命中点发送鼠标事件。
-  async function pointAt(expression) {
+  async function pointAt(expression, block = 'center') {
     await wait('等待控件', '!!(' + expression + ')')
-    await evaluate('(' + expression + ').scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" })')
+    await evaluate('(' + expression + ').scrollIntoView({ block: ' + JSON.stringify(block) + ', inline: "nearest", behavior: "instant" })')
     const inspectPoint = '(() => { const element = ' + expression + '; if (!element) return {};' +
       'const rect = element.getBoundingClientRect(); const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;' +
       'const hit = document.elementFromPoint(x, y); return { x, y, ready: element.contains(hit), ' +
@@ -1031,8 +1031,8 @@ async function open(width, height, theme, profiles, imports = [playlist('kuwo', 
     return { x: point.x, y: point.y }
   }
   // 通过真实指针触发浏览器悬停规则，不改动被测元素状态。
-  async function hover(expression) {
-    await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...await pointAt(expression) })
+  async function hover(expression, block) {
+    await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...await pointAt(expression, block) })
   }
   // 在命中位置派发完整左右键事件，右键菜单走真实浏览器输入。
   async function click(expression, mouseButton = 'left') {
@@ -1125,10 +1125,10 @@ const playlistPagerCentered = `(() => {
     Math.abs(above - below) <= 1 && below >= 8 && below <= 16
 })()`
 const home = select('[data-nav="home"]')
-const dailyTile = select('.home-content .daily-tile')
-const dailyTitle = select('.daily-tile #daily-tile-title')
-const dailyDetail = select('.daily-tile .daily-ghost')
-const dailyPreview = select('.daily-tile .daily-rows .daily-row:not(.daily-skeleton)')
+const dailyTile = select('.home-content .recommend-section-featured')
+const dailyTitle = select('.home-topbar #home-banner-title')
+const dailyDetail = select('.main:not(.compact) [data-open-daily], .main.compact [data-banner-mini-open]')
+const dailyPreview = select('.magazine-deck button.daily-row')
 const radar = select('.home-content .radar-tile')
 const heartbeatTile = select('.home-content .heartbeat-tile')
 const chartTile = select('.home-content .chart-tile')
@@ -1141,7 +1141,7 @@ const recommendationNext = control('下一页推荐')
 const recommendationSingleRow = `(() => {
   const rail = ${recommendationRail}
   if (!rail) return false
-  const cards = [...rail.children].map(card => card.getBoundingClientRect())
+  const cards = [...rail.querySelectorAll('[data-card-key]')].map(card => card.getBoundingClientRect())
   return cards.length === ${popularIds.netease.length} &&
     cards.every((card, index) => Math.abs(card.top - cards[0].top) <= 1 &&
       (index === 0 || card.left > cards[index - 1].left)) &&
@@ -1172,9 +1172,9 @@ function homeLayout(wide) {
     const [daily, chart, heart, radar] = boxes
     if (!cards.every((_, index) => index === 0 ||
         (cards[index - 1].compareDocumentPosition(cards[index]) & Node.DOCUMENT_POSITION_FOLLOWING))) return false
-    if (![heart, radar].every(card => card.height >= 189 && card.height <= 220)) return false
+    if (![heart, radar].every(card => card.height >= 145 && card.height <= 195)) return false
     const equal = (left, right) => Math.abs(left - right) <= 1
-    const next = (previous, current) => equal(current.top, previous.bottom + 16) &&
+    const next = (previous, current) => current.top >= previous.bottom + 15 &&
       equal(current.left, previous.left) && equal(current.right, previous.right)
     const themeContent = [
       [cards[2], heart, '.hb-text b', '.hb-action'],
@@ -1192,10 +1192,10 @@ function homeLayout(wide) {
     if (!${wide}) return boxes.slice(1).every((card, index) => next(boxes[index], card))
     const [heartContent, radarContent] = themeContent
     const aligned = (left, right) => equal(left.top, right.top) && equal(left.bottom, right.bottom)
-    return equal(daily.top, chart.top) && equal(daily.right + 16, chart.left) &&
-      aligned(heart, radar) && aligned(heartContent.title, radarContent.title) &&
+    return equal(daily.top, chart.top) && chart.left >= daily.right + 20 &&
+      aligned(heart, radar) && equal(heart.width,radar.width) && aligned(heartContent.title, radarContent.title) &&
       aligned(heartContent.button, radarContent.button) &&
-      next(daily, heart) && next(chart, radar)
+      equal(daily.left,heart.left) && equal(chart.right,radar.right) && heart.top>=daily.bottom+20
   })()`
 }
 
@@ -1560,12 +1560,12 @@ async function checkSidebarOrder() {
     const inOrder = ids => `(() => {
       if (${rows}.map(el => el.dataset.custom).join() !== '${ids.join()}' || !${local}?.classList.contains('on')) return false
       const row = ${local}.closest('[data-playlist-anchor]').getBoundingClientRect()
-      const pill = document.querySelector('.sidebar [data-pill]')
+      const pill = document.querySelector('.sidebar [data-collection-pill]')
       const active = pill.getBoundingClientRect()
       return getComputedStyle(pill).opacity === '1' && Math.abs(active.top - row.top) < 1 && Math.abs(active.bottom - row.bottom) < 1
     })()`
     await view.navigate('/playlist?playlist=' + encodeURIComponent(id))
-    await view.hover(select('.sidebar .brand'))
+    await view.hover(select('.windows-titlebar .player-brand'))
     const resting = `${inOrder(original)} && ${aligned}`
     await view.wait('默认不占位且自建、导入行封面和文字左对齐', resting)
     if (capture) await view.screenshot('sidebar-order-default-' + theme, resting)
@@ -1582,7 +1582,7 @@ async function checkSidebarOrder() {
     if (capture) await view.screenshot('sidebar-order-hover-' + theme, hovering)
     await view.hover(`${rows}[2]`)
     await view.wait('被截断的歌单显示完整名称', `${select('.app-tooltip[role="tooltip"]')}?.textContent.trim() === ${rows}[2].textContent.trim()`)
-    await view.hover(select('.sidebar .brand'))
+    await view.hover(select('.windows-titlebar .player-brand'))
     await view.evaluate(`${firstImport}.focus()`)
     await view.key('Tab')
     await view.wait('Tab 聚焦封面时可见焦点框', `${importGrip}.matches(':focus-visible') &&
@@ -1686,15 +1686,25 @@ async function checkNeteasePlayback() {
     })()`)
     await page.wait('账号日推已就绪', `${dailyPreview}?.textContent.includes('日推取源失败')`)
     const start = requests.length
-    await page.click(dailyPreview)
+    // 推荐横幅收起和首次点播展开队列都会改变行位置，用键盘依次激活两首歌。
+    await page.evaluate(`${dailyPreview}.focus()`)
+    await page.key('Enter')
     await page.wait('点播失败不误报公开资源缺失', `document.body.innerText.includes('暂未获取到这首歌的播放地址') &&
       !document.body.innerText.includes('平台未找到该公开资源')`)
-    // 首次点播会展开右侧队列，用键盘激活下一首，避免侧栏动画期间鼠标落点偏移。
     await page.evaluate(`[...document.querySelectorAll('.daily-row')].find(row => row.textContent.includes('Lovely Space')).focus()`)
     await page.key('Enter')
     await page.wait('时长未核实的音源仍能播放', `${select('audio[src]')}?.currentTime > 0`)
     assert.deepEqual(requests.slice(start).filter(r => r.last === 'playback').map(r => [r.first, r.hasAuthorization]),
       [['984401', true], ['984402', true]])
+    const compact = `(() => {
+      const panel = document.querySelector('.win-body > .right')
+      const title = panel?.querySelector('.r-ttl')
+      return title?.innerText.includes('Lovely Space') && title.nextElementSibling?.matches('.q-secttl') &&
+        !panel.querySelector('[data-lyricbtn], [data-lyric], button[aria-label^="歌曲输出设备"]') &&
+        !panel.innerText.includes('打开原平台') && !!document.querySelector('.win-bottom button[aria-label^="歌曲输出设备"]')
+    })()`
+    await page.wait('右栏曲目信息后直接显示队列，底栏保留输出设备入口', compact)
+    if (process.env.MIRAI_TEST_OUTPUT_DIR) await page.screenshot('now-playing-' + material, compact)
     await page.click(select('.win-bottom [data-stage-toggle]'))
     const original = `(() => {
       const root = document.querySelector('.fs-open [data-fs]')
@@ -2242,7 +2252,7 @@ async function checkCustomPlaylistControls(theme) {
   const rename = playlistAction('rename')
   const input = select('.plist-edit input')
   const aligned = `(() => {
-    const pill = document.querySelector('.sidebar [data-pill]')
+    const pill = document.querySelector('.sidebar [data-collection-pill]')
     const row = document.querySelector('.playlist-slot [data-custom="${id}"], [data-edit-id="${id}"]')?.closest('.playlist-slot')
     if (!row || document.querySelector('.playlist-edit-leave-active') || getComputedStyle(pill).opacity !== '1') return false
     const rect = row.getBoundingClientRect()
@@ -2274,7 +2284,7 @@ async function checkCustomPlaylistControls(theme) {
   })()`)
   await view.key('Enter')
   await view.wait('保存后高亮和焦点恢复到歌单行', `document.activeElement === ${activePlaylist} && ${activePlaylist}.textContent.trim() === '午后散步' && ${aligned}`)
-  await view.hover(select('.sidebar .brand'))
+  await view.hover(select('.windows-titlebar .player-brand'))
   if (process.env.MIRAI_CAPTURE_PLAYLISTS === '1')
     await view.screenshot('sidebar-selected-' + theme, aligned)
   await view.navigate('/library')
@@ -2409,7 +2419,7 @@ async function checkPlaylistRemoval() {
     await page.wait('另一平台同编号歌单保留且获得焦点', `!${first} && !${dialog} && document.activeElement === ${other}`)
     assert.deepEqual(await page.evaluate(saved), [lists[1]])
     await page.wait('高亮跟随保留的歌单且详情未切换', `!!${details} && !!(${control('移除歌单', details)}) &&
-      Math.abs(${select('[data-pill]')}.getBoundingClientRect().top - ${other}.getBoundingClientRect().top) < 1`)
+      Math.abs(${select('[data-collection-pill]')}.getBoundingClientRect().top - ${other}.getBoundingClientRect().top) < 1`)
     await page.reduceMotion()
     await page.resize(600, 510)
     await page.click(control('移除歌单', details))
@@ -3324,9 +3334,9 @@ async function checkLibraryPlaylists() {
   await guest.wait('游客首页的发现歌单', homeCards + '.length >= 2')
   assert.deepEqual(await guest.evaluate(homeCards), popularIds.netease.map(id => 'netease:' + id))
   await guest.wait('网易云首页保留今日主打、推荐区及一组心动雷达',
-    `${dailyTitle}?.textContent.trim() === '今日主打歌单' && ${dailyPreview} && ${recommendationRail} && ${homeCardsAreUnique}`)
+    `${dailyTitle}?.textContent.includes('DAILY MIX') && ${dailyPreview} && ${recommendationRail} && ${homeCardsAreUnique}`)
   await guest.resize(1560, 930)
-  await guest.wait('毛玻璃宽窗今日主打与榜单并排，心动和雷达对齐', homeLayout(true))
+  await guest.wait('毛玻璃宽窗推荐歌单与曲目并排，心动和雷达对齐', homeLayout(true))
   await guest.wait('宽窗推荐区保持单排且能横向滚动', recommendationSingleRow)
   await guest.wait('推荐歌单处于起点，只能向右翻', recommendationAtStart)
   await guest.evaluate(`${recommendationNext}.focus()`)
@@ -3455,7 +3465,7 @@ async function checkLibraryPlaylists() {
   await member.wait('已核验网易云身份切换默认热门平台', hasPlaylist('netease'))
   await member.click(select('[data-nav="home"]'))
   await member.wait('首页同步网易云账号平台', homeCards + '.every(key => key.startsWith("netease:")) && ' + homeCards + `.length === ${popularIds.netease.length}`)
-  await member.wait('液态窄窗按今日主打、榜单、心动及雷达顺序纵排', `(${homeLayout(false)}) && ${homeCardsAreUnique}`)
+  await member.wait('液态窄窗按推荐歌单、曲目、心动及雷达顺序纵排', `(${homeLayout(false)}) && ${homeCardsAreUnique}`)
   await member.wait('窄窗推荐区保持单排，页面没有横向溢出', recommendationSingleRow)
   await member.wait('窄窗推荐歌单从起点展示', recommendationAtStart)
   await member.click(recommendationNext)
@@ -3557,11 +3567,11 @@ async function checkLibraryPlaylists() {
   await heartbeat.wait('首页可进入已授权的私人 FM', '!!' + privateFm)
   for (const width of [1660, 1440]) {
     await heartbeat.resize(width, 900)
-    await heartbeat.wait('私人 FM 紧跟查看歌单且不另占一行', `(() => {
-      const detail = ${dailyDetail}.getBoundingClientRect()
-      const fm = (${privateFm}).getBoundingClientRect()
-      return Math.abs(detail.top - fm.top) < 1 && fm.left > detail.right &&
-        fm.right <= ${dailyTile}.getBoundingClientRect().right
+    await heartbeat.wait('私人 FM 在推荐歌单首位，与其他封面等宽', `(() => {
+      const fm = (${privateFm}).closest('.discover-card')
+      const next = fm.nextElementSibling
+      return fm === fm.parentElement.firstElementChild && next &&
+        Math.abs(fm.offsetWidth-next.offsetWidth)<2 && fm.offsetTop===next.offsetTop
     })()`)
   }
   await heartbeat.resize(900, 620)
@@ -3570,10 +3580,10 @@ async function checkLibraryPlaylists() {
   await heartbeat.click(privateFm)
   await heartbeat.wait('网易云私人 FM 点播当批节目原序', queueMatches(['710071', '710061']))
   await heartbeat.wait('FM 按节目顺序播放，暂时停用随机', `${shuffle}.disabled && ${shuffle}.getAttribute('aria-pressed') === 'false'`)
-  await heartbeat.wait('窄窗私人 FM 操作均在卡片内', `${dailyTile}.querySelectorAll('.daily-actions button').length === 4 &&
+  await heartbeat.wait('窄窗私人 FM 操作均在卡片内', `${dailyTile}.querySelectorAll('.daily-fm-actions button').length === 2 &&
     ${dailyTile}.scrollWidth <= ${dailyTile}.clientWidth + 1`)
   // 等滚动触发的海报收展和刷新按钮入场结束，再按实际位置点击。
-  await heartbeat.wait('换一批按钮已就位', `!${dailyTile}.querySelector('.daily-fm-enter-active') &&
+  await heartbeat.wait('换一批按钮已就位', `!${dailyTile}.querySelector('.daily-fm-actions .discovery-platform-enter-active') &&
     !document.querySelector('.home-topbar').getAnimations().some(animation => animation.transitionProperty === 'height')`)
   delayPrivateFm = true
   await heartbeat.click(refreshPrivateFm)
@@ -4397,7 +4407,8 @@ async function checkPanelSpacing() {
           return button.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2))
         })
     })()`
-    await page.wait('侧栏展开时按钮对齐且可独立点击', separate)
+    if (await page.evaluate(`${toggle}.getAttribute('aria-expanded') === 'false'`)) await page.click(toggle)
+    await page.wait('侧栏展开时按钮对齐且可独立点击', `${ready} && ${toggle}.getAttribute('aria-expanded') === 'true' && ${separate}`)
     await page.click(toggle)
     const collapsed = `${ready} && ${toggle}.getAttribute('aria-expanded') === 'false' && ${separate}`
     await page.wait('收起侧栏后存储设置旁留出独立空间', collapsed)
@@ -4670,12 +4681,12 @@ async function checkTooltips() {
     playlist('kuwo', '87912', '气泡歌曲乙'),
     playlist('kugou', '87913', '气泡歌曲丙'),
   ]
-  const rows = '[...document.querySelectorAll(".daily-tile .daily-rows .daily-row[data-tooltip]")]'
+  const rows = '[...document.querySelectorAll(".magazine-deck button.daily-row[data-tooltip]")]'
   const first = `${rows}[0]`
   const second = `${rows}[1]`
   const bubble = select('.app-tooltip[role="tooltip"]')
   const shown = `!!${bubble}?.getClientRects().length && getComputedStyle(${bubble}).visibility === 'visible' && +getComputedStyle(${bubble}).opacity > 0`
-  const heading = select('.daily-tile #daily-tile-title')
+  const heading = select('.magazine-deck [data-daily-tab]')
   const edge = select('#tooltip-edge-fixture')
   const longText = '这是一段较长的气泡内容，用来确认长标题在靠近窗口右侧时依然可以按字换行。'.repeat(4)
   // 获取与播放器同一个主题根下的真实指针目标，测试按钮模拟旧控件动态写入 title。
@@ -4702,9 +4713,10 @@ async function checkTooltips() {
     if (process.env.MIRAI_CAPTURE_TOOLTIPS === '1') await page.screenshot('tooltip-' + material, shown)
     await page.key('Escape')
     await page.wait('Escape 关闭悬停提示', `!(${shown})`)
-    await page.hover(heading)
-    await page.hover(first)
-    await page.hover(second)
+    // 竖排预览保持滚动位置，让指针实际移过相邻两行，避免每次居中把按钮送到同一像素。
+    await page.hover(heading, 'nearest')
+    await page.hover(first, 'nearest')
+    await page.hover(second, 'nearest')
     await page.wait('快速划过后只展示最后一首歌曲的气泡', `${shown} && ${bubble}.textContent.trim() === ${second}.dataset.tooltip && document.querySelectorAll('.app-tooltip[role="tooltip"]').length === 1`)
     await page.evaluate(`${second}.closest('main').scrollTop = ${second}.closest('main').scrollHeight`)
     await page.wait('锚点滚出时隐藏气泡', `!(${shown})`)

@@ -228,7 +228,7 @@ watch(
 function resetSettings(): void {
   Object.assign(playerState.settings, createDefaultSettings())
   if (!downloadAccess.allowed) restoreDownloadSettings()
-  playerState.npOpen = true
+  playerState.npOpen = false
   if (state.autostart.status === 'ready') state.autostart.selected = false
 }
 
@@ -520,6 +520,7 @@ onUnmounted(() => {
   <!-- 设置原生窗口：复用主播放器的玻璃外框、圆角、阴影和缩放行为。 -->
   <PlayerWindowFrame
     class="settings-window"
+    :motion="playerState.settings.motion"
     :class="{ 'settings-calm': !playerState.settings.motion }"
     :cover="track.cover"
     :glass-style="glassStyle"

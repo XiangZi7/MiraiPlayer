@@ -324,6 +324,7 @@ export function useTrackContext() {
             : 'trackMenu.favorite'
         ),
         iconName: 'heart',
+        favorite: index >= 0 && !!state.liked[index],
         disabled: index < 0 && !source,
         action: () => {
           const target = resolveTrack(track)
@@ -436,5 +437,5 @@ export function useTrackContext() {
     ]
   }
 
-  return { sections }
+  return { sections, findTrack, resolveTrack }
 }

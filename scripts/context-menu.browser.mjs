@@ -383,7 +383,7 @@ async function assertCompactMenu() {
   assert.equal(bounds.overflows, false)
   assert.ok(Math.abs(bounds.left - bounds.right) <= 1,
     `短菜单两侧边距一致，实测左 ${bounds.left}px、右 ${bounds.right}px`)
-  assert.ok(bounds.width <= 148, `菜单宽度为 ${bounds.width}px`)
+  assert.ok(bounds.width <= 168, `菜单宽度为 ${bounds.width}px`)
 }
 
 // 模拟浮层高度受限，检查滚动时键盘仍能访问最后一项。
@@ -563,6 +563,9 @@ async function checkQueueRestoreAndLocate(panel) {
 // 保持侧栏筛选，检查底栏可独立移出曲目；重新点播整份歌单后旧撤销记录作废。
 async function checkQueueReplacement(side, panel, bottom) {
   await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false })
+  const toggle = select('[data-np-toggle]')
+  if (await evaluate(`${toggle}.getAttribute('aria-expanded') === 'false'`)) await pointer(toggle)
+  await wait('右侧队列展开后再检查独立筛选', `${queueControl(side, 'search')}.offsetWidth > 60`)
   await evaluate(`${queueControl(side, 'search')}.scrollIntoView({block:'center', behavior:'instant'})`)
   await setQueueSearch(side, longQueueArtist)
   await assertQueueMatches(side, guestPositions)

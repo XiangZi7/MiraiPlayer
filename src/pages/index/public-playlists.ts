@@ -88,34 +88,13 @@ export async function loadPublicPlaylists(
 }
 
 // 多平台同名同署名的录音使用同一个去重键。
-function recordingKey(track: CatalogTrack): string {
+export function recordingKey(
+  track: Pick<CatalogTrack, 'title' | 'artists'>
+): string {
   return JSON.stringify([
     track.title.trim().toLowerCase(),
     track.artists.map(name => name.trim().toLowerCase()).sort(),
   ])
-}
-
-// 各平台交替从两份公开歌单取曲，跳过日推预览和已经出现的录音。
-export function platformSelections(
-  playlists: CatalogPlaylist[],
-  preview: CatalogTrack[]
-) {
-  const seen = new Set(preview.map(recordingKey))
-  const groups = new Map<MusicPlatform, CatalogTrack[]>()
-  const longest = Math.max(0, ...playlists.map(list => list.tracks.length))
-  for (let i = 0; i < longest; i++) {
-    for (const list of playlists) {
-      const song = list.tracks[i]
-      const songs = groups.get(list.platform) ?? []
-      if (!song || songs.length >= 5) continue
-      const key = recordingKey(song)
-      if (seen.has(key)) continue
-      seen.add(key)
-      songs.push(song)
-      groups.set(list.platform, songs)
-    }
-  }
-  return [...groups].map(([platform, songs]) => ({ platform, songs }))
 }
 
 // 从公开歌单中选出作品较多的三位歌手，跳过日推预览和跨平台重复的录音。

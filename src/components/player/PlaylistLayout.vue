@@ -164,10 +164,10 @@ watch(
 <template>
   <div class="playlist-layout">
     <header
-      class="pl-head relative grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4.5 gap-y-2.5 pt-1 pb-3"
+      class="pl-head relative grid grid-cols-[auto_minmax(0,1fr)] items-center"
       :class="{ 'pl-head-in': state.settings.motion }"
     >
-      <!-- 页头氛围光：只取封面主色在页头带晕开一层柔光，换单时随封面交叉淡变，不进列表区。 -->
+      <!-- 用封面色在图片后方打柔光，四周渐隐。 -->
       <span
         v-if="head.accent"
         :key="'glow-' + head.accent"
@@ -201,7 +201,7 @@ watch(
       >
         <div class="flex flex-wrap items-center gap-2 text-xs text-white/70">
           <div
-            class="pl-kicker flex items-center gap-2 font-mono text-[11px] font-bold tracking-[.08em]"
+            class="pl-kicker flex items-center gap-2 text-[11px] font-semibold tracking-[.05em]"
           >
             <slot name="kicker">{{ t('playlist.kicker') }}</slot>
           </div>
@@ -214,32 +214,41 @@ watch(
         >
           {{ title }}
         </h3>
-        <p
-          v-if="description"
-          data-pl-desc
+        <div
+          v-if="description || meta || keyword"
+          class="pl-summary"
         >
-          {{ description }}
-        </p>
+          <span
+            v-if="description"
+            data-pl-desc
+            :title="description"
+            >{{ description }}</span
+          >
+          <span
+            v-if="meta || keyword"
+            data-pl-meta
+            aria-live="polite"
+            aria-atomic="true"
+          >
+            {{
+              keyword
+                ? t('playlist.matchCount', { count: matches.length })
+                : meta
+            }}
+          </span>
+        </div>
       </div>
       <div
         class="pl-actions flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2.5"
       >
         <BaseButton
-          class="banner-play inline-flex min-h-[38px] items-center gap-2 rounded-full border-none p-[9px_18px] text-[13px] font-extrabold"
+          class="banner-play inline-flex min-h-[38px] items-center gap-2 rounded-full border-none p-[9px_18px] text-[13px] leading-5 font-[650]"
           icon="play"
           :disabled="!canPlayMatches"
           @click="emit('play', matches, !!keyword)"
         >
           {{ t(keyword ? 'playlist.playResults' : 'playlist.playAll') }}
         </BaseButton>
-        <span
-          data-pl-meta
-          aria-live="polite"
-          aria-atomic="true"
-          >{{
-            keyword ? t('playlist.matchCount', { count: matches.length }) : meta
-          }}</span
-        >
         <!-- 次要操作整组换行，窄窗下仍保持相同的按钮尺寸和焦点顺序。 -->
         <div class="pl-tools flex items-center gap-2">
           <BaseButton
@@ -334,18 +343,25 @@ watch(
 .playlist-layout {
   container-type: inline-size;
 }
-/* 页头氛围光：封面主色径向晕开，只铺页头带左侧封面周围，向右向下渐隐，不进列表区。 */
+/* 柔光跟随封面尺寸，渐变在矩形边缘前彻底透明。 */
+.pl-head {
+  --pl-art: clamp(116px, 12.5cqw, 136px);
+  --pl-gap: clamp(16px, 1.8cqw, 24px);
+  column-gap: var(--pl-gap);
+  row-gap: 10px;
+  padding: 4px 0 12px;
+  isolation: isolate;
+}
 .pl-head-glow {
   position: absolute;
-  /* 顶部和左右铺到主栏边缘，底边随页头自然收口，不侵入工具栏间距。 */
-  inset: -18px -22px 0;
-  background: radial-gradient(
-    ellipse 680px 280px at 110px 50%,
-    rgba(var(--pl-accent, 255, 255, 255), 0.32),
-    rgba(var(--pl-accent, 255, 255, 255), 0.12) 52%,
-    transparent 76%
-  );
+  inset: 0;
   pointer-events: none;
+  background: radial-gradient(
+    ellipse calc(var(--pl-art) * 1.45) 50% at calc(var(--pl-art) / 2) 50%,
+    rgba(var(--pl-accent), 0.4),
+    transparent 100%
+  );
+  mask-image: linear-gradient(90deg, transparent, #000 7%, #000);
 }
 /* 换歌单时页头整组淡入：新封面与文案 200ms 淡入上浮，只动 opacity/transform；关动效时不加此类。 */
 @media (prefers-reduced-motion: no-preference) {
@@ -375,11 +391,12 @@ watch(
     opacity: 1;
   }
 }
-/* 半调点阵层：点色提到 20%，遮罩推迟到 36% 后才渐显——左侧文案区保持干净，右侧空区点田可感知。 */
+/* 半调点阵仅在标题右侧渐显。 */
 .pl-head-dots {
   position: absolute;
-  inset: -6px -12px 0;
-  --pop-halftone-color: rgb(255 255 255 / 20%);
+  inset: 0;
+  pointer-events: none;
+  --pop-halftone-color: rgb(255 255 255 / 12%);
   mask-image: linear-gradient(90deg, transparent 36%, #000 76%);
   -webkit-mask-image: linear-gradient(90deg, transparent 36%, #000 76%);
 }
@@ -387,11 +404,15 @@ watch(
 .pl-head > img {
   grid-row: 1 / 3;
   flex: none;
-  width: 148px;
-  height: 148px;
-  border-radius: 18px;
+  width: var(--pl-art);
+  height: var(--pl-art);
+  border-radius: clamp(13px, 1.6cqw, 18px);
+  outline: 1px solid #ffffff21;
+  outline-offset: -1px;
   object-fit: cover;
-  box-shadow: 0 18px 36px rgb(0 0 0 / 35%);
+  box-shadow:
+    0 10px 24px rgb(0 0 0 / 24%),
+    0 2px 5px rgb(0 0 0 / 12%);
 }
 .pl-head > :not(.pl-head-dots):not(.pl-head-glow) {
   position: relative;
@@ -411,12 +432,47 @@ watch(
 .pl-info h3:focus {
   outline: none;
 }
-/* 歌曲数文案：与播放按钮同行，字重与透明度压低一档，主次分明。 */
-.pl-actions [data-pl-meta] {
-  font-size: 12.5px;
-  font-weight: 600;
-  opacity: 0.68;
+/* 歌单来源和歌曲数使用同一套正文字体与基线，长来源优先省略。 */
+.pl-info h3 {
+  margin: 7px 0 0;
+  font-size: clamp(21px, 2.1cqw, 26px);
+  line-height: 1.32;
+  font-weight: 750;
 }
+.pl-summary {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  margin-top: 6px;
+  color: rgb(255 255 255 / 74%);
+  font-family: var(--font-sans);
+  font-size: clamp(12px, 0.94vw, 13px);
+  font-weight: 500;
+  letter-spacing: normal;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.pl-summary [data-pl-desc] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pl-summary [data-pl-meta] {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.pl-summary [data-pl-desc] + [data-pl-meta]::before {
+  content: '';
+  display: inline-block;
+  width: 3px;
+  height: 3px;
+  background: currentColor;
+  opacity: 0.7;
+  border-radius: 50%;
+  vertical-align: middle;
+  margin-right: 9px;
+}
+
 .banner-play:disabled {
   opacity: 0.45;
 }
@@ -436,7 +492,7 @@ watch(
   height: 36px;
   padding-inline: 11px;
   border-radius: 999px;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 18px;
 }
 .playlist-filter {
@@ -449,7 +505,7 @@ watch(
   min-height: 36px;
   padding: 0 30px 0 11px;
   border-radius: 999px;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.4;
 }
 .playlist-filter input {
@@ -457,7 +513,7 @@ watch(
   min-width: 0;
   min-height: 32px;
   background: transparent;
-  font-size: 12px;
+  font-size: 13px;
 }
 .playlist-filter input::placeholder {
   color: rgb(255 255 255 / 65%);
@@ -546,7 +602,7 @@ watch(
 }
 /* 半调第二层：22px 蓝点与第一层错位，只在最右 40% 出现，给点田加一层色彩深度。 */
 .pl-head-dots-accent {
-  --pop-halftone-color: rgb(126 172 255 / 15%);
+  --pop-halftone-color: rgb(126 172 255 / 9%);
   --pop-halftone-size: 22px;
   background-position: 7px 9px;
   mask-image: linear-gradient(90deg, transparent 60%, #000 92%);
@@ -556,12 +612,11 @@ watch(
 @container (max-width: 770px) {
   .pl-head {
     align-items: center;
+    --pl-art: 96px;
     column-gap: 14px;
   }
   .pl-head > img {
     grid-row: 1;
-    width: 96px;
-    height: 96px;
     border-radius: 14px;
   }
   .pl-actions {
@@ -569,6 +624,17 @@ watch(
   }
 }
 @container (max-width: 535px) {
+  .pl-head {
+    --pl-art: 80px;
+    column-gap: 12px;
+  }
+  .pl-summary {
+    font-size: 12px;
+    gap: 6px;
+  }
+  .pl-summary [data-pl-desc] + [data-pl-meta]::before {
+    margin-right: 6px;
+  }
   .pl-info h3 {
     font-size: 21px;
   }

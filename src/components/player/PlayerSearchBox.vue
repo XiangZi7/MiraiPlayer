@@ -15,6 +15,12 @@ import {
   getDefaultSearchKeyword,
   getTrendingSearches,
 } from '@/api/search-discovery'
+import { Icon } from '@iconify/vue/offline'
+import clock from '@iconify-icons/lucide/clock-3'
+import sparkles from '@iconify-icons/lucide/sparkles'
+import trendingUp from '@iconify-icons/lucide/trending-up'
+import cornerDownLeft from '@iconify-icons/lucide/corner-down-left'
+import { uiIcons } from '@/components/ui/icon-data'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import {
   catalogPlatformsReady,
@@ -71,6 +77,20 @@ const prompt = computed(() =>
   platform.value === 'local' ? undefined : ui.prompts[platform.value]
 )
 type EntrySource = 'suggestion' | 'history' | 'default' | 'trending'
+const optionIcons = {
+  history: clock,
+  default: sparkles,
+  trending: trendingUp,
+  suggestion: uiIcons.search,
+}
+// 本地候选词随曲库内容更新，每次输入只筛选已构建的词表。
+const localWords = computed(() =>
+  tracks.flatMap(track =>
+    track.catalog
+      ? []
+      : [track.title, ...(track.artists ?? [track.artist]), track.album]
+  )
+)
 const sourceLabels: Record<EntrySource, string> = {
   suggestion: '搜索联想',
   history: '最近搜索',
@@ -98,12 +118,7 @@ const entries = computed<{ word: string; source: EntrySource }[]>(() => {
   }
   if (platform.value !== 'local')
     return ui.suggestions.map(word => ({ word, source: 'suggestion' }))
-  const localWords = tracks.flatMap(track =>
-    track.catalog
-      ? []
-      : [track.title, ...(track.artists ?? [track.artist]), track.album]
-  )
-  return collectSuggestions(localWords, keyword.value.toLowerCase()).map(
+  return collectSuggestions(localWords.value, keyword.value.toLowerCase()).map(
     word => ({ word, source: 'suggestion' })
   )
 })
@@ -247,7 +262,7 @@ function align(): void {
     )
   )
   ui.top = box.bottom - frame.top - host.clientTop + 6
-  ui.maxHeight = Math.min(300, host.clientHeight - ui.top - 8)
+  ui.maxHeight = Math.min(360, host.clientHeight - ui.top - 8)
   if (ui.maxHeight < 70) close()
 }
 
@@ -440,7 +455,8 @@ onDeactivated(close)
         <section
           v-if="ui.open"
           ref="bubble"
-          class="search-history panel-scroll absolute z-[16] overflow-y-auto rounded-[14px] border p-2 text-[13px] text-white"
+          class="search-history player-popover panel-scroll absolute z-[16] overflow-y-auto p-1.5"
+          :class="{ 'popover-calm': !state.settings.motion }"
           :aria-label="listLabel"
           :style="{
             top: ui.top + 'px',
@@ -451,8 +467,10 @@ onDeactivated(close)
           @focusout="dismissOutside($event.relatedTarget)"
           @keydown="keydown"
         >
-          <div class="flex min-h-8 items-center justify-between gap-2 px-2">
-            <strong class="shrink-0 text-[12px] font-bold text-white/75">
+          <div
+            class="search-heading flex min-h-8 items-center justify-between gap-2 px-2.5"
+          >
+            <strong class="shrink-0 font-semibold">
               {{ listLabel }}
             </strong>
             <span
@@ -466,7 +484,7 @@ onDeactivated(close)
               ref="clearButton"
               type="button"
               aria-label="清空搜索历史"
-              class="rounded-md px-2 py-1 text-[12px] text-white/70 hover:bg-white/10 focus-visible:outline-2"
+              class="rounded-full bg-white/6 px-2.5 py-0.5 text-[11px] font-medium text-white/80 hover:bg-white/12 focus-visible:outline-2"
               @click="clearHistory"
             >
               清空
@@ -489,7 +507,7 @@ onDeactivated(close)
               <li
                 v-if="index > 0 && entries[index - 1]?.source !== entry.source"
                 role="presentation"
-                class="mt-2 border-t border-white/10 px-2 pt-2 pb-1 text-xs font-semibold text-white/65"
+                class="search-heading search-group font-semibold"
               >
                 {{ sourceLabels[entry.source] }}
               </li>
@@ -497,37 +515,24 @@ onDeactivated(close)
                 :id="listId + '-' + index"
                 role="option"
                 :aria-selected="index === ui.active"
-                :title="entry.word"
-                class="flex min-h-8 cursor-pointer items-center gap-2 rounded-lg px-2 hover:bg-white/10 aria-selected:bg-white/15"
+                :title="entry.word.length > 18 ? entry.word : undefined"
+                class="popover-row"
+                :data-source="entry.source"
                 @pointerdown.prevent
                 @click="choose(entry.word)"
               >
-                <svg
-                  class="size-3.5 shrink-0 text-white/55"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.8"
+                <Icon
+                  :icon="optionIcons[entry.source]"
+                  class="source-icon"
                   aria-hidden="true"
-                >
-                  <template v-if="entry.source !== 'history'">
-                    <circle
-                      cx="10.5"
-                      cy="10.5"
-                      r="6.5"
-                    />
-                    <path d="m15.5 15.5 4 4" />
-                  </template>
-                  <template v-else>
-                    <circle
-                      cx="12"
-                      cy="12"
-                      r="8.5"
-                    />
-                    <path d="M12 7v5l3 2" />
-                  </template>
-                </svg>
-                <span class="truncate">{{ entry.word }}</span>
+                />
+                <span class="min-w-0 flex-1 truncate">{{ entry.word }}</span>
+                <Icon
+                  v-if="index === ui.active"
+                  :icon="cornerDownLeft"
+                  class="size-3.5 shrink-0 text-white/55"
+                  aria-hidden="true"
+                />
               </li>
             </template>
           </TransitionGroup>
@@ -545,19 +550,27 @@ onDeactivated(close)
 </template>
 
 <style scoped>
-.search-history {
-  background: rgb(25 25 34 / 90%);
-  border-color: #ffffff35;
-  backdrop-filter: blur(18px);
-  box-shadow: 0 12px 32px #0006;
+.search-heading {
+  color: rgb(255 255 255 / 61%);
+  font-size: 12px;
+  line-height: 18px;
 }
-:global(.liquid-win .search-history) {
-  background: linear-gradient(150deg, rgb(60 60 70 / 82%), rgb(20 22 31 / 84%));
-  border-color: #ffffff65;
-  backdrop-filter: blur(16px) saturate(1.45);
-  box-shadow:
-    inset 0 1px 1px #ffffff78,
-    0 12px 32px #0006;
+.search-group {
+  margin: 6px 10px 2px;
+  padding: 9px 0 3px;
+  border-top: 1px solid var(--popover-rule);
+}
+.source-icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: rgb(255 255 255 / 57%);
+}
+[data-source='default'] .source-icon {
+  color: #f3c582;
+}
+[data-source='trending'] .source-icon {
+  color: #fb96ad;
 }
 .search-history-leave-active {
   pointer-events: none;

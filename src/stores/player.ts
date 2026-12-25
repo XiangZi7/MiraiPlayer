@@ -1,4 +1,4 @@
-import { reactive, shallowRef, watch } from 'vue'
+import { reactive, shallowRef, toRaw, watch } from 'vue'
 import { i18n } from '@/i18n'
 import { defineStore } from 'pinia'
 import { useLocalStorage } from '@vueuse/core'
@@ -18,6 +18,7 @@ import {
   readPlayerPreferences,
   saveableTrack,
   writePlayerControls,
+  writePlaybackProgress,
   writePlayerPreferences,
 } from '@/services/player/preferences'
 import type {
@@ -42,6 +43,7 @@ import {
   type KugouPlaylistSource,
 } from '@/services/player/kugou-account-playlists'
 import {
+  isBrowserAudioKey,
   isPlayableTrack,
   listLocalAudio,
   toLocalSourceTrack,
@@ -223,6 +225,8 @@ export function createDefaultSettings() {
     normalize: false,
     weather: true,
     motion: true,
+    // 经典深色与破框杂志布局独立于窗口玻璃材质。
+    interfaceTheme: 'classic',
     glassStyle: 'match',
     language: 'zh-CN',
     // 首页横幅人物选择：'original' 原始人物 / 'mirai-blade' 栗山未来·血刃 /
@@ -355,8 +359,6 @@ export const usePlayerStore = defineStore('player', () => {
     lastVol: preferences.volume || 70,
     /** 全屏、队列和右侧栏展开状态。 */ fsQ: false,
     npOpen: preferences.panelOpen,
-    /** 平台对接页默认使用整行内容宽度。 */
-    npWideOpen: false,
     stage: false,
     /** 当前歌词是否有平台提供的罗马音。 */ hasRomanization: false,
     /** 当前曲目的歌词结果，仅供本次播放布局使用，缺词不等同于纯音乐。 */
@@ -1120,55 +1122,93 @@ export const usePlayerStore = defineStore('player', () => {
     .filter((index): index is number => index != null)
 
   let preferencesSaveFailed = false
+  // 仅持有最近成功保存的曲目和队列位置，完整写入失败后禁止沿用旧进度。
+  let checkpoint: { id: string; key: string; position: number } | undefined
+
+  // 播放时钟单独更新极小的进度记录，切歌、重排或存储异常时回退到完整保存。
+  function savePlaybackProgress(): boolean {
+    const current = tracks[state.idx]
+    if (
+      !state.settings.rememberPlayback ||
+      !current ||
+      current.catalog?.metadataUnavailable
+    )
+      return true
+    const key = playbackPreferenceKey(current)
+    if (isBrowserAudioKey(key)) return true
+    if (
+      checkpoint?.key === key &&
+      checkpoint.position === state.queuePosition &&
+      writePlaybackProgress(checkpoint.id, state.t)
+    )
+      return true
+    return savePreferences()
+  }
+
   // 只在主窗口或用户明确应用时保存，连续失败仅提示一次，不覆盖上次成功的快照。
   function savePreferences(): boolean {
-    const current = tracks[state.idx]
-    const used = [
-      ...new Set([
-        state.idx,
-        ...(state.queue || []),
-        ...state.recent,
-        ...(favorites.localKeys.size
-          ? tracks.flatMap((track, index) =>
-              favorites.localKeys.has(preferenceTrackKey(track)) ? [index] : []
-            )
-          : []),
-      ]),
-    ]
-    const keyFor = (index: number) =>
-      tracks[index] ? playbackPreferenceKey(tracks[index]!) : ''
-    const queue = (state.queue || []).map(index =>
-      tracks[index]?.catalog?.metadataUnavailable ? '' : keyFor(index)
-    )
-    const saved = writePlayerPreferences({
-      settings: { ...state.settings },
-      volume: state.vol,
-      muted: state.muted,
-      panelOpen: state.npOpen,
-      current:
-        current &&
-        !current.catalog?.metadataUnavailable &&
-        state.settings.rememberPlayback
-          ? {
-              key: playbackPreferenceKey(current),
-              time: state.t,
-              queuePosition:
-                state.queue?.[state.queuePosition] === state.idx
-                  ? queue.slice(0, state.queuePosition).filter(Boolean).length
-                  : undefined,
-            }
-          : null,
-      queue: queue.filter(Boolean),
-      liked: [...favorites.localKeys],
-      recent: state.recent.map(keyFor).filter(Boolean),
-      searchHistory: state.searchHistory,
-      catalogTracks: used
-        .map(index => tracks[index])
-        .filter((track): track is (typeof tracks)[number] => !!track?.catalog),
-      localTracks: used
-        .map(index => tracks[index])
-        .filter((track): track is SourceTrack => !!track?.localAudio),
+    // 快照只在本次同步写入中读取原始对象，避免为每首歌的目录字段逐层创建响应式代理。
+    const library = toRaw(tracks)
+    const current = library[state.idx]
+    const queue = toRaw(state.queue) ?? []
+    const recent = toRaw(state.recent)
+    const liked = toRaw(favorites.localKeys)
+    const used = new Set([state.idx, ...queue, ...recent])
+    if (liked.size) {
+      library.forEach((track, index) => {
+        if (liked.has(preferenceTrackKey(track))) used.add(index)
+      })
+    }
+    const catalogTracks: SourceTrack[] = []
+    const localTracks: SourceTrack[] = []
+    for (const index of used) {
+      const track = library[index]
+      if (track?.catalog) catalogTracks.push(track)
+      if (track?.localAudio) localTracks.push(track)
+    }
+    // 过滤缺失的曲目时同步记录真实队列位置，保留重复歌曲的先后顺序。
+    const queueKeys: string[] = []
+    let queuePosition: number | undefined
+    const selected = state.queuePosition
+    queue.forEach((index, position) => {
+      const track = library[index]
+      if (!track || track.catalog?.metadataUnavailable) return
+      if (position === selected && index === state.idx)
+        queuePosition = queueKeys.length
+      const key = playbackPreferenceKey(track)
+      if (key) queueKeys.push(key)
     })
+    const key =
+      current &&
+      !current.catalog?.metadataUnavailable &&
+      state.settings.rememberPlayback
+        ? playbackPreferenceKey(current)
+        : ''
+    const id =
+      key && !isBrowserAudioKey(key)
+        ? globalThis.crypto?.randomUUID?.()
+        : undefined
+    const saved = writePlayerPreferences(
+      {
+        settings: { ...state.settings },
+        volume: state.vol,
+        muted: state.muted,
+        panelOpen: state.npOpen,
+        current: key ? { key, time: state.t, queuePosition } : null,
+        queue: queueKeys,
+        liked: [...liked],
+        recent: recent
+          .map(index =>
+            library[index] ? playbackPreferenceKey(library[index]!) : ''
+          )
+          .filter(Boolean),
+        searchHistory: state.searchHistory,
+        catalogTracks,
+        localTracks,
+      },
+      id
+    )
+    checkpoint = saved && id ? { id, key, position: selected } : undefined
     if (!saved && !preferencesSaveFailed)
       notify(
         '队列、进度或设置未能保存，数据可能过大或本机存储不可用。',
@@ -1465,6 +1505,7 @@ export const usePlayerStore = defineStore('player', () => {
     setLinkedProfile,
     saveIslandPreferences,
     savePreferences,
+    savePlaybackProgress,
     createCustomPlaylist,
     renameCustomPlaylist,
     removeCustomPlaylist,

@@ -310,6 +310,8 @@ function openMenu(
     ),
     trigger,
     toggleTrigger,
+    alongside:
+      event.type === 'click' ? entry.closest<HTMLElement>('.main-queue') : null,
     fallbackFocus: () => containerProps.ref.value,
   })
 }

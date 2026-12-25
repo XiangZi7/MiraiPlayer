@@ -1,11 +1,10 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, shallowRef, toRefs, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { isTauri } from '@tauri-apps/api/core'
+import PlayerSettingsButton from '@/components/player/PlayerSettingsButton.vue'
 import { useRoute, useRouter } from 'vue-router'
 import { getPublicUserPlaylists, type MusicPlatform } from '@/api'
 import { usePlayer } from '@/composables/usePlayer'
-import { openSettingsWindow } from '@/services/desktop'
 import { publicAvatar } from '@/services/public-avatar'
 import { usePlayerStore } from '@/stores/player'
 import BaseButton from '@/components/ui/BaseButton.vue'
@@ -88,18 +87,26 @@ function connectPlatform(platform: MusicPlatform): void {
     query: { platform, account: String(Date.now()) },
   })
 }
-function openSettings(): void {
-  if (isTauri()) void openSettingsWindow()
-  else void router.push('/settings')
-}
 </script>
 
 <template>
-  <!-- 搜索/天气/账号/设置属于标题栏；桌面小窗入口统一由系统托盘提供。 -->
+  <!-- 各页面共用顶栏，设置入口固定在头像左侧。 -->
   <div
     class="win-chrome windows-titlebar relative z-[5] flex h-[42px] flex-none items-center gap-[14px] p-[0_16px]"
     data-tauri-drag-region
   >
+    <div
+      v-if="settings.interfaceTheme === 'magazine'"
+      class="player-brand hidden"
+      data-tauri-drag-region
+    >
+      <img
+        src="@/assets/miraiplayer.png"
+        alt=""
+        draggable="false"
+      />
+      Mirai Player
+    </div>
     <div class="chrome-nav flex flex-none items-center gap-[4px]">
       <BaseButton
         data-nav-back
@@ -133,11 +140,16 @@ function openSettings(): void {
       ></BaseButton>
     </div>
     <span
+      v-if="settings.interfaceTheme === 'classic'"
       aria-hidden="true"
       class="h-3.5 w-px shrink-0 bg-white/10"
     ></span>
     <div
-      class="chrome-title min-w-0 flex-1 truncate text-center text-[12.5px] font-bold tracking-[.02em] opacity-[.85]"
+      :class="
+        settings.interfaceTheme === 'classic'
+          ? 'chrome-title min-w-0 flex-1 truncate text-[12.5px] font-bold tracking-[.02em] opacity-[.85]'
+          : 'sr-only'
+      "
       data-chrome-title
       data-tauri-drag-region
     >
@@ -153,47 +165,23 @@ function openSettings(): void {
     />
     <div class="titlebar-account-actions flex flex-none items-center gap-1">
       <PlayerUpdateControl :motion="settings.motion" />
-      <BaseButton
-        type="button"
-        class="titlebar-settings grid size-9 place-items-center rounded-[10px] bg-transparent text-white/65 transition-colors duration-150 hover:bg-white/8 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/75"
-        :aria-label="t('nav.openSettings')"
-        :title="t('nav.settings')"
+      <PlayerSettingsButton
+        class="grid size-9 place-items-center text-white/80 hover:text-white motion-safe:transition-colors motion-safe:duration-150"
         data-titlebar-settings
-        @click.stop="openSettings"
-      >
-        <svg
-          class="size-[16px]"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.7"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-        >
-          <circle
-            cx="12"
-            cy="12"
-            r="3"
-          />
-          <path
-            d="m9.3 3-.6 2a7.8 7.8 0 0 0-1.8 1L4.8 5.5 2.7 9.2l1.5 1.5a8.2 8.2 0 0 0 0 2.6l-1.5 1.5 2.1 3.7 2.1-.5a7.8 7.8 0 0 0 1.8 1l.6 2h5.4l.6-2a7.8 7.8 0 0 0 1.8-1l2.1.5 2.1-3.7-1.5-1.5a8.2 8.2 0 0 0 0-2.6l1.5-1.5-2.1-3.7-2.1.5a7.8 7.8 0 0 0-1.8-1l-.6-2z"
-          />
-        </svg>
-      </BaseButton>
+      />
       <AccountMenu
         :profiles="linkedProfiles"
         :motion="settings.motion"
         @platform="connectPlatform"
       />
     </div>
-    <WindowControls />
+    <WindowControls class="titlebar-window-controls" />
   </div>
 </template>
 
 <style scoped>
 .windows-titlebar {
-  height: 48px;
+  height: 42px;
   gap: 12px;
   padding: 0 0 0 16px;
 }
@@ -229,5 +217,22 @@ function openSettings(): void {
 .windows-titlebar .chrome-search :deep(svg) {
   width: 14px;
   height: 14px;
+}
+/* 窄窗仍把窗口操作固定在最右，优先压缩搜索栏的留白。 */
+@media (max-width: 640px) {
+  .windows-titlebar {
+    gap: 5px;
+    padding-left: 8px;
+  }
+  .windows-titlebar .chrome-search {
+    min-width: 0;
+    flex: 1;
+  }
+  .windows-titlebar .chrome-nav button {
+    width: 26px;
+  }
+  .titlebar-window-controls :deep(button) {
+    width: 34px;
+  }
 }
 </style>

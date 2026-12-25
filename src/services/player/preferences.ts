@@ -26,6 +26,37 @@ export const preferencesKey = 'miraiMusic.preferences.v1'
 export const maxSavedTracks = 3000
 const maxPreferenceLength = 4 * 1024 * 1024
 const controlsKey = 'miraiMusic.playerControls.v1'
+const progressKey = 'miraiMusic.playbackProgress.v1'
+
+// 五秒进度只关联一次成功的完整保存，不重复写队列、曲目资料或文件路径。
+export function writePlaybackProgress(id: string, time: number): boolean {
+  if (!Number.isFinite(time)) return false
+  try {
+    localStorage.setItem(progressKey, JSON.stringify({ id, time }))
+    return true
+  } catch {
+    return false
+  }
+}
+
+// 仅采用当前快照对应的进度，同一首歌再次入队也不会套用上次的位置。
+function restoredTime(id: unknown, fallback: number): number {
+  if (typeof id !== 'string' || !id) return fallback
+  try {
+    const text = localStorage.getItem(progressKey)
+    if (!text || text.length > 256) return fallback
+    const progress = object(JSON.parse(text))
+    if (
+      progress.id === id &&
+      typeof progress.time === 'number' &&
+      Number.isFinite(progress.time)
+    )
+      return progress.time
+  } catch {
+    // 进度损坏或无法读取时仍可用完整快照恢复。
+  }
+  return fallback
+}
 
 interface PlayerControls {
   shuffle: boolean
@@ -319,7 +350,7 @@ export function readPlayerPreferences<T extends Record<string, SettingValue>>(
     settings: { ...defaults },
     volume: 70,
     muted: false,
-    panelOpen: true,
+    panelOpen: false,
     current: null,
     queue: [],
     liked: [],
@@ -341,6 +372,12 @@ export function readPlayerPreferences<T extends Record<string, SettingValue>>(
       if (
         key === 'localPcmFadeSeconds' &&
         (typeof value !== 'number' || value < 0 || value > 12)
+      )
+        continue
+      if (
+        key === 'interfaceTheme' &&
+        value !== 'classic' &&
+        value !== 'magazine'
       )
         continue
       if (key === 'language' && value !== 'zh-CN' && value !== 'en') continue
@@ -368,7 +405,7 @@ export function readPlayerPreferences<T extends Record<string, SettingValue>>(
     if (typeof saved.volume === 'number' && Number.isFinite(saved.volume))
       result.volume = Math.max(0, Math.min(100, saved.volume))
     result.muted = saved.muted === true
-    result.panelOpen = saved.panelOpen !== false
+    if (typeof saved.panelOpen === 'boolean') result.panelOpen = saved.panelOpen
     const current = object(saved.current)
     if (
       typeof current.key === 'string' &&
@@ -379,7 +416,10 @@ export function readPlayerPreferences<T extends Record<string, SettingValue>>(
     )
       result.current = {
         key: current.key,
-        time: Math.max(0, Math.min(86400, current.time)),
+        time: Math.max(
+          0,
+          Math.min(86400, restoredTime(current.progressId, current.time))
+        ),
         queuePosition:
           typeof current.queuePosition === 'number' &&
           Number.isSafeInteger(current.queuePosition) &&
@@ -409,7 +449,8 @@ export function readPlayerPreferences<T extends Record<string, SettingValue>>(
 
 // 保存用户偏好与公开曲目元数据，写入失败返回 false，不影响正在播放或删除旧数据。
 export function writePlayerPreferences<T extends Record<string, SettingValue>>(
-  preferences: PlayerPreferences<T>
+  preferences: PlayerPreferences<T>,
+  progressId?: string
 ): boolean {
   try {
     const catalogTracks = preferences.catalogTracks
@@ -440,6 +481,7 @@ export function writePlayerPreferences<T extends Record<string, SettingValue>>(
             'weather',
             'motion',
             'glassStyle',
+            'interfaceTheme',
             'language',
             'bannerCharacter',
             'localPcmFadeSeconds',
@@ -475,6 +517,7 @@ export function writePlayerPreferences<T extends Record<string, SettingValue>>(
           ? {
               key: current.key,
               time: current.time,
+              progressId,
               queuePosition,
             }
           : null,

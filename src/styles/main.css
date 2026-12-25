@@ -37,6 +37,104 @@
   outline-offset: -1px;
 }
 
+/* 右键菜单与搜索候选直接在窗口根层取景，按钮和分组只叠一层轻高亮。 */
+.player-popover {
+  --popover-highlight: rgb(255 255 255 / 10%);
+  --popover-press: rgb(255 255 255 / 16%);
+  --popover-rule: rgb(255 255 255 / 9%);
+  border: 1px solid rgb(255 255 255 / 13%);
+  border-radius: 16px;
+  color: rgb(255 255 255 / 93%);
+  background: rgb(30 29 33 / 70%);
+  backdrop-filter: blur(28px);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 4%),
+    0 4px 12px rgb(0 0 0 / 16%),
+    0 16px 44px rgb(0 0 0 / 32%);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 20px;
+  letter-spacing: normal;
+}
+.liquid-win .player-popover,
+.player-popover:is([data-material='liquid'], .ctx-liquid) {
+  --popover-highlight: rgb(255 255 255 / 14%);
+  --popover-press: rgb(255 255 255 / 20%);
+  --popover-rule: rgb(255 255 255 / 14%);
+  border-color: rgb(255 255 255 / 26%);
+  background:
+    linear-gradient(148deg, rgb(255 255 255 / 11%), transparent 56%),
+    rgb(24 23 28 / 68%);
+  backdrop-filter: blur(24px) saturate(1.55);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 26%),
+    inset 0 0 0 1px rgb(255 255 255 / 4%),
+    0 4px 12px rgb(0 0 0 / 16%),
+    0 16px 44px rgb(0 0 0 / 32%);
+}
+.panel-scroll.player-popover {
+  scrollbar-color: rgb(255 255 255 / 20%) transparent;
+  scrollbar-gutter: auto;
+  scroll-padding-block: 6px;
+  overscroll-behavior: contain;
+}
+/* Chromium 的系统滚动条会在圆角内显示上下箭头；只为这两类浮层绘制细滑块。 */
+@supports selector(::-webkit-scrollbar) {
+  .panel-scroll.player-popover {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+  .panel-scroll.player-popover::-webkit-scrollbar {
+    width: 6px;
+  }
+  .panel-scroll.player-popover::-webkit-scrollbar-button {
+    display: none;
+  }
+  .panel-scroll.player-popover::-webkit-scrollbar-track {
+    margin-block: 12px;
+    background: transparent;
+  }
+  .panel-scroll.player-popover::-webkit-scrollbar-thumb {
+    border-right: 3px solid transparent;
+    border-radius: 8px;
+    background: rgb(255 255 255 / 21%);
+    background-clip: padding-box;
+  }
+}
+.player-popover .popover-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.player-popover
+  .popover-row:where(:not(:disabled)):is(
+    :hover,
+    :focus-visible,
+    [aria-selected='true'],
+    .ctx-on
+  ) {
+  background-color: var(--popover-highlight);
+  color: white;
+}
+.player-popover .popover-row:where(:not(:disabled)):active {
+  background-color: var(--popover-press);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .player-popover:not(.popover-calm) .popover-row {
+    transition:
+      background-color 140ms ease,
+      color 140ms ease;
+  }
+}
+
 .panel-actions {
   min-height: 56px;
   flex-shrink: 0;

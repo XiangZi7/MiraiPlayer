@@ -25,12 +25,11 @@ function fallbackCover(event: Event): void {
 
 <template>
   <article
-    class="tile home-artists artist-tile"
+    class="home-artists artist-tile"
     aria-labelledby="home-artist-title"
   >
     <div class="artist-head">
       <h3 id="home-artist-title">歌手选听</h3>
-      <span class="artist-sub">来自公开歌单的高频歌手</span>
     </div>
     <!-- 歌手以圆形头像横排，点任意一位直接播放其选听曲目。 -->
     <div
@@ -55,7 +54,7 @@ function fallbackCover(event: Event): void {
               v-if="pick.cover"
               :key="pick.cover"
               :src="pick.cover"
-              :size="46"
+              :size="120"
               alt=""
               loading="lazy"
               @error="fallbackCover"
@@ -64,7 +63,7 @@ function fallbackCover(event: Event): void {
         </span>
         <span class="artist-meta">
           <b>{{ pick.name }}</b>
-          <span>选听 {{ pick.songs.length }} 首</span>
+          <span>{{ pick.songs.length }} 首歌曲</span>
         </span>
         <span
           class="artist-play"
@@ -115,52 +114,33 @@ function fallbackCover(event: Event): void {
 .artist-head h3 {
   margin: 0;
   flex: none;
-  font-size: 15px;
+  font-size: var(--section-title);
   font-weight: 750;
   color: #fff;
-}
-.artist-sub {
-  overflow: hidden;
-  font-size: 12px;
-  color: rgb(255 255 255 / 55%);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 /* 头像条：三位歌手等分横排，窄窗改为纵排。 */
 .artist-strip {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-  margin-top: 16px;
+  gap: clamp(14px, 3.2cqw, 52px);
+  margin-top: 10px;
 }
-@container (max-width: 700px) {
+@container (max-width: 619px) {
   .artist-strip {
     grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
   }
 }
 .artist-pick {
   display: grid;
-  grid-template-columns: 46px minmax(0, 1fr) auto;
+  --record-size: clamp(48px, 6cqw, 76px);
+  grid-template-columns: calc(var(--record-size) * 1.26) minmax(0, 1fr) auto;
   align-items: center;
-  gap: 12px;
+  gap: clamp(10px, 1.4cqw, 22px);
   min-width: 0;
-  min-height: 64px;
-  padding: 8px 12px;
-  border: 1px solid rgb(255 255 255 / 8%);
-  border-radius: 14px;
-  background: rgb(255 255 255 / 4%);
-  color: inherit;
-  text-align: start;
-  cursor: pointer;
-}
-.liquid-win .artist-pick {
-  border-color: rgb(255 255 255 / 22%);
-  background: linear-gradient(
-    155deg,
-    rgb(255 255 255 / 12%),
-    rgb(255 255 255 / 4%)
-  );
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 20%);
+  padding: 5px 7px 5px 3px;
+  border-radius: 12px;
+  text-align: left;
 }
 .artist-pick:hover,
 .artist-pick:focus-visible {
@@ -186,20 +166,21 @@ function fallbackCover(event: Event): void {
   white-space: nowrap;
 }
 .artist-meta b {
-  font-size: 13.5px;
+  font-size: var(--item-title);
   font-weight: 650;
   line-height: 1.35;
 }
 .artist-meta span {
-  font-size: 12px;
+  font-size: var(--item-meta);
   line-height: 1.4;
   color: rgb(255 255 255 / 60%);
 }
 .artist-play {
   display: grid;
   place-items: center;
-  width: 25px;
-  height: 25px;
+  width: 32px;
+  height: 32px;
+  background: #ffffff0d;
   border: 1px solid rgb(255 255 255 / 22%);
   border-radius: 50%;
 }
@@ -207,43 +188,61 @@ function fallbackCover(event: Event): void {
   background: #fff;
   color: #242329;
 }
-/* 唱片头像沿用原歌手选听的同心纹与首字兜底，外加一圈发丝描边，hover 时轻放大。 */
+/* 真实曲目封面放在唱片前，唱片始终露出四分之一。 */
 .record {
-  display: grid;
-  place-items: center;
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: var(--record-size);
+}
+.record::before {
+  content: '';
+  position: absolute;
+  right: 0;
+  height: 86%;
   aspect-ratio: 1;
-  border: 1px solid rgb(255 255 255 / 22%);
   border-radius: 50%;
-  background: repeating-radial-gradient(circle, #27272d 0 1px, #15151b 2px 3px);
-  box-shadow:
-    0 0 0 1px rgb(255 255 255 / 6%),
-    inset 0 1px 0 rgb(255 255 255 / 14%);
-}
-.liquid-win .record {
-  border-color: rgb(255 255 255 / 32%);
-  box-shadow:
-    0 0 0 1px rgb(255 255 255 / 10%),
-    inset 0 1px 0 rgb(255 255 255 / 22%);
-}
-.artist-motion .record {
-  transition: transform 200ms ease;
-}
-.artist-motion:hover .record,
-.artist-motion:focus-visible .record {
-  transform: scale(1.06);
+  background:
+    conic-gradient(
+      from 45deg,
+      transparent,
+      #ffffff36,
+      transparent 24%,
+      transparent 61%,
+      #ffffff28,
+      transparent 86%
+    ),
+    repeating-radial-gradient(circle, #0b0b11 0 1px, #1e1e22 1.5px 2px);
+  border: 1px solid #ffffff24;
 }
 .record-label {
   position: relative;
   display: grid;
   place-items: center;
-  width: 74%;
-  height: 74%;
+  width: var(--record-size);
+  height: 100%;
   overflow: hidden;
   border-radius: 50%;
-  background: #b49473;
-  color: #241c18;
-  font-size: 14px;
+  background: #eb6e93;
+  color: #20111d;
+  font-size: 18px;
   font-weight: 750;
+  box-shadow:
+    0 0 0 1px #ffffff33,
+    3px 2px 8px #0006;
+}
+.liquid-win .record-label {
+  box-shadow:
+    0 0 0 1px #ffffff61,
+    3px 2px 8px #0006;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .artist-motion .record::before {
+    transition: transform 180ms ease;
+  }
+  .artist-motion:is(:hover, :focus-visible) .record::before {
+    transform: translateX(9%) rotate(24deg);
+  }
 }
 .artist-pick:nth-child(2) .record-label {
   background: #9fb7bc;
@@ -258,25 +257,18 @@ function fallbackCover(event: Event): void {
   height: 100%;
   object-fit: cover;
 }
-.artist-motion {
-  transition:
-    background-color 150ms ease,
-    color 150ms ease;
-}
-@media (prefers-reduced-motion: reduce) {
-  .artist-pick,
-  .artist-pick .record {
-    transition: none;
-  }
-  .artist-pick:hover .record,
-  .artist-pick:focus-visible .record {
-    transform: none;
+@media (prefers-reduced-motion: no-preference) {
+  .artist-motion,
+  .artist-motion .artist-play {
+    transition:
+      background-color 150ms ease,
+      color 150ms ease;
   }
 }
 .artist-empty {
   margin: 0;
   padding: 14px 2px 4px;
-  font-size: 12.5px;
+  font-size: max(13px, var(--item-meta));
   line-height: 1.6;
   color: rgb(255 255 255 / 58%);
 }

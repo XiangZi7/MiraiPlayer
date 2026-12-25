@@ -224,8 +224,8 @@ try {
       !${stageOutput} && !${activeMenu} && document.querySelector('.fs-dock [data-fsq-toggle] + .fs-vol [data-volbtn]') &&
       ${audio}.sinkId === 'device-headphones' && window.outputFixture.graph?.sinkId === 'device-headphones'`)
     await click(stageExit)
-    await wait('离开全屏后底栏和右侧面板仍显示已选设备', `!document.querySelector('[data-player].fs-open') &&
-      ${bottomOutput}?.ariaLabel.includes('测试耳机') && ${output('.win-body > .right')}?.ariaLabel.includes('测试耳机')`)
+    await wait('离开全屏后底栏保留已选设备，右侧面板不再重复显示输出入口', `!document.querySelector('[data-player].fs-open') &&
+      ${bottomOutput}?.ariaLabel.includes('测试耳机') && !${output('.win-body > .right')}`)
 
     await click(next)
     await wait('原声直链更换媒体后保持已选输出', `${audio}?.src.includes('direct-second.wav') && ${audio}.currentTime > 0 && !${audio}.crossOrigin && ${audio}.sinkId === 'device-headphones'`)

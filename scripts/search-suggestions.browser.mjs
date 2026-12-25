@@ -300,7 +300,7 @@ try {
   const profile = await mkdtemp(resolve('.tmp/search-suggestions-edge-'))
   browser = spawn(process.env.MIRAI_TEST_BROWSER || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', [
     '--headless=new', '--no-first-run', '--disable-background-networking', '--disable-gpu',
-    '--disable-features=SpareRendererForSitePerProcess',
+    '--disable-features=SpareRendererForSitePerProcess,AutofillAiWalletPrivatePasses,AutofillAmbientAutofill',
     '--remote-debugging-pipe', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
     '--user-data-dir=' + profile, 'about:blank',
   ], { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] })
@@ -330,7 +330,7 @@ try {
       const liquid = new URL(location.href).searchParams.get('material') === 'liquid'
       localStorage.setItem('miraiMusic.preferences.v1', JSON.stringify({
         version: 1, searchHistory: [${JSON.stringify(history)}],
-        settings: { glassStyle: liquid ? 'liquid' : 'frosted', autoUpdate: false, weather: false, motion: true }
+        settings: { interfaceTheme: 'magazine', glassStyle: liquid ? 'liquid' : 'frosted', autoUpdate: false, weather: false, motion: true }
       }))
     }`,
   })
@@ -342,7 +342,7 @@ try {
     const topStyle = getComputedStyle(top)
     const pageStyle = getComputedStyle(page)
     const windowsFrame = !!top.closest('.windows-titlebar')
-    return topStyle.fontSize === (windowsFrame ? '13px' : '12px') &&
+    return topStyle.fontSize === (windowsFrame && innerWidth > 640 ? '14px' : windowsFrame ? '13px' : '12px') &&
       topStyle.lineHeight === (windowsFrame ? '20px' : '16px') &&
       pageStyle.fontSize === '14px' && pageStyle.lineHeight === '20px'
   })()`)

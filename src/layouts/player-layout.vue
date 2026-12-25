@@ -24,6 +24,7 @@ import {
 } from '@/api/comments'
 import {
   useMutationObserver,
+  usePreferredReducedMotion,
   useThrottleFn,
   useEventListener,
 } from '@vueuse/core'
@@ -107,6 +108,7 @@ const {
   tracks,
   saveIslandPreferences,
   savePreferences,
+  savePlaybackProgress,
   refreshFavorites,
   toggleFavorite,
   registerCatalogTracks,
@@ -818,10 +820,20 @@ watch(
     () => state.muted,
     () => state.idx,
     () => state.queuePosition,
-    () => Math.floor(state.t / 5),
     () => state.npOpen,
   ],
   cachePreferences
+)
+// 拖动进度时合并连续请求，独立节流以免覆盖已排队的完整保存。
+watch(
+  () => Math.floor(state.t / 5),
+  useThrottleFn(
+    () => {
+      if (!disposed) savePlaybackProgress()
+    },
+    1500,
+    true
+  )
 )
 // 队列拖放和收藏仍需观察原地修改，播放时钟不参与这次深度遍历。
 watch(
@@ -844,13 +856,13 @@ useMutationObserver(
   root,
   mutations => {
     const controls =
-      '[data-play],[data-nav],[data-stage-toggle],[data-top-search],[data-seek],[data-up-add],[data-banner],[data-nav-back],[data-set-toggle],[data-search-input]'
+      '[data-play],[data-nav],[data-stage-toggle],[data-top-search],[data-seek],[data-up-add],[data-banner],[data-banner-spectrum],[data-nav-back],[data-set-toggle],[data-search-input]'
     if (
       mutations.some(
         change =>
           !(
             change.target instanceof Element &&
-            change.target.closest('[data-fs-lyrics],[data-lyric]')
+            change.target.closest('[data-fs-lyrics]')
           ) &&
           [...change.addedNodes].some(
             node =>
@@ -1094,6 +1106,31 @@ onUnmounted(() => {
   player.value?.destroy()
 })
 const { page, idx, settings } = toRefs(state)
+const reducedMotion = usePreferredReducedMotion()
+// 在原窗口内切换主题，不重建播放器或路由。连续应用时只保留最后一次淡入。
+watch(
+  [
+    () => settings.value.interfaceTheme,
+    () => settings.value.motion,
+    reducedMotion,
+  ],
+  ([theme, motion, reduced], [previous], onCleanup) => {
+    if (theme === previous || !motion || reduced === 'reduce' || !root.value)
+      return
+    const fades = Array.from(
+      root.value.querySelectorAll(
+        '.windows-titlebar, .win-body > .sidebar, .win-body > .main'
+      ),
+      element =>
+        element.animate([{ opacity: 0 }, { opacity: 1 }], {
+          duration: 200,
+          easing: 'ease-out',
+        })
+    )
+    onCleanup(() => fades.forEach(fade => fade.cancel()))
+  },
+  { flush: 'post' }
+)
 const compactLibrary = computed(() =>
   [
     'library',
@@ -1113,6 +1150,11 @@ const compactLibrary = computed(() =>
   <!-- 公共原生窗口外框：复用圆角、阴影、背景和缩放入口。 -->
   <PlayerWindowFrame
     ref="frame"
+    :class="
+      settings.interfaceTheme === 'magazine' ? 'player-shell' : 'player-classic'
+    "
+    :data-theme="settings.interfaceTheme"
+    :motion="settings.motion"
     :cover="tracks[idx]?.cover"
     :glass-style="settings.glassStyle"
   >
@@ -1251,6 +1293,7 @@ const compactLibrary = computed(() =>
   </PlayerWindowFrame>
 </template>
 
+<style src="@/styles/player-shell.css"></style>
 <style scoped>
 .playlist-removal[open] {
   display: flex;

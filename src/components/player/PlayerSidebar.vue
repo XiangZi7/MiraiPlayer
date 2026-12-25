@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CoverThumbnail from '@/components/player/CoverThumbnail.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import {
   computed,
@@ -375,7 +376,10 @@ const { page, customPl, playlistIdx } = toRefs(state)
       data-pill
       aria-hidden="true"
     ></div>
-    <div class="brand flex items-center gap-[12px] p-[6px_8px_16px]">
+    <div
+      v-if="state.settings.interfaceTheme === 'classic'"
+      class="brand flex items-center gap-[12px] p-[6px_8px_16px]"
+    >
       <img
         class="logo"
         src="@/assets/miraiplayer.png"
@@ -461,6 +465,7 @@ const { page, customPl, playlistIdx } = toRefs(state)
       <BaseButton
         class="newpl-btn inline-flex min-h-6 shrink-0 items-center gap-1 rounded-full px-2 text-[11px]/4 font-bold [&>svg]:size-3"
         :loading="editor.creating"
+        :aria-label="t('nav.newPlaylist')"
         data-newpl
         type="button"
         icon="plus"
@@ -468,165 +473,175 @@ const { page, customPl, playlistIdx } = toRefs(state)
         >{{ t('nav.newPlaylist') }}</BaseButton
       >
     </div>
-    <div class="playlist-stack">
-      <!-- 自建歌单的行内操作共享同一网格位置，切换时不挤动相邻歌单。 -->
+    <div class="sidebar-collections relative">
+      <!-- 歌单选中背景跟随列表滚动，导航选中背景始终留在导航区。 -->
       <div
-        v-for="(item, index) in sidebarPlaylists"
-        :key="item.id"
-        :data-playlist-anchor="item.id"
-        class="playlist-slot min-w-0"
-      >
-        <Transition
-          name="playlist-edit"
-          :css="state.settings.motion"
-          @before-leave="disableOutgoingRow"
-          @before-enter="enableIncomingRow"
+        class="side-pill pl pointer-events-none absolute inset-x-0 top-0 z-[1] opacity-0"
+        data-collection-pill
+        aria-hidden="true"
+      ></div>
+      <div class="playlist-stack">
+        <!-- 自建歌单的行内操作共享同一网格位置，切换时不挤动相邻歌单。 -->
+        <div
+          v-for="(item, index) in sidebarPlaylists"
+          :key="item.id"
+          :data-playlist-anchor="item.id"
+          class="playlist-slot min-w-0"
         >
-          <form
-            v-if="editor.id === item.id"
-            :key="editor.mode"
-            :class="editor.mode === 'rename' ? 'plist-edit' : 'plist-confirm'"
-            class="z-2 flex min-h-[42px] min-w-0 items-center gap-1 rounded-xl px-1"
-            :data-edit-id="item.id"
-            @submit.prevent="submitEdit"
-            @keydown.esc.stop.prevent="!editor.saving && finishEdit(item.id)"
+          <Transition
+            name="playlist-edit"
+            :css="state.settings.motion"
+            @before-leave="disableOutgoingRow"
+            @before-enter="enableIncomingRow"
           >
-            <template v-if="editor.mode === 'rename'">
-              <input
-                v-model="editor.name"
-                type="text"
-                maxlength="60"
-                :aria-label="t('playlist.name')"
-                data-initial-focus
-                :readonly="editor.saving"
-                @keydown.stop.enter.prevent="
-                  !$event.isComposing && submitEdit()
-                "
-              />
-              <BaseButton
-                class="pl-save grid size-7 shrink-0 cursor-pointer place-items-center rounded-lg bg-white/90 text-slate-900 hover:bg-white"
-                type="submit"
-                icon="check"
-                :aria-label="t('playlist.save')"
-                :title="t('playlist.save')"
-                :loading="editor.saving"
-                :disabled="!editor.name.trim()"
-              />
-              <BaseButton
-                class="grid size-7 shrink-0 cursor-pointer place-items-center rounded-lg text-white/85 hover:bg-white/15 hover:text-white"
-                icon="x"
-                :aria-label="t('playlist.cancel')"
-                :title="t('playlist.cancel')"
-                :disabled="editor.saving"
-                @click="finishEdit(item.id)"
-              />
-            </template>
-            <template v-else>
-              <span
-                class="min-w-0 flex-1 truncate text-xs/5 font-semibold"
-                :title="t('playlist.deletePrompt', { name: item.name })"
-                >{{ t('playlist.deletePrompt', { name: item.name }) }}</span
-              >
-              <BaseButton
-                class="pl-mini danger"
-                type="submit"
-                :loading="editor.saving"
-                >{{ t('playlist.delete') }}</BaseButton
-              >
-              <BaseButton
-                class="pl-mini"
-                data-initial-focus
-                :disabled="editor.saving"
-                @click="finishEdit(item.id)"
-                >{{ t('playlist.cancel') }}</BaseButton
-              >
-            </template>
-          </form>
-          <div
-            v-else
-            class="plist-row relative flex min-w-0 items-center rounded-xl"
-            :class="{
-              dragging: playlistDrag.source === item.id,
-              'drop-before':
-                playlistDrag.over === item.id && !playlistDrag.after,
-              'drop-after': playlistDrag.over === item.id && playlistDrag.after,
-            }"
-            :draggable="!editor.id && sidebarPlaylists.length > 1"
-            @dragstart="startPlaylistDrag($event, item.id)"
-            @dragover="overPlaylist($event, item.id)"
-            @dragleave="leavePlaylist($event, item.id)"
-            @dragend="endPlaylistDrag"
-            @drop.prevent="dropPlaylist(item.id, index)"
-            @contextmenu="openPlaylistMenu($event, item)"
-            @keydown="openPlaylistMenu($event, item)"
-          >
-            <BaseButton
-              class="plist flex min-h-[42px] min-w-0 items-center gap-2.5 rounded-[11px] border-none bg-transparent px-2.5 py-1.5 text-left text-[13px]/5 font-semibold text-inherit"
-              :data-custom="item.id"
-              :data-tooltip="item.name"
-              data-tooltip-overflow
-              aria-haspopup="menu"
-              aria-keyshortcuts="Shift+F10 ContextMenu"
-              :class="{ on: page === 'playlist' && customPl?.id === item.id }"
-              @click="openCustom(item)"
+            <form
+              v-if="editor.id === item.id"
+              :key="editor.mode"
+              :class="editor.mode === 'rename' ? 'plist-edit' : 'plist-confirm'"
+              class="z-2 flex min-h-[42px] min-w-0 items-center gap-1 rounded-xl px-1"
+              :data-edit-id="item.id"
+              @submit.prevent="submitEdit"
+              @keydown.esc.stop.prevent="!editor.saving && finishEdit(item.id)"
             >
-              <img
-                draggable="false"
-                decoding="async"
-                loading="lazy"
-                :src="
-                  item.cover ||
-                  (item.count && tracks[item.trackIndices?.[0] ?? -1]?.cover) ||
-                  defaultCover
-                "
-                alt=""
+              <template v-if="editor.mode === 'rename'">
+                <input
+                  v-model="editor.name"
+                  type="text"
+                  maxlength="60"
+                  :aria-label="t('playlist.name')"
+                  data-initial-focus
+                  :readonly="editor.saving"
+                  @keydown.stop.enter.prevent="
+                    !$event.isComposing && submitEdit()
+                  "
+                />
+                <BaseButton
+                  class="pl-save grid size-7 shrink-0 cursor-pointer place-items-center rounded-lg bg-white/90 text-slate-900 hover:bg-white"
+                  type="submit"
+                  icon="check"
+                  :aria-label="t('playlist.save')"
+                  :title="t('playlist.save')"
+                  :loading="editor.saving"
+                  :disabled="!editor.name.trim()"
+                />
+                <BaseButton
+                  class="grid size-7 shrink-0 cursor-pointer place-items-center rounded-lg text-white/85 hover:bg-white/15 hover:text-white"
+                  icon="x"
+                  :aria-label="t('playlist.cancel')"
+                  :title="t('playlist.cancel')"
+                  :disabled="editor.saving"
+                  @click="finishEdit(item.id)"
+                />
+              </template>
+              <template v-else>
+                <span
+                  class="min-w-0 flex-1 truncate text-xs/5 font-semibold"
+                  :title="t('playlist.deletePrompt', { name: item.name })"
+                  >{{ t('playlist.deletePrompt', { name: item.name }) }}</span
+                >
+                <BaseButton
+                  class="pl-mini danger"
+                  type="submit"
+                  :loading="editor.saving"
+                  >{{ t('playlist.delete') }}</BaseButton
+                >
+                <BaseButton
+                  class="pl-mini"
+                  data-initial-focus
+                  :disabled="editor.saving"
+                  @click="finishEdit(item.id)"
+                  >{{ t('playlist.cancel') }}</BaseButton
+                >
+              </template>
+            </form>
+            <div
+              v-else
+              class="plist-row relative flex min-w-0 items-center rounded-xl"
+              :class="{
+                dragging: playlistDrag.source === item.id,
+                'drop-before':
+                  playlistDrag.over === item.id && !playlistDrag.after,
+                'drop-after':
+                  playlistDrag.over === item.id && playlistDrag.after,
+              }"
+              :draggable="!editor.id && sidebarPlaylists.length > 1"
+              @dragstart="startPlaylistDrag($event, item.id)"
+              @dragover="overPlaylist($event, item.id)"
+              @dragleave="leavePlaylist($event, item.id)"
+              @dragend="endPlaylistDrag"
+              @drop.prevent="dropPlaylist(item.id, index)"
+              @contextmenu="openPlaylistMenu($event, item)"
+              @keydown="openPlaylistMenu($event, item)"
+            >
+              <BaseButton
+                class="plist flex min-h-[42px] min-w-0 items-center gap-2.5 rounded-[11px] border-none bg-transparent px-2.5 py-1.5 text-left text-[13px]/5 font-semibold text-inherit"
+                :data-custom="item.id"
+                :data-tooltip="item.name"
+                data-tooltip-overflow
+                aria-haspopup="menu"
+                aria-keyshortcuts="Shift+F10 ContextMenu"
+                :class="{ on: page === 'playlist' && customPl?.id === item.id }"
+                @click="openCustom(item)"
+              >
+                <CoverThumbnail
+                  :size="40"
+                  draggable="false"
+                  loading="lazy"
+                  :src="
+                    item.cover ||
+                    (item.count &&
+                      tracks[item.trackIndices?.[0] ?? -1]?.cover) ||
+                    defaultCover
+                  "
+                  alt=""
+                />
+                <span class="min-w-0 truncate">{{ item.name }}</span>
+              </BaseButton>
+              <!-- 封面上的透明按钮用抓手光标提示拖动，键盘聚焦时保留焦点框。 -->
+              <BaseButton
+                class="pl-grip absolute left-2.5 z-3 size-7 cursor-grab rounded-lg bg-transparent active:cursor-grabbing disabled:pointer-events-none"
+                :data-move-id="item.id"
+                :disabled="!!editor.id || sidebarPlaylists.length < 2"
+                :aria-label="t('playlist.moveList', { name: item.name })"
+                :aria-description="t('playlist.moveHint')"
+                aria-keyshortcuts="ArrowUp ArrowDown"
+                @click="openCustom(item)"
+                @keydown.up.stop.prevent="movePlaylist(index, index - 1)"
+                @keydown.down.stop.prevent="movePlaylist(index, index + 2)"
               />
-              <span class="min-w-0 truncate">{{ item.name }}</span>
-            </BaseButton>
-            <!-- 封面上的透明按钮用抓手光标提示拖动，键盘聚焦时保留焦点框。 -->
-            <BaseButton
-              class="pl-grip absolute left-2.5 z-3 size-7 cursor-grab rounded-lg bg-transparent active:cursor-grabbing disabled:pointer-events-none"
-              :data-move-id="item.id"
-              :disabled="!!editor.id || sidebarPlaylists.length < 2"
-              :aria-label="t('playlist.moveList', { name: item.name })"
-              :aria-description="t('playlist.moveHint')"
-              aria-keyshortcuts="ArrowUp ArrowDown"
-              @click="openCustom(item)"
-              @keydown.up.stop.prevent="movePlaylist(index, index - 1)"
-              @keydown.down.stop.prevent="movePlaylist(index, index + 2)"
-            />
-          </div>
-        </Transition>
+            </div>
+          </Transition>
+        </div>
       </div>
-    </div>
-    <!-- 本地专辑由曲库生成，与可排序的个人歌单分区。 -->
-    <div
-      v-if="albums.length"
-      class="side-label playlist-heading"
-    >
-      {{ t('nav.albums') }}
-    </div>
-    <div
-      data-sidebar-lists
-      :data-index-selection="indexedPlaylist || undefined"
-    >
-      <BaseButton
-        v-for="index in albums"
-        :key="index"
-        class="plist flex min-h-[40px] w-full items-center gap-[10px] rounded-[11px] border-none bg-transparent p-[7px_10px] text-left text-[13px] font-semibold text-inherit"
-        :class="{
-          on:
-            indexedPlaylist &&
-            tracks[playlistIdx]?.album === tracks[index]!.album,
-        }"
-        @click="openPlaylist(index)"
-        ><img
-          decoding="async"
-          loading="lazy"
-          :src="tracks[index]!.cover"
-          alt=""
-        /><span>{{ tracks[index]!.album }}</span></BaseButton
+      <!-- 本地专辑由曲库生成，与可排序的个人歌单分区。 -->
+      <div
+        v-if="albums.length"
+        class="side-label playlist-heading"
       >
+        {{ t('nav.albums') }}
+      </div>
+      <div
+        data-sidebar-lists
+        :data-index-selection="indexedPlaylist || undefined"
+      >
+        <BaseButton
+          v-for="index in albums"
+          :key="index"
+          class="plist flex min-h-[40px] w-full items-center gap-[10px] rounded-[11px] border-none bg-transparent p-[7px_10px] text-left text-[13px] font-semibold text-inherit"
+          :class="{
+            on:
+              indexedPlaylist &&
+              tracks[playlistIdx]?.album === tracks[index]!.album,
+          }"
+          @click="openPlaylist(index)"
+          ><CoverThumbnail
+            :size="40"
+            loading="lazy"
+            :src="tracks[index]!.cover"
+            alt=""
+          /><span>{{ tracks[index]!.album }}</span></BaseButton
+        >
+      </div>
     </div>
     <!-- 歌单操作菜单挂到当前窗口玻璃根层，避免被侧栏滚动区裁切。 -->
     <BaseContextMenu
@@ -637,7 +652,10 @@ const { page, customPl, playlistIdx } = toRefs(state)
 </template>
 
 <style scoped>
-.sidebar:not(.playlist-motion) > .side-pill {
+.sidebar-collections {
+  display: contents;
+}
+.sidebar:not(.playlist-motion) .side-pill {
   transition: none;
 }
 .playlist-heading {

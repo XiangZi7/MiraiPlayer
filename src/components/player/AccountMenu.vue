@@ -10,6 +10,7 @@ import {
   watch,
 } from 'vue'
 import { useEventListener, useResizeObserver } from '@vueuse/core'
+import { Icon } from '@iconify/vue/offline'
 import { useI18n } from 'vue-i18n'
 import { linkedMusicPlatforms, type MusicPlatform } from '@/api'
 import { platformAccountPlatforms } from '@/composables/useCatalogCapabilities'
@@ -36,6 +37,7 @@ import {
   refreshTuneWeaveAccount,
   tuneWeaveAccounts,
 } from '@/services/player/tuneweave-session'
+import { uiIcons } from '@/components/ui/icon-data'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import PlatformIcon from '@/components/player/PlatformIcon.vue'
 
@@ -47,6 +49,7 @@ const root = useTemplateRef<HTMLElement>('root')
 const trigger = useTemplateRef<HTMLButtonElement>('trigger')
 const panel = useTemplateRef<HTMLElement>('panel')
 const menuId = useId()
+const menuWidth = 296
 const latest = computed(
   () =>
     Object.values(props.profiles)
@@ -57,19 +60,9 @@ const avatar = computed(() =>
   publicAvatar((playbackAccount.value ?? latest.value)?.avatarUrl)
 )
 
-const checkStatus = 'M9 12l2 2 4-4 M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z'
-const statusIcons = {
-  signedIn: checkStatus,
-  linked: checkStatus,
-  favorites:
-    'M20.5 4.9a5 5 0 0 0-7.1 0L12 6.3l-1.4-1.4a5 5 0 0 0-7.1 7.1L12 20.5l8.5-8.5a5 5 0 0 0 0-7.1Z',
-  scan: 'M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5M6 12h12',
-  publicProfile:
-    'M10 13a4 4 0 0 0 6 .3l3-3a4 4 0 0 0-6-6l-2 2m2 5a4 4 0 0 0-6-.3l-3 3a4 4 0 0 0 6 6l2-2',
-}
 type AccountRow = {
   platform: MusicPlatform
-  status: keyof typeof statusIcons
+  status: 'signedIn' | 'linked' | 'favorites' | 'scan' | 'publicProfile'
   userId?: string
   displayName?: string
 }
@@ -168,7 +161,7 @@ function align(): void {
   if (!state.open || !root.value || !host) return
   const button = root.value.getBoundingClientRect()
   const frame = host.getBoundingClientRect()
-  const width = Math.min(272, host.clientWidth - 16)
+  const width = Math.min(menuWidth, host.clientWidth - 16)
   state.top = button.bottom - frame.top - host.clientTop + 7
   state.right = Math.max(
     8,
@@ -299,16 +292,16 @@ onBeforeUnmount(hide)
     <button
       ref="trigger"
       type="button"
-      class="account-avatar group flex h-9 min-w-9 cursor-pointer items-center justify-center gap-1 rounded-[10px] border-0 bg-transparent px-1 text-white/70 transition-colors duration-150 hover:bg-white/8 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/75 aria-expanded:bg-white/8"
+      class="account-avatar group grid size-9 cursor-pointer place-items-center rounded-full text-white/75 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-white/75"
       aria-label="账号与音乐平台"
       aria-haspopup="menu"
       :aria-expanded="open"
       :aria-controls="open ? menuId : undefined"
-      :title="identity.name"
+      :aria-description="identity.name"
       @click.stop="show"
     >
       <span
-        class="grid size-7 place-items-center rounded-full border border-white/8 bg-white/3 transition-colors duration-150 group-hover:border-white/15 group-hover:bg-white/6"
+        class="grid size-7 place-items-center rounded-full border border-white/15 bg-white/5 group-hover:border-white/40 group-aria-expanded:border-white/65 group-aria-expanded:ring-2 group-aria-expanded:ring-white/15"
       >
         <img
           decoding="async"
@@ -352,32 +345,38 @@ onBeforeUnmount(hide)
           :id="menuId"
           ref="panel"
           :style="{
+            width: menuWidth + 'px',
             top: state.top + 'px',
             right: state.right + 'px',
             maxHeight: 'calc(100% - ' + (state.top + 8) + 'px)',
           }"
           role="menu"
           aria-label="音乐平台账号"
-          class="account-bubble panel-scroll absolute z-[90] overflow-y-auto rounded-[18px] border p-1.5 text-white"
-          :class="{ 'account-calm': !motion }"
+          class="account-bubble player-popover panel-scroll absolute z-[90] max-w-[calc(100%-16px)] overflow-y-auto p-1.5"
+          :class="{ 'popover-calm': !motion }"
           @pointerenter="show"
           @pointerleave="leave"
           @keydown="keydown"
         >
-          <div class="account-identity">
+          <div
+            class="account-identity mx-2.5 mb-1.5 flex items-center gap-3 border-b border-[var(--popover-rule)] px-1 py-3"
+          >
             <span
-              class="identity-icon"
+              class="identity-icon grid size-10 shrink-0 place-items-center overflow-hidden rounded-full bg-white/8 ring-1 ring-white/15"
               aria-hidden="true"
             >
               <img
                 v-if="avatar && !avatarFailed"
                 :src="avatar"
+                class="size-full object-cover"
+                decoding="async"
                 alt=""
                 referrerpolicy="no-referrer"
                 @error="avatarFailed = true"
               />
               <svg
                 v-else
+                class="size-5 text-white/75"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
@@ -391,38 +390,45 @@ onBeforeUnmount(hide)
                 <path d="M5 21v-2a7 7 0 0 1 14 0v2" />
               </svg>
             </span>
-            <div class="min-w-0">
-              <b
-                class="block truncate text-sm"
-                :title="identity.name"
-                >{{ identity.name }}</b
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-2">
+                <b
+                  class="truncate text-[15px] leading-5 font-semibold text-white"
+                  :data-tooltip="identity.name"
+                  data-tooltip-overflow
+                  >{{ identity.name }}</b
+                >
+                <span
+                  v-if="playbackAccount?.badge"
+                  class="account-level inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-300/13 px-2 py-0.5 text-[11px] leading-4 font-semibold text-amber-200"
+                  :aria-label="'网易云会员 ' + playbackAccount.badge"
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    class="size-3.5"
+                    stroke-width="1.7"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="m3 7 4.6 3L12 4l4.4 6L21 7l-2 9H5zM6 19h12" />
+                  </svg>
+                  {{ playbackAccount.badge }}
+                </span>
+              </div>
+              <span
+                class="mt-0.5 block truncate text-xs leading-4 text-white/65"
+                >{{ identity.detail }}</span
               >
-              <span class="text-xs text-white/70">{{ identity.detail }}</span>
             </div>
-            <span
-              v-if="playbackAccount?.badge"
-              class="account-level"
-              :aria-label="'网易云会员 ' + playbackAccount.badge"
-            >
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.7"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path d="m3 7 4.6 3L12 4l4.4 6L21 7l-2 9H5zM6 19h12" />
-              </svg>
-              {{ playbackAccount.badge }}
-            </span>
           </div>
           <div
             v-for="row in rows"
             :key="row.platform"
             :data-account-platform="row.platform"
             role="none"
-            class="account-row flex items-center gap-1"
+            class="account-row flex items-center gap-1 pr-1"
           >
             <BaseButton
               role="menuitem"
@@ -431,40 +437,47 @@ onBeforeUnmount(hide)
                 (!isLinkedMusicPlatform(row.platform) &&
                   !platformAccountPlatforms.includes(row.platform))
               "
-              class="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-xl px-2.5 py-1 text-left text-[13px] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white/75 enabled:hover:bg-white/10 disabled:opacity-60"
+              class="popover-row group min-w-0 flex-1 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white/75 disabled:cursor-default disabled:opacity-60"
               @click="select(row.platform)"
             >
               <PlatformIcon :platform="row.platform" />
-              <span
-                class="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5"
-              >
-                <span>{{ platformNames[row.platform] }}</span>
-                <span
-                  class="account-status"
-                  :class="{ linked: row.userId }"
-                >
-                  <svg
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.7"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    aria-hidden="true"
+              <span class="min-w-0 flex-1">
+                <span class="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span class="font-medium">{{
+                    platformNames[row.platform]
+                  }}</span>
+                  <span
+                    v-if="row.userId"
+                    class="account-status inline-flex items-center gap-1.5 rounded-full bg-emerald-300/10 px-2 text-[11px] leading-5 font-medium text-emerald-200"
                   >
-                    <path :d="statusIcons[row.status]" />
-                  </svg>
-                  {{ t('accountMenu.' + row.status) }}
+                    <span
+                      aria-hidden="true"
+                      class="size-1.5 rounded-full bg-emerald-300"
+                    ></span>
+                    {{ t('accountMenu.' + row.status) }}
+                  </span>
                 </span>
                 <span
                   v-if="
                     row.displayName &&
                     (multipleAccounts || row.displayName !== identity.name)
                   "
-                  class="w-full truncate text-[11px] leading-4 text-white/65"
-                  :title="row.displayName"
+                  class="mt-0.5 block truncate text-xs leading-4 text-white/65"
+                  :data-tooltip="row.displayName"
+                  data-tooltip-overflow
                   >{{ row.displayName }}</span
                 >
+              </span>
+              <span
+                v-if="!row.userId"
+                class="account-status flex shrink-0 items-center gap-1.5 text-xs font-normal text-white/70"
+              >
+                {{ t('accountMenu.' + row.status) }}
+                <Icon
+                  :icon="uiIcons['chevron-right']"
+                  class="size-3.5 opacity-75 group-disabled:hidden"
+                  aria-hidden="true"
+                />
               </span>
             </BaseButton>
             <BaseButton
@@ -479,14 +492,11 @@ onBeforeUnmount(hide)
               "
               :loading="state.signingOut === row.platform"
               :disabled="!!state.signingOut"
-              class="account-logout inline-grid h-8 min-w-11 shrink-0 place-items-center rounded-lg bg-red-400/10 px-2 text-xs leading-4 text-red-200 focus-visible:outline-2 focus-visible:outline-white/75 enabled:hover:bg-red-400/20 enabled:active:bg-red-400/25 disabled:opacity-60"
+              icon="log-out"
+              class="account-logout flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-white/75 focus-visible:outline-2 focus-visible:outline-white/75 enabled:hover:bg-rose-400/14 enabled:hover:text-rose-200 enabled:active:bg-rose-400/20 disabled:opacity-60"
               @click="signOut(row)"
             >
-              <span
-                class="col-start-1 row-start-1"
-                :class="{ invisible: state.signingOut === row.platform }"
-                >{{ t('accountMenu.signOut') }}</span
-              >
+              {{ t('accountMenu.signOut') }}
             </BaseButton>
           </div>
         </div>
@@ -496,90 +506,30 @@ onBeforeUnmount(hide)
 </template>
 
 <style scoped>
-.account-avatar {
-  width: 36px;
-  border-radius: 50%;
-  padding: 0;
-}
-.account-level,
-.account-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  white-space: nowrap;
-}
-.account-level {
-  flex: none;
-  margin-left: auto;
-  padding-left: 2px;
-  color: #efcf91;
-  font: 650 11px/1.45 var(--font-mono);
-}
-.account-level svg,
-.account-status svg {
-  width: 13px;
-  height: 13px;
-}
 .account-bubble {
-  width: min(272px, calc(100% - 16px));
-  border-color: #ffffff35;
-  background: rgb(25 25 34 / 89%);
-  backdrop-filter: blur(18px);
-  box-shadow: 0 12px 32px rgb(0 0 0 / 38%);
+  transform-origin: top right;
 }
-.liquid-win .account-bubble {
-  background: linear-gradient(150deg, rgb(60 60 70 / 79%), rgb(20 22 31 / 82%));
-  border-color: #ffffff65;
-  backdrop-filter: blur(16px) saturate(1.45);
-  box-shadow:
-    inset 0 1px 1px #ffffff78,
-    0 12px 32px #0006;
-}
-.account-identity {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  margin: 0 4px 4px;
-  padding: 10px 4px 12px;
-  border-bottom: 1px solid #ffffff24;
-}
-.identity-icon {
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  flex: none;
-  overflow: hidden;
-  border: 1px solid #ffffff35;
-  border-radius: 50%;
-  background: #ffffff12;
-}
-.identity-icon img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-.identity-icon svg {
-  width: 19px;
-  height: 19px;
+.account-row .popover-row {
+  min-height: 44px;
+  gap: 12px;
+  padding-inline: 12px 6px;
 }
 .account-row :deep(.plat-logo) {
-  width: 25px;
-  height: 25px;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
 }
-.account-logout :deep(.base-button-spinner) {
-  grid-area: 1 / 1;
-}
-.account-bubble:not(.account-calm) .account-row button {
-  transition: background-color 150ms ease;
-}
-.account-status {
-  margin-left: auto;
-  color: #ffffffbb;
-  font-size: 11px;
-}
-.account-status.linked {
-  color: #a9e4c1;
+@media (prefers-reduced-motion: no-preference) {
+  .account-control:not(.account-calm) .account-avatar > span {
+    transition:
+      border-color 150ms ease,
+      box-shadow 150ms ease;
+  }
+  .account-bubble:not(.popover-calm) .account-logout {
+    transition:
+      background-color 150ms ease,
+      color 150ms ease;
+  }
 }
 .account-bubble-leave-active {
   pointer-events: none;
@@ -593,16 +543,9 @@ onBeforeUnmount(hide)
 .account-bubble-enter-from,
 .account-bubble-leave-to {
   opacity: 0;
-  transform: translateY(-4px);
-}
-.account-calm .account-avatar,
-.account-calm .account-avatar > span {
-  transition: none;
+  transform: translateY(-4px) scale(0.985);
 }
 @media (prefers-reduced-motion: reduce) {
-  .account-bubble:not(.account-calm) .account-row button,
-  .account-avatar,
-  .account-avatar > span,
   .account-bubble-enter-active,
   .account-bubble-leave-active {
     transition: none;

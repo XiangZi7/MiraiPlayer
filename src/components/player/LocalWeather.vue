@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, useId } from 'vue'
 import { usePreferredReducedMotion } from '@vueuse/core'
 import { useLocalWeather } from '@/composables/useLocalWeather'
 import { formatWeatherTemperature } from '@/services/local-weather'
@@ -13,6 +13,7 @@ const props = withDefaults(
   { motion: true, variant: 'titlebar' }
 )
 const weatherState = useLocalWeather(() => props.enabled)
+const cloudId = useId()
 const retryHint = computed(() =>
   weatherState.problem.value === '定位未授权'
     ? '点击重新请求定位权限。如果系统仍拒绝，请在 Windows 设置 → 隐私和安全性 → 位置，或浏览器的网站权限中开启位置。'
@@ -29,8 +30,8 @@ const presentation = computed(() =>
       }
     : {
         pillClass:
-          'weather-pill flex min-h-[34px] items-center gap-[7px] rounded-full p-[4px_12px_4px_7px] whitespace-nowrap text-white',
-        iconClass: 'wx-icon h-[29px] w-[29px] flex-none overflow-visible',
+          'weather-pill flex items-center whitespace-nowrap text-white',
+        iconClass: 'wx-icon size-6 flex-none overflow-visible',
       }
 )
 const pill = computed(() => {
@@ -87,6 +88,21 @@ function leaveImmediately(_element: Element, done: () => void): void {
         fill="none"
         aria-hidden="true"
       >
+        <defs v-if="variant === 'titlebar' && !isClear">
+          <linearGradient
+            :id="cloudId"
+            x1="0"
+            y1="0"
+            x2="0"
+            y2="1"
+          >
+            <stop stop-color="#f1f8ff" />
+            <stop
+              offset="1"
+              stop-color="#a8cfff"
+            />
+          </linearGradient>
+        </defs>
         <g
           v-if="showSun"
           :transform="isClear ? 'translate(-6 7)' : undefined"
@@ -129,7 +145,11 @@ function leaveImmediately(_element: Element, done: () => void): void {
           v-if="!isClear"
           d="M8.4 27.8a5.2 5.2 0 0 1-.7-10.35 7.2 7.2 0 0 1 13.9-1.55A5.6 5.6 0 0 1 26.2 21.3c.3 3.4-2.2 6.5-6 6.5H8.4z"
           :transform="cloudTransform"
-          fill="rgba(255,255,255,.94)"
+          :fill="
+            variant === 'titlebar'
+              ? 'url(#' + cloudId + ')'
+              : 'rgba(255,255,255,.94)'
+          "
         />
         <path
           v-if="pill.icon === 'rain'"
@@ -206,6 +226,45 @@ function leaveImmediately(_element: Element, done: () => void): void {
 </template>
 
 <style scoped>
+.weather-pill {
+  flex: none;
+  height: 32px;
+  gap: 6px;
+  padding: 0 12px 0 8px;
+  border-radius: 999px;
+  border: 1px solid rgb(255 255 255 / 12%);
+  background: rgb(255 255 255 / 8%);
+  backdrop-filter: blur(16px);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 5%),
+    0 2px 6px rgb(0 0 0 / 8%);
+}
+.liquid-win .weather-pill {
+  border-color: rgb(255 255 255 / 28%);
+  background: linear-gradient(
+    155deg,
+    rgb(255 255 255 / 19%),
+    rgb(255 255 255 / 5%)
+  );
+  backdrop-filter: var(--liquid-optics-filter, blur(16px)) saturate(1.25);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 38%),
+    0 3px 8px rgb(0 0 0 / 14%);
+}
+.weather-pill .wx-temp {
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.weather-pill .wx-cond {
+  font-size: 12px;
+  font-weight: 500;
+  opacity: 0.92;
+}
+.weather-pill.weather-status:enabled:hover {
+  background-color: rgb(255 255 255 / 14%);
+  color: white;
+}
 .weather-place {
   max-width: clamp(5em, 8vw, 10em);
   min-width: 0;
@@ -213,6 +272,40 @@ function leaveImmediately(_element: Element, done: () => void): void {
   text-overflow: ellipsis;
   font-size: 12px;
   font-weight: 700;
+}
+
+/* 顶栏将天气和读数放在一起，地点退居右侧，全屏仍按原顺序显示。 */
+.weather-pill .weather-place {
+  box-sizing: content-box;
+  order: 1;
+  margin-left: 3px;
+  border-left: 1px solid rgb(255 255 255 / 18%);
+  padding-left: 9px;
+  line-height: 14px;
+  color: rgb(255 255 255 / 75%);
+  font-weight: 500;
+}
+@media (max-width: 840px) {
+  .weather-pill .weather-place {
+    display: none;
+  }
+}
+@media (max-width: 640px) {
+  .weather-pill .wx-cond {
+    display: none;
+  }
+}
+@media (max-width: 480px) {
+  .weather-pill {
+    width: 32px;
+    justify-content: center;
+    padding: 0;
+    gap: 0;
+    font-size: 0;
+  }
+  .weather-pill .wx-temp {
+    display: none;
+  }
 }
 
 .local-weather-enter-active {

@@ -1,0 +1,274 @@
+/* 主播放器各路由共用同一个封面背景、标题栏与导航。独立设置窗口不继承这些尺寸。 */
+.player-classic {
+  --section-title: 15px;
+  --item-title: 13px;
+  --item-meta: 12px;
+}
+.player-classic .win .windows-titlebar {
+  height: 42px;
+}
+.player-classic .sidebar-collections > .side-pill {
+  inset-inline: 12px;
+}
+.player-shell {
+  --section-title: clamp(17px, 1.32vw, 19px);
+  --item-title: clamp(13px, 1vw, 14px);
+  --item-meta: clamp(12px, 0.88vw, 13px);
+  --shell-padding: clamp(18px, 2.4vw, 44px);
+  --shell-nav: clamp(14px, 1.02vw, 15px);
+  --shell-thumb: clamp(30px, 2.3vw, 35px);
+}
+.player-shell .cover-backdrop > .win-bg {
+  filter: blur(56px) saturate(1.45) brightness(0.83);
+  transform: scale(1.08);
+}
+.player-shell .cover-backdrop > .win-veil {
+  background:
+    radial-gradient(ellipse 34% 68% at 50% 55%, #110d19a8, transparent),
+    radial-gradient(ellipse 23% 38% at 84% 4%, #120e1982, transparent),
+    linear-gradient(
+      158deg,
+      rgba(19, 12, 24, 0.53),
+      rgba(15, 10, 21, 0.4) 52%,
+      rgba(19, 13, 26, 0.61)
+    ),
+    linear-gradient(0deg, #161123a6, transparent 62%);
+}
+.player-shell .liquid-win .cover-backdrop > .win-bg {
+  filter: blur(48px) saturate(1.6) brightness(0.86);
+}
+.player-shell .win :is(.windows-titlebar, .sidebar, .main) {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+/* 杂志版给 32px 控件上下各留 8px，窗口操作的整格热区仍贴到右上角。 */
+.player-shell .win .windows-titlebar {
+  height: 48px;
+  border-bottom: 0;
+}
+.player-shell .titlebar-window-controls button::before {
+  inset: 8px 5px;
+  border-radius: 8px;
+}
+@media (max-width: 640px) {
+  .player-shell .titlebar-window-controls button::before {
+    inset-inline: 2px;
+  }
+}
+.player-shell .win-body > .main {
+  padding-inline: var(--shell-padding);
+}
+.player-shell .win-body > .main:not(.show-page) {
+  padding-top: 0;
+}
+/* 尚未选歌或歌曲没有封面时，保持暖色暗底。真实封面始终优先。 */
+.player-shell .cover-backdrop > .win-bg[data-placeholder] {
+  opacity: 0;
+}
+.player-shell .cover-backdrop > .win-bg[data-placeholder] + .win-veil {
+  background:
+    radial-gradient(ellipse 21% 38% at 88% 53%, #bb662baa, transparent),
+    radial-gradient(ellipse 19% 45% at 17% 24%, #c96628aa, transparent),
+    radial-gradient(ellipse 28% 23% at 41% 0%, #7e3b22aa, transparent),
+    radial-gradient(ellipse 12% 18% at 57% 4%, #ae572aa6, transparent),
+    linear-gradient(164deg, #28171c, #1d141a 51%, #241928 75%, #19121b);
+}
+@media (min-width: 641px) {
+  .player-shell .win .sidebar {
+    padding-top: clamp(12px, 1.25vw, 20px);
+    scrollbar-width: none;
+    overflow: hidden;
+  }
+  .player-shell .win .sidebar-collections {
+    display: block;
+    overflow: auto;
+    min-height: 0;
+    scrollbar-width: none;
+    flex: 1;
+    mask-image: linear-gradient(black calc(100% - 12px), transparent);
+    padding-bottom: 12px;
+  }
+  .player-shell .win .sidebar .navitem {
+    line-height: 1.35;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: clamp(10px, 0.82vw, 13px);
+    font-size: var(--shell-nav);
+    font-weight: 500;
+    min-height: clamp(36px, 2.72vw, 40px);
+    padding: 6px clamp(10px, 1.1vw, 16px);
+  }
+  .player-shell .win .sidebar .navitem svg {
+    width: 1.2em;
+    height: 1.2em;
+  }
+  .player-shell .glass-win .win .navitem.on svg {
+    color: #ffedae;
+  }
+  .player-shell .win .playlist-heading {
+    padding: 4px 0 4px 5px;
+    margin-top: clamp(10px, 1.2vw, 18px);
+    font-size: var(--item-meta);
+    font-weight: 500;
+    border: 0;
+    color: #fffc;
+  }
+  .player-shell .win .sidebar :is(.count, .playlist-total) {
+    display: none;
+  }
+  .player-shell .win .sidebar .newpl-btn {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    font-size: 0;
+    line-height: 0;
+    border: 0;
+    background: transparent;
+    gap: 0;
+    box-shadow: none;
+  }
+  .player-shell .win .newpl-btn svg {
+    width: 20px;
+    height: 20px;
+  }
+  .player-shell .win .sidebar .newpl-btn:hover {
+    background: #fff2;
+  }
+  .player-shell .win .sidebar .plist {
+    line-height: 1.4;
+    font-size: var(--item-title);
+    font-weight: 500;
+    gap: clamp(9px, 0.78vw, 12px);
+    padding: 5px 10px;
+  }
+  .player-shell .win .sidebar :is(.plist img, .pl-grip) {
+    width: var(--shell-thumb);
+    height: var(--shell-thumb);
+    border-radius: 8px;
+    flex-shrink: 0;
+  }
+  .player-shell .win .sidebar .plist span {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .player-shell .windows-titlebar .player-brand {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    flex: none;
+    width: 200px;
+    font-weight: 800;
+    font-size: clamp(16px, 1.23vw, 18px);
+    white-space: nowrap;
+  }
+  .player-shell .player-brand img {
+    width: 32px;
+    pointer-events: none;
+  }
+  .player-shell .win .windows-titlebar .chrome-search {
+    margin-right: auto;
+    margin-left: clamp(0px, 0.7vw, 18px);
+    width: clamp(195px, 26vw, 420px);
+    min-width: 112px;
+    flex-shrink: 1;
+    height: 32px;
+    border-radius: 10px;
+    gap: 12px;
+  }
+  .player-shell .glass-win .windows-titlebar .chrome-search:not(:focus-within) {
+    background: #ffffff1f;
+    border-color: #ffffff0a;
+    box-shadow: none;
+  }
+  .player-shell .win .windows-titlebar .chrome-search input {
+    font-size: 14px;
+  }
+  .player-shell .win .windows-titlebar .chrome-search svg {
+    width: 1.4em;
+    height: 1.4em;
+  }
+  .player-shell .win .windows-titlebar .chrome-nav button svg {
+    width: 20px;
+    height: 20px;
+  }
+}
+@media (min-width: 1021px) {
+  .player-shell .win .windows-titlebar {
+    padding-left: 20px;
+    gap: 18px;
+  }
+  .player-shell .windows-titlebar .player-brand {
+    width: calc(190px + var(--shell-padding) - 8px);
+  }
+}
+@media (min-width: 641px) and (max-width: 1020px) {
+  .player-shell {
+    --shell-padding: 22px;
+  }
+  .player-shell .win .windows-titlebar {
+    gap: 6px;
+    padding-left: 12px;
+  }
+  .player-shell .windows-titlebar .player-brand {
+    width: 175px;
+    font-size: 17px;
+  }
+}
+/* 窄窗为天气和头像留出位置，窗口按钮始终贴住右边缘。 */
+@media (max-width: 840px) {
+  .player-shell .windows-titlebar .player-brand {
+    width: 32px;
+    overflow: hidden;
+  }
+}
+@media (min-width: 641px) and (max-width: 840px) {
+  .player-classic .windows-titlebar .chrome-search {
+    flex-shrink: 1;
+    min-width: 96px;
+  }
+}
+@media (min-width: 641px) and (max-height: 570px) {
+  .player-shell .win .sidebar {
+    overflow-y: auto;
+  }
+  .player-shell .win .sidebar-collections {
+    min-height: 92px;
+  }
+}
+@media (max-width: 640px) {
+  .player-shell .win .win-body > .main {
+    padding-inline: 14px;
+  }
+  .player-shell .win .windows-titlebar {
+    padding-left: 8px;
+    gap: 5px;
+  }
+  .player-shell .win .windows-titlebar .chrome-search {
+    width: auto;
+    min-width: 0;
+    flex: 1;
+    gap: 3px;
+    padding-inline: 5px 8px;
+  }
+  .player-shell .windows-titlebar .chrome-search input:placeholder-shown {
+    text-overflow: ellipsis;
+  }
+  .player-shell .win .sidebar {
+    padding-block: 6px 10px;
+    justify-content: center;
+  }
+  .player-shell .win .sidebar .navitem {
+    min-height: 32px;
+    padding: 6px;
+    gap: 5px;
+  }
+  .player-shell .win .sidebar .count {
+    display: none;
+  }
+}

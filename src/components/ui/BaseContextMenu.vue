@@ -8,6 +8,8 @@ export interface ContextMenuEntry {
   icon?: string
   iconName?: UiIconName
   disabled?: boolean
+  /** 仅在已收藏时填实心形图标，命令本身仍为普通菜单项。 */
+  favorite?: boolean
   checked?: boolean
   danger?: boolean
 }
@@ -18,6 +20,8 @@ export interface ContextMenuRequest {
   trigger: HTMLElement
   toggleTrigger?: HTMLButtonElement | null
   boundary?: HTMLElement | null
+  /** 从浮层的更多按钮打开时，空间充足则让菜单避开整个浮层。 */
+  alongside?: HTMLElement | null
   fallbackFocus?: () => HTMLElement | null | undefined
   requireRoom?: boolean
 }
@@ -116,8 +120,20 @@ function align(): void {
   const height = panel.offsetHeight
   const anchorX = state.anchor.x
   const anchorY = state.anchor.y
-  const x = anchorX + width <= right ? anchorX : state.anchor.before - width
-  const y = anchorY + height <= bottom ? anchorY : state.anchor.above - height
+  const side = request.alongside?.getBoundingClientRect()
+  // 优先贴着队列外沿展开，窄窗回退到按钮旁，不覆盖正在操作的更多按钮。
+  const beside =
+    side && side.left - inset - width >= left
+      ? side.left - inset - width
+      : undefined
+  const x =
+    beside ?? (anchorX + width <= right ? anchorX : state.anchor.before - width)
+  const y =
+    beside !== undefined
+      ? state.anchor.above
+      : anchorY + height <= bottom
+        ? anchorY
+        : state.anchor.above - height
   const originX = frame.left + (host === document.body ? 0 : host.clientLeft)
   const originY = frame.top + (host === document.body ? 0 : host.clientTop)
   panel.style.left = `${Math.max(left, Math.min(x, right - width)) - originX}px`
@@ -346,10 +362,13 @@ defineExpose({ open, close, handles, contains, activeToggleTrigger })
       <div
         v-if="shown && request"
         ref="menu"
-        class="context-menu panel-scroll z-[95] flex w-[148px] flex-col overflow-y-auto rounded-xl border p-1 text-white"
+        class="context-menu player-popover panel-scroll z-[95] flex w-[168px] flex-col overflow-y-auto p-1.5"
         :class="[
           fixed ? 'fixed' : 'absolute',
-          { 'context-menu-calm': !props.motion },
+          {
+            'context-menu-calm popover-calm': !props.motion,
+            'compact-menu': request.requireRoom,
+          },
         ]"
         :data-material="props.glassStyle === 'liquid' ? 'liquid' : undefined"
         :aria-label="request.label"
@@ -364,7 +383,7 @@ defineExpose({ open, close, handles, contains, activeToggleTrigger })
         >
           <div
             v-if="index"
-            class="mx-2 my-0.5 h-px shrink-0 bg-white/10"
+            class="context-separator"
             role="separator"
           />
           <div
@@ -382,7 +401,8 @@ defineExpose({ open, close, handles, contains, activeToggleTrigger })
               :icon="entry.iconName"
               :data-action="entry.id"
               :data-danger="entry.danger || undefined"
-              class="context-menu-item flex min-h-[30px] shrink-0 items-center gap-2 rounded-md px-2 py-1 text-left text-xs/4 font-medium enabled:cursor-pointer"
+              class="context-menu-item popover-row shrink-0"
+              :data-favorite="entry.favorite || undefined"
               tabindex="-1"
               @click="select(entry)"
             >
@@ -419,48 +439,57 @@ defineExpose({ open, close, handles, contains, activeToggleTrigger })
 <style scoped>
 .context-menu {
   visibility: hidden;
-  border-color: rgb(255 255 255 / 16%);
-  background: rgb(21 22 29 / 88%);
-  backdrop-filter: blur(20px) saturate(1.12);
-  box-shadow: 0 7px 20px rgb(0 0 0 / 32%);
-  /* 短菜单两侧保持一样的留白，只有内容溢出时才给滚动条留位。 */
-  scrollbar-gutter: auto;
-  overscroll-behavior: contain;
 }
-.liquid-win .context-menu,
-.context-menu[data-material='liquid'] {
-  border-color: rgb(255 255 255 / 29%);
-  background:
-    linear-gradient(155deg, rgb(255 255 255 / 12%), rgb(255 255 255 / 2%) 68%),
-    rgb(20 23 28 / 78%);
-  backdrop-filter: blur(16px) saturate(1.5);
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 25%),
-    0 8px 20px rgb(0 0 0 / 32%);
+.context-separator {
+  margin: 4px 9px;
+  height: 1px;
+  flex: none;
+  background: var(--popover-rule);
 }
-.context-menu-item {
-  color: rgb(255 255 255 / 90%);
-  transition:
-    background-color 140ms ease,
-    color 140ms ease;
+/* 悬浮窗仍用可容纳的紧凑尺寸，与打开前的空间判断保持一致。 */
+.compact-menu {
+  width: 148px;
+  padding: 4px;
+  border-radius: 12px;
+}
+.compact-menu .context-separator {
+  margin-block: 2px;
+}
+.compact-menu .context-menu-item {
+  min-height: 30px;
+  padding: 5px 8px;
+  gap: 8px;
+  font-size: 12px;
+  border-radius: 8px;
+}
+.context-menu-item :deep(svg:first-child) {
+  width: 16px;
+  height: 16px;
+  color: rgb(255 255 255 / 74%);
+  flex: none;
+}
+.context-menu-item[data-favorite] :deep(svg:first-child) {
+  color: #ff6493;
+}
+.context-menu-item[data-favorite] :deep(svg:first-child path),
+.context-menu-item[data-action='play'] :deep(svg:first-child path) {
+  fill: currentColor;
+}
+.context-menu-item[data-danger] :deep(svg:first-child) {
+  color: inherit;
 }
 .context-menu-item:disabled {
+  cursor: default;
   opacity: 0.45;
 }
-.context-menu-item[data-danger='true'] {
+.player-popover .context-menu-item[data-danger='true'] {
   color: #ffc0c3;
-}
-.context-menu-item:enabled:is(:hover, :focus-visible) {
-  background: rgb(255 255 255 / 10%);
-}
-.context-menu-item:enabled:active {
-  background: rgb(255 255 255 / 16%);
 }
 .context-menu-item:enabled[data-danger='true']:is(:hover, :focus-visible) {
   background: rgb(252 113 133 / 15%);
 }
 .context-menu-item:focus-visible {
-  outline: 1px solid rgb(255 255 255 / 72%);
+  outline: 1px solid rgb(255 255 255 / 48%);
   outline-offset: -1px;
 }
 .context-menu-enter-active,

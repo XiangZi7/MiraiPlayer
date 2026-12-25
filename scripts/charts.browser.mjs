@@ -12,6 +12,7 @@ const charts = { netease: ['3101', '3102'], kugou: ['8201'], kuwo: ['16'] }
 const paths = []
 const failures = []
 const pending = new Map()
+let failScene = false
 let failKuwo = false
 let legacy = false
 let homePreview
@@ -41,12 +42,42 @@ function apiData(url) {
   if (path === 'platforms') return [200, Object.keys(charts)]
   if (path === 'platforms/recent-history') return [200, ['netease']]
   const [platform, section, id, action] = path.split('/')
+  // 电台测试独立拦截公开歌单，验证分类编号与关键词走不同入口。
+  if (process.argv.includes('--scene-only')) {
+    if (path === 'platforms/playlist-search') return [200, ['netease']]
+    if (path === 'netease/playlists/filters')
+      return [200, { platform, categories: [{label:'学习',value:'study'}, {label:'运动',value:'run'}] }]
+    if (path === 'netease/search/playlists' || path === 'netease/playlists/popular') {
+      const term = url.searchParams.get('category') || url.searchParams.get('q')
+      const code = { '夜驾':'931', study:'932', '放空':'933', run:'934', '助眠':'935' }[term]
+      if (code === '933' && failScene) return [502, {detail:'test outage'}]
+      const playlists = !code || code === '934' ? [] : [{id:code, title:term+'精选', trackCount:12}]
+      if (term==='夜驾') playlists.push({id:'939',title:'其他歌单',trackCount:8})
+      return [200, { platform, pageNum:1, playlists }]
+    }
+    if (section==='playlists' && /^93\d$/.test(id)) {
+      const tracks=Array.from({length:10},(_,i)=>song(platform, id + i, '场景 ' + id + ' 曲目 ' + i))
+      tracks[0].metadataUnavailable = true
+      tracks[1].title = tracks[2].title
+      tracks[9].title = '很长的真实曲目标题'.repeat(15)
+      return [200, {platform, id, pageNum:1, tracks}]
+    }
+  }
   if (section !== 'charts') {
-    if (section === 'playlists' && id === 'recommended') return [200, []]
+    if (section === 'playlists' && id === 'recommended') {
+      if (!homePreview) return [200, []]
+      // 超过旧版首屏八张的分界，并重复第一张，验证不拆出第二组也不吞掉尾部歌单。
+      const cards = Array.from({ length: 10 }, (_, i) => ({
+        id: String(9210 + i), title: ['独立现场', '海风来信', '今日新声', '夏夜'][i] ?? '歌单 ' + (i + 1),
+        coverUrl: '/images/' + ['private-fm.jpg', 'pop-stage.webp', 'pop-library.webp', 'pop-radio.webp'][i % 4],
+        trackCount: 6,
+      }))
+      return [200, [...cards.slice(0, 8), cards[0], ...cards.slice(8)]]
+    }
     if (section === 'playlists' && /^\d+$/.test(id || '')) {
       const pageNum = Number(url.searchParams.get('pageNum') ?? 1)
       const pageSize = Number(url.searchParams.get('pageSize') ?? 20)
-      // 预览测试让每日推荐占满三行，复现宽窗中榜单被相邻卡片拉高的布局。
+      // 预览测试保留六首日推，首页只展示前四首。
       const tracks = homePreview
         ? Array.from({ length: 6 }, (_, i) => song(platform, id + i, '推荐歌曲 ' + (i + 1)))
         : [song(platform, id + '1', '普通歌单曲目')]
@@ -92,6 +123,13 @@ function send(method, params = {}, target = session) {
 // 根据夹具响应请求，允许模拟旧榜单页迟到以验证快速切换。
 async function respond({ requestId, request }) {
   const url = new URL(request.url)
+  if (url.search === '?slow-cover') {
+    await delay(540)
+    await send('Fetch.continueRequest', { requestId }).catch(error => {
+      if (!/Invalid InterceptionId|No resource with given identifier/.test(error.message)) throw error
+    })
+    return
+  }
   const authorization = Object.keys(request.headers).some(name => name.toLowerCase() === 'authorization')
   paths.push({ path: url.pathname, periodId: url.searchParams.get('periodId'), page: url.searchParams.get('pageNum'), authorization })
   if (slowPage && url.pathname === '/api/v1/netease/charts/3102/tracks') {
@@ -183,7 +221,213 @@ async function capture(name, area) {
   await writeFile(resolve(output, name + '.png'), Buffer.from(data, 'base64'))
 }
 
-// 按接口返回数量验证首页榜单，宽窗同高、窄窗收紧，名次仍以平台为准。
+// 从无主题偏好的旧存档进入经典版，验证真实设置入口、取消、保存和刷新后的选择。
+async function checkInterfaceThemes(origin, style) {
+  await send('Emulation.setDeviceMetricsOverride', { width: 1354, height: 856, mobile: false, deviceScaleFactor: 1 })
+  await send('Page.navigate', { url: `${origin}/?style=${style}&theme=default#/` })
+  const classic = "!!document.querySelector('.player-classic .daily-tile') && !!document.querySelector('.classic-banner') && !!document.querySelector('.sidebar .brand') && !!document.querySelector('.chart-tile')"
+  const magazine = "!!document.querySelector('.player-shell .magazine-deck') && !!document.querySelector('.magazine-banner')"
+  const gear = select('.windows-titlebar [data-titlebar-settings]')
+  const tab = select('.settings-sidebar [data-slide-value="appearance"]')
+  const save = select('.settings-main footer .main-chips button.on')
+  const cancel = select('.settings-main footer .main-chips button:first-child')
+  await wait('旧存档默认显示经典首页和右上角的设置', classic + ' && !!' + gear)
+  await wait('经典版使用深色主区域及单独的歌曲榜单', `getComputedStyle(document.querySelector('main.main')).backgroundColor !== 'rgba(0, 0, 0, 0)' &&
+    document.querySelectorAll('[data-banner-spectrum]').length === 1 && !document.querySelector('.magazine-deck')`)
+  await capture('home-classic-' + style)
+  // 切换草稿不能提前写回，点保存才切换主窗口。
+  async function choose(theme, commit) {
+    await click(gear)
+    await wait('设置分类就绪', '!!' + tab)
+    await click(tab)
+    const choice = select('input[name="interfaceTheme"][value="' + theme + '"]')
+    await wait('主题选择就绪', '!!' + choice + ' && !' + save + '.disabled')
+    await click(choice + '.closest("label")')
+    await wait('选中主题草稿', choice + '.checked')
+    await click(commit ? save : cancel)
+  }
+  await choose('magazine', false)
+  await wait('取消仍为经典首页', classic)
+  await choose('magazine', true)
+  await wait('应用后进入杂志版', magazine)
+  await send('Page.navigate', { url: origin + '/?theme=restore#/' })
+  await wait('重新读取本地主题和玻璃偏好', magazine + " && location.search==='?theme=restore' && !!document.querySelector('." + (style === 'liquid' ? 'liquid-win' : 'glass-win') + "')")
+  await choose('classic', true)
+  await wait('从杂志切回经典', classic)
+  for (const width of [1354, 760, 410]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 730, mobile: false, deviceScaleFactor: 1 })
+    await wait('设置和原生窗口按钮不重叠', `(() => {
+      const gear = ${gear}.getBoundingClientRect()
+      const controls = document.querySelector('.titlebar-window-controls').getBoundingClientRect()
+      return gear.width >= 30 && gear.right < controls.left && Math.abs(innerWidth - controls.right) <= 1
+    })()`)
+  }
+}
+
+// 标题栏留足搜索框上下间距，按钮的悬停色块收在热区内，右上角仍可命中关闭键。
+async function checkWindowControlSpacing(style) {
+  const close = select('.titlebar-window-controls button:last-child')
+  const bar = select('.windows-titlebar')
+  for (const width of [1354, 900, 760, 641, 410]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 856, mobile: false, deviceScaleFactor: 1 })
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: width - 1, y: 1 })
+    await wait('窗口操作保留贴边热区，颜色与搜索框居中对齐', `(() => {
+      const rect = ${bar}.getBoundingClientRect()
+      const search = ${bar}.querySelector('.chrome-search').getBoundingClientRect()
+      const button = ${close}
+      const paint = getComputedStyle(button, '::before')
+      return rect.height === 48 && search.height === 32 &&
+        Math.abs(search.top - rect.top - 8) <= 1 &&
+        button.contains(document.elementFromPoint(innerWidth - 1, 1)) &&
+        paint.width === (innerWidth > 640 ? '36px' : '30px') &&
+        (!matchMedia('(prefers-reduced-motion: reduce)').matches || paint.transitionDuration === '0s') &&
+        paint.height === '32px' && paint.backgroundColor === 'rgb(196, 43, 28)' &&
+        getComputedStyle(button).backgroundColor === 'rgba(0, 0, 0, 0)'
+    })()`)
+    if (width === 1354) await capture('window-hover-' + style)
+  }
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 8, y: 16 })
+  await send('Emulation.setDeviceMetricsOverride', { width: 1354, height: 856, mobile: false, deviceScaleFactor: 1 })
+  await wait('移出关闭键后悬停色消失', `getComputedStyle(${close}, '::before').backgroundColor === 'rgba(0, 0, 0, 0)'`)
+}
+
+// 从搜索页直达和连续切换都应保留相同的公共栏、背景及播放面板状态。
+async function checkPlayerShell(origin, style) {
+  const routes = ['search', 'library', 'connect', 'home']
+  await send('Emulation.setDeviceMetricsOverride', { width: 1354, height: 856, mobile: false, deviceScaleFactor: 1 })
+  await send('Page.navigate', { url: `${origin}/?style=${style}#/search` })
+  await wait('直达搜索显示公共栏', "!!document.querySelector('.player-brand')?.offsetHeight && !!document.querySelector('[data-panel=search].active')")
+  const geometry = `(() => {
+    const box = selector => {
+      const {x,y,width,height} = document.querySelector(selector).getBoundingClientRect()
+      return [x,y,width,height]
+    }
+    return ['.windows-titlebar', '.player-brand', '.chrome-search', '.sidebar', '[data-titlebar-settings]', '.win-bottom'].map(box)
+  })()`
+  await checkWindowControlSpacing(style)
+  const initial = await evaluate(geometry)
+  const toggle = select('[data-np-toggle]')
+  for (const route of routes) {
+    if (route !== 'search') await click(select('[data-nav="' + route + '"]'))
+    await wait(route + ' 高亮框与按钮居中对齐', `(() => {
+      const active = document.querySelector('.sidebar .navitem.on')
+      if (active?.dataset.nav !== '${route}' || !document.querySelector('${route === 'home' ? '.home-content' : '[data-panel="' + route + '"].active'}')) return false
+      const button = active.getBoundingClientRect()
+      const pill = document.querySelector('.sidebar [data-pill]').getBoundingClientRect()
+      return Math.abs(button.top-pill.top)<1 && Math.abs(button.bottom-pill.bottom)<1 &&
+        document.querySelector('.windows-titlebar [data-titlebar-settings]').offsetWidth > 0 &&
+        !document.querySelector('.sidebar-settings') &&
+        ['.windows-titlebar', '.sidebar', 'main.main'].every(selector => {
+          const style = getComputedStyle(document.querySelector(selector))
+          return style.backgroundColor==='rgba(0, 0, 0, 0)' && style.backgroundImage==='none'
+        })
+    })()`)
+    assert.deepEqual(await evaluate(geometry), initial, route + ' 切换不改变公共控件位置')
+    assert.equal(await evaluate(`${toggle}.getAttribute('aria-expanded')`), 'false')
+    await capture('shell-' + style + '-' + route)
+  }
+  await click(toggle)
+  await click(select('[data-nav="search"]'))
+  await wait('右栏展开偏好跨路由保留', `!!document.querySelector('[data-panel=search].active') && ${toggle}.getAttribute('aria-expanded')==='true'`)
+  await click(toggle)
+}
+
+// 从默认日推进入平台榜单，不绕过实际的切换入口。
+async function showHomeCharts() {
+  await wait('默认展示今日曲目', "document.querySelector('[data-daily-tab]')?.getAttribute('aria-pressed')==='true'")
+  await evaluate("document.querySelector('[data-chart-tab]').click()")
+}
+
+// 只替换隔离窗口中的曲目元数据，验证真实图片解码、连续切换和减少动态效果。
+async function checkBackdrop(samples, reduced) {
+  const covers = samples.map(({ track }) => track.coverUrl)
+  const tracks = [...samples.map(({ track }) => track),
+    { ...song('netease', '1999', '慢封面'), coverUrl: '/images/pop-stage.webp?slow-cover' }]
+  await evaluate(`(async () => {
+    const { usePlayerStore } = await import('/src/stores/player.ts')
+    const store = usePlayerStore()
+    const indices = store.registerCatalogTracks(${JSON.stringify(tracks)})
+    window.selectCover = index => { store.state.idx = indices[index] }
+    window.selectCover(0)
+  })()`)
+  const layers = "Array.from(document.querySelectorAll('.cover-backdrop'))"
+  // 以呈现出来的最后一层为准，旧层必须在动画结束后回收。
+  const visible = index => `${layers}.at(-1).querySelector('[data-bg]').style.backgroundImage.includes('${covers[index]}')`
+  await wait('初始封面就绪', `${visible(0)} && ${layers}.length === 1`)
+  await evaluate('window.selectCover(4)')
+  await wait('慢封面开始请求', "Array.from(document.images).some(img=>img.src.includes('slow-cover')) || document.querySelector('.win-bottom').innerText.includes('慢封面')")
+  assert.ok(await evaluate(`${visible(0)} && ${layers}.length === 1`), '等待解码时保留旧背景')
+  await evaluate('window.selectCover(1)')
+  await wait('切歌显示新封面', visible(1))
+  if (reduced) {
+    assert.ok(await evaluate(`${layers}.length === 1 && !document.querySelector('.cover-fade')`))
+  } else {
+    await wait('淡入中旧底图仍不透明', `${layers}.length === 2 &&
+      Number(getComputedStyle(${layers}[0]).opacity) === 1 &&
+      Number(getComputedStyle(${layers}[1]).opacity) > 0 &&
+      Number(getComputedStyle(${layers}[1]).opacity) < 1`)
+  }
+  await evaluate('window.selectCover(2)')
+  await wait('第二次切歌显示新封面', visible(2))
+  await evaluate('window.selectCover(3)')
+  await delay(800)
+  await wait('连续切歌只留下最后一张封面', `${visible(3)} && ${layers}.length === 1`)
+}
+
+// node scripts/charts.browser.mjs --scene-only：模拟公开歌单和不可播放响应，永不连接真实音频。
+async function checkSceneRadio(origin) {
+  const panel=select('.scene-radio')
+  const visibleTitles="[...document.querySelectorAll('.scene-tracks b')].map(b=>b.textContent)"
+  const first = select('.scene-tracks .daily-row')
+  for(const style of ['frosted','liquid']) {
+    failScene=true
+    const theme = style === 'liquid' ? 'default' : 'magazine'
+    const reduced = style === 'liquid'
+    await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:reduced?'reduce':'no-preference'}]})
+    await send('Emulation.setDeviceMetricsOverride',{width:1359,height:850,mobile:false,deviceScaleFactor:1})
+    await send('Page.navigate',{url:origin+'/?style='+style+'&theme='+theme+'#/'})
+    await wait('电台挂载', '!!'+panel)
+    await evaluate(panel+".scrollIntoView({block:'center',behavior:'instant'})")
+    await wait('夜行显示四首真实来源曲目', visibleTitles+".length===4 && "+visibleTitles+"[0]==='场景 931 曲目 2'")
+    assert.equal(await evaluate("document.querySelector('.windows-titlebar').offsetHeight"), theme === 'default' ? 42 : 48)
+    assert.equal(await evaluate("document.querySelector('.titlebar-window-controls button').offsetHeight"),await evaluate("document.querySelector('.windows-titlebar').clientHeight"))
+    assert.equal(await evaluate("getComputedStyle(document.querySelector('.hb-text')).display"),'flex')
+    assert.ok(!paths.some(item=>item.path.endsWith('/playlists/939')))
+    const before=await evaluate(visibleTitles)
+    await click(select('.scene-refresh'))
+    await wait('换一批不重复歌曲',visibleTitles+".length===4 && "+visibleTitles+".every(t=>!"+JSON.stringify(before)+".includes(t))")
+    const selectedColor=await evaluate("getComputedStyle(document.querySelector('#scene-tab-0')).backgroundColor")
+    await click(select('#scene-tab-0'))
+    await delay(190)
+    assert.equal(await evaluate("getComputedStyle(document.querySelector('#scene-tab-0')).backgroundColor"), selectedColor, '悬停不能覆盖当前标签底色')
+    await press('ArrowRight',39)
+    await wait('分类编号正确，键盘焦点跟随', "document.activeElement.id==='scene-tab-1' && "+visibleTitles+"[0]?.includes('932')")
+    await click(select('#scene-tab-2'))
+    await wait('失败后可重试',panel+".innerText.includes('加载失败') && !!document.querySelector('.scene-status button')")
+    failScene=false
+    await click(select('.scene-status button'))
+    await wait('重试恢复场景',visibleTitles+"[0]?.includes('933')")
+    await click(select('#scene-tab-3'))
+    await wait('空列表不伪造歌曲',panel+".innerText.includes('没有匹配') && document.querySelector('.scene-play').disabled")
+    await evaluate("[4,0,2,1,4].forEach(i=>document.getElementById('scene-tab-'+i).click())")
+    await wait('连续切换只显示最后一项',visibleTitles+"[0]?.includes('935') && document.querySelectorAll('.scene-art').length===1 && document.querySelector('.scene-copy h6')?.innerText==='星河入梦'")
+    await click(select('#scene-tab-0'))
+    await wait('切回夜行保留换批位置',visibleTitles+"[0]?.includes('931') && "+visibleTitles+".length===4")
+    if(reduced)assert.equal(await evaluate(panel+'.getAnimations({subtree:true}).length'),0)
+    await send('Emulation.setDeviceMetricsOverride',{width:410,height:820,mobile:false,deviceScaleFactor:1})
+    await evaluate(panel+".scrollIntoView({block:'center',behavior:'instant'})")
+    await wait('窄屏长歌名省略，操作按钮不越界',panel+'.scrollWidth<='+panel+'.clientWidth+1 && '+first+'.scrollWidth<='+first+'.clientWidth+1')
+    await click(select('.scene-tracks .preview-heart'))
+    await wait('未授权时提示连接收藏账号，红心不伪亮',body('请扫码登录网易云并授权红心同步')+" && "+select('.scene-tracks .preview-heart')+".getAttribute('aria-pressed')==='false'")
+    await click(select('.scene-play'))
+    await wait('点播按当前批次进入队列', "document.querySelector('.win-bottom').innerText.includes('场景 931 曲目 6')")
+    await click(select('.scene-tracks .song-preview:nth-child(2) .daily-row'))
+    await wait('单曲点播位置准确', "document.querySelector('.win-bottom').innerText.includes('场景 931 曲目 7')")
+  }
+  console.log('场景电台通过双主题与双材质、分类与搜索、换批、重试、空态、键盘、收藏和队列测试。')
+}
+
+// 按接口返回数量验证首页榜单，名次仍以平台为准。
 async function checkHomePreviews(origin) {
   const card = select('[data-home-chart]')
   const rows = "[...document.querySelectorAll('[data-home-chart] .chart-row')]"
@@ -197,30 +441,51 @@ async function checkHomePreviews(origin) {
   for (const style of ['frosted', 'liquid']) {
     const reduced = style === 'liquid'
     await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: reduced ? 'reduce' : 'no-preference' }] })
+    homePreview = samples
+    await checkInterfaceThemes(origin, style)
+    await checkPlayerShell(origin, style)
     for (const count of [4, 2, 1, 3, 0]) {
       homePreview = samples.slice(0, count)
       if (count === 3) homePreview[2] = { rank: 13, track: song('netease', '1840', names[2].repeat(5)) }
-      await send('Emulation.setDeviceMetricsOverride', { width: 1660, height: 910, mobile: false, deviceScaleFactor: 1 })
+      await send('Emulation.setDeviceMetricsOverride', { width: 1738, height: 917, mobile: false, deviceScaleFactor: 1 })
       await send('Page.navigate', { url: `${origin}/?style=${style}&preview=${count}#/` })
+      await wait('首页首屏显示四首日推和四张完整封面', `(() => {
+        const rail = document.querySelector('.album-rail')
+        const cards = [...document.querySelectorAll('.album-rail .album-cover')]
+        const daily = document.querySelectorAll('.magazine-deck .daily-row')
+        return daily.length === 4 && cards.length === 10 &&
+          new Set(cards.map(card=>card.dataset.cardKey)).size===10 &&
+          cards.at(-1)?.dataset.cardKey==='netease:9219' &&
+          document.querySelectorAll('.home-content h5#home-recommend-title').length===1 &&
+          !document.querySelector('.rec-section, .home-picks') &&
+          cards.slice(0,4).every(card=>card.getBoundingClientRect().right <= rail.getBoundingClientRect().right+1 && card.querySelector('img').naturalWidth>0) &&
+          rail.getBoundingClientRect().bottom <= document.querySelector('.win-bottom').getBoundingClientRect().top &&
+          daily[3].getBoundingClientRect().bottom <= document.querySelector('.win-bottom').getBoundingClientRect().top &&
+          cards[4].getBoundingClientRect().left > rail.getBoundingClientRect().right &&
+          document.querySelector('.banner-cutout')?.naturalWidth>0 &&
+          document.querySelector('.banner-cutout').getBoundingClientRect().top < document.querySelector('.banner-content').getBoundingClientRect().top
+      })()`)
+      if (count===4) {
+        await capture('home-magazine-' + style)
+        await checkBackdrop(samples, reduced)
+        await evaluate("document.querySelector('[data-chart-tab]').click(); document.querySelector('[data-daily-tab]').click()")
+        await wait('连续切换停在日推', "document.querySelectorAll('.magazine-deck .daily-row').length===4")
+      }
+      await showHomeCharts()
       if (!count) {
         await wait('空榜只显示空态', `!!document.body && ${body('暂无榜单曲目。')} && !${rows}.length`)
         continue
       }
       await wait('首页保留实际名次', `${rankText('[data-home-chart]')}.join(',') === '${homePreview.map(item => item.rank).join(',')}'`)
-      await wait('推荐与榜单内容就绪', `document.querySelectorAll('.daily-tile button.daily-row').length === 6 &&
-        ${rows}.every(row => row.querySelector('img')?.naturalWidth > 0)`)
+      await wait('榜单封面就绪', `${rows}.every(row => row.querySelector('img')?.naturalWidth > 0)`)
       await evaluate('document.fonts.ready.then(() => true)')
       const inside = `${rows}.every(row => row.scrollWidth <= row.clientWidth + 1 && row.offsetHeight >= 44) &&
         ${card}.scrollWidth <= ${card}.clientWidth + 1`
-      await wait('宽窗榜单与每日推荐同高，标题不溢出', `${inside} &&
-        ${card}.offsetHeight === document.querySelector('.daily-tile').offsetHeight`)
-      if (count <= 2) {
-        assert.ok(await evaluate(`${rows}.every(row => row.querySelector('img').offsetWidth >= 110 &&
-          row.offsetTop === ${rows}[0].offsetTop)`), '短榜并排展示大封面')
-      } else {
-        assert.ok(await evaluate(`${rows}.every((row, i, list) => row.offsetHeight <= 80 &&
-          (!i || Math.abs(row.getBoundingClientRect().top - list[i - 1].getBoundingClientRect().bottom) < 1))`), '榜单行之间没有分散的空白')
-      }
+      await wait('宽窗榜单与推荐歌单并排对齐，标题不溢出', `${inside} &&
+        ${card}.offsetHeight === document.querySelector('.recommend-section-featured').offsetHeight &&
+        ${card}.getBoundingClientRect().left > document.querySelector('.recommend-section-featured').getBoundingClientRect().right`)
+      assert.ok(await evaluate(`${rows}.every((row,i,list) => row.offsetHeight <= 80 &&
+        (!i || Math.abs(row.getBoundingClientRect().top - list[i-1].getBoundingClientRect().bottom) < 18))`), '榜单不拉伸短列表')
       await capture(`home-chart-${style}-${count}`, card)
       await send('Emulation.setDeviceMetricsOverride', { width: 410, height: 800, mobile: false, deviceScaleFactor: 1 })
       await evaluate(`${card}.scrollIntoView({ block: 'center', behavior: 'instant' })`)
@@ -243,14 +508,19 @@ async function checkHomePreviews(origin) {
 
 // 验证原有中文榜单流程，沿用中文控件及真实键盘操作。
 async function checkCharts(origin) {
+  await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 640, mobile: false, deviceScaleFactor: 1 })
   await send('Page.navigate', { url: `${origin}/?style=frosted#/` })
+  await showHomeCharts()
   await wait('首页显示平台实际排名', `${rankText('[data-home-chart]')}.join(',') === '1,7,13'`)
   assert.equal(await evaluate(`${select('[data-home-chart]')}.innerText.includes('普通歌单曲目')`), false)
   const main = select('main.main')
   const homeContent = select('.home-content')
   const searchPanel = select('[data-panel="search"].active')
   const routeEffects = select('main.route-motion, main > .player-route-enter-active, main > .player-route-leave-active')
-  const homeTop = await evaluate(`(() => { const m = ${main}; m.scrollTop = 460; return m.scrollTop })()`)
+  // 等海报折叠后读取真实滚动位置，避免保存动画中尚未收敛的滚动上限。
+  await evaluate(`${main}.scrollTop = 460`)
+  await wait('海报收起后确认首页滚动位置', `${main}.classList.contains('compact') && document.querySelector('[data-banner]').offsetHeight===58`)
+  const homeTop = await evaluate(`${main}.scrollTop`)
   assert.ok(homeTop > 200, '首页有可恢复的实际滚动距离')
   const homeReads = () => paths.filter(item => /\/playlists\/|\/charts(?:\/|$)/.test(item.path)).length
   const firstReads = homeReads()
@@ -370,6 +640,7 @@ async function checkCharts(origin) {
 
   legacy = true
   await send('Page.navigate', { url: `${origin}/?style=liquid#/` })
+  await showHomeCharts()
   await wait('旧网关明确显示没有榜单', body('当前音乐服务暂未提供榜单。'))
   assert.equal(await evaluate(`${rankText('[data-home-chart]')}.length`), 0)
   assert.equal(await evaluate(`${select('[data-home-chart]')}.innerText.includes('普通歌单曲目')`), false)
@@ -437,14 +708,19 @@ try {
     await send('Page.enable')
     await send('Page.bringToFront')
     await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 840, mobile: false, deviceScaleFactor: 1 })
-    await send('Fetch.enable', { patterns: [{ urlPattern: '*/api/v1/*' }] })
+    await send('Fetch.enable', { patterns: [{ urlPattern: '*/api/v1/*' }, { urlPattern: '*/images/*slow-cover' }] })
     await send('Page.addScriptToEvaluateOnNewDocument', { source: `if (location.origin === ${JSON.stringify(origin)}) {
       const query = new URL(location.href).searchParams;
       const glassStyle = query.get('style') || 'frosted';
       const language = query.get('lang') || 'zh-CN';
-      localStorage.setItem('miraiMusic.preferences.v1', JSON.stringify({version:1, settings:{glassStyle, language, weather:false, autoUpdate:false}}));
+      const theme = query.get('theme')
+      if (theme !== 'restore') localStorage.setItem('miraiMusic.preferences.v1', JSON.stringify({
+        version: 1,
+        settings: {glassStyle, language, interfaceTheme: theme === 'default' ? undefined : 'magazine', weather: false, autoUpdate: false},
+      }));
     }` })
-    if (process.argv.includes('--home-preview-only')) await checkHomePreviews(origin)
+    if (process.argv.includes('--scene-only')) await checkSceneRadio(origin)
+    else if (process.argv.includes('--home-preview-only')) await checkHomePreviews(origin)
     else {
       if (!process.argv.includes('--language-only')) await checkCharts(origin)
       await checkFeatureLanguage(origin)

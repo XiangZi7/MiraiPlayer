@@ -40,6 +40,7 @@ if (!onPlayer) {
 console.log(`液态玻璃回归地址 ${origin}`)
 const browser = spawn(process.env.MIRAI_TEST_BROWSER || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', [
   '--headless=new', '--no-first-run', '--disable-background-networking', '--remote-debugging-pipe',
+  '--disable-features=AutofillAiWalletPrivatePasses,AutofillAmbientAutofill',
   '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost',
   '--user-data-dir=' + profile, 'about:blank',
 ], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] })
@@ -120,6 +121,36 @@ async function click(expression) {
 async function escape() {
   for (const type of ['keyDown', 'keyUp'])
     await send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+}
+
+// 同时显示天气和头像，核对窄窗的控件边界、菜单取景、锚点以及关闭后的焦点。
+async function checkTitlebarAccessories(material) {
+  const avatar = select('.account-avatar')
+  const menu = select('.account-bubble')
+  await wait('天气数值和附近地名都已就绪', `${select('.weather-pill .weather-place')}?.offsetWidth > 0`)
+  await send('Emulation.setDeviceMetricsOverride', { width: 641, height: 540, mobile: false, deviceScaleFactor: 1 })
+  await wait('窄窗保留温度并为窗口按钮留出空间', `(() => {
+    const weather = ${select('.weather-pill')}.getBoundingClientRect()
+    const controls = ${select('.titlebar-window-controls')}.getBoundingClientRect()
+    return weather.height === 32 && ${select('.weather-pill .wx-temp')}.offsetWidth > 0 &&
+      ${select('.chrome-search')}.getBoundingClientRect().right <= weather.left &&
+      weather.right <= ${select(settingsTrigger)}.getBoundingClientRect().left && Math.abs(controls.right - innerWidth) < 1
+  })()`)
+  await click(avatar)
+  await wait('账号菜单贴合头像并直接从窗口根层取景', `(() => {
+    const panel = ${menu}
+    if (!panel?.parentElement.hasAttribute('data-player') || getComputedStyle(panel).opacity !== '1') return false
+    const box = panel.getBoundingClientRect()
+    const anchor = ${avatar}.getBoundingClientRect()
+    return box.top >= anchor.bottom && Math.abs(box.right - anchor.right) < 1 &&
+      box.left >= 8 && box.bottom <= innerHeight && panel.scrollWidth <= panel.clientWidth
+  })()`)
+  const filter = await evaluate(`getComputedStyle(${menu}).backdropFilter`)
+  assert.ok(filter.includes('blur(') && filter.includes('saturate(') === (material === 'liquid'))
+  if (output) await screenshot('account-' + material)
+  await escape()
+  await wait('账号菜单关闭并归还头像焦点', `!${menu} && document.activeElement === ${avatar}`)
+  await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 740, mobile: false, deviceScaleFactor: 1 })
 }
 
 // 允许玻璃表面自身或在它后方绘制的装饰层使用原生 SVG 取景。
@@ -334,6 +365,7 @@ try {
   }` })
   await send('Page.navigate', { url: `${origin}/#/library` })
   await wait('播放器毛玻璃可见', `!!${select('.glass-win .win-bottom')}`)
+  await checkTitlebarAccessories('frosted')
   await click(select(qualityTrigger))
   await wait('毛玻璃音质菜单展开', `!!${select(qualityMenu)}`)
   assert.match(await evaluate(`getComputedStyle(${select(qualityMenu)}).backdropFilter`), /^blur\([\d.]+px\)$/)
@@ -369,6 +401,7 @@ try {
   await expectLens('.win-chrome')
   await expectLens('.win-bottom')
   await expectLens('.weather-pill')
+  await checkTitlebarAccessories('liquid')
   await click(select(qualityTrigger))
   const qualityLens = await expectLens(qualityMenu)
   assert.equal(await evaluate(`${select(qualityMenu)}.parentElement.hasAttribute('data-player')`), true)

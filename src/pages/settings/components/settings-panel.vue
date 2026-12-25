@@ -48,6 +48,10 @@ const { state, qualityPlatform, setSetting, setNowPlaying } = usePlayer()
 const { t } = useI18n()
 const { settings, npOpen } = toRefs(state)
 const appInfo = __APP_INFO__
+const themes = [
+  { value: 'classic', label: '经典', detail: '深色主区域，卡片式首页' },
+  { value: 'magazine', label: '破框杂志', detail: '封面取色，通栏杂志海报' },
+] as const
 const materials = [
   { label: '跟随窗口', value: 'match' },
   { label: '毛玻璃', value: 'frosted' },
@@ -374,6 +378,40 @@ function pickBannerCharacter(value: string): void {
     <!-- 设置分组：保留原稿控件，按左侧分类展示。 -->
     <template v-if="section === 'appearance'"
       ><section>
+        <fieldset class="theme-picker">
+          <legend class="mb-2.5 text-sm font-semibold">界面主题</legend>
+          <div class="grid grid-cols-2 gap-3">
+            <label
+              v-for="theme in themes"
+              :key="theme.value"
+              class="theme-choice"
+            >
+              <input
+                type="radio"
+                class="sr-only"
+                name="interfaceTheme"
+                :value="theme.value"
+                :checked="settings.interfaceTheme === theme.value"
+                @change="setSetting('interfaceTheme', theme.value)"
+              />
+              <span
+                class="theme-preview"
+                :class="theme.value"
+                aria-hidden="true"
+              >
+                <span class="theme-hero"></span>
+              </span>
+              <span class="theme-label">
+                <b>{{ theme.label }}</b>
+                <small>{{ theme.detail }}</small>
+              </span>
+              <i
+                class="theme-check"
+                aria-hidden="true"
+              ></i>
+            </label>
+          </div>
+        </fieldset>
         <fieldset class="material-picker">
           <legend class="mb-2.5 text-sm font-semibold">玻璃质感</legend>
           <div class="grid grid-cols-3 gap-3">
@@ -473,7 +511,7 @@ function pickBannerCharacter(value: string): void {
             <div class="set-txt min-w-[0] flex-1">
               <b>正在播放面板</b
               ><span
-                >在主窗口右侧显示封面、歌词和播放队列，也可用分隔线上的箭头收起。</span
+                >在主窗口右侧显示封面、曲目信息和播放队列，也可用分隔线上的箭头收起。</span
               >
             </div>
             <!-- 页面操作按钮：复用公共按钮的点击、禁用与加载语义。 -->
@@ -914,6 +952,152 @@ function pickBannerCharacter(value: string): void {
 </template>
 
 <style scoped>
+.theme-picker {
+  border: 0;
+  margin: 0 0 18px;
+  padding: 0 4px;
+  min-width: 0;
+  container-type: inline-size;
+}
+.theme-choice {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid #fff2;
+  border-radius: 14px;
+  background: #ffffff08;
+  cursor: pointer;
+}
+.theme-preview {
+  position: relative;
+  flex: none;
+  width: 84px;
+  height: 53px;
+  overflow: hidden;
+  border: 1px solid #fff2;
+  border-radius: 6px;
+  background: linear-gradient(90deg, #34313c 18%, #16161d 18%);
+  box-shadow: 0 2px 6px #0003;
+}
+.theme-preview::before,
+.theme-preview::after {
+  content: '';
+  position: absolute;
+}
+.theme-preview::before {
+  inset: 0 0 auto;
+  height: 6px;
+  background: #26262e;
+  border-bottom: 1px solid #ffffff15;
+}
+.theme-hero {
+  position: absolute;
+  inset: 10px 5px 20px 19px;
+  border-radius: 3px;
+  background: #082f80 url('/images/pop-hero.webp') center / cover;
+}
+.theme-preview::after {
+  inset: auto 5px 4px 19px;
+  height: 13px;
+  background: linear-gradient(
+    90deg,
+    #765641 54%,
+    transparent 54% 59%,
+    #30303c 59%
+  );
+  border-radius: 2px;
+}
+.theme-preview.magazine {
+  background: linear-gradient(145deg, #9b5836, #21172a 65%, #6c341e);
+}
+.magazine::before {
+  background: transparent;
+  border: 0;
+}
+.magazine .theme-hero::before {
+  content: '';
+  position: absolute;
+  inset: -6px 0 0;
+  background: url('/images/pop-hero-chara.webp') center / cover;
+}
+.magazine .theme-hero::after {
+  content: 'DAILY MIX';
+  position: absolute;
+  top: 5px;
+  left: 3px;
+  font: 900 7px/10px sans-serif;
+  transform: scaleX(0.72);
+  transform-origin: left;
+}
+.theme-preview.magazine::after {
+  background: linear-gradient(
+    90deg,
+    #d3382a 20%,
+    transparent 20% 24%,
+    #5ba6ee 24% 44%,
+    transparent 44% 48%,
+    #fcce43 48% 68%,
+    transparent 68% 74%,
+    #ffffff38 74%
+  );
+}
+.theme-label {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+.theme-label b {
+  font-size: 14px;
+  line-height: 20px;
+}
+.theme-label small {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #fffb;
+}
+.theme-check {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 1px solid #fff6;
+  flex: none;
+}
+.theme-choice:hover {
+  background-color: #ffffff13;
+}
+.theme-choice:has(:checked) {
+  background-color: #ffffff16;
+  border-color: #fffc;
+}
+.theme-choice:has(:checked) .theme-check {
+  background: white;
+  box-shadow: inset 0 0 0 3px #373345;
+  border-color: white;
+}
+.theme-choice:has(:focus-visible) {
+  outline: 2px solid white;
+  outline-offset: 3px;
+}
+@container (max-width: 550px) {
+  .theme-choice {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .theme-preview {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .theme-choice {
+    transition:
+      background-color 0.18s,
+      border-color 0.18s;
+  }
+}
 /* 材质对比保持取景一致，跟随窗口并排显示两种效果。 */
 .material-picker {
   min-width: 0;

@@ -1,22 +1,17 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { isTauri } from '@tauri-apps/api/core'
-import { openUrl } from '@tauri-apps/plugin-opener'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import CoverThumbnail from '@/components/player/CoverThumbnail.vue'
 import QueuePanelContent from '@/components/player/QueuePanelContent.vue'
-import PlayerOutputMenu from '@/components/player/PlayerOutputMenu.vue'
 import { useLocalAudioLocation } from '@/components/player/local-audio-location'
 import { usePlayer } from '@/composables/usePlayer'
 import { emptyTrack } from '@/constants/music'
-import { notify } from '@/services/notification'
 import {
   blurredCoverSize,
   coverThumbnail,
 } from '@/services/player/cover-thumbnail'
 
 const { state, tracks } = usePlayer()
-const source = computed(() => tracks[state.idx]?.catalog)
 const currentTrack = computed(() => tracks[state.idx])
 const cover = computed(() => currentTrack.value?.cover || emptyTrack.cover)
 // 侧栏封面的模糊光晕与窗口背景共用小图尺寸。
@@ -24,24 +19,6 @@ const coverGlow = computed(
   () => `url("${CSS.escape(coverThumbnail(cover.value, blurredCoverSize))}")`
 )
 const { location, canRelocate, relocate } = useLocalAudioLocation()
-const playbackLabel = computed(() => {
-  if (state.catalogStatus === 'loading') return '正在获取音频…'
-  if (state.catalogStatus === 'preview') return '试听'
-  if (state.catalogStatus === 'unavailable') return '当前曲目暂不可播'
-  if (state.catalogStatus === 'error') return '音频加载失败'
-  return ''
-})
-
-// Windows 客户端通过系统浏览器打开曲目原站，浏览器预览使用普通链接。
-async function openSource(event: MouseEvent): Promise<void> {
-  if (!isTauri() || !source.value) return
-  event.preventDefault()
-  try {
-    await openUrl(source.value.sourceUrl)
-  } catch {
-    notify('无法打开原平台，请重试。', 'error')
-  }
-}
 </script>
 
 <template>
@@ -92,29 +69,13 @@ async function openSource(event: MouseEvent): Promise<void> {
           /></svg
       ></BaseButton>
     </div>
-    <div class="subrow mt-[12px] flex gap-[7px]">
-      <BaseButton data-lyricbtn>歌词</BaseButton
-      ><PlayerOutputMenu variant="compact" />
-    </div>
-    <!-- 在线曲目状态及原平台入口。 -->
-    <div
-      v-if="source"
-      class="mt-[10px] flex flex-wrap gap-[8px] text-[12px]"
+    <!-- 在线试听保留范围提示，加载与错误反馈由播放按钮和通知处理。 -->
+    <span
+      v-if="currentTrack?.catalog && state.catalogStatus === 'preview'"
+      class="mt-2.5 block text-xs"
+      role="status"
+      >试听</span
     >
-      <span
-        v-if="playbackLabel"
-        role="status"
-        >{{ playbackLabel }}</span
-      >
-      <a
-        :href="source.sourceUrl"
-        target="_blank"
-        rel="noreferrer"
-        class="underline"
-        @click="openSource"
-        >打开原平台</a
-      >
-    </div>
     <div
       v-if="canRelocate(currentTrack)"
       class="mt-[10px] flex flex-wrap items-center gap-2 text-xs"
@@ -129,10 +90,6 @@ async function openSource(event: MouseEvent): Promise<void> {
       >
     </div>
     <div
-      class="lyricbox mt-[12px] hidden p-[13px_14px] text-[13px] leading-[1.95] font-semibold"
-      data-lyric
-    ></div>
-    <div
       class="secttl q-secttl m-[18px_2px_8px] flex items-center gap-[8px] text-[11px] font-extrabold tracking-[.11em] opacity-[.6]"
     >
       <span>接下来播放 · QUEUE</span
@@ -146,11 +103,3 @@ async function openSource(event: MouseEvent): Promise<void> {
     <QueuePanelContent />
   </aside>
 </template>
-
-<style scoped>
-/* 侧栏与队列共用滚动容器，长歌词让浏览器跳过屏外文本并记住实测行高。 */
-.long-lyrics :deep(.dim) {
-  content-visibility: auto;
-  contain-intrinsic-block-size: auto 1lh;
-}
-</style>

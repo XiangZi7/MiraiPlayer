@@ -72,11 +72,11 @@ onUnmounted(() => {
     <BaseButton
       v-for="control in windowControls"
       :key="control.action"
-      class="grid h-full w-11.5 shrink-0 place-items-center rounded-none border-0 bg-transparent text-white/70 transition-colors hover:text-white focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-white/70"
+      class="relative isolate grid h-full w-11.5 shrink-0 place-items-center rounded-none border-0 bg-transparent text-white/70 before:pointer-events-none before:absolute before:inset-0 before:-z-10 hover:text-white focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-white/70"
       :class="
         control.action === 'close'
-          ? 'hover:bg-[#c42b1c] active:bg-[#a82318]'
-          : 'hover:bg-white/10 active:bg-white/15'
+          ? 'hover:before:bg-[#c42b1c] active:before:bg-[#a82318]'
+          : 'hover:before:bg-white/10 active:before:bg-white/15'
       "
       :aria-label="control.label"
       :title="control.title"
@@ -144,3 +144,19 @@ onUnmounted(() => {
     </BaseButton>
   </div>
 </template>
+
+<style scoped>
+/* 色块单独过渡，按钮始终覆盖原生窗口边缘。 */
+@media (prefers-reduced-motion: no-preference) {
+  button,
+  button::before {
+    transition:
+      color 150ms ease,
+      background-color 150ms ease;
+  }
+  .calm button,
+  .calm button::before {
+    transition: none;
+  }
+}
+</style>
