@@ -1,6 +1,6 @@
 [package]
 name = "miraiplayer"
-version = "0.1.29"
+version = "0.1.30"
 description = "MiraiPlayer desktop music player with synchronized lyrics and floating desktop controls"
 authors = ["XiangZi"]
 repository = "https://github.com/XiangZi7/MiraiPlayer"
