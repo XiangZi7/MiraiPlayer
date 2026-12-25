@@ -1689,7 +1689,9 @@ async function checkNeteasePlayback() {
     await page.click(dailyPreview)
     await page.wait('点播失败不误报公开资源缺失', `document.body.innerText.includes('暂未获取到这首歌的播放地址') &&
       !document.body.innerText.includes('平台未找到该公开资源')`)
-    await page.click(`[...document.querySelectorAll('.daily-row')].find(row => row.textContent.includes('Lovely Space'))`)
+    // 首次点播会展开右侧队列，用键盘激活下一首，避免侧栏动画期间鼠标落点偏移。
+    await page.evaluate(`[...document.querySelectorAll('.daily-row')].find(row => row.textContent.includes('Lovely Space')).focus()`)
+    await page.key('Enter')
     await page.wait('时长未核实的音源仍能播放', `${select('audio[src]')}?.currentTime > 0`)
     assert.deepEqual(requests.slice(start).filter(r => r.last === 'playback').map(r => [r.first, r.hasAuthorization]),
       [['984401', true], ['984402', true]])

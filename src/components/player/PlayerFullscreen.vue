@@ -1693,6 +1693,19 @@ const dust = [
 }
 
 /* 原版时尚沿用跨封面曲名和玻璃倒影，背景网点避开左侧封面。 */
+@media (min-width: 641px) {
+  /* 跨入封面的白字增加近处阴影，浅色封面上也能读清歌手和曲名。 */
+  .fs[data-lyric-theme='magazine'] .fs-titleblock h4 {
+    text-shadow:
+      0 2px 5px rgb(0 0 0 / 52%),
+      0 6px 30px rgb(0 0 0 / 45%);
+  }
+  .fs[data-lyric-theme='magazine'] .fs-titleblock :is(p, .track-subtitle) {
+    text-shadow:
+      0 1px 3px #000,
+      0 1px 7px #000;
+  }
+}
 .fs-halftone {
   position: absolute;
   inset: 0;
