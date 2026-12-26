@@ -351,9 +351,20 @@ async function checkBackdrop(samples, reduced) {
     window.selectCover(0)
   })()`)
   const layers = "Array.from(document.querySelectorAll('.cover-backdrop'))"
+  const bar = select('.win-bottom')
+  const tint = `getComputedStyle(${bar}).backgroundColor`
+  const fading = `${bar}.getAnimations().some(a => a.transitionProperty === 'background-color')`
+  // 取色和背景解码各自异步完成，核对最后实际呈现的曲目，避免慢图回写旧颜色。
+  const tinted = index => `import('/src/services/player/artwork-color.ts').then(async ({ artworkColor }) => {
+    const rgb = await artworkColor(${JSON.stringify(covers[index])}, document)
+    return rgb && ${bar}.style.getPropertyValue('--bar-artwork') === 'rgb(' + rgb.join(' ') + ')'
+  })`
   // 以呈现出来的最后一层为准，旧层必须在动画结束后回收。
   const visible = index => `${layers}.at(-1).querySelector('[data-bg]').style.backgroundImage.includes('${covers[index]}')`
   await wait('初始封面就绪', `${visible(0)} && ${layers}.length === 1`)
+  await wait('底栏取得首张封面主色', tinted(0))
+  await wait('首张底栏颜色稳定', `!${fading}`)
+  const initialTint = await evaluate(tint)
   await evaluate('window.selectCover(4)')
   await wait('慢封面开始请求', "Array.from(document.images).some(img=>img.src.includes('slow-cover')) || document.querySelector('.win-bottom').innerText.includes('慢封面')")
   assert.ok(await evaluate(`${visible(0)} && ${layers}.length === 1`), '等待解码时保留旧背景')
@@ -361,17 +372,23 @@ async function checkBackdrop(samples, reduced) {
   await wait('切歌显示新封面', visible(1))
   if (reduced) {
     assert.ok(await evaluate(`${layers}.length === 1 && !document.querySelector('.cover-fade')`))
+    await wait('减少动态效果时底栏直接换色', tinted(1))
+    assert.equal(await evaluate(fading), false)
   } else {
     await wait('淡入中旧底图仍不透明', `${layers}.length === 2 &&
       Number(getComputedStyle(${layers}[0]).opacity) === 1 &&
       Number(getComputedStyle(${layers}[1]).opacity) > 0 &&
       Number(getComputedStyle(${layers}[1]).opacity) < 1`)
+    await wait('底栏颜色随封面平滑过渡', fading)
   }
   await evaluate('window.selectCover(2)')
   await wait('第二次切歌显示新封面', visible(2))
   await evaluate('window.selectCover(3)')
   await delay(800)
   await wait('连续切歌只留下最后一张封面', `${visible(3)} && ${layers}.length === 1`)
+  await wait('底栏最终使用最后一张封面的主色', tinted(3))
+  await wait('底栏换色结束', `!${fading}`)
+  assert.notEqual(await evaluate(tint), initialTint, '底栏的实际背景色应随封面变化')
 }
 
 // node scripts/charts.browser.mjs --scene-only：模拟公开歌单和不可播放响应，永不连接真实音频。

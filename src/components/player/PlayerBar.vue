@@ -6,16 +6,18 @@ import PlayerPlayButton from '@/components/player/PlayerPlayButton.vue'
 import PlayerTrackMetadata from '@/components/player/PlayerTrackMetadata.vue'
 import CoverThumbnail from '@/components/player/CoverThumbnail.vue'
 import BaseChoiceMenu from '@/components/ui/BaseChoiceMenu.vue'
-import { computed, toRefs } from 'vue'
+import { computed, reactive, toRefs, watch } from 'vue'
 import { usePlayer } from '@/composables/usePlayer'
 import { platformAccountPlatforms } from '@/composables/useCatalogCapabilities'
 import {
+  defaultCover,
   emptyTrack,
   isLinkedMusicPlatform,
   playbackQualityKeys,
   playbackQualityLabel,
   playbackQualityOptions,
 } from '@/constants/music'
+import { artworkColor } from '@/services/player/artwork-color'
 import { platformNames } from '@/services/player/catalog'
 import {
   tuneWeaveAccounts,
@@ -28,6 +30,28 @@ const emit = defineEmits<{ 'track-comments': [event: MouseEvent] }>()
 const { state, tracks, qualityPlatform, setSetting, controller } = usePlayer()
 const { settings, stage } = toRefs(state)
 const current = computed(() => tracks[state.idx])
+const backdrop = reactive({
+  /** 当前封面的主色，取不到时让底栏直接透出窗口背景。 */
+  tint: '',
+})
+
+// 与频谱共用封面取色缓存，等待新颜色时保留旧色，忽略快速切歌后迟到的结果。
+watch(
+  () => current.value?.cover,
+  async (cover, _, onCleanup) => {
+    if (!cover || cover === defaultCover) {
+      backdrop.tint = ''
+      return
+    }
+    let active = true
+    onCleanup(() => {
+      active = false
+    })
+    const rgb = await artworkColor(cover, document)
+    if (active) backdrop.tint = rgb ? `rgb(${rgb.join(' ')})` : ''
+  },
+  { immediate: true }
+)
 
 // 已选曲目以其音源为准，未选曲目时使用当前账号对应的平台。
 const sourcePlatform = computed(() => {
@@ -225,6 +249,7 @@ function selectPlaybackQuality(value: string): void {
   <div
     class="win-bottom relative z-4 grid h-(--player-bar-height) flex-none grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3.5 px-[23px] max-[1150px]:gap-2 max-[1150px]:px-4"
     :class="{ 'bar-calm': !settings.motion }"
+    :style="{ '--bar-artwork': backdrop.tint || undefined }"
   >
     <div class="mini flex min-w-0 items-center gap-[13px] max-[1150px]:gap-2.5">
       <BaseButton

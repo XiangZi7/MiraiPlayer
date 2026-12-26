@@ -3,13 +3,28 @@
   --player-bar-height: 80px;
 }
 
+/* 底色叠在窗口的模糊封面上，两种材质只用中性明暗层调节通透度。 */
+.win-bottom {
+  --bar-tint: var(--bar-artwork, transparent);
+  background-color: color-mix(in srgb, var(--bar-tint) 54%, transparent);
+}
+
+/* 白色和霓虹封面限制亮度、彩度，给歌手名与时间读数留出对比度。 */
+@supports (color: oklch(from red l c h)) {
+  .win-bottom {
+    --bar-tint: oklch(
+      from var(--bar-artwork, transparent) min(l, 0.56) min(c, 0.17) h
+    );
+  }
+}
+
 .glass-win .win-bottom {
-  background: linear-gradient(
-    95deg,
-    #181d33ed,
-    #191928e8 39%,
-    #141729e8 67%,
-    #171b2bed
+  background-image: linear-gradient(
+    100deg,
+    #101019ad,
+    #12121bd1 44%,
+    #101019bd 78%,
+    #11111bbc
   );
   backdrop-filter: blur(26px) saturate(1.08);
   box-shadow:
@@ -18,23 +33,22 @@
 }
 
 .liquid-win .win-bottom {
-  background:
+  background-image:
     linear-gradient(
       169deg,
-      #eefaff1a,
+      #ffffff14,
       transparent 35%,
-      #080d220d 74%,
-      #ffe6ff09
+      #09091312 74%,
+      #ffffff08
     ),
-    radial-gradient(ellipse 31% 205% at 6% -10%, #5874ec4d, transparent),
     linear-gradient(
       104deg,
-      #171f41cc 3%,
-      #20203cb8 24%,
-      #482447ac 46%,
-      #131d39bd 65%,
-      #103957ab 80%,
-      #29213cca
+      #0d0d188c 3%,
+      #10101ba6 24%,
+      #11111b8a 46%,
+      #10101bae 65%,
+      #0c0c198f 80%,
+      #10101a9c
     );
   backdrop-filter: blur(23px) saturate(1.38);
   box-shadow:
@@ -50,7 +64,7 @@
 .win-bottom .mini-cover {
   box-shadow:
     0 4px 10px #0004,
-    0 3px 18px color-mix(in srgb, var(--glow, #456dfa) 40%, transparent);
+    0 3px 18px color-mix(in srgb, var(--bar-tint) 24%, transparent);
 }
 
 /* 保留原频谱数据和封面取色，深色频带在两种暗底上都留有对比度。 */
@@ -63,9 +77,9 @@
   @apply truncate text-[15px] leading-[22px] font-semibold tracking-[.02em];
 }
 
-.mini-txt .metadata-credits {
+.win-bottom .mini-txt .metadata-credits {
   @apply mt-[3px] overflow-hidden text-xs leading-[17px] font-medium;
-  color: #e6eeffb8;
+  color: rgb(255 255 255 / 76%);
 }
 
 .mini-txt .bars {
@@ -253,7 +267,15 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .win-bottom:not(.bar-calm) :is(.mini-cover, .ctl, .heart, .playbtn) {
+  .win-bottom:not(.bar-calm) {
+    --bar-tint-fade: 640ms cubic-bezier(0.32, 0, 0.18, 1);
+  }
+  .win-bottom:not(.bar-calm) .mini-cover {
+    transition:
+      transform 150ms ease,
+      box-shadow var(--bar-tint-fade);
+  }
+  .win-bottom:not(.bar-calm) :is(.ctl, .heart, .playbtn) {
     transition:
       transform 150ms ease,
       background-color 150ms ease,
