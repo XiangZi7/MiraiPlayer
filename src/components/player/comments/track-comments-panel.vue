@@ -90,7 +90,7 @@ const label = computed(() => (playlist.value ? '歌单评论' : '歌曲评论'))
 
 <style scoped>
 .track-comments {
-  --track-comments-bottom: 82px;
+  --track-comments-bottom: calc(var(--player-bar-height) + 16px);
   --track-comments-side: 14px;
   --track-comments-top: 58px;
   right: var(--track-comments-side);

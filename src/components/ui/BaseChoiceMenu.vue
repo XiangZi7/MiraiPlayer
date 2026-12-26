@@ -94,8 +94,10 @@ function alignMenu(): void {
   panel.style.minWidth = `${Math.min(Math.max(140, button.width), maxWidth)}px`
   const width = panel.offsetWidth
   const height = panel.scrollHeight + panel.offsetHeight - panel.clientHeight
-  const top = button.top - originY
-  const bottom = button.bottom - originY
+  // 底栏的音质和设备菜单避开整条进度热区，横向仍与各自的按钮对齐。
+  const bar = anchor.closest('.win-bottom')?.getBoundingClientRect()
+  const top = (bar ? bar.top - inset : button.top) - originY
+  const bottom = (bar?.bottom ?? button.bottom) - originY
   const topLimit = Math.max(0, clip.top - originY) + inset
   const bottomLimit =
     Math.min(frame.clientHeight, clip.bottom - originY) - inset

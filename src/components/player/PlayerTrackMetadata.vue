@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import CoverThumbnail from '@/components/player/CoverThumbnail.vue'
+import TrackPlaybackBars from '@/components/player/TrackPlaybackBars.vue'
 import { usePlayer } from '@/composables/usePlayer'
 import { emptyTrack, isLinkedMusicPlatform } from '@/constants/music'
 import { collectionRoute, trackArtistNames } from '@/services/player/library'
@@ -106,7 +107,7 @@ function openDetail(
   >
     <b v-if="!current">{{ emptyTrack.title }}</b>
     <template v-else>
-      <b>
+      <b :class="{ 'flex items-center gap-2': !fullscreen }">
         <BaseButton
           class="metadata-link block"
           :aria-label="'搜索歌曲：' + current.title"
@@ -115,6 +116,16 @@ function openDetail(
         >
           {{ current.title }}
         </BaseButton>
+        <Transition
+          v-if="!fullscreen"
+          name="track-signal"
+          :css="state.settings.motion"
+        >
+          <TrackPlaybackBars
+            v-if="state.playing && state.settings.bottomSpectrum"
+            active
+          />
+        </Transition>
       </b>
       <div
         class="metadata-credits flex min-w-0 items-baseline gap-1 text-[12px]"

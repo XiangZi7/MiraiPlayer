@@ -221,100 +221,103 @@ function selectPlaybackQuality(value: string): void {
 </script>
 
 <template>
-  <!-- 原稿迁移区：结构、类名、图标、文案与交互钩子直接保留。 -->
+  <!-- 两侧等宽，中间控制组始终以窗口中心对齐。 -->
   <div
-    class="win-bottom relative z-[4] grid h-[72px] flex-none grid-cols-[minmax(200px,1fr)_auto_minmax(295px,1fr)] items-center gap-[14px] p-[10px_18px_8px]"
+    class="win-bottom relative z-4 grid h-(--player-bar-height) flex-none grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3.5 px-[23px] max-[1150px]:gap-2 max-[1150px]:px-4"
+    :class="{ 'bar-calm': !settings.motion }"
   >
-    <div class="mini flex min-w-[0] items-center gap-[11px]">
+    <div class="mini flex min-w-0 items-center gap-[13px] max-[1150px]:gap-2.5">
       <BaseButton
-        class="mini-cover h-[48px] w-[48px] flex-none overflow-hidden rounded-[11px] border-none bg-none p-0"
+        class="mini-cover size-13 flex-none overflow-hidden rounded-xl max-[1000px]:size-12"
         data-stage-toggle
         :aria-busy="state.stageLoading || undefined"
         aria-label="打开全屏播放页"
         title="打开全屏播放"
-        ><CoverThumbnail
+      >
+        <CoverThumbnail
+          class="size-full object-cover"
           :src="current?.cover || emptyTrack.cover"
-          :size="48"
+          :size="52"
           loading="lazy"
           data-cover
           alt="专辑封面"
-      /></BaseButton>
-      <!-- 底栏曲目信息以独立入口呈现，封面和红心各自保留原有操作。 -->
+        />
+      </BaseButton>
       <PlayerTrackMetadata />
-      <BaseButton
-        class="heart grid h-[36px] w-[36px] flex-none place-items-center rounded-full border-none bg-transparent text-inherit"
-        data-like
-        aria-label="收藏"
-        ><svg
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-        >
-          <path
-            d="M12 20.7C6.4 17 3 13.6 3 9.9 3 7.2 5 5 7.6 5c1.7 0 3.4 1 4.4 2.6C13 6 14.7 5 16.4 5 19 5 21 7.2 21 9.9c0 3.7-3.4 7.1-9 10.8z"
-          /></svg
-      ></BaseButton>
-    </div>
-    <div class="center-ctl flex min-w-[0] flex-col gap-[2px] self-center">
-      <div class="controls flex items-center justify-center gap-[8px]">
+      <div class="flex shrink-0 items-center gap-0.5">
         <BaseButton
-          class="ctl small grid h-[36px] w-[36px] flex-none place-items-center rounded-full border-none bg-transparent text-inherit"
-          data-shuffle
-          aria-label="随机播放"
-          ><svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5" /></svg
-        ></BaseButton>
-        <BaseButton
-          class="ctl grid h-[36px] w-[36px] flex-none place-items-center rounded-full border-none bg-transparent text-inherit"
-          data-prev
-          aria-label="上一首"
-          ><svg
-            viewBox="0 0 24 24"
-            fill="currentColor"
-          >
-            <path d="M7 5h2.5v14H7zM19 5v14L9.5 12z" /></svg
-        ></BaseButton>
-        <PlayerPlayButton
-          class="playbtn relative grid h-[48px] w-[48px] flex-none place-items-center rounded-full border-none"
+          class="heart"
+          icon="heart"
+          data-like
+          aria-label="收藏"
         />
         <BaseButton
-          class="ctl grid h-[36px] w-[36px] flex-none place-items-center rounded-full border-none bg-transparent text-inherit"
-          data-next
-          aria-label="下一首"
-          ><svg
-            viewBox="0 0 24 24"
-            fill="currentColor"
-          >
-            <path d="M14.5 5H17v14h-2.5zM5 5v14l9.5-7z" /></svg
-        ></BaseButton>
-        <BaseButton
-          class="ctl small grid h-[36px] w-[36px] flex-none place-items-center rounded-full border-none bg-transparent text-inherit"
-          data-repeat
-          aria-label="循环播放"
-          ><svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <path d="M17 1l4 4-4 4" />
-            <path d="M3 11V9a4 4 0 014-4h14M7 23l-4-4 4-4" />
-            <path d="M21 13v2a4 4 0 01-4 4H3" /></svg
-        ></BaseButton>
+          v-if="trackCommentsAvailable"
+          class="ctl"
+          icon="message-circle-more"
+          data-track-comments-trigger
+          aria-label="歌曲评论"
+          aria-haspopup="dialog"
+          aria-controls="track-comments-panel"
+          :aria-expanded="trackCommentsOpen"
+          title="歌曲评论"
+          @click.stop="emit('track-comments', $event)"
+        />
       </div>
     </div>
-    <div class="right-ctl flex flex-wrap items-center justify-end gap-[6px]">
+    <div class="center-ctl">
+      <div
+        class="controls flex items-center justify-center gap-2.5 max-[1150px]:gap-1.5 max-[1000px]:gap-1"
+      >
+        <BaseButton
+          class="ctl small"
+          icon="shuffle"
+          data-shuffle
+          aria-label="随机播放"
+        />
+        <BaseButton
+          class="ctl"
+          icon="skip-back"
+          data-prev
+          aria-label="上一首"
+          title="上一首"
+        />
+        <PlayerPlayButton
+          class="playbtn relative grid size-[46px] flex-none place-items-center rounded-full"
+        />
+        <BaseButton
+          class="ctl"
+          icon="skip-forward"
+          data-next
+          aria-label="下一首"
+          title="下一首"
+        />
+        <BaseButton
+          class="ctl small"
+          icon="repeat"
+          data-repeat
+          aria-label="循环播放"
+        />
+      </div>
+    </div>
+    <div
+      class="right-ctl flex min-w-0 items-center justify-end gap-1.5 max-[1150px]:gap-[3px]"
+    >
+      <!-- 读数由媒体时钟直接更新，收窄时仍可在进度条上查看时间。 -->
+      <div
+        class="bar-clock mr-3.5 flex shrink-0 items-center gap-1.5 text-xs font-semibold tracking-[.04em] whitespace-nowrap text-white/90 tabular-nums max-[1150px]:mr-2 max-[1150px]:gap-1 max-[1150px]:text-[11px] max-[1000px]:hidden"
+      >
+        <span data-cur>00:00</span>
+        <span class="text-white/40">/</span>
+        <span
+          class="text-white/65"
+          data-dur
+          >00:00</span
+        >
+      </div>
       <BaseChoiceMenu
+        class="bar-quality"
+        trigger-icon="audio-lines"
         :label="qualityLabel"
         :hint="qualityHint"
         :value="qualitySelection"
@@ -326,56 +329,19 @@ function selectPlaybackQuality(value: string): void {
         above
         @select="selectPlaybackQuality"
       />
-      <BaseButton
-        v-if="trackCommentsAvailable"
-        class="ctl small grid size-9 flex-none cursor-pointer place-items-center rounded-full border-none bg-transparent text-inherit hover:bg-white/10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white/75 aria-expanded:bg-white/10"
-        :class="{
-          on: trackCommentsOpen,
-          'transition-colors duration-150 motion-reduce:transition-none':
-            settings.motion,
-        }"
-        data-track-comments-trigger
-        aria-label="歌曲评论"
-        aria-haspopup="dialog"
-        aria-controls="track-comments-panel"
-        :aria-expanded="trackCommentsOpen"
-        title="歌曲评论"
-        @click.stop="emit('track-comments', $event)"
-      >
-        <svg
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.8"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-        >
-          <path
-            d="M20 11.5c0 4-3.6 7.3-8 7.3-1.1 0-2.1-.2-3-.5L4 20l1.4-4.1A6.9 6.9 0 0 1 4 11.5c0-4 3.6-7.3 8-7.3s8 3.3 8 7.3ZM8.5 10h7m-7 3.2h4.5"
-          />
-        </svg>
-      </BaseButton>
-      <!-- 底栏队列：从当前按钮上方弹出，不改变全屏或页面状态。 -->
       <PlayerQueueMenu />
+      <span
+        class="mx-[5px] h-4 shrink-0 border-l border-white/20 max-[1150px]:mx-0.5 max-[826px]:hidden"
+        aria-hidden="true"
+      />
       <PlayerOutputMenu above />
+      <!-- 音量图标和滑杆由播放控制器同步，气泡与滑杆共用定位父级。 -->
       <BaseButton
-        class="ctl small grid h-[36px] w-[36px] flex-none place-items-center rounded-full border-none bg-transparent text-inherit"
+        class="ctl"
         data-volbtn
         aria-label="音量 70% — 点击静音"
         title="音量 70% — 点击静音"
-        ><svg
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        >
-          <path d="M11 5L6 9H3v6h3l5 4z" />
-          <path d="M15.5 8.5a5 5 0 010 7" />
-          <path d="M18.6 5.4a9.5 9.5 0 010 13.2" /></svg
-      ></BaseButton>
+      />
       <input
         type="range"
         class="vol"
@@ -386,35 +352,28 @@ function selectPlaybackQuality(value: string): void {
         style="--p: 70%"
       />
       <span
-        class="vol-tip pointer-events-none absolute z-[7] rounded-[8px] p-[5px_8px] font-mono text-[10.5px] leading-[1] font-bold tracking-[.02em] whitespace-nowrap text-white opacity-[0]"
+        class="vol-tip pointer-events-none absolute z-7 rounded-lg px-2 py-[5px] font-mono text-[10.5px] leading-none font-bold tracking-[.02em] whitespace-nowrap text-white opacity-0"
         data-vol-tip
         aria-hidden="true"
         >70%</span
       >
     </div>
     <div
-      class="prow edge-prow top-[0] right-[18px] left-[18px] z-[6] flex h-[15px] items-center gap-[10px] p-0 font-mono text-[9.5px]"
+      class="prow edge-prow absolute inset-x-0 top-0 z-9 flex h-[22px] -translate-y-1/2 items-center"
     >
-      <span
-        class="cur"
-        data-cur
-        >0:00</span
-      ><input
+      <input
         type="range"
         data-seek
         min="0"
         max="1000"
         value="0"
         aria-label="播放进度"
-      /><span
-        class="dur"
-        data-dur
-        >0:00</span
-      ><span
-        class="seek-tip pointer-events-none absolute bottom-[19px] left-[50%] rounded-[8px] p-[6px_9px] font-mono text-[10.5px] leading-[1] font-bold tracking-[.02em] whitespace-nowrap text-white opacity-[0]"
+      />
+      <span
+        class="seek-tip pointer-events-none absolute bottom-[19px] left-1/2 rounded-lg px-[9px] py-1.5 font-mono text-[10.5px] leading-none font-bold tracking-[.02em] whitespace-nowrap text-white opacity-0"
         data-seek-tip
         aria-hidden="true"
-        >0:00 / 0:00</span
+        >00:00 / 00:00</span
       >
     </div>
     <canvas

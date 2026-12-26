@@ -13,6 +13,8 @@ import { useEventListener } from '@vueuse/core'
 import { isQueueNavigationKey } from '@/components/player/QueueList.vue'
 import QueuePanelContent from '@/components/player/QueuePanelContent.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import { Icon } from '@iconify/vue/offline'
+import { uiIcons } from '@/components/ui/icon-data'
 import { usePlayer } from '@/composables/usePlayer'
 
 const player = usePlayer()
@@ -137,23 +139,7 @@ onBeforeUnmount(() => close())
       title="播放队列"
       @click.stop="toggle"
     >
-      <svg
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        stroke-linecap="round"
-        aria-hidden="true"
-      >
-        <path d="M4 7h13M4 12h13M4 17h9" />
-        <circle
-          cx="20"
-          cy="17"
-          r="2.2"
-          fill="currentColor"
-          stroke="none"
-        />
-      </svg>
+      <Icon :icon="uiIcons['list-music']" aria-hidden="true" />
     </button>
     <Teleport
       defer
@@ -170,7 +156,7 @@ onBeforeUnmount(() => close())
           role="dialog"
           aria-label="播放队列"
           tabindex="-1"
-          class="main-queue player-popover absolute right-[14px] bottom-[88px] z-[12] flex max-h-[calc(100%-176px)] w-[352px] max-w-[calc(100%-28px)] flex-col rounded-[18px] p-[12px] text-left text-white outline-none"
+          class="main-queue player-popover absolute right-[14px] bottom-[calc(var(--player-bar-height)+16px)] z-[12] flex max-h-[calc(100%-var(--player-bar-height)-96px)] w-[352px] max-w-[calc(100%-28px)] flex-col rounded-[18px] p-[12px] text-left text-white outline-none"
           :class="{ 'queue-calm': !settings.motion }"
           @keydown="keydown"
         >

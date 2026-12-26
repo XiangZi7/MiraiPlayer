@@ -1,6 +1,7 @@
 @import 'tailwindcss' source(none);
 @import './theme.css';
 @import './player-effects.css';
+@import './player-bar.css';
 @source '../';
 
 /* 首次打开舞台的等待状态位于当前入口内，减少动效时沿用静态标记。 */

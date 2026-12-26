@@ -1233,70 +1233,7 @@ h1 .thin {
   @apply font-mono text-[11px] opacity-[.6];
 }
 
-/* bottom player bar */
-
-.edge-prow {
-  position: absolute !important;
-}
-
-.edge-prow .cur,
-.edge-prow .dur {
-  @apply w-[30px] flex-none leading-[1];
-  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
-}
-
-.edge-prow .dur {
-  @apply text-right opacity-[.65];
-}
-
-.edge-prow input[type='range'] {
-  @apply h-[15px];
-}
-
-.win-bottom .playbtn {
-  @apply h-[40px] w-[40px];
-}
-
-.win-bottom .playbtn svg {
-  @apply h-[17px] w-[17px];
-}
-
-.win-bottom .controls .ctl {
-  @apply h-[32px] w-[32px];
-}
-
-.win-bottom .controls .ctl svg {
-  @apply h-[17px] w-[17px];
-}
-
-.win-bottom .controls .ctl.small {
-  @apply h-[28px] w-[28px];
-}
-
-.win-bottom .controls .ctl.small svg {
-  @apply h-[15px] w-[15px];
-}
-
-.win-bottom .controls {
-  @apply gap-[6px];
-}
-
-.liquid-win .edge-prow {
-  @apply right-[22px] left-[22px];
-}
-
-.mini img {
-  @apply h-[48px] w-[48px] flex-none rounded-[11px] object-cover;
-}
-
-.mini b {
-  @apply block overflow-hidden text-[13.5px] text-ellipsis whitespace-nowrap;
-}
-
-.mini span {
-  @apply text-[12px] opacity-[.6];
-}
-
+/* 主播放器和全屏共用的播放状态。 */
 .ctl svg {
   @apply h-[19px] w-[19px];
 }
@@ -1326,14 +1263,6 @@ h1 .thin {
 
 .playbtn svg {
   @apply h-[20px] w-[20px];
-}
-
-.prow .cur,
-.prow .dur {
-  @apply w-[32px] flex-none;
-}
-.prow .dur {
-  @apply text-right opacity-[.6];
 }
 
 input[type='range'] {
@@ -1373,35 +1302,16 @@ input[type='range']::-moz-range-thumb {
   background: var(--fillc, #fff);
 }
 
-.right-ctl {
-  row-gap: 3px;
-}
-
-.right-ctl .vol {
-  @apply w-[84px] flex-none;
-}
-
-.right-ctl .kbd {
-  @apply rounded-[6px] p-[4px_6px] font-mono text-[10px] whitespace-nowrap opacity-[.65];
-  border: 1px solid rgba(255, 255, 255, 0.25);
-}
-
-/* progress : thickens + thumb appears on hover (fullscreen dock + main bar, same language) */
-.win-bottom .prow input[type='range']::-webkit-slider-runnable-track,
+/* 全屏进度条保留原有的悬停加粗与滑块淡入。 */
 .fs-dock-top input[type='range']::-webkit-slider-runnable-track {
   transition: height 0.18s ease;
 }
 
-.win-bottom .prow:hover input[type='range']::-webkit-slider-runnable-track,
-.win-bottom
-  .prow:focus-within
-  input[type='range']::-webkit-slider-runnable-track,
 .fs-dock-top:hover input[type='range']::-webkit-slider-runnable-track,
 .fs-dock-top:focus-within input[type='range']::-webkit-slider-runnable-track {
   @apply h-[8px];
 }
 
-.win-bottom .prow input[type='range']::-webkit-slider-thumb,
 .fs-dock-top input[type='range']::-webkit-slider-thumb {
   @apply opacity-[0];
   transition:
@@ -1409,40 +1319,28 @@ input[type='range']::-moz-range-thumb {
     margin-top 0.18s ease;
 }
 
-.win-bottom .prow:hover input[type='range']::-webkit-slider-thumb,
-.win-bottom .prow:focus-within input[type='range']::-webkit-slider-thumb,
 .fs-dock-top:hover input[type='range']::-webkit-slider-thumb,
 .fs-dock-top:focus-within input[type='range']::-webkit-slider-thumb {
   @apply mt-[-3px] opacity-[1];
 }
 
-.win-bottom .prow input[type='range']::-moz-range-track,
 .fs-dock-top input[type='range']::-moz-range-track {
   transition: height 0.18s ease;
 }
 
-.win-bottom .prow:hover input[type='range']::-moz-range-track,
-.win-bottom .prow:focus-within input[type='range']::-moz-range-track,
 .fs-dock-top:hover input[type='range']::-moz-range-track,
 .fs-dock-top:focus-within input[type='range']::-moz-range-track {
   @apply h-[8px];
 }
 
-.win-bottom .prow input[type='range']::-moz-range-thumb,
 .fs-dock-top input[type='range']::-moz-range-thumb {
   @apply opacity-[0];
   transition: opacity 0.18s ease;
 }
 
-.win-bottom .prow:hover input[type='range']::-moz-range-thumb,
-.win-bottom .prow:focus-within input[type='range']::-moz-range-thumb,
 .fs-dock-top:hover input[type='range']::-moz-range-thumb,
 .fs-dock-top:focus-within input[type='range']::-moz-range-thumb {
   @apply opacity-[1];
-}
-
-.win-bottom .heart {
-  @apply h-[34px] w-[34px];
 }
 
 /* ---------- A : FROSTED ---------- */
@@ -1520,15 +1418,6 @@ input[type='range']::-moz-range-thumb {
 .glass-win .main-chips button.on {
   @apply bg-white;
   color: #14141c;
-}
-
-.glass-win .win-bottom {
-  background: rgba(22, 22, 31, 0.58);
-  backdrop-filter: blur(20px);
-  border-top: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow:
-    0 -12px 30px rgba(0, 0, 0, 0.3),
-    inset 0 1px 0 rgba(255, 255, 255, 0.1);
 }
 
 .glass-win .playbtn {
@@ -1713,44 +1602,6 @@ input[type='range']::-moz-range-thumb {
   @apply rounded-[24px];
 }
 
-.liquid-win .win-bottom {
-  @apply m-[0_12px_12px] overflow-visible rounded-[24px];
-  background: linear-gradient(
-    165deg,
-    rgba(255, 255, 255, 0.16),
-    rgba(255, 255, 255, 0.045) 55%,
-    rgba(14, 20, 22, 0.16)
-  );
-  backdrop-filter: blur(24px) saturate(1.12) brightness(1.03);
-  border: 1px solid rgba(255, 255, 255, 0.42);
-  box-shadow:
-    inset 0 1.5px 1px rgba(255, 255, 255, 0.62),
-    inset 0 -8px 16px rgba(255, 255, 255, 0.05),
-    0 20px 40px rgba(0, 0, 0, 0.34);
-}
-
-.liquid-win .win-bottom[data-liquid-optics] {
-  backdrop-filter: var(--liquid-optics-filter) saturate(1.12) brightness(1.03);
-}
-
-.liquid-win .win-bottom::before {
-  @apply pointer-events-none absolute inset-0 rounded-[inherit];
-  content: '';
-  background: radial-gradient(
-    420px 120px at var(--mx) 0%,
-    rgba(255, 255, 255, 0.13),
-    transparent 65%
-  );
-}
-
-.liquid-win .mini-cover {
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
-}
-
-.liquid-win .mini-cover img {
-  filter: none;
-}
-
 .liquid-win .playbtn {
   background: linear-gradient(
     165deg,
@@ -1782,28 +1633,7 @@ input[type='range']::-moz-range-thumb {
   fill: var(--pop-pink);
 }
 
-/* ---------- bottom player : plain cover / lyric capsule / fullscreen page ---------- */
-.mini {
-  @apply items-center;
-}
-
-.mini-cover {
-  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.35);
-  transition: transform 0.2s ease;
-}
-
-.mini-cover:hover {
-  transform: scale(1.05);
-}
-
-.mini-cover img {
-  @apply h-full w-full object-cover;
-}
-
-.mini-txt span {
-  @apply block overflow-hidden text-ellipsis whitespace-nowrap;
-}
-
+/* 从主窗口进入全屏的分层过渡。 */
 .win-bottom {
   transition:
     transform 0.55s cubic-bezier(0.4, 0, 0.2, 1),
@@ -1831,7 +1661,7 @@ input[type='range']::-moz-range-thumb {
   animation-delay: 0.5s;
 }
 
-.playing .playbtn {
+.playing :where(.fs) .playbtn {
   animation: breathe 2.8s ease-in-out infinite;
 }
 
@@ -2859,19 +2689,6 @@ input[type='range']::-moz-range-thumb {
   .win-body > .np-toggle {
     display: none;
   }
-  .win-bottom {
-    grid-template-columns: 1fr;
-    gap: 8px;
-    padding-bottom: 16px;
-    height: auto;
-    min-height: 72px;
-  }
-  .right-ctl {
-    justify-content: center;
-  }
-  .mini {
-    justify-content: center;
-  }
 }
 
 @media (max-width: 640px) {
@@ -2939,23 +2756,6 @@ input[type='range']::-moz-range-thumb {
     color: #10181b;
   }
 }
-/* Windows 最小尺寸下，底栏仍能横排封面、播放和音量控制。 */
-@media (900px <= width <= 1020px) {
-  .native-player .win-bottom {
-    grid-template-columns: minmax(0, 1fr) auto minmax(380px, 1fr);
-    height: 72px;
-    padding-bottom: 8px;
-  }
-
-  .native-player .win-bottom .mini {
-    justify-content: flex-start;
-  }
-
-  .native-player .win-bottom .right-ctl {
-    justify-content: flex-end;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .r-cover {
     transition: none;
@@ -2984,27 +2784,6 @@ input[type='range']::-moz-range-thumb {
   transform: translateX(-50%);
 }
 
-.edge-prow {
-  @apply text-[9.5px];
-}
-
-.edge-prow .cur,
-.edge-prow .dur {
-  @apply w-[30px];
-}
-
-.edge-prow input[type='range']::-webkit-slider-runnable-track {
-  @apply h-[4px];
-}
-
-.edge-prow input[type='range']::-moz-range-track {
-  @apply h-[4px];
-}
-
-.win-bottom .mini img {
-  @apply h-[48px] w-[48px];
-}
-
 @media (max-width: 640px) {
   .chrome-title {
     max-width: 26%;
@@ -3013,19 +2792,6 @@ input[type='range']::-moz-range-thumb {
     width: 24px;
     height: 24px;
   }
-}
-
-/* ---------- this round : B bottom bar flush (no margin / no radius) + search in top bar ---------- */
-.liquid-win .win-bottom {
-  @apply m-0 rounded-[0] border-r-0 border-b-0 border-l-0;
-}
-
-.liquid-win .win-bottom::before {
-  @apply rounded-[0];
-}
-
-.liquid-win .edge-prow {
-  @apply right-[18px] left-[18px];
 }
 
 .chrome-search svg {
@@ -3085,68 +2851,7 @@ input[type='range']::-moz-range-thumb {
   }
 }
 
-/* ---------- this round : main progress fused into the bottom bar's top border ---------- */
-.win-bottom {
-  border-top-color: transparent;
-}
-
-.glass-win .win-bottom {
-  box-shadow: 0 -12px 30px rgba(0, 0, 0, 0.3);
-}
-
-.edge-prow {
-  @apply top-[0] right-[0] left-[0] z-[9] block h-[26px] p-0;
-  transform: translateY(-50%);
-}
-
-.liquid-win .edge-prow {
-  @apply right-[0] left-[0];
-}
-
-.edge-prow input[type='range'] {
-  @apply absolute inset-0 h-[26px] w-full flex-none;
-}
-
-.edge-prow input[type='range']::-webkit-slider-runnable-track {
-  @apply h-[2px];
-  background: linear-gradient(
-    to right,
-    var(--fillc, #fff) var(--p, 30%),
-    rgba(255, 255, 255, 0.18) var(--p, 30%)
-  );
-}
-
-.edge-prow input[type='range']::-moz-range-track {
-  @apply h-[2px];
-  background: rgba(255, 255, 255, 0.18);
-}
-
-.win-bottom .edge-prow:hover input[type='range']::-webkit-slider-runnable-track,
-.win-bottom
-  .edge-prow:focus-within
-  input[type='range']::-webkit-slider-runnable-track {
-  @apply h-[6px];
-}
-
-.win-bottom .edge-prow:hover input[type='range']::-moz-range-track,
-.win-bottom .edge-prow:focus-within input[type='range']::-moz-range-track {
-  @apply h-[6px];
-}
-
-.edge-prow input[type='range']::-webkit-slider-thumb {
-  @apply h-[12px] w-[12px];
-}
-
-.win-bottom .edge-prow:hover input[type='range']::-webkit-slider-thumb,
-.win-bottom .edge-prow:focus-within input[type='range']::-webkit-slider-thumb {
-  @apply mt-[-3px];
-}
-
-.edge-prow .cur,
-.edge-prow .dur {
-  display: none !important;
-}
-
+/* 底栏进度和音量气泡。 */
 .seek-tip {
   transform: translateX(-50%) translateY(4px) scale(0.96);
   transform-origin: 50% 100%;
@@ -3205,34 +2910,10 @@ input[type='range']::-moz-range-thumb {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .edge-prow .cur,
-  .edge-prow .dur,
   .seek-tip,
   .vol-tip {
     transition: none;
   }
-}
-
-/* ---------- this round : flush bottom bars / unified chrome capsules / sidebar scroll / settings page ---------- */
-/* bottom bars: bleed to the window's inner edges, square corners, no inset on any side */
-.win .win-bottom {
-  @apply m-0 w-[auto] rounded-[0];
-}
-
-.glass-win .win-bottom {
-  @apply rounded-[0] border-r-0 border-b-0 border-l-0;
-}
-
-.liquid-win .win-bottom {
-  @apply m-0 rounded-[0] border-r-0 border-b-0 border-l-0;
-}
-
-.liquid-win .win-bottom::before {
-  @apply rounded-[0];
-}
-
-.win-bottom .edge-prow {
-  @apply right-[0] left-[0];
 }
 
 /* 搜索与天气使用相同的控件高度，各自维护内容间距和玻璃高光。 */

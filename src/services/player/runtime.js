@@ -499,6 +499,10 @@ export function mountSourcePlayer(root, options = {}) {
     s = Math.max(0, Math.floor(s))
     return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0')
   }
+  // 通栏时间补齐两位分钟，宽屏读数和进度气泡保持一致。
+  function barTime(seconds) {
+    return fmt(seconds).padStart(5, '0')
+  }
   // 查找当前 Vue 页面里的播放器窗口。
   function players() {
     return document.querySelectorAll('[data-player]')
@@ -1135,6 +1139,12 @@ export function mountSourcePlayer(root, options = {}) {
     if (element && element.textContent !== value) element.textContent = value
   }
 
+  // 进度气泡按轨道比例定位，键盘操作时也能跟随媒体时钟，无需每帧测量布局。
+  function updateSeekTip(tip, ratio, label) {
+    updateClockLabel(tip, label)
+    tip.style.left = 'clamp(56px, ' + ratio * 100 + '%, calc(100% - 56px))'
+  }
+
   // 换曲或离开舞台时结束歌词浏览，使下次打开直接定位到媒体时钟。
   function resetLyricBrowsing(fl) {
     if (!fl) return
@@ -1279,14 +1289,26 @@ export function mountSourcePlayer(root, options = {}) {
     players().forEach(p => {
       const surface = p.querySelector(state.stage ? '.fs-dock' : '.win-bottom')
       if (surface) {
-        updateClockLabel(surface.querySelector('[data-cur]'), fmt(state.t))
-        updateClockLabel(surface.querySelector('[data-dur]'), fmt(duration))
+        const formatTime = state.stage ? fmt : barTime
+        const elapsed = formatTime(state.t)
+        const total = formatTime(duration)
+        updateClockLabel(surface.querySelector('[data-cur]'), elapsed)
+        updateClockLabel(surface.querySelector('[data-dur]'), total)
         updateClockLabel(
           surface.querySelector('[data-remain]'),
           '-' + fmt(duration - state.t)
         )
         const seek = surface.querySelector('[data-seek]')
         if (seek) {
+          const timeText = elapsed + ' / ' + total
+          if (seek.getAttribute('aria-valuetext') !== timeText) {
+            seek.setAttribute('aria-valuetext', timeText)
+            if (!state.stage && document.activeElement === seek) {
+              const tip = surface.querySelector('.tip-on [data-seek-tip]')
+              if (tip && !seek.matches(':hover'))
+                updateSeekTip(tip, ratio, timeText)
+            }
+          }
           const value = String(Math.round(ratio * 1000))
           if (seek.value !== value) seek.value = value
           const fill = ratio * 100 + '%'
@@ -1831,21 +1853,34 @@ export function mountSourcePlayer(root, options = {}) {
       var prow = seek.closest('.edge-prow')
       if (prow) {
         var tip = prow.querySelector('[data-seek-tip]')
-        listenElement(seek, 'mousemove', function (e) {
-          var r = prow.getBoundingClientRect()
-          if (!r.width) return
-          var x = e.clientX - r.left
-          var ratio = Math.max(0, Math.min(1, x / r.width))
-          if (tip) {
-            var total = currentDuration()
-            tip.textContent = fmt(ratio * total) + ' / ' + fmt(total)
-            tip.style.left = Math.max(46, Math.min(r.width - 46, x)) + 'px'
+        // 鼠标展示指向时间，聚焦或按方向键时展示实际位置。
+        function showSeekTime(e) {
+          if (!tip || seek.disabled) return
+          if (e.type !== 'mousemove' && !seek.matches(':focus-visible')) return
+          const total = currentDuration()
+          let ratio = seek.value / 1000
+          let time = state.t
+          if (e.type === 'mousemove') {
+            const rect = seek.getBoundingClientRect()
+            if (!rect.width) return
+            ratio = Math.max(
+              0,
+              Math.min(1, (e.clientX - rect.left) / rect.width)
+            )
+            time = ratio * total
           }
+          updateSeekTip(tip, ratio, barTime(time) + ' / ' + barTime(total))
           prow.classList.add('tip-on')
-        })
-        listenElement(seek, 'mouseleave', function () {
+        }
+        // 离开操作区后收起气泡，避免与其他菜单叠放。
+        function hideSeekTime() {
           prow.classList.remove('tip-on')
-        })
+        }
+        listenElement(seek, 'mousemove', showSeekTime)
+        listenElement(seek, 'focus', showSeekTime)
+        listenElement(seek, 'input', showSeekTime)
+        listenElement(seek, 'mouseleave', hideSeekTime)
+        listenElement(seek, 'blur', hideSeekTime)
       }
     })
     /* fullscreen lyrics : drag / scroll to browse — the line at the column's centre
