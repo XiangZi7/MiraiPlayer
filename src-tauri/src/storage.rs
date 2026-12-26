@@ -25,6 +25,7 @@ mod download_tags;
 #[cfg(test)]
 mod download_tests;
 pub(crate) mod local_audio;
+pub(crate) mod netease_stream;
 pub(crate) mod playback_cache;
 
 const CACHE_FOLDER: &str = ".mirai-music-audio-cache-v1";

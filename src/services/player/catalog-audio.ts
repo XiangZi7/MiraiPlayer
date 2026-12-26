@@ -33,6 +33,27 @@ import {
 
 export type CatalogAudioStatus = PlaybackStatus | 'loading' | 'error' | null
 
+interface OnlinePosition {
+  /** 已获授权的目录曲目，重新取源时仍按该曲目请求。 */
+  track: CatalogSource
+  /** 原始请求档位，避免把平台临时回退的音质写回偏好。 */
+  preferredQuality: string
+  /** 媒体清空时间之前最后发布的真实进度。 */
+  position: number
+}
+
+interface NeteaseStream extends OnlinePosition {
+  /** 仅供当前媒体元素读取的内存流票据。 */
+  ticket: string
+  /** 本曲已刷新过地址时再断流，改走原有直链。 */
+  refreshed: boolean
+}
+
+// 释放当前或迟到的票据。按票据关闭，不能让切歌前的回调停止新音源。
+function closeNeteaseStream(ticket: string): void {
+  void invoke('close_netease_stream', { ticket }).catch(() => {})
+}
+
 interface LocalTransitionTarget {
   /** 当前队列中下一条的真实索引和位置。 */
   index: number
@@ -91,9 +112,10 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
   let nativeFallback = false
   let requestedPlaying = false
   // 缓存读取中断时保留实际播放曲目、请求音质和已发布进度，供在线播放恢复。
-  let cachedPlayback:
-    | { track: CatalogSource; preferredQuality: string; position: number }
-    | undefined
+  let cachedPlayback: OnlinePosition | undefined
+  // 原生传输和本机缓存互斥。播放中的短暂波动先由原生层按字节位置恢复。
+  let neteaseStream: NeteaseStream | undefined
+  let stallTimer: ReturnType<typeof setTimeout> | undefined
   // 更换媒体后的待恢复进度，元数据可用时优先于对外发布进度应用。
   let pendingPosition: number | undefined
   let removeAudioListeners = () => {}
@@ -386,13 +408,29 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     })
   }
 
-  // 新建原声元素等待恢复已选设备；等待期间仍可以暂停或切歌，阻止迟到播放。
+  // 等待输出路由就绪；原生流起播或恢复也设置上限，防止 WebView 一直不兑现 play()。
   async function playElement(
     element: HTMLAudioElement,
     current: (element: HTMLAudioElement) => boolean
   ): Promise<void> {
     if (replacementOutput) await replacementOutput
-    if (current(element)) await element.play()
+    if (!current(element)) return
+    const signal = pending?.signal
+    if (!neteaseStream || !signal) return element.play()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    // 取消时同时解除对媒体事件的等待，不让上一首的超时回调干扰新曲。
+    let cancel: () => void
+    const deadline = new Promise<never>((_, reject) => {
+      cancel = () => reject(new DOMException('播放已取消', 'AbortError'))
+      signal.addEventListener('abort', cancel, { once: true })
+      timer = setTimeout(() => reject(new Error('音频缓冲超时')), 12_000)
+    })
+    try {
+      await Promise.race([element.play(), deadline])
+    } finally {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', cancel!)
+    }
   }
 
   // 每个音频图的状态和恢复回调都绑定对应元素，迟到的旧图不能修改新媒体。
@@ -430,8 +468,9 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
       }
     }
     const time = element.currentTime
-    if (cachedPlayback && element.readyState > 0 && !element.error)
-      cachedPlayback.position = time
+    const source = neteaseStream ?? cachedPlayback
+    if (source && element.readyState > 0 && !element.error)
+      source.position = time
     events.time(time, Number.isFinite(element.duration) ? element.duration : 0)
   }
 
@@ -440,6 +479,72 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     return isTauri()
       ? '本机音频无法播放，可在曲目菜单重新定位。'
       : '本机音频无法播放，请重新选择可解码的文件。'
+  }
+
+  // 媒体恢复、暂停、重新定位或切换时撤销旧的等待，点播尚未完成时由对应请求收尾。
+  function clearStreamWait(): void {
+    if (stallTimer === undefined) return
+    clearTimeout(stallTimer)
+    stallTimer = undefined
+    if (!pending) events.loading?.(false)
+  }
+
+  // 释放曲目的内存缓冲；重建原声元素或暂停已加载曲目时不调用。
+  function releaseStream(): void {
+    clearStreamWait()
+    if (neteaseStream) closeNeteaseStream(neteaseStream.ticket)
+    neteaseStream = undefined
+  }
+
+  // 仅当前曲目仍需播放时重新取源；play 统一核验新授权、保存读点并退出旧流。
+  function retryStream(): void {
+    if (!neteaseStream || !requestedPlaying || pending || destroyed) return
+    loaded = null
+    void play(neteaseStream.track, neteaseStream.preferredQuality)
+  }
+
+  // stalled 可能发生在缓冲仍够用的时候；只有实际等待才能显示加载，连续 8 秒无进度才换源。
+  function watchStreamWait(element: HTMLAudioElement, waiting: boolean): void {
+    if (
+      !neteaseStream ||
+      !requestedPlaying ||
+      pending ||
+      element.paused ||
+      element.ended
+    )
+      return
+    if (waiting) {
+      events.loading?.(true)
+      if (import.meta.env?.DEV) {
+        const { currentTime, buffered } = element
+        let seconds = 0
+        for (let i = 0; i < buffered.length; i++) {
+          if (
+            buffered.start(i) <= currentTime &&
+            buffered.end(i) >= currentTime
+          )
+            seconds = buffered.end(i) - currentTime
+        }
+        console.debug('网易云音频等待，媒体可播秒数', seconds.toFixed(2))
+      }
+    }
+    if (stallTimer !== undefined) return
+    const checkpoint = element.currentTime
+    stallTimer = setTimeout(() => {
+      if (element === audio && !element.paused && !element.ended) {
+        if (element.currentTime === checkpoint) {
+          retryStream()
+          return
+        }
+        // stalled 后仍有可播数据时不刷新；若期间刚耗尽缓冲，重新计时。
+        if (element.readyState < 3) {
+          stallTimer = undefined
+          watchStreamWait(element, true)
+          return
+        }
+      }
+      clearStreamWait()
+    }, 8000)
   }
 
   // 所有监听绑定单个具体元素并可移除，旧元素被替换后不再发布播放或进度事件。
@@ -462,6 +567,7 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
         return
       }
       if (loaded && !element.paused) {
+        clearStreamWait()
         equalizer.setSourceSupported(
           !nativeFallback && element.crossOrigin === 'anonymous'
         )
@@ -473,6 +579,7 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     })
     listen('pause', () => {
       if (!loaded || !element.paused) return
+      clearStreamWait()
       spectrum?.stop()
       // 自然结束仍要处理续播；等待输出路由的显式播放也保留本次意图。
       if (!element.ended && !pending && requestedPlaying) {
@@ -481,13 +588,22 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
       }
       events.playing(false)
     })
-    listen('waiting', () => spectrum?.stop())
+    listen('waiting', () => {
+      spectrum?.stop()
+      watchStreamWait(element, true)
+    })
+    listen('stalled', () => watchStreamWait(element, false))
     listen('ended', () => {
+      clearStreamWait()
       spectrum?.stop()
       if (requestedPlaying && loaded && element.ended) events.ended()
     })
     listen('error', () => {
       if (!loaded || !element.error || pending) return
+      if (neteaseStream) {
+        retryStream()
+        return
+      }
       if (cachedPlayback) {
         if (requestedPlaying)
           void play(cachedPlayback.track, cachedPlayback.preferredQuality)
@@ -511,6 +627,7 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     wasPlaying: boolean
     key: string | null
   } {
+    clearStreamWait()
     const old = audio
     const saved = {
       src: old.currentSrc || old.src,
@@ -637,6 +754,7 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     pendingLocalSeek = false
     loaded = null
     disposePcm()
+    releaseStream()
     cachedPlayback = undefined
     pendingPosition = undefined
     events.quality?.('', null)
@@ -651,10 +769,17 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     releaseLocalSource = undefined
   }
 
-  // 暂停本曲并取消未完成的请求与 EQ 激活，保留已加载音频供下一次继续播放。
+  // 暂停时取消尚未收到首包的原生请求；已加载音频保留读点和缓冲供下次继续播放。
   function pause(): void {
     requestedPlaying = false
     version++
+    clearStreamWait()
+    if (pending && neteaseStream && !audio.readyState) {
+      loaded = null
+      releaseStream()
+      audio.removeAttribute('src')
+      audio.load()
+    }
     if (pending && !loaded) events.status(null)
     pending?.abort()
     pending = undefined
@@ -683,7 +808,8 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     notify(message, 'error')
   }
 
-  // 在线音源先核查平台授权，本机音源使用授权票据或当前网页选择的文件。
+  // 在线音源先核查平台授权，桌面网易云按公开缓存、原生流、平台直链的顺序尝试。
+  // 断流后允许原生流刷新一次地址，仍无法继续时用最新授权直连，不循环切换。
   async function play(
     track: CatalogSource | LocalAudioSource,
     preferredQuality = 'auto',
@@ -707,8 +833,21 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     const failedCachePosition = failedCache
       ? audio.currentTime || failedCache.position
       : undefined
+    const interrupted =
+      needsLoad && neteaseStream && catalogKey(neteaseStream.track) === key
+        ? neteaseStream
+        : undefined
     events.loading?.(needsLoad || (!pcm && audio.readyState < 3))
     if (needsLoad) {
+      if (neteaseStream) {
+        if (interrupted)
+          pendingPosition = audio.currentTime || interrupted.position
+        loaded = null
+        releaseStream()
+        audio.pause()
+        audio.removeAttribute('src')
+        audio.load()
+      }
       equalizer.setSourceSupported(null)
       equalizer.setReplayGain()
       releaseLocalSource?.()
@@ -848,7 +987,7 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
           bitrateKbps && Number.isSafeInteger(bitrateKbps)
             ? bitrateKbps
             : undefined
-        // 网易云登录后只匹配已确认的同音质同码率公开缓存，原生填充仍独立走匿名授权。
+        // 网易云登录后只匹配已确认的同音质同码率公开缓存，断流恢复不重新读取已跳过的缓存。
         const canUsePublicCache =
           !response.accountPlayback ||
           (track.platform === 'netease' &&
@@ -861,6 +1000,7 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
           isTauri() &&
           isLinkedMusicPlatform(track.platform) &&
           !failedCache &&
+          !interrupted &&
           canUsePublicCache &&
           response.status === 'full'
             ? {
@@ -879,7 +1019,6 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
           : null
         if (!current()) return
         spectrum?.reset()
-        loaded = key
         nativeFallback = false
         events.status(response.status)
         events.quality?.(
@@ -892,6 +1031,7 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
         if (ticket) {
           const cacheElement = audio
           try {
+            loaded = key
             cacheElement.src = convertFileSrc(ticket, 'mirai-audio-cache')
             cachedPlayback = { track, preferredQuality, position: 0 }
             await playElement(cacheElement, current)
@@ -901,13 +1041,64 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
             if (!mediaLoadFailed(error, cacheElement)) throw error
             restoreTime = cacheElement.currentTime || cachedPlayback?.position
             cachedPlayback = undefined
+            loaded = null
+          }
+        }
+        // 只传当前有效的临时地址及码率。Rust 校验官方媒体域名，账号音频只在内存中预取。
+        if (
+          isTauri() &&
+          track.platform === 'netease' &&
+          response.accountPlayback &&
+          (response.status === 'full' || response.status === 'unknown') &&
+          !interrupted?.refreshed
+        ) {
+          const streamTicket = await invoke<string | null>(
+            'open_netease_stream',
+            {
+              url: response.url,
+              bitrateKbps: cacheBitrateKbps ?? null,
+            }
+          ).catch(() => null)
+          if (!current()) {
+            if (streamTicket) closeNeteaseStream(streamTicket)
+            return
+          }
+          if (streamTicket) {
+            const streamElement = audio
+            loaded = key
+            pendingPosition ??= restoreTime
+            neteaseStream = {
+              ticket: streamTicket,
+              track,
+              preferredQuality,
+              position: pendingPosition ?? 0,
+              refreshed: !!interrupted,
+            }
+            try {
+              streamElement.src = convertFileSrc(
+                streamTicket,
+                'mirai-audio-stream'
+              )
+              await playElement(streamElement, current)
+              // 原生流已在预取，不能再启动并行的整曲下载。
+              return
+            } catch (error) {
+              if (!current(streamElement)) return
+              if (!mediaLoadFailed(error, streamElement)) throw error
+              restoreTime = streamElement.currentTime || neteaseStream.position
+              releaseStream()
+            }
           }
         }
         const proxyUrl =
           response.accountPlayback || track.platform === 'soda'
             ? stream.href
             : relay.href
-        pendingPosition = restoreTime
+        loaded = key
+        pendingPosition =
+          response.status === 'preview'
+            ? undefined
+            : (pendingPosition ?? restoreTime)
         audio.src = proxyUrl
         const proxyElement = audio
         try {
@@ -945,6 +1136,12 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
           pause()
           return
         }
+        // 暂停期间原生票据可能失效，继续播放时复用同一条有上限的断流恢复路径。
+        if (resumeElement && neteaseStream && mediaLoadFailed(error, audio)) {
+          pending = undefined
+          retryStream()
+          return
+        }
         fail(
           error instanceof DOMException
             ? local
@@ -964,9 +1161,14 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     }
   }
 
-  // 拖动进度和根层的缓存恢复都直接控制唯一媒体时间；未就绪时等待 metadata 回调再调用。
+  // 拖动或断流恢复时以最后一次定位为准，正在刷新地址则等元数据可用后应用。
   function seek(time: number): void {
-    if (pendingLocalSeek && !loaded && Number.isFinite(time)) {
+    if (!Number.isFinite(time)) return
+    clearStreamWait()
+    if (
+      (!loaded && (pendingLocalSeek || pendingPosition !== undefined)) ||
+      (neteaseStream && !audio.readyState)
+    ) {
       pendingPosition = Math.max(0, time)
       return
     }
@@ -990,9 +1192,10 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
       }
       return
     }
-    if (loaded && audio.readyState > 0 && Number.isFinite(time)) {
+    if (loaded && audio.readyState > 0) {
       audio.currentTime = Math.max(0, time)
       if (cachedPlayback) cachedPlayback.position = audio.currentTime
+      if (neteaseStream) neteaseStream.position = audio.currentTime
     }
   }
 

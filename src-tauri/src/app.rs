@@ -58,6 +58,7 @@ pub fn run() {
         .manage(tray_menu::TrayMenuState::default())
         .manage(storage::StorageState::default())
         .manage(storage::local_audio::LocalAudioState::default())
+        .manage(storage::netease_stream::Streams::default())
         .manage(crate::tuneweave::Accounts::default())
         .manage(crate::tuneweave::catalog_auth::CatalogAccounts::default())
         .plugin(tauri_plugin_opener::init())
@@ -68,9 +69,10 @@ pub fn run() {
             storage::playback_cache::serve,
         )
         .register_asynchronous_uri_scheme_protocol(
-            "mirai-local-audio",
-            storage::local_audio::serve,
+            "mirai-audio-stream",
+            storage::netease_stream::serve,
         )
+        .register_asynchronous_uri_scheme_protocol("mirai-local-audio", storage::local_audio::serve)
         .invoke_handler(tauri::generate_handler![
             crate::netease_mv::netease_mv_detail,
             crate::netease_mv::netease_mv_playback,
@@ -122,6 +124,8 @@ pub fn run() {
             storage::clear_audio_cache,
             storage::playback_cache::find_playback_cache,
             storage::playback_cache::cache_playback_audio,
+            storage::netease_stream::open_netease_stream,
+            storage::netease_stream::close_netease_stream,
             storage::local_audio::list_local_audio_tracks,
             storage::local_audio::pick_local_audio_tracks,
             storage::local_audio::relocate_local_audio_track,

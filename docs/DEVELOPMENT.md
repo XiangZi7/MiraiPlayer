@@ -144,9 +144,15 @@ pnpm tauri build --debug --no-bundle
 - 原生封面请求只用 HTTPS，限制响应为 4 MiB，兼容网易云返回的 `image/jpg`，仍校验文件头、尺寸并解码。仅网易云地址的查询串恰为 `param=640y640` 且未取得有效图片时，允许去掉尺寸参数重试一次原图。
 - 临近可视区的旧记录缺图时，先匹配曲库中的平台和曲目 ID，再按需查公开曲目详情。主窗调用 `cache_download_cover`，原生端在请求和写入前核对设备授权、下载记录和实际文件。下载目录中的 `.mirai-music-downloads-v1/cover-{platform}-{id}.jpg` 保存最长边不超过 96 像素的 JPEG。同一平台的同一曲目共用缩略图，离线读取时可复用，原音频和记录 JSON 保持不变。
 
-桌面端对符合条件的整曲音源使用持久缓存。浏览器可验证歌词缓存和在线播放，原生音频缓存、目录与下载在桌面端验收。[下载、缓存与本机数据](storage.md)
+桌面端对符合条件的公开整曲音源使用持久缓存。浏览器可验证歌词缓存和在线播放，原生缓冲、音频缓存、目录与下载在桌面端验收。[下载、缓存与本机数据](storage.md)
+
+网易云桌面端带播放授权时，`catalog-audio.ts` 优先复用符合条件的现有公开缓存。未命中的 `full` 或 `unknown` 音源由 `storage/netease_stream.rs` 限定官方媒体域名并签发仅主窗口可用的内存票据。`mirai-audio-stream` 为原有媒体元素提供带 CORS 的单段 Range 响应。Rust 通过同一条上游连接按码率预读约 30 秒，前瞻目标为 2–16 MiB，另保留 1 MiB 回看区，单次媒体响应最多 512 KiB。换曲立即撤销旧票据，暂停时允许填满已有预读窗口，空闲 30 分钟后释放。
+
+读取连续 2.5 秒没有数据时按已接收偏移重试，连续失败最多重试两次。播放器处于等待状态且 8 秒没有播放进展或收到媒体错误时，重新核对播放权限并尝试在原位置恢复一次原生流。再次出错会按最新授权回退直链。起播或恢复的原生媒体请求有 12 秒上限。开发模式在终端显示 CDN 主机、区间接收均速、内存窗口和断点重试，媒体等待时在 WebView 控制台显示剩余可播秒数。不要记录完整地址或令牌。
 
 - `node --test scripts/playback-cache.test.mjs` 模拟音频服务和 Tauri 调用，验证点播、缓存命中、授权变化、EQ 路径和读取失败回退。
+- `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib storage::netease_stream` 验证响应范围、资源版本、内存窗口、拖动及票据撤销。
+- `node scripts/netease-stream.native.mjs` 在隔离的 Windows WebView2 内播放本机生成的 3072 kbps 测试信号，验证断点续传、预读后停传 4.2 秒、EQ 衰减、实时频谱、暂停定位和取消。仅隔离的调试包允许本次编译指定的回环服务，测试无需登录或外部音乐。
 - `node scripts/lyrics-cache.browser.mjs` 用同一独立测试配置重启 Chromium，验证歌词实际落盘、到期、容量与请求取消。
 - `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib storage::playback_cache::tests` 检查 Rust 文件和媒体响应逻辑。桌面实测可从「设置 → 缓存」查看占用，重启后用同一曲目验证命中与进度拖动。
 - `node --test scripts/download-queue.test.mjs` 模拟原生回调，检查曲目信息传递、会话恢复、改档重试、去重、暂停和取消。

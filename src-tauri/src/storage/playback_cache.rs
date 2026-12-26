@@ -267,7 +267,16 @@ fn open_entry(path: &Path, refresh: bool) -> Option<CachedAudio> {
     }
     let mut prefix = [0; 64];
     file.read_exact(&mut prefix).ok()?;
-    let mime = match audio_extension(&prefix)? {
+    let mime = audio_mime(&prefix)?;
+    if refresh {
+        let _ = file.set_modified(SystemTime::now());
+    }
+    Some(CachedAudio { file, bytes, mime })
+}
+
+// 在线缓冲与已发布缓存都按真实音频头选择媒体类型，拒绝非音频响应。
+pub(super) fn audio_mime(prefix: &[u8]) -> Option<&'static str> {
+    Some(match audio_extension(prefix)? {
         "flac" => "audio/flac",
         "ogg" => "audio/ogg",
         "wav" => "audio/wav",
@@ -275,15 +284,11 @@ fn open_entry(path: &Path, refresh: bool) -> Option<CachedAudio> {
         "mp3" => "audio/mpeg",
         "aac" => "audio/aac",
         _ => return None,
-    };
-    if refresh {
-        let _ = file.set_modified(SystemTime::now());
-    }
-    Some(CachedAudio { file, bytes, mime })
+    })
 }
 
 // 应用只访问该平台的官方媒体域名，旧 HTTP 地址只尝试同源 HTTPS。
-fn official_media_url(value: &str, platform: &str) -> Option<Url> {
+pub(super) fn official_media_url(value: &str, platform: &str) -> Option<Url> {
     let mut url = Url::parse(value).ok()?;
     let domains: &[&str] = match platform {
         "netease" => &["music.126.net", "music.163.com"],
@@ -559,7 +564,7 @@ pub(crate) async fn cache_playback_audio(app: AppHandle, window: WebviewWindow, 
 }
 
 // 只接受标准单段 Range，并限制每次响应的缓冲长度。
-fn byte_range(value: &str, length: u64) -> Option<(u64, u64)> {
+pub(super) fn byte_range(value: &str, length: u64, limit: u64) -> Option<(u64, u64)> {
     let last = length.checked_sub(1)?;
     let (start, end) = value.strip_prefix("bytes=")?.split_once('-')?;
     if start.is_empty() {
@@ -567,7 +572,7 @@ fn byte_range(value: &str, length: u64) -> Option<(u64, u64)> {
         if count == 0 {
             return None;
         }
-        return Some((length.saturating_sub(count.min(MAX_RANGE_BYTES)), last));
+        return Some((length.saturating_sub(count.min(limit)), last));
     }
     let start = start.parse::<u64>().ok()?;
     let end = if end.is_empty() {
@@ -578,14 +583,11 @@ fn byte_range(value: &str, length: u64) -> Option<(u64, u64)> {
     if start >= length || end < start {
         return None;
     }
-    Some((
-        start,
-        end.min(last).min(start.saturating_add(MAX_RANGE_BYTES - 1)),
-    ))
+    Some((start, end.min(last).min(start.saturating_add(limit - 1))))
 }
 
 // 所有媒体响应都使用相同的跨域和缓存指令，票据仍限定于主 WebView。
-fn media_response() -> tauri::http::response::Builder {
+pub(super) fn media_response() -> tauri::http::response::Builder {
     Response::builder()
         .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
         .header(header::ACCESS_CONTROL_ALLOW_METHODS, "GET, HEAD, OPTIONS")
@@ -638,7 +640,7 @@ pub(super) fn read_media_file(
             let range = value
                 .to_str()
                 .ok()
-                .and_then(|value| byte_range(value, bytes));
+                .and_then(|value| byte_range(value, bytes, MAX_RANGE_BYTES));
             let Some((start, end)) = range else {
                 return response
                     .status(StatusCode::RANGE_NOT_SATISFIABLE)
