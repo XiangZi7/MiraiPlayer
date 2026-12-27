@@ -77,7 +77,7 @@ MiraiMusic-Server 管理平台凭据，桌面进程保留本次会话的授权�
 
 ## 首页与播放权限
 
-[![破框杂志首页的每日推荐、推荐歌单与今日曲目](images/home.png)](images/feature-home.png)
+[![破框杂志首页的每日推荐、推荐歌单与今日曲目](images/feature-home.png)](images/feature-home.png)
 
 首页使用网易云来源时优先展示平台的公开推荐歌单，旧服务缺少推荐接口时，顶部区域显示网易云热门歌单。酷狗和酷我来源显示各自的热门歌单。
 

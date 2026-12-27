@@ -24,7 +24,7 @@ MiraiPlayer is a desktop player for online catalogs and local music, with synchr
 
 ## 📦 Download
 
-| OS | Stable release v0.1.31 |
+| OS | Stable release v0.1.34 |
 | --- | --- |
 | **Windows** | [![Setup x64](docs/images/badges/windows-setup.svg)][windows-setup] [![Portable ZIP x64](docs/images/badges/windows-portable.svg)][windows-portable] |
 | **macOS** | [![DMG Apple Silicon](docs/images/badges/macos-arm64.svg)][macos-arm64] [![DMG Intel x64](docs/images/badges/macos-x64.svg)][macos-x64] |
@@ -41,15 +41,19 @@ MiraiPlayer is a desktop player for online catalogs and local music, with synchr
 | 💬 [Discovery and comments](docs/playback.md#阅读和回复评论) | Explore daily picks, mood stations, charts, and music videos. Expand NetEase comment threads, and post, reply, or like with permission where supported |
 | 🎧 [Playback and sound](docs/playback.md) | Search and reorder the playback queue, use the 10-band equalizer, and set a sleep timer. Compatible local WAV tracks support gapless transitions or crossfade |
 | 🎤 [Synchronized lyrics](docs/lyrics.md) | Follow word-by-word lyrics, translations, and romanization where available across seven fullscreen layouts |
-| 🎨 [Appearance](docs/appearance.md) | Pair Classic or Magazine with frosted glass or Liquid Glass. Customize the banner, use album colors, and show a live audio visualizer |
+| 🎨 [Appearance](docs/appearance.md) | Pair Classic or Magazine with frosted glass or Liquid Glass. Customize the banner, match the playback bar to album art, and show a live audio visualizer |
 | 🖥️ [Desktop windows](docs/desktop.md) | Open desktop lyrics, the desktop island, the mini player, and the media card. Windows supports system media controls and global shortcuts |
 | 💾 [Cache and local files](docs/storage.md) | Manage playback cache, import local audio and check disk usage |
 
 ## 📷 Interface preview
 
-Captured from the v0.1.31 frontend with sample tracks, lyrics, and comments. Click any screenshot to open it at full size.
+The main window previews show v0.1.34. All previews use sample tracks, lyrics, and comments. Click any screenshot to open it at full size.
 
 ![Opening and closing the playback queue on the Magazine home screen](docs/images/home-playback.gif)
+
+When you switch tracks, the [playback bar](docs/playback.md#底部播放栏) fades to match the new cover. In wider windows, the clock on the right shows elapsed time and track length.
+
+![The playback bar fades from deep blue to burgundy and back as the album cover changes](docs/images/player-bar.gif)
 
 ![Switching through all seven fullscreen lyric layouts during playback](docs/images/fullscreen-lyrics.gif)
 
@@ -105,9 +109,9 @@ This project is for learning and research only. Use it at your own risk. Third p
 [latest]: https://github.com/XiangZi7/MiraiPlayer/releases/latest
 [releases]: https://github.com/XiangZi7/MiraiPlayer/releases
 [dev-builds]: https://github.com/XiangZi7/MiraiPlayer/actions/workflows/release.yml?query=branch%3Amain
-[windows-setup]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.31/MiraiPlayer_0.1.31_windows_x64_setup.exe
-[windows-portable]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.31/MiraiPlayer_0.1.31_windows_x64_portable.zip
-[macos-arm64]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.31/MiraiPlayer_0.1.31_macos_arm64.dmg
-[macos-x64]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.31/MiraiPlayer_0.1.31_macos_x64.dmg
-[linux-appimage]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.31/MiraiPlayer_0.1.31_linux_x64.AppImage
-[linux-deb]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.31/MiraiPlayer_0.1.31_linux_x64.deb
+[windows-setup]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.34/MiraiPlayer_0.1.34_windows_x64_setup.exe
+[windows-portable]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.34/MiraiPlayer_0.1.34_windows_x64_portable.zip
+[macos-arm64]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.34/MiraiPlayer_0.1.34_macos_arm64.dmg
+[macos-x64]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.34/MiraiPlayer_0.1.34_macos_x64.dmg
+[linux-appimage]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.34/MiraiPlayer_0.1.34_linux_x64.AppImage
+[linux-deb]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.34/MiraiPlayer_0.1.34_linux_x64.deb

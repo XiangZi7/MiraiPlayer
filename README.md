@@ -24,7 +24,7 @@ MiraiPlayer 是一款桌面音乐播放器，支持在线曲库、本机音乐�
 
 ## 📦 下载
 
-| 系统 | 正式版 v0.1.31 |
+| 系统 | 正式版 v0.1.34 |
 | --- | --- |
 | **Windows** | [![安装版 x64](docs/images/badges/windows-setup.svg)][windows-setup] [![免安装 ZIP x64](docs/images/badges/windows-portable.svg)][windows-portable] |
 | **macOS** | [![DMG Apple Silicon](docs/images/badges/macos-arm64.svg)][macos-arm64] [![DMG Intel x64](docs/images/badges/macos-x64.svg)][macos-x64] |
@@ -41,15 +41,19 @@ MiraiPlayer 是一款桌面音乐播放器，支持在线曲库、本机音乐�
 | 💬 [发现与评论](docs/playback.md#阅读和回复评论) | 浏览每日推荐、场景电台、榜单和 MV。网易云评论可展开楼中楼，授权后可在服务支持的范围内发表、回复和点赞 |
 | 🎧 [播放与音效](docs/playback.md) | 搜索和整理播放队列、使用十段均衡器和睡眠定时。兼容的本机 WAV 可启用无缝衔接或交叉淡化 |
 | 🎤 [同步歌词](docs/lyrics.md) | 时尚、构成、套印、切片、留白、流光、汽水七种全屏舞台。支持逐字歌词、译文和平台提供的罗马音，缺词时可选择本地 LRC |
-| 🎨 [界面风格](docs/appearance.md) | 经典与破框杂志两种主题，可搭配毛玻璃或液态玻璃。支持自定义横幅人物、封面取色和底栏频谱 |
+| 🎨 [界面风格](docs/appearance.md) | 经典与破框杂志两种主题，可搭配毛玻璃或液态玻璃。可自定义横幅人物，播放栏随封面变色，支持显示实时频谱 |
 | 🖥️ [桌面小窗](docs/desktop.md) | 桌面歌词、灵动岛、迷你播放器和媒体控制卡片。Windows 支持系统媒体控制与全局快捷键 |
 | 💾 [缓存与本机文件](docs/storage.md) | 管理桌面播放缓存、导入本机音乐、查看存储占用 |
 
 ## 📷 界面预览
 
-以下画面截自 v0.1.31 前端，使用示例曲库、歌词和评论。点击静态图可查看原图。
+主窗口截图和动图已更新至 v0.1.34。预览使用示例曲库、歌词和评论，点击静态图可查看原图。
 
 ![破框杂志首页，播放中展开和收起队列](docs/images/home-playback.gif)
+
+切歌时，[播放栏](docs/playback.md#底部播放栏)会平滑过渡到新封面的主色。窗口较宽时，右侧显示已播放时间和歌曲总时长。
+
+![从《夏日列车》切到《路过南岸》，播放栏由深蓝渐变为酒红，再切回深蓝](docs/images/player-bar.gif)
 
 ![全屏播放时依次切换时尚、构成、套印、切片、留白、流光和汽水七种歌词舞台](docs/images/fullscreen-lyrics.gif)
 
@@ -105,9 +109,9 @@ pnpm tauri dev
 [latest]: https://github.com/XiangZi7/MiraiPlayer/releases/latest
 [releases]: https://github.com/XiangZi7/MiraiPlayer/releases
 [dev-builds]: https://github.com/XiangZi7/MiraiPlayer/actions/workflows/release.yml?query=branch%3Amain
-[windows-setup]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.31/MiraiPlayer_0.1.31_windows_x64_setup.exe
-[windows-portable]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.31/MiraiPlayer_0.1.31_windows_x64_portable.zip
-[macos-arm64]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.31/MiraiPlayer_0.1.31_macos_arm64.dmg
-[macos-x64]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.31/MiraiPlayer_0.1.31_macos_x64.dmg
-[linux-appimage]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.31/MiraiPlayer_0.1.31_linux_x64.AppImage
-[linux-deb]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.31/MiraiPlayer_0.1.31_linux_x64.deb
+[windows-setup]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.34/MiraiPlayer_0.1.34_windows_x64_setup.exe
+[windows-portable]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.34/MiraiPlayer_0.1.34_windows_x64_portable.zip
+[macos-arm64]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.34/MiraiPlayer_0.1.34_macos_arm64.dmg
+[macos-x64]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.34/MiraiPlayer_0.1.34_macos_x64.dmg
+[linux-appimage]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.34/MiraiPlayer_0.1.34_linux_x64.AppImage
+[linux-deb]: https://github.com/XiangZi7/MiraiPlayer/releases/download/v0.1.34/MiraiPlayer_0.1.34_linux_x64.deb
