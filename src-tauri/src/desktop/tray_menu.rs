@@ -14,11 +14,11 @@ use tauri::{
 use tauri::{Rect, WebviewUrl, WebviewWindowBuilder, utils::config::Color, webview::PageLoadEvent};
 
 pub(crate) const TRAY_LABEL: &str = "tray";
-const CONTENT_WIDTH: f64 = 208.0;
-const INITIAL_HEIGHT: f64 = 291.0;
+const CONTENT_WIDTH: f64 = 248.0;
+const INITIAL_HEIGHT: f64 = 352.0;
 const SURFACE_INSET: f64 = 24.0;
 #[cfg(target_os = "windows")]
-const CORNER_RADIUS: f64 = 12.0;
+const CORNER_RADIUS: f64 = 18.0;
 const MENU_GAP: f64 = 4.0;
 #[cfg(target_os = "windows")]
 const READY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
@@ -863,10 +863,10 @@ mod tests {
             size: PhysicalSize::new(16, 16),
         };
         let size = constrained_size(INITIAL_HEIGHT, work.size, 1.0);
-        assert_eq!(size, LogicalSize::new(256.0, 339.0));
+        assert_eq!(size, LogicalSize::new(296.0, 400.0));
         assert_eq!(
             popup_position(icon, size.to_physical(1.0), work, 1.0),
-            PhysicalPosition::new(1684, 721)
+            PhysicalPosition::new(1644, 660)
         );
     }
 

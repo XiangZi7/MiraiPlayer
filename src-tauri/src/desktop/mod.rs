@@ -9,6 +9,8 @@ pub(crate) mod media_session;
 pub(crate) mod settings;
 #[cfg(target_os = "windows")]
 pub(crate) mod shadow_hit_test;
+#[cfg(target_os = "windows")]
+pub(crate) mod task_switcher;
 pub(crate) mod tray;
 #[cfg(target_os = "windows")]
 mod tray_backdrop;

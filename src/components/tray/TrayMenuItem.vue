@@ -27,15 +27,21 @@ const emit = defineEmits<{ select: [action: TrayMenuAction] }>()
     @click="emit('select', props.entry.id)"
   >
     <TrayIcon
+      v-if="!loading"
       :name="entry.icon"
-      class="size-3.5 shrink-0"
+      class="size-4 shrink-0"
     />
     <span class="min-w-0 flex-1 truncate">{{ entry.label }}</span>
     <span
       v-if="disabled"
-      class="shrink-0 text-[10px]"
+      class="shrink-0 rounded-full bg-white/10 px-2 text-[11px]"
       >已关闭</span
     >
+    <TrayIcon
+      v-else-if="entry.id === 'main'"
+      name="arrow"
+      class="size-3.5 shrink-0 opacity-60"
+    />
   </BaseButton>
 </template>
 
@@ -43,46 +49,55 @@ const emit = defineEmits<{ select: [action: TrayMenuAction] }>()
 .tray-menu-item {
   display: flex;
   width: 100%;
-  min-height: 30px;
+  min-height: 36px;
   align-items: center;
-  gap: 8px;
-  border-radius: 6px;
-  padding: 4px 8px;
+  gap: 11px;
+  border-radius: 11px;
+  padding: 6px 10px;
   color: rgb(255 255 255 / 0.88);
   background: transparent;
-  font-size: 12px;
-  font-weight: 550;
-  line-height: 1.4;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 20px;
   text-align: left;
   transition:
     background-color 160ms ease,
     color 160ms ease;
 }
+.tray-menu-item[data-tray-action='main'] {
+  color: white;
+  font-weight: 650;
+}
+.tray-menu-item:not(.tray-menu-exit) :deep(svg:first-child) {
+  color: var(--tray-accent);
+}
 .tray-menu-item:not(:disabled):hover {
-  background: rgb(255 255 255 / 0.08);
+  background: var(--tray-hover);
   color: #fff;
 }
 .tray-menu-item:not(:disabled):active {
   background: rgb(255 255 255 / 0.14);
 }
 .tray-menu-item:focus-visible {
-  outline: 1px solid rgb(255 255 255 / 0.6);
-  outline-offset: -1px;
-  background: rgb(255 255 255 / 0.08);
+  outline: 1px solid var(--tray-accent);
+  outline-offset: -2px;
+  background: var(--tray-hover);
 }
 .tray-menu-item:disabled {
   cursor: default;
   opacity: 0.45;
 }
 .tray-menu-item :deep(.base-button-spinner) {
-  order: 1;
+  width: 16px;
+  height: 16px;
 }
 .tray-menu-exit {
-  color: #f6abab;
+  color: #ffacb7;
 }
 .tray-menu-exit:not(:disabled):hover,
 .tray-menu-exit:focus-visible {
-  background: rgb(248 113 113 / 0.09);
+  background: rgb(248 99 123 / 15%);
+  outline-color: #ffacb7;
   color: #ffc4c4;
 }
 :global([data-tray-motion='off'] .tray-menu-item) {

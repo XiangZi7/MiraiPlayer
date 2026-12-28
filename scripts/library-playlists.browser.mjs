@@ -12,6 +12,7 @@ import { renderSVG } from 'uqr'
 // --kugou-qr-only 合跑酷狗扫码断线恢复、头像与歌单勾选、账号能力和桌面授权，MIRAI_CAPTURE_KUGOU_QR=1 保存模拟扫码截图。
 // --playlist-selection-only 在同一个浏览器进程验证酷狗、网易云勾选导入、侧栏右键及曲目多选。
 // --library-multiselect-only 单独检查音乐库多选，MIRAI_CAPTURE_MULTISELECT=1 保存双材质宽窄截图。
+// --lyric-intro-only 验证前奏定位、回拖、切歌、重新打开和首句按时填色。
 // --fullscreen-header-only 检查全屏顶栏和舞台切换，MIRAI_CAPTURE_MULTISELECT=1 保存宽窄截图。
 // --netease-playback-only 检查账号日推的点播授权、取源失败和时长未确认时的播放。
 // --editorial-only 检查七个舞台与缺词版式，MIRAI_TEST_OUTPUT_DIR 保存截图，MIRAI_TEST_STAGE_COVER 可指定测试 PNG。
@@ -339,7 +340,7 @@ async function mockPlatform(method, url, headers, postData, accountAuth) {
     if (platform === 'netease' && first === '984401') return [404, { detail: { code: 'not_found' } }]
     if (platform === 'netease' && first === '984402')
       return [200, { status: 'unknown', url: origin + '/mirai-test-local-audio/authorized.wav', quality: 'standard' }]
-    if (platform === 'netease' && ['984201', '984202', '984301', '984302', '984311'].includes(first))
+    if (platform === 'netease' && ['984201', '984202', '984301', '984302', '984311', '984511', '984521'].includes(first))
       return [200, { status: 'full', url: origin + '/mirai-test-local-audio/header-' + first + '.wav',
         accountPlayback: true, quality: 'standard', bitrateKbps: 128 }]
     return [200, { status: 'unavailable', url: null, quality: null,
@@ -350,6 +351,20 @@ async function mockPlatform(method, url, headers, postData, accountAuth) {
     if (platform === 'netease' && first === '984302' && failNextStageLyrics) {
       failNextStageLyrics = false
       return [502, { detail: { code: 'upstream_error' } }]
+    }
+    // 短歌词和需要虚拟渲染的长歌词都在 15 秒后开始演唱。
+    if (platform === 'netease' && ['984511', '984521'].includes(first)) {
+      const count = first === '984511' ? 14 : 120
+      const lines = Array.from({ length: count }, (_, i) => {
+        const seconds = 15 + i
+        return '[' + String(Math.floor(seconds / 60)).padStart(2, '0') + ':' +
+          String(seconds % 60).padStart(2, '0') + '.00]定位样本第' + (i + 1) + '行'
+      })
+      return [200, {
+        lrc: lines.join('\n'),
+        translatedLrc: '[00:15.00]第一行译文',
+        yrc: '[15000,1000](15000,500,0)定位样本(15500,500,0)第1行',
+      }]
     }
     if (platform === 'netease' && first === '984301')
       return [200, {
@@ -1504,6 +1519,7 @@ try {
     await checkCatalogAccountLogin()
   }
   else if (process.argv.includes('--catalog-accounts-only')) await checkCatalogAccountLogin()
+  else if (process.argv.includes('--lyric-intro-only')) await checkLyricIntro()
   else if (process.argv.includes('--romanization-only')) await checkRomanization()
   else if (process.argv.includes('--public-share-only')) await checkPublicShareImport()
   else if (process.argv.includes('--account-library-only')) await checkAccountLibrary()
@@ -4882,6 +4898,65 @@ async function checkTooltips() {
     }
   }
   console.log('通过首页气泡悬停、键盘、快速切换、滚动隐藏、模态顶层、两种玻璃材质和长提示边界回归')
+}
+
+// 通过真实进度条复现前奏中残留上一滚动位置的场景，检查位置和演唱状态相互独立。
+async function checkLyricIntro() {
+  const samples = [playlist('netease', '98451', '前奏短词'), playlist('netease', '98452', '前奏长词')]
+  for (const sample of samples) sample.tracks[0].durationMs = 30000
+  const page = await open(1214, 690, 'frosted', {}, samples)
+  const viewport = select('.fs-open [data-fs-lyrics]')
+  const first = `${viewport}?.querySelector('[data-lj="0"]')`
+  const ready = `!!${first}?.querySelector('.fl-tr') && ${viewport}.clientHeight > 0`
+  const centered = `(() => {
+    const box = ${viewport}, row = ${first}
+    if (!row || !box.clientHeight) return false
+    const expected = Math.max(0, row.offsetTop + (row.offsetHeight - box.clientHeight) / 2)
+    return Math.abs(box.scrollTop - expected) <= 2
+  })()`
+  const intro = `(${ready}) && ${centered} && !${viewport}.querySelector('.on, .fl-word, [aria-current=true]') &&
+    ${first}.tabIndex === 0 && document.querySelector('[data-lyrreturn]').hidden`
+  // 复用全屏进度条的真实输入通路，按 30 秒媒体总长换算。
+  async function seek(value) {
+    await page.evaluate(`{
+      const seek = document.querySelector('.fs-dock [data-seek]')
+      seek.value = '${value}'
+      seek.dispatchEvent(new Event('input', { bubbles: true }))
+    }`)
+  }
+  await page.navigate('/library')
+  for (const [i, sample] of samples.entries()) {
+    if (i) await page.reduceMotion()
+    await page.click(control('播放《' + sample.tracks[0].title + '》'))
+    await page.wait('测试音源开始播放', `${select('audio[src]')}?.currentTime > 0 && !${select('audio[src]')}.paused`)
+    await page.click(select('.win-bottom [data-play]'))
+    await page.click(select('.win-bottom [data-stage-toggle]'))
+    await page.wait('前奏已载入对应的真实歌词', `(${ready}) && !!${viewport}.querySelector('.fl-group') === ${!!i}`)
+    await page.wait('首句提前就位并保持未唱状态', intro)
+    await page.wait('等待全屏入场稳定', `!${select('.fs-open .fs-dock')}.getAnimations().length &&
+      !${select('.fs-open .fs-titleblock h4')}.getAnimations().length`)
+    if (process.env.MIRAI_TEST_OUTPUT_DIR) await page.screenshot('intro-' + i, intro)
+    const position = await page.evaluate(`${first}.getBoundingClientRect().top`)
+    await seek(510)
+    await page.wait('第 15 秒后才开始逐字填色', `${first}?.matches('.on[aria-current=true]') &&
+      parseFloat(${first}.querySelector('.fl-word')?.style.getPropertyValue('--sung')) > 0`)
+    assert.ok(Math.abs(await page.evaluate(`${first}.getBoundingClientRect().top`) - position) <= 3, '首句开唱不跳位')
+    if (process.env.MIRAI_TEST_OUTPUT_DIR) await page.screenshot('singing-' + i, centered)
+    await seek(920)
+    await page.wait('进入靠后的唱句', `!!${viewport}.querySelector('.on[data-lj="12"]') && ${viewport}.scrollTop > 300`)
+    await seek(400)
+    await page.wait('拖回前奏后未提前高亮', `!${viewport}.querySelector('.on')`)
+    assert.ok(await page.evaluate(intro), '拖回前奏应立即定位首句')
+    await page.resize(1000, 670)
+    await page.wait('缩窗后仍对齐首句', intro)
+    await page.click(select('[data-fs] [data-stage-toggle]'))
+    await page.click(select('.win-bottom [data-stage-toggle]'))
+    await page.wait('重新打开保持首句位置', intro)
+    await seek(920)
+    await page.wait('切换下一首前保留靠后的滚动位置', `${viewport}.scrollTop > 300`)
+    await page.click(select('[data-fs] [data-stage-toggle]'))
+  }
+  console.log('通过全屏前奏首句定位、准时填色、回拖、缩窗、重新打开及长歌词切换')
 }
 
 // 经过普通播放和全屏入口验证原文、译文、罗马音的独立显示。

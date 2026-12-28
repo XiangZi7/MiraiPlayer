@@ -1284,6 +1284,12 @@ const dust = [
   opacity: 0.46;
   filter: blur(0.25px);
 }
+/* 前奏先让第一句清晰可读，真正开唱后再进入白色逐字高亮。 */
+.fs .fs-main :deep(.fl-line.prelude) {
+  opacity: 0.62;
+  filter: none;
+  transform: none;
+}
 .fs .fs-main :deep(.fl-line.on) {
   color: #fff;
   opacity: 1;
@@ -1498,7 +1504,7 @@ const dust = [
 }
 .fs[data-lyric-theme='magazine']:not(.fs-reading)
   .fs-lyrics:not(.lyrics-unavailable)
-  :deep(.fl-line.on) {
+  :deep(.fl-line:is(.on, .prelude)) {
   transform: none;
 }
 .fs[data-lyric-theme='magazine']:not(.fs-reading)

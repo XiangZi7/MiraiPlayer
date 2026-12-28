@@ -8,6 +8,8 @@ import {
   useTemplateRef,
   watch,
 } from 'vue'
+import { Icon } from '@iconify/vue/offline'
+import clock from '@iconify-icons/lucide/clock'
 import { useRouter } from 'vue-router'
 import { useResizeObserver } from '@vueuse/core'
 import { isTauri } from '@tauri-apps/api/core'
@@ -22,6 +24,8 @@ import {
   type MvRelated,
   type MvSummary,
 } from '@/api/mv'
+import { uiIcons } from '@/components/ui/icon-data'
+import { useSlidingPill } from '@/composables/useSlidingPill'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import { usePlayer } from '@/composables/usePlayer'
 import MusicComments from '@/components/player/comments/music-comments.vue'
@@ -38,6 +42,13 @@ const { state: playerState, tracks, controller } = usePlayer()
 const heading = useTemplateRef<HTMLHeadingElement>('heading')
 const description = useTemplateRef<HTMLParagraphElement>('description')
 const sectionId = useId()
+const tabs = useTemplateRef<HTMLElement>('tabs')
+const comments = useTemplateRef<InstanceType<typeof MusicComments>>('comments')
+const sections = [
+  { value: 'related', label: '相关推荐', icon: 'tv-minimal-play' },
+  { value: 'comments', label: '评论', icon: 'message-circle-more' },
+] as const
+type Section = (typeof sections)[number]['value']
 
 const state = reactive({
   // 同一平台不同 MV 能力与内容各自更新。
@@ -46,14 +57,16 @@ const state = reactive({
   capabilityStatus: 'loading' as 'loading' | 'ready' | 'error',
   // 能力请求失败时允许通过资料区重试。
   capabilityRetry: 0,
-  // 当前播放器及信息卡展示的已确认资料。
+  // 两个分区都可用时默认先看推荐，切换标签不重建评论区。
+  selected: 'related' as Section,
+  // 当前播放器及标题下方展示的已确认资料。
   detail: null as MvDetail | null,
   // 当前 MV 详情的加载或错误状态。
   detailStatus: 'loading' as
     'loading' | 'ready' | 'missing' | 'unsupported' | 'error',
   // 重试详情只影响当前路由。
   detailRetry: 0,
-  // 简介默认折叠为三行，展开由用户主动控制。
+  // 简介默认折叠为两行，展开由用户主动控制。
   descriptionExpanded: false,
   // 当前简介自然高度，用于开合过渡。
   descriptionHeight: 0,
@@ -68,7 +81,6 @@ const state = reactive({
 })
 const {
   capabilities,
-  capabilityStatus,
   detail,
   detailStatus,
   descriptionExpanded,
@@ -78,6 +90,33 @@ const {
   relatedStatus,
   relatedRetry,
 } = toRefs(state)
+const availableSections = computed(() =>
+  sections.filter(section => state.capabilities?.[section.value])
+)
+const current = computed(() =>
+  state.capabilities?.[state.selected]
+    ? state.selected
+    : availableSections.value[0]?.value
+)
+const hasTabs = computed(() => availableSections.value.length > 1)
+useSlidingPill(tabs, () => current.value ?? '')
+
+// 两个标签循环导航，选中后立即移动焦点，内容动画不阻塞按键。
+function navigateTabs(event: KeyboardEvent): void {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+  event.preventDefault()
+  const first =
+    event.key === 'Home' ||
+    (event.key !== 'End' && current.value === 'comments')
+  state.selected = first ? 'related' : 'comments'
+  tabs.value
+    ?.querySelector<HTMLButtonElement>(
+      '[data-slide-value="' + state.selected + '"]'
+    )
+    ?.focus({ preventScroll: true })
+}
+
 const playbackEnabled = computed(
   () =>
     usesNativeNeteaseMv(props.platform) || state.capabilities?.playback === true
@@ -116,6 +155,7 @@ const publishedDate = computed(() => {
 })
 // 换 MV 时折叠旧简介并将键盘焦点移到新标题。
 watch([() => props.platform, () => props.id], async () => {
+  state.selected = 'related'
   state.descriptionExpanded = false
   state.descriptionHeight = 0
   state.descriptionExpandable = false
@@ -129,7 +169,7 @@ useResizeObserver(description, () => {
   if (!text) return
   const lineHeight = Number.parseFloat(getComputedStyle(text).lineHeight)
   state.descriptionHeight = text.scrollHeight
-  state.descriptionExpandable = state.descriptionHeight > lineHeight * 3 + 1
+  state.descriptionExpandable = state.descriptionHeight > lineHeight * 2 + 1
 })
 
 // 每次进入 MV 独立读取平台能力，重试详情不会中断已展示的评论和推荐。
@@ -274,10 +314,14 @@ function hideCover(event: Event): void {
 <template>
   <div
     class="page-panel mv-view hidden min-w-0"
+    :class="{ 'mv-calm': !motion }"
     data-panel="mv"
   >
-    <div class="mv-layout mx-auto grid max-w-360 min-w-0 items-start pb-3">
-      <div class="grid min-w-0 content-start gap-5">
+    <div
+      class="mv-layout mx-auto grid max-w-360 min-w-0 items-start pb-3"
+      :class="{ 'with-side': availableSections.length }"
+    >
+      <div class="grid min-w-0 content-start gap-3">
         <!-- 放映区先于标题与互动内容，窄窗沿相同顺序阅读。 -->
         <MvVideoPlayer
           :key="platform + ':' + id"
@@ -285,51 +329,56 @@ function hideCover(event: Event): void {
           :id="id"
           :title="title"
           :poster="detail?.coverUrl || linkedTrack?.cover || null"
+          :duration-ms="detail?.durationMs"
           :qualities="detail?.qualities ?? []"
           :ready="detailStatus !== 'loading'"
           :enabled="playbackEnabled"
           :detail-failed="detailStatus === 'error'"
         />
 
-        <!-- 播放器下方只保留歌曲名称、歌手与实际平台。 -->
-        <header class="grid min-w-0 gap-2">
-          <h1
-            ref="heading"
-            tabindex="-1"
-            class="mv-title min-w-0 wrap-anywhere text-white"
-          >
-            {{ title }}
-          </h1>
-          <p
-            class="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-sm"
-          >
+        <!-- 将真实来源和曲目信息收在画面下方，标题和长歌手名可自然折行。 -->
+        <header class="grid min-w-0 gap-1.5 pt-1">
+          <div class="flex min-w-0 items-start gap-2.5">
+            <h1
+              ref="heading"
+              tabindex="-1"
+              class="mv-title min-w-0 wrap-anywhere text-white"
+            >
+              {{ title }}
+            </h1>
+            <span
+              v-if="title !== 'MV'"
+              class="mv-badge mt-1 shrink-0"
+              aria-hidden="true"
+              >MV</span
+            >
+          </div>
+          <p class="flex min-w-0 flex-wrap items-center gap-2.5 text-sm">
             <span
               v-if="artist"
               class="min-w-0 font-semibold wrap-anywhere text-white/88"
               >{{ artist }}</span
             >
             <span
-              v-if="artist"
-              class="size-0.75 shrink-0 rounded-full bg-white/38"
-              aria-hidden="true"
-            />
-            <span class="text-xs text-white/63">{{
-              platformNames[platform]
-            }}</span>
+              class="rounded-full bg-white/8 px-2.5 py-0.5 text-xs text-white/75"
+              >{{ platformNames[platform] }}</span
+            >
           </p>
         </header>
 
-        <!-- 资料卡呈现平台返回的真实元数据，长简介可在原位展开。 -->
         <section
-          v-if="detailStatus !== 'unsupported' && (detailStatus !== 'missing' || playbackEnabled)"
-          class="mv-card grid min-w-0 gap-2.5 px-4 py-3.5"
+          v-if="
+            detailStatus !== 'unsupported' &&
+            (detailStatus !== 'missing' || playbackEnabled)
+          "
+          class="grid min-w-0 gap-2"
           data-mv-details
           :aria-labelledby="sectionId + '-details'"
           :aria-busy="detailStatus === 'loading'"
         >
           <h2
             :id="sectionId + '-details'"
-            class="text-[13px] font-bold text-white"
+            class="sr-only"
           >
             MV 信息
           </h2>
@@ -369,27 +418,45 @@ function hideCover(event: Event): void {
                 detail.durationMs != null ||
                 detail.playCount != null
               "
-              class="flex min-w-0 flex-wrap gap-x-5 gap-y-1.5 text-xs tabular-nums"
+              class="flex min-w-0 flex-wrap gap-x-4 gap-y-1.5 pb-1 text-xs text-white/68 tabular-nums"
             >
               <div
                 v-if="detail.playCount != null"
                 class="mv-field"
               >
-                <dt>播放量</dt>
+                <dt title="播放量">
+                  <Icon
+                    :icon="uiIcons['tv-minimal-play']"
+                    aria-hidden="true"
+                    class="size-3.5"
+                  /><span class="sr-only">播放量</span>
+                </dt>
                 <dd>{{ detail.playCount.toLocaleString('zh-CN') }}</dd>
               </div>
               <div
                 v-if="publishedDate"
                 class="mv-field"
               >
-                <dt>发布日期</dt>
+                <dt title="发布日期">
+                  <Icon
+                    :icon="uiIcons['calendar-days']"
+                    aria-hidden="true"
+                    class="size-3.5"
+                  /><span class="sr-only">发布日期</span>
+                </dt>
                 <dd>{{ publishedDate }}</dd>
               </div>
               <div
                 v-if="detail.durationMs != null"
                 class="mv-field"
               >
-                <dt>时长</dt>
+                <dt title="时长">
+                  <Icon
+                    :icon="clock"
+                    aria-hidden="true"
+                    class="size-3.5"
+                  /><span class="sr-only">时长</span>
+                </dt>
                 <dd>{{ formatTime(detail.durationMs / 1000) }}</dd>
               </div>
             </dl>
@@ -401,20 +468,20 @@ function hideCover(event: Event): void {
                 :style="{
                   maxBlockSize: descriptionExpanded
                     ? descriptionHeight + 'px'
-                    : '3lh',
+                    : '2lh',
                 }"
                 data-mv-description
               >
                 <p
                   ref="description"
-                  class="wrap-anywhere whitespace-pre-wrap text-white/79"
+                  class="wrap-anywhere whitespace-pre-wrap text-white/75"
                 >
                   {{ detail.description }}
                 </p>
               </div>
               <BaseButton
                 v-if="descriptionExpandable"
-                class="mv-disclosure justify-self-start"
+                class="mv-disclosure -ml-2 justify-self-start"
                 :aria-controls="sectionId + '-description'"
                 :aria-expanded="descriptionExpanded"
                 @click="descriptionExpanded = !descriptionExpanded"
@@ -447,142 +514,197 @@ function hideCover(event: Event): void {
             </p>
           </template>
         </section>
-
-        <!-- 评论始终处于主列，以已有分页与排序读取该视频的评论。 -->
-        <section
-          v-if="capabilities?.comments"
-          class="grid min-w-0 gap-2.5"
-          data-mv-comments
-          :aria-labelledby="sectionId + '-comments'"
-          :aria-busy="capabilityStatus === 'loading'"
-        >
-          <h2
-            :id="sectionId + '-comments'"
-            class="text-[clamp(1rem,2.1cqi,1.2rem)] font-extrabold text-white"
-          >
-            评论
-          </h2>
-          <MusicComments
-            resource="mvs"
-            :key="platform + ':' + id"
-            :platform="platform"
-            :id="id"
-            :sorts="capabilities.commentSorts"
-            :replies-supported="capabilities.commentReplies"
-            :motion="motion"
-            active
-          />
-        </section>
       </div>
 
-      <!-- 宽窗常驻推荐栏，窄窗下放到评论之后。 -->
+      <!-- 只显示平台提供的分区；两个面板保持挂载，保留滚动、楼中楼和草稿。 -->
       <aside
-        v-if="capabilities?.related"
-        class="mv-card grid min-w-0 content-start gap-2.5 p-3"
-        data-mv-related
-        :aria-labelledby="sectionId + '-related'"
-        :aria-busy="
-          capabilityStatus === 'loading' || relatedStatus === 'loading'
-        "
+        v-if="availableSections.length"
+        :key="platform + ':' + id"
+        class="mv-side player-flyout flex min-w-0 flex-col overflow-hidden"
+        aria-label="MV 互动"
       >
-        <h2
-          :id="sectionId + '-related'"
-          class="px-1 pt-0.5 text-base font-extrabold text-white"
-        >
-          相关推荐
-        </h2>
         <div
-          v-if="relatedStatus === 'loading'"
-          class="mv-placeholder"
-          role="status"
-        >
-          <span
-            class="h-1.5 w-20 rounded-full bg-white/15"
-            :class="{ 'motion-safe:animate-pulse': motion }"
-            aria-hidden="true"
-          />
-          正在加载相关推荐
-        </div>
-        <div
-          v-else-if="relatedStatus === 'error'"
-          class="mv-placeholder"
+          v-if="hasTabs"
+          ref="tabs"
+          role="tablist"
+          aria-label="MV 内容"
+          class="mv-tabs relative mx-3 my-3 flex shrink-0 items-center rounded-full p-1"
+          @keydown="navigateTabs"
         >
           <BaseButton
-            class="mv-retry"
-            @click="relatedRetry++"
+            v-for="tab in availableSections"
+            :key="tab.value"
+            :id="sectionId + '-tab-' + tab.value"
+            :icon="tab.icon"
+            :data-slide-value="tab.value"
+            role="tab"
+            :aria-selected="current === tab.value"
+            :aria-controls="sectionId + '-' + tab.value"
+            :tabindex="current === tab.value ? 0 : -1"
+            class="mv-tab relative z-1 flex h-8 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-full"
+            @click="state.selected = tab.value"
           >
-            重新加载相关推荐
-          </BaseButton>
-        </div>
-        <p
-          v-else-if="!related?.videos.length"
-          class="mv-placeholder"
-        >
-          暂无相关推荐。
-        </p>
-        <template v-else>
-          <p
-            v-if="related.kind === 'artist'"
-            class="px-1 text-xs text-white/66"
-          >
-            同歌手 MV
-          </p>
-          <ul class="grid min-w-0 list-none gap-1">
-            <li
-              v-for="entry in related.videos"
-              :key="entry.id"
-              class="min-w-0"
+            {{ tab.label }}
+            <span
+              v-if="tab.value === 'comments' && comments?.total != null"
+              class="truncate text-xs tabular-nums opacity-75"
+              >{{ comments.total.toLocaleString('zh-CN') }}</span
             >
-              <a
-                class="mv-related-card flex min-w-0 items-start gap-2.5 rounded-xl p-1.5"
-                :href="resolveVideo(entry).href"
-                :data-mv-related-card="entry.id"
-                @click="openRelated($event, entry)"
+          </BaseButton>
+          <span
+            class="tab-pill"
+            data-slide-pill
+            aria-hidden="true"
+          />
+        </div>
+        <h2
+          v-else
+          :id="sectionId + '-tab-' + current"
+          class="flex items-center gap-2 px-4 pt-4 pb-3 text-[15px] font-bold"
+        >
+          {{ availableSections[0]?.label }}
+          <span
+            v-if="current === 'comments' && comments?.total != null"
+            class="flyout-count rounded-full px-2 text-xs tabular-nums"
+            >{{ comments.total.toLocaleString('zh-CN') }}</span
+          >
+        </h2>
+        <div class="mv-panes relative min-h-0 flex-1">
+          <section
+            v-if="capabilities?.related"
+            :id="sectionId + '-related'"
+            class="mv-pane panel-scroll min-w-0 overflow-y-auto px-2 pb-2"
+            :role="hasTabs ? 'tabpanel' : undefined"
+            :inert="current !== 'related'"
+            :aria-labelledby="sectionId + '-tab-related'"
+            :aria-busy="relatedStatus === 'loading'"
+            tabindex="0"
+            data-mv-related
+          >
+            <div
+              v-if="relatedStatus === 'loading'"
+              class="mv-placeholder"
+              role="status"
+            >
+              <span
+                class="h-1.5 w-20 rounded-full bg-white/15"
+                :class="{ 'motion-safe:animate-pulse': motion }"
+                aria-hidden="true"
+              />
+              正在加载相关推荐
+            </div>
+            <div
+              v-else-if="relatedStatus === 'error'"
+              class="mv-placeholder"
+            >
+              <BaseButton
+                class="mv-retry"
+                @click="relatedRetry++"
               >
-                <span
-                  class="relative grid aspect-video w-[min(45%,7.5rem)] shrink-0 place-items-center overflow-hidden rounded-lg bg-white/8 text-white/58"
-                  aria-hidden="true"
+                重新加载相关推荐
+              </BaseButton>
+            </div>
+            <p
+              v-else-if="!related?.videos.length"
+              class="mv-placeholder"
+            >
+              暂无相关推荐。
+            </p>
+            <template v-else>
+              <p
+                v-if="related.kind === 'artist'"
+                class="px-2.5 pt-0.5 pb-1.5 text-xs font-medium text-white/64"
+              >
+                同歌手 MV
+              </p>
+              <ul class="mv-list grid min-w-0 list-none gap-1">
+                <li
+                  v-for="entry in related.videos"
+                  :key="entry.id"
+                  class="min-w-0"
                 >
-                  <svg
-                    class="size-4"
-                    viewBox="0 0 24 24"
-                    fill="currentColor"
+                  <a
+                    class="mv-related-card flex min-w-0 items-center gap-3 rounded-2xl p-2"
+                    :href="resolveVideo(entry).href"
+                    :data-mv-related-card="entry.id"
+                    @click="openRelated($event, entry)"
                   >
-                    <path d="M8 5v14l11-7z" />
-                  </svg>
-                  <img
-                    v-if="entry.coverUrl"
-                    :src="entry.coverUrl"
-                    alt=""
-                    loading="lazy"
-                    decoding="async"
-                    referrerpolicy="no-referrer"
-                    class="absolute inset-0 size-full object-cover"
-                    @error="hideCover"
-                  />
-                  <span
-                    v-if="entry.durationMs != null"
-                    class="absolute right-1 bottom-1 rounded-sm bg-black/75 px-1 font-mono text-[10px] text-white"
-                    >{{ formatTime(entry.durationMs / 1000) }}</span
-                  >
-                </span>
-                <span class="grid min-w-0 flex-1 gap-1 pt-0.5">
-                  <span
-                    class="line-clamp-2 text-[13px] leading-[1.35] font-semibold wrap-anywhere text-white"
-                    :title="entry.title"
-                    >{{ entry.title }}</span
-                  >
-                  <span
-                    v-if="entry.artists.length"
-                    class="truncate text-xs text-white/61"
-                    :title="entry.artists.join(' / ')"
-                    >{{ entry.artists.join(' / ') }}</span
-                  >
-                </span>
-              </a>
-            </li>
-          </ul>
-        </template>
+                    <span
+                      class="mv-thumb relative grid aspect-video w-[40%] max-w-40 shrink-0 place-items-center overflow-hidden rounded-[11px] bg-white/8 text-white/58"
+                      aria-hidden="true"
+                    >
+                      <Icon
+                        :icon="uiIcons['tv-minimal-play']"
+                        class="size-5"
+                      />
+                      <img
+                        v-if="entry.coverUrl"
+                        :src="entry.coverUrl"
+                        alt=""
+                        loading="lazy"
+                        decoding="async"
+                        referrerpolicy="no-referrer"
+                        class="absolute inset-0 size-full object-cover"
+                        @error="hideCover"
+                      />
+                      <span
+                        v-if="entry.durationMs != null"
+                        class="absolute right-1.5 bottom-1.5 rounded-md bg-black/70 px-1.5 text-[11px]/4 font-medium text-white tabular-nums"
+                        >{{ formatTime(entry.durationMs / 1000) }}</span
+                      >
+                    </span>
+                    <span class="mv-caption grid min-w-0 flex-1 gap-1">
+                      <span
+                        class="line-clamp-2 text-[14px] leading-[1.4] font-semibold wrap-anywhere text-white"
+                        :title="entry.title"
+                        >{{ entry.title }}</span
+                      >
+                      <span
+                        v-if="entry.artists.length"
+                        class="truncate text-xs text-white/61"
+                        :title="entry.artists.join(' / ')"
+                        >{{ entry.artists.join(' / ') }}</span
+                      >
+                      <span
+                        v-if="entry.playCount != null"
+                        class="mv-count flex items-center gap-1.5 text-xs text-white/60 tabular-nums"
+                      >
+                        <Icon
+                          :icon="uiIcons['tv-minimal-play']"
+                          class="size-3.5"
+                          aria-hidden="true"
+                        />
+                        <span class="sr-only">播放量</span
+                        >{{ entry.playCount.toLocaleString('zh-CN') }}
+                      </span>
+                    </span>
+                  </a>
+                </li>
+              </ul>
+            </template>
+          </section>
+          <section
+            v-if="capabilities?.comments"
+            :id="sectionId + '-comments'"
+            class="mv-pane flex min-w-0 flex-col"
+            :role="hasTabs ? 'tabpanel' : undefined"
+            :inert="current !== 'comments'"
+            :aria-labelledby="sectionId + '-tab-comments'"
+            data-mv-comments
+          >
+            <MusicComments
+              ref="comments"
+              resource="mvs"
+              :platform="platform"
+              :id="id"
+              :sorts="capabilities.commentSorts"
+              :replies-supported="capabilities.commentReplies"
+              :motion="motion"
+              active
+              compact
+            />
+          </section>
+        </div>
       </aside>
     </div>
   </div>
@@ -594,53 +716,114 @@ function hideCover(event: Event): void {
 }
 
 .mv-layout {
-  gap: clamp(1.25rem, 2.1cqi, 1.75rem);
+  gap: clamp(1.25rem, 2.1cqi, 1.875rem);
 }
-
-.mv-layout:not(:has([data-mv-related])) {
+.mv-layout:not(.with-side) {
   max-width: min(100%, 1060px);
 }
 .mv-title {
-  font-size: clamp(1.35rem, 3cqi, 1.875rem);
-  font-weight: 760;
-  line-height: 1.2;
+  font-size: clamp(1.375rem, 2.4cqi, 1.5rem);
+  font-weight: 750;
+  line-height: 1.3;
 }
-
-.mv-card {
-  border: 1px solid rgb(255 255 255 / 13%);
-  border-radius: 16px;
-  background: rgb(24 25 33 / 65%);
-  backdrop-filter: blur(22px);
-  box-shadow: 0 9px 25px rgb(0 0 0 / 20%);
+.mv-badge {
+  border: 1px solid rgb(220 235 255 / 24%);
+  border-radius: 7px;
+  background: rgb(178 215 255 / 10%);
+  padding-inline: 6px;
+  color: #d2e5fc;
+  font-size: 11px;
+  line-height: 19px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
 }
-
-.liquid-win .mv-card {
-  border-color: rgb(255 255 255 / 27%);
-  background:
-    linear-gradient(155deg, rgb(255 255 255 / 13%), rgb(255 255 255 / 3%) 68%),
-    rgb(20 24 31 / 73%);
-  backdrop-filter: blur(16px) saturate(1.42);
-  box-shadow:
-    0 10px 28px rgb(0 0 0 / 24%),
-    inset 0 1px 0 rgb(255 255 255 / 28%);
+.liquid-win .mv-badge {
+  background: linear-gradient(150deg, #b9eeff33, #98eaff12);
+  box-shadow: inset 0 1px #ffffff30;
+  color: #cdffff;
 }
-
 .mv-field {
   display: flex;
-  min-width: 0;
-  flex-wrap: wrap;
-  gap: 0.25rem 0.375rem;
+  align-items: center;
+  gap: 0.375rem;
 }
 
-.mv-field dt {
-  color: rgb(255 255 255 / 61%);
+/* 滚动只发生在当前列表内，简介展开时侧栏仍停留在可视区。 */
+.mv-side {
+  --side-height: clamp(
+    21rem,
+    calc(100dvh - var(--player-bar-height) - 6.5rem),
+    50rem
+  );
+  max-block-size: var(--side-height);
 }
-
-.mv-field dd {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  color: rgb(255 255 255 / 89%);
+.mv-tabs {
+  background: var(--flyout-soft);
+}
+.mv-tab {
+  color: rgb(255 255 255 / 68%);
+  font-size: 13px;
   font-weight: 600;
+}
+.mv-tab:hover {
+  color: white;
+}
+.mv-tab[aria-selected='true'] {
+  color: #161820;
+}
+.mv-pane {
+  min-block-size: 0;
+  max-block-size: calc(var(--side-height) - 4.125rem);
+}
+.mv-pane[data-mv-comments] {
+  block-size: calc(var(--side-height) - 4.125rem);
+}
+.mv-pane[inert] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(4px);
+  visibility: hidden;
+}
+.mv-pane:focus-visible {
+  outline: 2px solid var(--flyout-accent);
+  outline-offset: -3px;
+  border-radius: 16px;
+}
+.mv-pane .mv-placeholder {
+  min-height: min(14rem, 36vh);
+}
+
+/* 宽窗只有一部推荐时突出横幅封面，多条推荐和窄窗沿用横向列表。 */
+@container (min-width: 54rem) {
+  .mv-layout.with-side {
+    grid-template-columns: minmax(0, 1fr) clamp(21.5rem, 33cqi, 25rem);
+  }
+  .mv-side {
+    position: sticky;
+    top: 0;
+  }
+  .mv-list li:only-child .mv-related-card {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .mv-list li:only-child .mv-thumb {
+    width: 100%;
+    max-width: none;
+  }
+  .mv-list li:only-child .mv-caption {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 8px;
+  }
+  .mv-list li:only-child .mv-caption > :first-child {
+    grid-column: 1 / -1;
+    font-size: 15px;
+  }
+  .mv-list li:only-child .mv-count {
+    grid-column: 2;
+  }
 }
 
 .mv-placeholder {
@@ -667,7 +850,7 @@ function hideCover(event: Event): void {
   gap: 0.3rem;
   border-radius: 8px;
   padding-inline: 0.5rem;
-  color: rgb(255 255 255 / 91%);
+  color: #c7dffb;
   font-size: 0.75rem;
   font-weight: 650;
 }
@@ -680,31 +863,52 @@ function hideCover(event: Event): void {
   color: white;
 }
 
-:is(.mv-disclosure, .mv-retry, .mv-related-card) {
-  transition: background-color 160ms ease;
-}
-
 :is(.mv-disclosure, .mv-retry, .mv-related-card):hover {
-  background: rgb(255 255 255 / 9%);
+  background: rgb(255 255 255 / 8%);
 }
-
-:is(.mv-title, .mv-disclosure, .mv-retry, .mv-related-card):focus-visible {
+:is(
+  .mv-tab,
+  .mv-title,
+  .mv-disclosure,
+  .mv-retry,
+  .mv-related-card
+):focus-visible {
   outline: 2px solid rgb(255 255 255 / 76%);
   outline-offset: 2px;
 }
-
-.calm :is(.mv-disclosure, .mv-retry, .mv-related-card) {
-  transition: none;
-}
-
-@container (min-width: 49rem) {
-  .mv-layout:has([data-mv-related]) {
-    grid-template-columns: minmax(0, 1fr) clamp(17rem, 30cqi, 24rem);
+@media (prefers-reduced-motion: no-preference) {
+  .mv-view:not(.mv-calm)
+    :is(.mv-tab, .mv-disclosure, .mv-retry, .mv-related-card) {
+    transition:
+      background-color 150ms ease,
+      color 150ms ease;
+  }
+  .mv-view:not(.mv-calm) .mv-thumb img {
+    transition: transform 200ms ease;
+  }
+  .mv-view:not(.mv-calm) .mv-related-card:hover img {
+    transform: scale(1.04);
+  }
+  .mv-view:not(.mv-calm) .mv-pane {
+    transition:
+      opacity 180ms ease,
+      transform 200ms ease,
+      visibility 0s;
+  }
+  .mv-view:not(.mv-calm) .mv-pane[inert] {
+    transition-duration: 140ms, 160ms, 0s;
+    transition-delay: 0s, 0s, 160ms;
+  }
+  .mv-view:not(.mv-calm) .tab-pill {
+    transition: transform 220ms cubic-bezier(0.2, 0.85, 0.3, 1);
   }
 }
-
+.mv-calm .tab-pill {
+  transition: none;
+}
 @media (prefers-reduced-motion: reduce) {
-  :is(.mv-disclosure, .mv-description-motion, .mv-retry, .mv-related-card) {
+  .mv-description-motion,
+  .tab-pill {
     transition: none;
   }
 }

@@ -1168,7 +1168,7 @@ export function mountSourcePlayer(root, options = {}) {
     }
   }
 
-  // 全屏歌词仅在曲目或时间轴替换时创建，行标签保留可访问的时间提示。
+  // 按时间轴更新唱句，前奏单独定位首行；仅在曲目或时间轴替换时重建歌词。
   function updateStageLyrics(fl, lines, index, realign) {
     if (!fl) return
     const reading = lyricsReadOnly()
@@ -1176,6 +1176,9 @@ export function mountSourcePlayer(root, options = {}) {
       fl._lines !== lines ||
       fl._track !== state.idx ||
       fl._lyricsReadOnly !== reading
+    // 首句之前没有正在演唱的行，滚动锚点不参与高亮、逐字填色或试听文本定位。
+    const intro = !reading && index < 0 && lines.length > 0
+    const anchorIndex = intro ? 0 : index
     const previous = fl._activeLine ?? -1
     if (!rebuilt && previous === index && !realign) return
     if (rebuilt) {
@@ -1226,7 +1229,7 @@ export function mountSourcePlayer(root, options = {}) {
         }
       })
     }
-    fl._window?.sync(index, realign || rebuilt)
+    fl._window?.sync(anchorIndex, realign || rebuilt)
     if (rebuilt || previous !== index) {
       if (!rebuilt) setWordSpans(lyricRow(fl, previous), lines[previous], false)
       setWordSpans(lyricRow(fl, index), lines[index], true)
@@ -1242,6 +1245,7 @@ export function mountSourcePlayer(root, options = {}) {
       for (const i of changed) {
         const row = lyricRow(fl, i)
         if (!row) continue
+        row.classList.toggle('prelude', intro && i === 0)
         row.classList.toggle('on', i === index)
         row.classList.toggle('d1', Math.abs(i - index) === 1)
         row.setAttribute('aria-current', String(i === index))
@@ -1249,24 +1253,24 @@ export function mountSourcePlayer(root, options = {}) {
       }
       fl._activeLine = index
     }
-    const active = lyricRow(fl, index)
-    if (!active || state._lyrHoldUntil > Date.now()) return
+    const anchor = lyricRow(fl, anchorIndex)
+    if (!anchor || state._lyrHoldUntil > Date.now()) return
     // 远距离定位先展开目标附近的真实行高，再居中；相邻唱句沿用平滑跟随。
     const centeredTop = () =>
       Math.max(
         0,
-        active.offsetTop - fl.clientHeight / 2 + active.offsetHeight / 2
+        anchor.offsetTop - fl.clientHeight / 2 + anchor.offsetHeight / 2
       )
     const top = centeredTop()
     const jump =
       fl._window &&
       (realign || Math.abs(fl.scrollTop - top) > fl.clientHeight * 2)
     const instant =
-      rebuilt || jump || !state.settings.motion || stageMotionPreference.matches
+      intro || rebuilt || jump || !state.settings.motion || stageMotionPreference.matches
     fl._progUntil = Date.now() + (instant ? 90 : 780)
     fl.scrollTo({ top, behavior: instant ? 'instant' : 'smooth' })
     if (jump) {
-      fl._window.sync(index)
+      fl._window.sync(anchorIndex)
       fl.scrollTo({ top: centeredTop(), behavior: 'instant' })
     }
   }

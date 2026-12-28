@@ -147,6 +147,7 @@ useEventListener(
     if (
       event.key !== 'Escape' ||
       !editor.operation ||
+      editor.target?.closest('[inert]') ||
       document.querySelector('dialog[open]')
     )
       return
@@ -201,6 +202,8 @@ const state = reactive({
   indexingPages: false,
 })
 const { sort, pageNum, result, status, retry, indexingPages } = toRefs(state)
+// 外层标签与列表共用服务端总数，分页和排序切换时不单独请求。
+defineExpose({ total: computed(() => state.result?.total) })
 // 换页、切歌或切换账号立即卸载编辑器，同时取消旧请求。
 watch(
   [
@@ -542,6 +545,7 @@ watch(
       v-if="$slots.heading || showToolbar"
       class="min-w-0 shrink-0"
       :class="{
+        'comments-toolbar-only': compact && !$slots.heading && !$slots.close,
         'comments-header-dense items-center gap-x-2 gap-y-1.5 px-4 py-3':
           compact,
       }"
@@ -836,6 +840,23 @@ watch(
   }
   .comments-header-tools {
     justify-content: space-between;
+  }
+}
+.comments-header-dense.comments-toolbar-only {
+  display: flex;
+  padding-top: 0;
+}
+.comments-toolbar-only .comments-header-tools {
+  width: 100%;
+  justify-content: space-between;
+}
+@container comment-panel (min-width: 18rem) {
+  .comments-toolbar-only .comment-primary {
+    width: auto;
+    padding-inline: 12px;
+  }
+  .comments-toolbar-only .comment-primary span {
+    display: inline;
   }
 }
 .comments-header-dense :deep(.sort-seg) {

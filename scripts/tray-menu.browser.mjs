@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { createServer } from 'vite'
 
 // 运行 node scripts/tray-menu.browser.mjs；可用 MIRAI_TEST_BROWSER 指定 Chromium，MIRAI_TRAY_SCREENSHOTS 指定截图目录。
-const menuWidth = 208
+const menuWidth = 248
 const inset = 24
 const generation = 7
 const screenshotDir = process.env.MIRAI_TRAY_SCREENSHOTS
@@ -54,7 +54,7 @@ async function start() {
   const profile = await mkdtemp(resolve('.tmp/tray-menu-edge-'))
   browser = spawn(process.env.MIRAI_TEST_BROWSER || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', [
     '--headless=new', '--no-first-run', '--disable-background-networking', '--disable-gpu',
-    '--disable-features=SpareRendererForSitePerProcess', '--remote-debugging-pipe',
+    '--disable-features=SpareRendererForSitePerProcess,AutofillAiWalletPrivatePasses,AutofillAmbientAutofill', '--remote-debugging-pipe',
     '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--user-data-dir=' + profile, 'about:blank',
   ], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] })
   exited = once(browser, 'exit').catch(error => error)
@@ -98,6 +98,7 @@ function installTrayIpc(sessionGeneration) {
 
   window.isTauri = true
   window.__TAURI_INTERNALS__ = {
+    metadata: { currentWindow: { label: 'tray' }, currentWebview: { label: 'tray' } },
     transformCallback(callback) {
       callbacks.set(++nextCallback, callback)
       return nextCallback
@@ -254,7 +255,7 @@ async function verifyLiquidHighlight() {
 }
 
 // 在白色桌面上采样四角，区分圆角外的柔和阴影和矩形底层露出的深色像素。
-async function verifyWhiteDesktopCorners(material) {
+async function verifyWhiteDesktopCorners(material, name) {
   await wait('等待菜单入场结束', `${menu}.getAnimations().length === 0`)
   const originalPaint = await evaluate(`(() => {
     const style = document.documentElement.style
@@ -273,6 +274,10 @@ async function verifyWhiteDesktopCorners(material) {
     await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
     const frame = await send('Page.captureScreenshot', { fromSurface: true })
     data = frame.data
+    if (name && screenshotDir) {
+      await mkdir(resolve(screenshotDir), { recursive: true })
+      await writeFile(resolve(screenshotDir, `tray-white-${name}.png`), Buffer.from(data, 'base64'))
+    }
   } finally {
     await evaluate(`(() => {
       const previous = ${JSON.stringify(originalPaint)}
@@ -324,7 +329,7 @@ try {
   await send('Runtime.enable')
   await send('Page.enable')
   await send('Page.bringToFront')
-  await resize(319)
+  await resize(352)
   await send('Page.addScriptToEvaluateOnNewDocument', { source: `(${installTrayIpc})(${generation})` })
   await send('Page.navigate', { url: origin + '/#/desktop/tray' })
   await wait('等待首次尺寸握手', `window.trayTest && ${resizeArgs}.length > 0`)
@@ -332,7 +337,8 @@ try {
   assert.deepEqual(commands.slice(0, 6), [...Array(5).fill('plugin:event|listen'), 'start_tray_session'])
   const [{ contentHeight, generation: actualGeneration }] = await evaluate(resizeArgs)
   assert.equal(actualGeneration, generation)
-  assert.ok(contentHeight >= 230 && contentHeight <= 320, `菜单高度应紧凑：${contentHeight}`)
+  assert.equal(contentHeight, 352, '实测菜单高度应与原生窗口首次打开的高度一致')
+  assert.equal(await evaluate(`getComputedStyle(${menu}).borderTopLeftRadius`), '18px')
   await resize(contentHeight)
   assert.equal(await evaluate(`${menu}.offsetWidth`), menuWidth)
   assert.equal(await evaluate(`${menu}.getBoundingClientRect().left`), inset)
@@ -384,12 +390,14 @@ try {
   await evaluate("trayTest.emit('tray-opened', {miniEnabled:true, nativeBackdrop:true})")
   await wait('双材质截图使用同一菜单状态', `!${action('mini')}.disabled`)
   await screenshot('frosted')
+  await verifyWhiteDesktopCorners('毛玻璃原生底色', 'frosted')
   await evaluate("trayTest.emit('settings-snapshot', {settings:{glassStyle:'liquid', motion:true, trayMini:true}})")
   await wait('菜单随偏好切换材质', `${menu}.dataset.material === 'liquid'`)
   assert.notEqual(await evaluate(background), frostedPaint)
   const liquidNativeOpacity = await evaluate(glassOpacity)
   await verifyLiquidHighlight()
   await screenshot('liquid')
+  await verifyWhiteDesktopCorners('液态玻璃原生底色', 'liquid')
   await key('ArrowDown')
   assert.equal(await evaluate(`${active} === ${action('mini')}`), true)
   await evaluate("trayTest.emit('tray-backdrop-changed', false)")
@@ -404,6 +412,12 @@ try {
   assert.deepEqual(await evaluate(actionArgs), [{ action: 'toggle', generation }])
   await evaluate("trayTest.completeAction('播放暂不可用')")
   await wait('失败提示和焦点恢复', `document.body.innerText.split('播放暂不可用').length === 2 && ${active} === ${toggle}`)
+
+  assert.equal(await evaluate(`(() => {
+    const host = document.querySelector('.notification-host').getBoundingClientRect()
+    const bounds = ${menu}.getBoundingClientRect()
+    return host.left >= bounds.left && host.right <= bounds.right && host.top >= bounds.top && host.bottom <= bounds.bottom
+  })()`), true, '失败提示应位于托盘菜单内')
 
   const loadingSnapshot = { ...snapshot, playing: false, audioLoading: true }
   await evaluate(`trayTest.emit('player-snapshot', ${JSON.stringify(loadingSnapshot)})`)

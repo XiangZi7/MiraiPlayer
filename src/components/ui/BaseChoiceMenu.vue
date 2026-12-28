@@ -24,6 +24,8 @@ const props = withDefaults(
     hint?: string
     displayValue?: string
     contextKey?: string
+    /** 原生全屏时弹层必须与入口同处全屏元素内，由该元素提供可视边界。 */
+    portalTarget?: HTMLElement | null
     motion?: boolean
     enabled?: boolean
     busy?: boolean
@@ -40,12 +42,16 @@ const slots = useSlots()
 const root = useTemplateRef<HTMLElement>('root')
 const menu = useTemplateRef<HTMLElement>('menu')
 const menuId = useId()
-const host = computed(() => root.value?.closest<HTMLElement>('[data-player]'))
+const host = computed(
+  () => props.portalTarget ?? root.value?.closest<HTMLElement>('[data-player]')
+)
 const stageLayer = computed(() => !!root.value?.closest('.fs'))
 const barLayer = computed(() => !!root.value?.closest('.player-bar'))
 // 选择器跟随最近的面板或主内容区滚动，避免弹层留在旧位置。
 const scrollport = computed(() =>
-  root.value?.closest<HTMLElement>('.panel-scroll, main.main')
+  props.portalTarget
+    ? undefined
+    : root.value?.closest<HTMLElement>('.panel-scroll, main.main')
 )
 const scrollContent = computed(() => {
   const element = scrollport.value?.firstElementChild
@@ -248,7 +254,7 @@ watch(canOpen, enabled => {
   if (!enabled) close()
 })
 // 音源或设置分类改变时结束旧菜单，防止同名档位提交到新平台。
-watch([() => props.label, () => props.contextKey], () => {
+watch([() => props.label, () => props.contextKey, () => props.portalTarget], () => {
   if (open.value)
     close(canOpen.value && !!menu.value?.contains(document.activeElement))
 })

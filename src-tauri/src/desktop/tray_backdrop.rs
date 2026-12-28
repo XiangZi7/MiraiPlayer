@@ -43,13 +43,16 @@ struct Bounds {
 }
 
 impl Bounds {
-    /// 按实际 DPI 限定菜单本体，再内收一个物理像素以避开玻璃描边。
+    /// 将整个原生矩形放进前景圆角，系统合成即使忽略窗口区域也不会在角落露底。
     fn from_client(origin: POINT, client: RECT, dpi: u32, inset: f64, radius: f64) -> Option<Self> {
         if dpi == 0 {
             return None;
         }
         let scale = dpi as f64 / 96.0;
-        let edge = (inset * scale).ceil() as i32 + 1;
+        // 圆弧与 45° 对角线的交点给出四边最小内缩量，另留一物理像素给抗锯齿。
+        let corner = radius * (1.0 - std::f64::consts::FRAC_1_SQRT_2);
+        let edge = ((inset + corner) * scale).ceil() as i32 + 1;
+        let inner_radius = ((inset + radius) * scale - f64::from(edge)).max(0.0);
         let width = client.right - client.left - 2 * edge;
         let height = client.bottom - client.top - 2 * edge;
         if width <= 0 || height <= 0 {
@@ -60,7 +63,7 @@ impl Bounds {
             y: origin.y + edge,
             width,
             height,
-            radius: ((radius * scale).ceil() as i32).min(width.min(height) / 2),
+            radius: (inner_radius.ceil() as i32).min(width.min(height) / 2),
         })
     }
 }
@@ -327,23 +330,48 @@ mod tests {
             RECT {
                 left: 0,
                 top: 0,
-                right: 320,
-                bottom: 424,
+                right: 370,
+                bottom: 500,
             },
             120,
             24.0,
-            12.0,
+            18.0,
         );
         assert_eq!(
             bounds,
             Some(Bounds {
-                x: -289,
-                y: 761,
-                width: 258,
-                height: 362,
+                x: -282,
+                y: 768,
+                width: 294,
+                height: 424,
                 radius: 15,
             })
         );
+    }
+
+    /// 不依赖 SetWindowRgn 裁切，检查各缩放比例下矩形四角均在前景圆弧以内。
+    #[test]
+    fn rectangular_acrylic_stays_inside_all_four_corners() {
+        for dpi in [96, 108, 120, 144, 168, 192, 240, 288] {
+            let scale = f64::from(dpi) / 96.0;
+            let width = (296.0 * scale).round() as i32;
+            let height = (400.0 * scale).round() as i32;
+            let client = RECT {
+                left: 0,
+                top: 0,
+                right: width,
+                bottom: height,
+            };
+            let bounds = Bounds::from_client(POINT::default(), client, dpi, 24.0, 18.0)
+                .expect("正常托盘尺寸需要磨砂层");
+            let center = (24.0 + 18.0) * scale;
+            for x in [bounds.x, width - bounds.x - bounds.width] {
+                for y in [bounds.y, height - bounds.y - bounds.height] {
+                    let distance = (center - f64::from(x)).hypot(center - f64::from(y));
+                    assert!(distance <= 18.0 * scale - 1.0, "DPI {dpi} 的磨砂层超出圆角");
+                }
+            }
+        }
     }
 
     /// 在具备桌面亚克力的系统验证原生效果可设置，且窗口保持隐藏不可聚焦。

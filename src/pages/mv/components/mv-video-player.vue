@@ -15,6 +15,7 @@ import { getMvPlayback, type MvPlayback } from '@/api/mv'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseChoiceMenu from '@/components/ui/BaseChoiceMenu.vue'
 import { usePlayer } from '@/composables/usePlayer'
+import { artworkColor } from '@/services/player/artwork-color'
 import { notify } from '@/services/notification'
 import { formatTime } from '@/utils/format'
 
@@ -23,6 +24,7 @@ const props = defineProps<{
   id: string
   title: string
   poster: string | null
+  durationMs?: number | null
   qualities: string[]
   ready: boolean
   enabled: boolean
@@ -44,6 +46,8 @@ const speedOptions = [0.75, 1, 1.25, 1.5, 2].map(value => ({
   label: `${value}×`,
 }))
 const state = reactive({
+  // 静态海报的主色只用作画面外的微光，不采集视频帧。
+  ambient: undefined as string | undefined,
   // 当前会话临时地址和平台返回的实际播放状态。
   source: null as MvPlayback | null,
   // 已应用的用户画质选择，空字符串表示自动。
@@ -92,6 +96,24 @@ const {
   fullscreen,
   rate,
 } = toRefs(state)
+// 海报可能晚于视频详情返回，切换后忽略上一次取色。
+watch(
+  () => props.poster,
+  async (poster, _, onCleanup) => {
+    state.ambient = undefined
+    if (!poster) return
+    let current = true
+    onCleanup(() => { current = false })
+    const color = await artworkColor(poster, document)
+    if (current) state.ambient = color?.join(' ')
+  },
+  { immediate: true }
+)
+// 播放前可展示详情提供的时长，取得音源后只使用实际媒体长度。
+const timeLabel = computed(() => {
+  const seconds = !state.source && props.durationMs ? props.durationMs / 1000 : state.duration
+  return seconds ? formatTime(seconds) : '--:--'
+})
 const shownPosition = computed(() => state.scrub ?? state.position)
 const shownProgress = computed(() =>
   state.duration
@@ -518,6 +540,8 @@ useEventListener(document, 'fullscreenchange', () => {
     :aria-busy="pending || buffering"
     :data-chrome-hidden="chromeHidden"
     :data-has-source="!!source?.url"
+    :class="{ 'mv-still': !mainPlayer.settings.motion }"
+    :style="{ '--mv-ambient': state.ambient }"
     data-mv-video-player
     @keydown="handleKeys"
     @pointermove.passive="wakeChrome"
@@ -659,7 +683,7 @@ useEventListener(document, 'fullscreenchange', () => {
         @pointerleave="state.hover = null"
       >
         <div
-          class="mv-track-rail relative h-1 w-full rounded-full"
+          class="mv-track-rail relative h-1.5 w-full rounded-full"
           aria-hidden="true"
         >
           <span
@@ -678,7 +702,7 @@ useEventListener(document, 'fullscreenchange', () => {
         </div>
         <span
           v-if="state.hover !== null && state.scrub === null"
-          class="pointer-events-none absolute bottom-full -translate-x-1/2 rounded-md bg-black/85 px-1.5 py-0.5 text-[11px] text-white tabular-nums"
+          class="mv-preview pointer-events-none absolute bottom-full -translate-x-1/2 rounded-lg px-2 py-1 text-xs text-white tabular-nums"
           :style="{
             left: 'clamp(1.4rem, ' + state.hover + '%, calc(100% - 1.4rem))',
           }"
@@ -734,7 +758,7 @@ useEventListener(document, 'fullscreenchange', () => {
             class="mv-time flex items-center gap-1 text-xs font-medium whitespace-nowrap text-white/95 tabular-nums"
           >
             {{ formatTime(shownPosition) }}
-            <span class="text-white/62">/ {{ formatTime(duration) }}</span>
+            <span class="text-white/62">/ {{ timeLabel }}</span>
           </span>
           <span
             v-if="source?.status === 'preview'"
@@ -786,7 +810,8 @@ useEventListener(document, 'fullscreenchange', () => {
             />
           </div>
           <BaseChoiceMenu
-            v-if="qualities.length && !fullscreen"
+            v-if="qualities.length"
+            :portal-target="fullscreen ? frame : null"
             class="mv-control-menu"
             label="MV 清晰度"
             :value="quality"
@@ -798,7 +823,7 @@ useEventListener(document, 'fullscreenchange', () => {
             @select="chooseQuality"
           />
           <BaseChoiceMenu
-            v-if="!fullscreen"
+            :portal-target="fullscreen ? frame : null"
             class="mv-control-menu"
             label="MV 倍速"
             :value="rate"
@@ -847,8 +872,10 @@ useEventListener(document, 'fullscreenchange', () => {
   --mv-glass: rgb(23 23 32 / 75%);
   container-type: inline-size;
   border: 1px solid var(--mv-edge);
-  border-radius: 18px;
-  box-shadow: 0 16px 32px rgb(0 0 0 / 32%);
+  border-radius: 20px;
+  box-shadow:
+    0 12px 28px rgb(0 0 0 / 30%),
+    0 8px 62px -8px rgb(var(--mv-ambient, 108 127 160) / 25%);
 }
 .liquid-win .mv-screen {
   --mv-accent: #e8f7f9;
@@ -859,7 +886,8 @@ useEventListener(document, 'fullscreenchange', () => {
     rgb(14 23 29 / 74%) 82%
   );
   box-shadow:
-    0 16px 32px rgb(0 0 0 / 33%),
+    0 12px 28px rgb(0 0 0 / 30%),
+    0 8px 64px -8px rgb(var(--mv-ambient, 120 178 199) / 34%),
     0 0 0 1px rgb(223 245 255 / 5%);
 }
 .mv-screen[data-has-source='false'] {
@@ -889,16 +917,16 @@ useEventListener(document, 'fullscreenchange', () => {
   pointer-events: none;
 }
 .mv-controls {
-  padding: 0.25rem clamp(0.5rem, 2.1cqw, 1.05rem) 0.5rem;
+  padding: 0.25rem clamp(0.5rem, 2.4cqw, 1.25rem) clamp(0.5rem, 1.6cqw, 0.875rem);
 }
 .mv-controls::before {
   position: absolute;
   z-index: -1;
-  inset: -2.5rem 0 0;
+  inset: -3rem 0 0;
   background: linear-gradient(
     to top,
-    rgb(0 0 0 / 92%),
-    rgb(0 0 0 / 64%) 48%,
+    rgb(3 4 9 / 88%),
+    rgb(4 5 9 / 56%) 50%,
     transparent
   );
   content: '';
@@ -914,10 +942,11 @@ useEventListener(document, 'fullscreenchange', () => {
 .mv-control-menu :deep(.choice-trigger) {
   min-height: 30px;
   min-width: 2.2rem;
-  padding-inline: 0.45rem;
-  border-color: transparent;
+  padding-inline: clamp(0.4rem, 1.5cqw, 0.75rem);
+  border-color: rgb(255 255 255 / 10%);
   border-radius: 999px;
-  background: rgb(16 17 24 / 58%);
+  background: rgb(255 255 255 / 10%);
+  backdrop-filter: blur(12px);
   color: rgb(255 255 255 / 92%);
   box-shadow: none;
 }
@@ -966,7 +995,7 @@ useEventListener(document, 'fullscreenchange', () => {
     0 8px 24px rgb(0 0 0 / 31%);
 }
 .mv-start {
-  width: clamp(2.75rem, 10cqw, 3.75rem);
+  width: clamp(2.875rem, 10cqw, 4.25rem);
   aspect-ratio: 1;
   transition:
     border-color 150ms ease,
@@ -976,6 +1005,7 @@ useEventListener(document, 'fullscreenchange', () => {
 .mv-start:enabled:hover {
   border-color: rgb(255 255 255 / 68%);
   background-color: rgb(72 76 90 / 62%);
+  transform: scale(1.05);
 }
 .mv-start:enabled:active {
   transform: scale(0.94);
@@ -1022,8 +1052,22 @@ useEventListener(document, 'fullscreenchange', () => {
   outline: 2px solid rgb(255 255 255 / 88%);
   outline-offset: 2px;
 }
+.mv-preview {
+  border: 1px solid var(--mv-edge);
+  background: var(--mv-glass);
+  backdrop-filter: blur(14px) saturate(1.3);
+}
 .mv-track-rail {
-  background: rgb(255 255 255 / 24%);
+  background: rgb(255 255 255 / 28%);
+  transform: scaleY(0.56);
+}
+.mv-track[data-seekable='true']:is(:hover, :focus-within) .mv-track-rail {
+  transform: scaleY(1);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .mv-screen:not(.mv-still) .mv-track-rail {
+    transition: transform 150ms ease;
+  }
 }
 .mv-track-fill,
 .mv-track-thumb {
@@ -1040,6 +1084,9 @@ useEventListener(document, 'fullscreenchange', () => {
   --fillc: var(--mv-accent);
   --trackc: rgb(255 255 255 / 25%);
   width: clamp(1.65rem, 10cqw, 4.25rem);
+}
+.mv-screen:fullscreen :deep(.choice-panel) {
+  z-index: 30;
 }
 .mv-screen:fullscreen {
   width: 100%;
@@ -1070,7 +1117,7 @@ useEventListener(document, 'fullscreenchange', () => {
     font-size: 11px;
   }
 }
-.calm
+.mv-still
   :is(
     .mv-start,
     .mv-chrome,
@@ -1081,7 +1128,7 @@ useEventListener(document, 'fullscreenchange', () => {
   ) {
   transition: none;
 }
-.calm .mv-buffer-icon {
+.mv-still .mv-buffer-icon {
   animation: none;
 }
 @media (prefers-reduced-motion: reduce) {

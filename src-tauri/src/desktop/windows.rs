@@ -484,7 +484,10 @@ pub(crate) fn handle_window_event(window: &Window, event: &WindowEvent) {
                 api.prevent_close();
                 if let Err(error) = window.hide() {
                     eprintln!("收起主播放器到托盘失败：{error}");
+                    return;
                 }
+                #[cfg(target_os = "windows")]
+                super::task_switcher::main_hidden(window);
                 return;
             }
             app.exit(0);

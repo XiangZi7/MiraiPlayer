@@ -51,6 +51,7 @@ pub fn run() {
     #[cfg(target_os = "windows")]
     let builder = builder
         .manage(global_shortcuts::ShortcutState::default())
+        .plugin(crate::desktop::task_switcher::plugin())
         .plugin(global_shortcuts::plugin())
         .plugin(tauri_plugin_autostart::Builder::new().build());
     builder

@@ -250,6 +250,8 @@ function responseFor(url) {
           kugou: noComments,
           kuwo: noComments,
         }
+  if (route === 'platforms/comment-actions')
+    return [{ platform: 'netease', resourceKinds: ['mv'], post: true, reply: true, like: false }]
   if (route === 'platforms/playlist-search') return ['netease']
   if (url.pathname === trackLookupPath) return { id: related.id }
   const [platform, section, resource, operation, parentCommentId, collection] =
@@ -299,9 +301,11 @@ function responseFor(url) {
   if (operation === 'related')
     return {
       kind: 'artist',
-      videos: [album.id, missingId].includes(resource)
-        ? [{ ...related, platform }]
-        : [],
+      videos: resource === missingId
+        ? Array.from({ length: 16 }, (_, index) => ({
+            ...related, platform, id: String(index + 201), title: '同歌手推荐 ' + (index + 1),
+          }))
+        : resource === album.id ? [{ ...related, platform }] : [],
     }
   if (operation === 'comments' && collection === 'replies') {
     const nextPage = url.searchParams.has('cursor')
@@ -373,7 +377,7 @@ function responseFor(url) {
         12
       ),
     publishedAt: 1720000000000,
-    qualities: [],
+    qualities: ['720', '1080'],
   }
 }
 
@@ -565,10 +569,13 @@ const commentHeader = `${comments}.querySelector('[data-music-comments-header]')
 const commentFooter = `${comments}.querySelector('[data-music-comments-footer]')`
 const commentIndexStatus = `${commentFooter}?.querySelector('[role="status"]')`
 const recommendations = `${section}.querySelector('[data-mv-related]')`
+const relatedTab = `${section}.querySelector('[role="tab"][data-slide-value="related"]')`
+const commentsTab = `${section}.querySelector('[role="tab"][data-slide-value="comments"]')`
+const commentBody = `${comments}.querySelector('[data-music-comments-list]')`
 const text =
   label => `[...${section}.querySelectorAll('button,a,[role=tab]')].find(element =>
   (element.getAttribute('aria-label') || element.textContent.trim()) === ${JSON.stringify(label)} &&
-  !element.matches(':disabled') && element.getClientRects().length)`
+  !element.closest('[inert]') && !element.matches(':disabled') && element.getClientRects().length)`
 const body = value =>
   `document.body.innerText.includes(${JSON.stringify(value)})`
 
@@ -617,7 +624,7 @@ try {
   })
   await send('Page.addScriptToEvaluateOnNewDocument', {
     source: `
-      localStorage.setItem('miraiMusic.preferences.v1', JSON.stringify({version:1,settings:{motion:false,autoUpdate:false,weather:false,glassStyle:${JSON.stringify(glassStyle)}}}))
+      localStorage.setItem('miraiMusic.preferences.v1', JSON.stringify({version:1,settings:{motion:${glassStyle === 'liquid'},autoUpdate:false,weather:false,glassStyle:${JSON.stringify(glassStyle)}}}))
       localStorage.setItem('miraiMusic.publicPlaylists.v1', JSON.stringify(${JSON.stringify([linkedPlaylist])}))
     `,
   })
@@ -626,7 +633,9 @@ try {
     'MV 搜索入口',
     "!!document.querySelector('[data-slide-value=mvs]')"
   )
-  await click("document.querySelector('[data-slide-value=mvs]')")
+  await evaluate("document.querySelector('[data-slide-value=mvs]').focus()")
+  await pressKey('Enter', 'Enter', 13)
+  await wait('切换到 MV 分类', "document.querySelector('[data-slide-value=mvs]')?.getAttribute('aria-pressed') === 'true'")
   await evaluate(
     "document.querySelector('[data-top-search][data-search-input]').focus()"
   )
@@ -673,11 +682,10 @@ try {
   )
   assert.equal(
     await evaluate(
-      `!${section}.querySelector('[role="tablist"]') && [
-        [${details}, 'MV 信息'],
-        [${comments}, '评论'],
-        [${recommendations}, '相关推荐'],
-      ].every(([element, title]) => element?.getClientRects().length && element.innerText.includes(title))`
+      `${details} && ${relatedTab}?.getAttribute('aria-selected') === 'true' &&
+        ${commentsTab}?.getAttribute('aria-controls') === ${comments}?.id &&
+        ${relatedTab}.getAttribute('aria-controls') === ${recommendations}?.id &&
+        ${comments}.inert && !${recommendations}.inert`
     ),
     true
   )
@@ -696,6 +704,8 @@ try {
     '初始观看页已呈现推荐',
     `!!${recommendations}.querySelector('[data-mv-related-card="${related.id}"]')`
   )
+  await wait('标题、资料与标签已稳定', `${section}.querySelector('[data-slide-pill]')?.style.opacity === '1' &&
+    !${section}.getAnimations().length`)
   await saveScreenshot(
     `mv-watch-${glassStyle === 'liquid' ? 'liquid' : 'frosted'}.png`
   )
@@ -760,6 +770,20 @@ try {
     await pressKey('f', 'KeyF', 70)
     await wait('F 键进入全屏', `document.fullscreenElement === ${player}`)
     await wait('全屏内可退出', `!!(${text('退出全屏')})`)
+    await click(speed)
+    await wait('全屏倍速在视频层展开并可以聚焦',
+      `${player}.contains(${speedMenu}) && ${speedMenu}?.contains(document.activeElement)`)
+    await click(`${speedMenu}.querySelector('[data-choice="1.5"]')`)
+    await wait('全屏倍速生效', `${video}.playbackRate === 1.5 && document.activeElement === ${speed}`)
+    const quality = `${player}.querySelector('button[aria-label^="MV 清晰度"]')`
+    await click(quality)
+    await wait('全屏清晰度菜单在画面内且不超过边界', `(() => {
+      const menu = document.getElementById(${quality}.getAttribute('aria-controls'))
+      const rect = menu?.getBoundingClientRect()
+      return ${player}.contains(menu) && menu?.querySelector('[data-choice="1080"]') &&
+        rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight
+    })()`)
+    await saveScreenshot(`mv-fullscreen-${glassStyle === 'liquid' ? 'liquid' : 'frosted'}.png`)
     await click(text('退出全屏'))
     await wait('从控制栏退出全屏', '!document.fullscreenElement')
   }
@@ -801,15 +825,21 @@ try {
   await wait(
     '展开简介更新可访问状态并显示更多正文',
     `${descriptionToggle}?.getAttribute('aria-expanded') === 'true' &&
+      !${description}.getAnimations().length &&
       ${description}.getBoundingClientRect().height > ${collapsedHeight} + 1`
   )
   await click(text('收起简介'))
   await wait(
     '收起简介恢复折叠高度',
     `${descriptionToggle}?.getAttribute('aria-expanded') === 'false' &&
+      !${description}.getAnimations().length &&
       ${description}.getBoundingClientRect().height <= ${collapsedHeight} + 1`
   )
 
+  await click(relatedTab)
+  await pressKey('ArrowRight', 'ArrowRight', 39)
+  await wait('方向键切换到评论并移动焦点',
+    `document.activeElement === ${commentsTab} && ${recommendations}.inert && !${comments}.inert`)
   await wait('首屏 MV 评论显示 30 条主评论',
     `${body('第 1 页评论')} && ${commentList}?.children.length === ${commentPageSize}`)
   const topCommentText = `[...${comments}.querySelectorAll('[data-comment-text]')].find(text => text.textContent.includes('第 1 页评论'))`
@@ -826,24 +856,19 @@ try {
   )
   const commentLocation = `${comments}.querySelector('[data-mv-comment-location]')`
   await wait(
-    '属地图标在左，平台返回的地区在右并保留完整提示',
+    '紧凑评论保留属地与可访问提示，窄行可收起属地',
     `(() => {
       const marker = ${commentLocation}
-      const icon = marker?.firstElementChild
-      const value = [...(marker?.childNodes ?? [])].find(node => node !== icon && node.textContent.trim() === '江苏')
-      if (!icon?.matches('svg[aria-hidden="true"]') || !value) return false
-      const data = document.createRange()
-      data.selectNodeContents(value)
-      const iconBox = icon.getBoundingClientRect()
-      const dataBox = data.getBoundingClientRect()
-      return (marker.dataset.tooltip ?? marker.dataset.nativeTooltip) === 'IP 属地 江苏' &&
-        !marker.title &&
+      return marker?.lastElementChild?.textContent.trim() === '江苏' &&
         marker.getAttribute('aria-label') === 'IP 属地 江苏' &&
-        marker.textContent.trim() === '江苏' &&
-        iconBox.width > 0 && dataBox.width > 0 && dataBox.left >= iconBox.right - 1
+        (marker.dataset.tooltip ?? marker.dataset.nativeTooltip ?? marker.title) === 'IP 属地 江苏'
     })()`
   )
-  await evaluate(`${commentLocation}.scrollIntoView({ block: 'center' })`)
+  const scroll = await evaluate(`${commentBody}.scrollTop = 160`)
+  await click(relatedTab)
+  await click(commentsTab)
+  await wait('切回评论保留阅读位置', `!${comments}.inert && !${comments}.getAnimations().length && Math.abs(${commentBody}.scrollTop - ${scroll}) < 1`)
+  await evaluate(`${commentBody}.scrollTop = 0`)
   await saveScreenshot(
     `mv-comments-${glassStyle === 'liquid' ? 'liquid' : 'frosted'}.png`
   )
@@ -921,10 +946,10 @@ try {
   )
   const lastPageButton = text(`第 ${lastCommentPage} 页`)
   await wait(
-    `MV 评论底栏显示总评论数和实际第 ${lastCommentPage} 页入口`,
-    `${commentFooter}?.innerText.includes('${knownCommentTotal} 条评论') &&
+    `MV 评论标签显示总数，底栏显示实际第 ${lastCommentPage} 页入口`,
+    `${commentsTab}?.innerText.includes('${knownCommentTotal}') &&
       ${commentFooter}.contains(${lastPageButton}) &&
-      ${commentFooter}.getBoundingClientRect().top >= ${commentList}.getBoundingClientRect().bottom - 1 &&
+      ${commentFooter}.getBoundingClientRect().top >= ${commentBody}.getBoundingClientRect().bottom - 1 &&
       !${commentHeader}?.innerText.includes('条评论') &&
       !/共 [0-9]+ 页|每页 [0-9]+ 条/.test(${commentFooter}.innerText)`
   )
@@ -960,7 +985,8 @@ try {
   await wait('切换热门评论回到第一页', body('热门第 1 页评论'))
   await click(text('下一页'))
   await wait('热门评论按页码继续翻页', body('热门第 2 页评论 · 第 31 条'))
-  await wait('同歌手 MV 推荐', body(related.title))
+  await click(relatedTab)
+  await wait('同歌手 MV 推荐', `${body(related.title)} && !${recommendations}.getAnimations().length`)
   const endIntercepted = Promise.withResolvers()
   const endRelease = Promise.withResolvers()
   const endSent = Promise.withResolvers()
@@ -977,6 +1003,8 @@ try {
       '推荐打开新 MV',
       `location.hash.endsWith('/102') && ${body(related.title)}`
     )
+    await wait('更换 MV 后推荐回到第一页并显示空态', `!${recommendations}.inert && ${body('暂无相关推荐')}`)
+    await click(commentsTab)
     const endPending = await Promise.race([
       endIntercepted.promise.then(() => true),
       delay(5000, false, { ref: false }),
@@ -1014,7 +1042,7 @@ try {
     '后台统计完成后显示准确的末页数字并保留当前页',
     `${body('第 2 页评论')} &&
       (${text('第 2 页')})?.getAttribute('aria-current') === 'page' &&
-      ${commentFooter}?.innerText.includes('${relatedCommentTotal} 条评论') &&
+      ${commentsTab}?.innerText.includes('${relatedCommentTotal}') &&
       ${commentFooter}.contains(${indexedLastPage}) &&
       !(${commentIndexStatus}) &&
       !/末页|共 [0-9]+ 页|每页 [0-9]+ 条/.test(${commentFooter}.innerText)`
@@ -1048,13 +1076,14 @@ try {
     true
   )
   await wait(
-    '窄窗推荐排在评论下方，播放控制无横向溢出',
+    '窄窗互动区在资料下方，播放控制无横向溢出，关闭动效时立即切换',
     `(() => {
       const controls = ${player}.querySelector('[data-mv-controls]')
       const commentBounds = ${comments}?.getBoundingClientRect()
-      const relatedBounds = ${recommendations}?.getBoundingClientRect()
+      const tabBounds = ${commentsTab}?.getBoundingClientRect()
       return controls && controls.scrollWidth <= controls.clientWidth + 1 &&
-        commentBounds && relatedBounds && relatedBounds.top >= commentBounds.bottom - 1
+        commentBounds && tabBounds && tabBounds.top >= ${details}.getBoundingClientRect().bottom - 1 &&
+        commentBounds.top >= tabBounds.bottom && getComputedStyle(${comments}).transitionDuration === '0s'
     })()`
   )
   await saveScreenshot(
@@ -1134,8 +1163,39 @@ try {
   await click(text('播放 MV'))
   await wait('由播放接口确认不可播', body('该 MV 当前不可播放'))
   await saveScreenshot('mv-source-unavailable.png')
+  await wait('详情缺失时独立获取 MV 推荐', body('同歌手推荐 16'))
+  await evaluate(`${recommendations}.scrollTop = 240`)
+  await click(commentsTab)
   await wait('详情缺失时独立获取 MV 评论', body('第 1 页评论'))
-  await wait('详情缺失时独立获取 MV 推荐', body(related.title))
+  // 开发服务中仅向隔离页面写入模拟账号，不提交评论、不接触真实授权。
+  const sessionModule = await evaluate(`performance.getEntriesByType('resource').find(({ name }) =>
+    new URL(name).pathname.endsWith('/src/services/player/playback-session.ts'))?.name`)
+  if (sessionModule) {
+    await evaluate(`(async () => {
+      const { playbackAccount } = await import(${JSON.stringify(sessionModule)})
+      playbackAccount.value = { userId: '987', nickname: '评论测试', comments: true }
+    })()`)
+    const reply = `${comments}.querySelector('[aria-label="回复 评论作者"]')`
+    const input = `${comments}.querySelector('[data-comment-editor] textarea')`
+    await wait('评论可在原楼层内回复', `!!${reply} && !!(${text('发表评论')})`)
+    await evaluate(`${reply}.focus()`)
+    await pressKey('Enter', 'Enter', 13)
+    await wait('输入框在列表内获得焦点', `document.activeElement === ${input}`)
+    await send('Input.insertText', { text: '未发送的 MV 回复' })
+    await saveScreenshot(`mv-draft-${glassStyle === 'liquid' ? 'liquid' : 'frosted'}.png`)
+    await click(relatedTab)
+    await pressKey('Escape', 'Escape', 27)
+    await wait('切回推荐恢复列表滚动位置', `!${recommendations}.inert && ${recommendations}.scrollTop === 240`)
+    await click(commentsTab)
+    await wait('切换分区和隐藏期间的 Esc 不清空未发送的回复', `${input}?.value === '未发送的 MV 回复'`)
+    await evaluate(`${input}.focus()`)
+    await pressKey('Escape', 'Escape', 27)
+    await wait('Esc 收起当前回复并恢复焦点', `!${input} && document.activeElement === ${reply}`)
+    await evaluate(`(async () => {
+      const { playbackAccount } = await import(${JSON.stringify(sessionModule)})
+      playbackAccount.value = null
+    })()`)
+  }
 
   await send('Page.navigate', {
     url: `${origin}/#/playlist?playlist=netease%3A${linkedPlaylist.id}`,

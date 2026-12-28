@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, shallowRef, watch } from 'vue'
+import { Icon } from '@iconify/vue/offline'
+import { uiIcons } from '@/components/ui/icon-data'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import TrayIcon from '@/components/tray/TrayIcon.vue'
 import type { SourceSnapshot } from '@/types/prototype'
@@ -43,7 +45,7 @@ function changeVolume(event: Event): void {
 </script>
 
 <template>
-  <div class="flex h-[42px] items-center gap-2 px-1.5">
+  <div class="flex h-13 items-center gap-2.5 px-2">
     <div class="tray-cover">
       <img
         v-if="snapshot?.track.cover && !coverFailed"
@@ -59,7 +61,7 @@ function changeVolume(event: Event): void {
         name="music"
       />
     </div>
-    <div class="grid min-w-0 flex-1">
+    <div class="grid min-w-0 flex-1 gap-0.5">
       <span
         class="tray-track-title truncate"
         :title="title"
@@ -72,8 +74,14 @@ function changeVolume(event: Event): void {
         >{{ artist }}</span
       >
     </div>
+    <Icon
+      v-if="snapshot?.playing && !snapshot.audioLoading"
+      :icon="uiIcons['audio-lines']"
+      class="size-4 shrink-0 text-(--tray-accent)"
+      aria-hidden="true"
+    />
   </div>
-  <div class="flex h-7 items-center gap-2 px-1.5">
+  <div class="flex h-11 items-center gap-3 px-1.5">
     <div
       class="flex shrink-0 items-center gap-0.5"
       role="group"
@@ -105,12 +113,12 @@ function changeVolume(event: Event): void {
         <TrayIcon
           v-if="busy !== 'toggle' && snapshot?.audioLoading"
           name="loading"
-          class="tray-play-loading size-3.5 motion-safe:animate-spin"
+          class="tray-play-loading size-4 motion-safe:animate-spin"
         />
         <TrayIcon
           v-else-if="busy !== 'toggle'"
           :name="snapshot?.playing ? 'pause' : 'play'"
-          class="size-3.5"
+          class="size-4"
         />
       </BaseButton>
       <BaseButton
@@ -154,13 +162,14 @@ function changeVolume(event: Event): void {
 <style scoped>
 .tray-cover {
   display: grid;
-  width: 30px;
-  height: 30px;
+  width: 42px;
+  height: 42px;
   flex: none;
   place-items: center;
   overflow: hidden;
   border: 1px solid rgb(255 255 255 / 0.1);
-  border-radius: 6px;
+  border-radius: 11px;
+  box-shadow: 0 3px 10px #0003;
   background: rgb(255 255 255 / 0.075);
   color: rgb(255 255 255 / 0.65);
 }
@@ -174,37 +183,49 @@ function changeVolume(event: Event): void {
   height: 15px;
 }
 .tray-track-title {
-  font-size: 12px;
-  font-weight: 650;
-  line-height: 1.4;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 20px;
 }
 .tray-track-artist {
   color: rgb(255 255 255 / 0.66);
-  font-size: 10.5px;
-  line-height: 1.4;
+  font-size: 12px;
+  line-height: 17px;
 }
 .tray-transport {
   display: grid;
-  width: 24px;
-  height: 26px;
+  width: 28px;
+  height: 30px;
   place-items: center;
-  border-radius: 5px;
-  color: rgb(255 255 255 / 83%);
-  transition: background-color 160ms ease;
+  border-radius: 999px;
+  color: rgb(255 255 255 / 87%);
+  transition:
+    background-color 150ms ease,
+    transform 150ms ease;
+}
+.tray-transport:not(.tray-toggle):enabled:hover {
+  background: var(--tray-hover);
+  color: white;
 }
 .tray-toggle {
-  background: rgb(255 255 255 / 9%);
-  color: #fff;
+  width: 32px;
+  height: 32px;
+  color: #151a27;
+  background: var(--tray-button);
+  box-shadow:
+    0 2px 10px #0003,
+    inset 0 1px #fffb;
 }
-.tray-transport:not(:disabled):hover {
-  background: rgb(255 255 255 / 15%);
+:global([data-tray-motion='on'] .tray-toggle:enabled:hover) {
+  transform: scale(1.06);
 }
-.tray-transport:not(:disabled):active {
-  background: rgb(255 255 255 / 22%);
+:global([data-tray-motion='on'] .tray-transport:enabled:active) {
+  transform: scale(0.93);
 }
 .tray-transport:focus-visible,
 .tray-volume:focus-visible {
-  outline: 1px solid rgb(255 255 255 / 70%);
+  outline: 2px solid var(--tray-accent);
+  outline-offset: 2px;
 }
 .tray-transport:disabled,
 .tray-volume:disabled {
@@ -212,31 +233,33 @@ function changeVolume(event: Event): void {
   opacity: 0.45;
 }
 .tray-volume {
-  border-radius: 5px;
-  --fillc: rgb(255 255 255 / 85%);
+  min-width: 0;
+  height: 28px;
+  border-radius: 8px;
+  --fillc: var(--tray-accent);
   --trackc: rgb(255 255 255 / 18%);
 }
 .tray-volume::-webkit-slider-runnable-track {
-  height: 3px;
+  height: 4px;
 }
 .tray-volume::-webkit-slider-thumb {
-  width: 9px;
-  height: 9px;
+  width: 10px;
+  height: 10px;
   margin-top: -3px;
 }
 .tray-volume::-moz-range-track,
 .tray-volume::-moz-range-progress {
-  height: 3px;
+  height: 4px;
 }
 .tray-volume::-moz-range-thumb {
-  width: 9px;
-  height: 9px;
+  width: 10px;
+  height: 10px;
 }
 .tray-volume-value {
-  width: 4ch;
+  width: 34px;
   flex: none;
   color: rgb(255 255 255 / 70%);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.4;
   font-variant-numeric: tabular-nums;
   text-align: right;

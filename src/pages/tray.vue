@@ -45,7 +45,7 @@ const {
       @resize="resize"
     />
     <!-- 原生操作失败时复用应用的通知样式，菜单高度保持稳定。 -->
-    <NotificationHost class="tray-notification" />
+    <NotificationHost />
   </div>
 </template>
 
@@ -64,7 +64,7 @@ const {
   padding: var(--tray-inset);
   background: transparent;
 }
-.tray-notification {
+.native-tray :deep(.notification-host) {
   inset-inline: calc(var(--tray-inset) + 6px);
   top: calc(var(--tray-inset) + 78px);
 }

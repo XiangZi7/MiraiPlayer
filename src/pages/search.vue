@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { Icon } from '@iconify/vue/offline'
+import { uiIcons } from '@/components/ui/icon-data'
+import CoverThumbnail from '@/components/player/CoverThumbnail.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseChoiceMenu from '@/components/ui/BaseChoiceMenu.vue'
 import { computed, nextTick, useTemplateRef, watch } from 'vue'
@@ -23,7 +26,6 @@ import { onlineTrackPlatforms } from '@/composables/useCatalogCapabilities'
 import { usePlayer } from '@/composables/usePlayer'
 import {
   catalogKey,
-  defaultCover,
   platformNames,
   toSourceTrack,
 } from '@/services/player/catalog'
@@ -262,6 +264,17 @@ function selectKind(value: string): void {
   if (selected) kind.value = selected
 }
 
+// 缺头像时按 Unicode 字符提取歌手名首字，保留中英文及表情字符。
+function artistInitial(title: string): string {
+  return Array.from(title.trim())[0]?.toUpperCase() ?? ''
+}
+
+// 横版视频保持原始宽高比，封面未能加载时仍显示视频占位和实际时长。
+function hideVideoCover(event: Event): void {
+  if (event.currentTarget instanceof HTMLImageElement)
+    event.currentTarget.hidden = true
+}
+
 // MV 链接携带视频自己的平台和编号，可独立打开或复制。
 function mvRoute(item: MvSummary) {
   return router.resolve({
@@ -384,6 +397,7 @@ const searchLabel = computed(() =>
         v-if="platform !== 'local'"
         :key="platform + ':' + activeKind"
         class="mt-2 min-h-[220px]"
+        :class="{ 'search-gallery': activeKind !== 'tracks' }"
         :aria-busy="loading"
       >
         <div
@@ -440,125 +454,173 @@ const searchLabel = computed(() =>
           />
           <span>{{ emptyMessage }}</span>
         </div>
-        <!-- MV 摘要卡保留视频比例和来源身份，点击后进入独立播放页。 -->
+        <!-- 横版预览保留真实时长、播放量与视频深链。 -->
         <div
           v-else-if="mvPage"
-          class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,205px),1fr))] gap-3"
+          class="result-grid result-videos"
           aria-label="MV 搜索结果"
         >
           <a
             v-for="item in mvPage.videos"
             :key="item.platform + ':' + item.id"
-            class="mv-hit"
+            class="result-tile mv-hit"
             :href="mvRoute(item).href"
             @click="openMv($event, item)"
           >
-            <div class="mv-hit-media">
+            <span class="result-art mv-hit-media">
+              <Icon
+                :icon="uiIcons['tv-minimal-play']"
+                class="size-7 opacity-60"
+                aria-hidden="true"
+              />
               <img
                 v-if="item.coverUrl"
+                :key="item.coverUrl"
                 :src="item.coverUrl"
                 alt=""
                 loading="lazy"
                 decoding="async"
+                referrerpolicy="no-referrer"
+                @error="hideVideoCover"
               />
-              <svg
-                v-else
-                class="size-6 opacity-60"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.6"
-                aria-hidden="true"
+              <span
+                v-if="item.playCount != null"
+                class="art-chip left-2.5"
               >
-                <rect
-                  x="3"
-                  y="5"
-                  width="18"
-                  height="14"
-                  rx="3"
+                <Icon
+                  :icon="uiIcons['tv-minimal-play']"
+                  aria-hidden="true"
+                  class="size-3.5"
                 />
-                <path d="m10 9 5 3-5 3Z" />
-              </svg>
+                <span class="sr-only">播放量</span
+                >{{ item.playCount.toLocaleString('zh-CN') }}
+              </span>
               <span
                 v-if="item.durationMs != null"
-                class="mv-hit-duration"
+                class="art-chip right-2.5"
                 >{{ formatTime(item.durationMs / 1000) }}</span
               >
-            </div>
-            <div class="grid min-w-0 gap-0.5 px-3 py-2.5">
-              <strong
-                class="truncate text-[13px]"
-                :title="item.title"
-                >{{ item.title }}</strong
-              >
               <span
-                v-if="item.artists.length"
-                class="truncate text-xs text-white/70"
-                >{{ item.artists.join(' / ') }}</span
-              >
-            </div>
+                class="art-action"
+                aria-hidden="true"
+                ><Icon
+                  :icon="uiIcons.play"
+                  class="ml-0.5 size-4 fill-current"
+              /></span>
+            </span>
+            <strong
+              class="result-title"
+              :title="item.title"
+              >{{ item.title }}</strong
+            >
+            <span
+              v-if="item.artists.length"
+              :title="item.artists.join(' / ')"
+              class="result-detail"
+              >{{ item.artists.join(' / ') }}</span
+            >
           </a>
         </div>
-        <!-- 歌单摘要只展示当前页，点击歌单后才读取曲目。 -->
+        <!-- 叠放封面标识歌单，数量只使用平台提供的曲目总数。 -->
         <div
           v-else-if="playlistPage"
-          class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,260px),1fr))] gap-2"
+          class="result-grid"
           aria-label="歌单搜索结果"
         >
           <BaseButton
             v-for="item in playlistPage.playlists"
             :key="item.id"
-            class="artist-card playlist-hit"
+            class="result-tile playlist-hit"
             :title="item.title"
             @click="openPlaylist(item.id)"
           >
-            <img
-              :src="item.coverUrl || defaultCover"
-              alt=""
-              loading="lazy"
-              decoding="async"
-            />
-            <div class="min-w-0">
-              <strong class="block truncate text-[13px]">{{
-                item.title
-              }}</strong>
-              <small
-                v-if="item.trackCount !== null"
-                class="text-xs opacity-70"
-                >{{ item.trackCount }} 首</small
-              >
-            </div>
+            <span class="playlist-stack">
+              <span class="result-art">
+                <CoverThumbnail
+                  v-if="item.coverUrl"
+                  :src="item.coverUrl"
+                  :size="240"
+                  alt=""
+                  loading="lazy"
+                  referrerpolicy="no-referrer"
+                />
+                <Icon
+                  v-else
+                  :icon="uiIcons['list-music']"
+                  aria-hidden="true"
+                  class="size-9 opacity-50"
+                />
+                <span
+                  v-if="item.trackCount != null"
+                  class="art-chip right-2.5"
+                >
+                  <Icon
+                    :icon="uiIcons['list-music']"
+                    aria-hidden="true"
+                    class="size-3.5"
+                  />
+                  {{ item.trackCount.toLocaleString('zh-CN') }} 首
+                </span>
+                <span
+                  class="art-action"
+                  aria-hidden="true"
+                  ><Icon
+                    :icon="uiIcons['chevron-right']"
+                    class="size-5"
+                /></span>
+              </span>
+            </span>
+            <strong class="result-title">{{ item.title }}</strong>
           </BaseButton>
         </div>
-        <!-- 歌手与专辑摘要复用搜索结果卡片，完整作品由详情页按需读取。 -->
+        <!-- 共用作品入口，圆形头像和唱片封套分别标识歌手与专辑。 -->
         <div
           v-else-if="collectionPage"
-          class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,260px),1fr))] gap-2"
+          class="result-grid"
           :aria-label="resultLabel + '搜索结果'"
         >
           <BaseButton
             v-for="item in collectionPage.items"
             :key="item.id"
-            class="artist-card playlist-hit"
+            class="result-tile playlist-hit"
+            :class="activeKind === 'artists' ? 'artist-hit' : 'album-hit'"
             :title="item.title"
             @click="openCollection(item)"
           >
-            <img
-              :src="item.coverUrl || defaultCover"
-              alt=""
-              loading="lazy"
-              decoding="async"
-            />
-            <div class="min-w-0">
-              <strong class="block truncate text-[13px]">{{
-                item.title
-              }}</strong>
-              <small
-                v-if="item.description"
-                class="block truncate text-xs opacity-70"
-                >{{ item.description }}</small
-              >
-            </div>
+            <span
+              :class="
+                activeKind === 'artists' ? 'artist-portrait' : 'album-sleeve'
+              "
+              aria-hidden="true"
+            >
+              <span class="result-art">
+                <CoverThumbnail
+                  v-if="item.coverUrl"
+                  :src="item.coverUrl"
+                  :size="240"
+                  alt=""
+                  loading="lazy"
+                  referrerpolicy="no-referrer"
+                />
+                <span
+                  v-else-if="activeKind === 'artists'"
+                  class="artist-initial"
+                  >{{ artistInitial(item.title) }}</span
+                >
+                <Icon
+                  v-else
+                  :icon="uiIcons.music"
+                  class="size-9 opacity-50"
+                />
+              </span>
+            </span>
+            <strong class="result-title">{{ item.title }}</strong>
+            <span
+              v-if="item.description"
+              class="result-detail"
+              :title="item.description"
+              >{{ item.description }}</span
+            >
           </BaseButton>
         </div>
         <template v-else>
@@ -714,77 +776,252 @@ const searchLabel = computed(() =>
       border-color 140ms;
   }
 }
-.playlist-hit {
+/* 根据实际结果区宽度排版，展开右侧栏时也能保留固定的封面比例。 */
+.search-gallery {
+  container-type: inline-size;
+}
+.result-grid {
+  --art-edge: rgb(255 255 255 / 14%);
+  --art-shadow: 0 6px 16px #05071438;
+  --art-surface: linear-gradient(145deg, #343544, #1b202c);
+  --art-sheen: linear-gradient(145deg, #ffffff0d, transparent 40%);
+  --tile-radius: clamp(13px, 1.6cqi, 18px);
+  display: grid;
+  grid-template-columns: repeat(
+    auto-fill,
+    minmax(min(100%, clamp(138px, 17.4cqi, 220px)), 1fr)
+  );
+  align-items: start;
+  gap: clamp(18px, 2cqi, 24px) clamp(12px, 1.6cqi, 20px);
+  padding: 12px 2px 4px;
+}
+.result-videos {
+  grid-template-columns: repeat(
+    auto-fill,
+    minmax(min(100%, clamp(184px, 18cqi, 256px)), 1fr)
+  );
+}
+.liquid-win .result-grid {
+  --art-edge: rgb(235 248 255 / 31%);
+  --art-shadow: 0 8px 20px #08112442;
+  --art-surface: linear-gradient(145deg, #3e5065, #1e293a);
+  --art-sheen: linear-gradient(145deg, #f0faff1c, transparent 38%);
+}
+.result-tile {
   display: flex;
   min-width: 0;
-  align-items: center;
-  gap: 12px;
-  padding: 8px;
-  border: 1px solid transparent;
-  border-radius: 14px;
+  flex-direction: column;
+  align-items: stretch;
   text-align: left;
-  color: inherit;
+  color: white;
+  border-radius: var(--tile-radius);
+  cursor: pointer;
 }
-.playlist-hit img {
-  width: 48px;
-  height: 48px;
-  flex: none;
-  border-radius: 8px;
-  object-fit: cover;
-}
-.playlist-hit:hover {
-  border-color: rgb(255 255 255 / 0.45);
-}
-.playlist-hit:focus-visible,
+.result-tile:focus-visible,
 .src-chip:focus-visible,
-.mv-hit:focus-visible,
 .mv-page-button:focus-visible {
   outline: 2px solid white;
-  outline-offset: 2px;
+  outline-offset: 3px;
 }
-.mv-hit {
-  display: block;
-  min-width: 0;
+.result-title {
+  margin: 10px 3px 0;
+  display: -webkit-box;
   overflow: hidden;
-  border: 1px solid rgb(255 255 255 / 12%);
-  border-radius: 12px;
-  background: rgb(255 255 255 / 5%);
-  color: inherit;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 20px;
 }
-.mv-hit:hover {
-  background: rgb(255 255 255 / 12%);
-  border-color: rgb(255 255 255 / 30%);
+.result-detail {
+  margin: 4px 3px 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: rgb(255 255 255 / 67%);
+  font-size: 12px;
+  line-height: 18px;
 }
-.liquid-win .mv-hit {
-  border-color: rgb(255 255 255 / 24%);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 14%);
-}
-.mv-hit-media {
-  position: relative;
+.result-art {
   display: grid;
-  aspect-ratio: 16 / 9;
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  aspect-ratio: 1;
   place-items: center;
   overflow: hidden;
-  background: rgb(12 14 22 / 52%);
+  border-radius: var(--tile-radius);
+  box-shadow: var(--art-shadow);
+  background: var(--art-surface);
 }
-.mv-hit-media img {
+.result-art::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--art-edge);
+  background: var(--art-sheen);
+  border-radius: inherit;
+  pointer-events: none;
+}
+.liquid-win .result-art::after {
+  box-shadow: inset 0 1px rgb(255 255 255 / 24%);
+}
+.result-art img {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
 }
-.mv-hit-duration {
+.art-chip,
+.art-action {
   position: absolute;
-  right: 8px;
-  bottom: 8px;
-  border-radius: 4px;
-  background: rgb(0 0 0 / 72%);
-  padding: 2px 5px;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgb(255 255 255 / 18%);
+  border-radius: 999px;
+  background: rgb(9 10 18 / 70%);
+  box-shadow: 0 2px 6px #0002;
+  backdrop-filter: blur(14px);
+  color: white;
+}
+.liquid-win :is(.art-chip, .art-action) {
+  border-color: rgb(255 255 255 / 28%);
+  background:
+    linear-gradient(150deg, #edfaff24, transparent), rgb(7 15 27 / 68%);
+  backdrop-filter: blur(10px) saturate(1.7);
+  box-shadow:
+    inset 0 1px #ffffff33,
+    0 2px 6px #0002;
+}
+.art-chip {
+  bottom: 10px;
+  min-height: 24px;
+  gap: 5px;
+  padding: 2px 8px;
   font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.art-action {
+  width: 38px;
+  height: 38px;
+  opacity: 0;
+  transform: scale(0.88);
+}
+.result-tile:is(:hover, :focus-visible) .art-action {
+  opacity: 1;
+  transform: scale(1);
+}
+.mv-hit-media {
+  aspect-ratio: 16 / 9;
+}
+.playlist-stack {
+  position: relative;
+  padding-top: 7px;
+}
+.playlist-stack::before {
+  content: '';
+  position: absolute;
+  inset: 0 7% 50%;
+  border-radius: var(--tile-radius);
+  border: 1px solid var(--art-edge);
+  background: linear-gradient(160deg, #ffffff3b, #ffffff12);
+}
+.artist-hit {
+  text-align: center;
+}
+.artist-portrait {
+  align-self: center;
+  width: min(75%, 165px);
+  padding: 4px;
+  border-radius: 50%;
+  border: 1px solid var(--art-edge);
+  background: linear-gradient(150deg, #ffffff24, #ffffff05 75%);
+  box-shadow: var(--art-shadow);
+}
+.artist-portrait .result-art {
+  border-radius: 50%;
+  box-shadow: none;
+}
+.artist-initial {
+  font-size: clamp(26px, 4cqi, 44px);
+  font-weight: 700;
+  color: #ebf3ffcc;
+}
+.album-sleeve {
+  position: relative;
+  padding-inline-end: 13%;
+}
+.album-sleeve::before {
+  content: '';
+  position: absolute;
+  height: 94%;
+  aspect-ratio: 1;
+  top: 3%;
+  right: 4%;
+  border-radius: 50%;
+  border: 1px solid #ffffff33;
+  background:
+    repeating-radial-gradient(circle, transparent 0 2px, #ffffff0d 2px 3px),
+    conic-gradient(
+      from 35deg,
+      #08080c,
+      #484853 10%,
+      #0a0b10 24%,
+      #22232c 46%,
+      #07080c 64%,
+      #44464d 78%,
+      #08080c
+    );
+  box-shadow: var(--art-shadow);
+}
+.album-sleeve .result-art {
+  border-radius: calc(var(--tile-radius) * 0.72);
+}
+.album-sleeve .result-art::after {
+  background:
+    linear-gradient(
+      90deg,
+      transparent 3%,
+      #0003 4%,
+      #ffffff38 4.6%,
+      transparent 5.5%
+    ),
+    var(--art-sheen);
+}
+.result-tile:is(:hover, :focus-visible) .result-art::after {
+  border-color: rgb(255 255 255 / 45%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .win:not(.calm) .result-tile :is(.result-art img, .art-action),
+  .win:not(.calm) .album-sleeve::before {
+    transition:
+      transform 180ms ease,
+      opacity 150ms ease;
+  }
+  .win:not(.calm) .result-art::after {
+    transition: border-color 150ms ease;
+  }
+  .win:not(.calm) .result-tile:is(:hover, :focus-visible) .result-art img {
+    transform: scale(1.045);
+  }
+  .win:not(.calm) .album-hit:is(:hover, :focus-visible) .album-sleeve::before {
+    transform: translateX(4%) rotate(12deg);
+  }
 }
 .mv-page-button {
-  border: 1px solid rgb(255 255 255 / 20%);
-  border-radius: 6px;
-  padding: 5px 8px;
+  border: 1px solid rgb(255 255 255 / 18%);
+  border-radius: 999px;
+  padding: 7px 14px;
+  background: rgb(255 255 255 / 7%);
+}
+.mv-page-button:enabled:hover {
+  background: rgb(255 255 255 / 15%);
 }
 .mv-page-button:disabled {
   opacity: 0.45;

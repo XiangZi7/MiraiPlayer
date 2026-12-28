@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdir, mkdtemp } from 'node:fs/promises'
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
 // 运行 node scripts/search-suggestions.browser.mjs，可通过 MIRAI_TEST_BROWSER 指定 Chromium。
+// 附加 --gallery-only 检查四类搜索卡片，通过 MIRAI_TEST_OUTPUT_DIR 保存双材质和窄窗截图。
 const history = '上一条搜索'
 const neteaseWord = '周杰伦'
 const kugouWord = '周杰伦 晴天'
@@ -32,6 +33,7 @@ let announceCatalog
 let searchDiscovery
 let trackCapabilities
 let wrongSodaScope = false
+let gallery = false
 const qqTrackId = '000ZZexampleYY'
 const biliTrackId = 'au13598'
 const biliLink = 'https://www.bilibili.com/audio/' + biliTrackId
@@ -88,6 +90,19 @@ async function respond({ requestId, request }) {
       await announceCatalog?.promise
       status = 200
       body = catalogDeclaration
+    } else if (gallery && route === 'search' && ['playlists', 'albums', 'artists', 'mvs'].includes(action)) {
+      status = 200
+      const images = ['pop-radio.webp', 'pop-hero-minttwin.webp', 'private-fm.jpg', 'vinyl-modes.jpg',
+        'pop-hero-whitehair.webp', 'pop-library.webp', 'radio-scenes.jpg', 'pop-hero-pinkwave.webp', 'pop-stage.webp']
+      const titles = ['往返', '往返 · 清晨电台', '往返于海岸和夏天之间，沿途有风和一场久违的雨', '日落前往返', '山海往返', '单程与往返',
+        '往返的列车', '午夜往返', '往返 Round Trip (Live Session)', '往返计划']
+      const items = titles.map((title, i) => ({
+        id: String(i + 301), title, platform, coverUrl: images[i] ? '/images/' + images[i] : null,
+        description: i === 9 ? null : '城市放映室', trackCount: i === 9 ? null : (i + 1) * 13,
+        artists: ['城市放映室'], playCount: i === 9 ? null : (i + 1) * 1132, durationMs: i === 9 ? null : 168000,
+      }))
+      body = { platform, pageNum, pageSize, total: 175, hasMore: true,
+        [action === 'mvs' ? 'videos' : action === 'playlists' ? 'playlists' : 'items']: items }
     } else if (route === 'search' && action === 'suggestions') {
       if (isLate) await lateResponse.promise
       status = query === '接口失败' ? 502 : query === '兼容词' ? 404 : 200
@@ -165,7 +180,7 @@ async function respond({ requestId, request }) {
         : { platform, pageNum: 1, pageSize: Number(searchParams.get('pageSize')), total: tracks.length, tracks }
     } else if (platform === 'platforms' && route === 'playlist-search') {
       status = 200
-      body = []
+      body = gallery ? ['kuwo'] : []
     } else if (platform === 'platforms' && route === 'mv') {
       status = 200
       body = catalogDeclaration ? { kuwo: { search: true, detail: true } } : {}
@@ -285,6 +300,54 @@ async function checkMaterial(input, liquid) {
 }
 
 // 启动真实播放器，通过两处搜索入口验证平台、键盘、输入法和材质。
+// 比较四类结果的封面、窄窗换列和缺图占位。保持真实搜索提交流程，测试不请求外部图片。
+async function checkSearchGallery(origin) {
+  gallery = true
+  catalogDeclaration = ['kuwo']
+  searchDiscovery = { kuwo: { artists: true, albums: true } }
+  for (const material of ['frosted', 'liquid']) {
+    await send('Emulation.setDeviceMetricsOverride', { width: 1340, height: 880, deviceScaleFactor: 1, mobile: false })
+    await send('Page.navigate', { url: origin + '/?gallery=1&material=' + material + '#/search' })
+    await wait('四类搜索入口可用', `location.search.includes('material=${material}') &&
+      !!(${kindButton('歌单')}) && !!(${kindButton('歌手')}) && !!(${kindButton('专辑')}) && !!(${kindButton('MV')})`)
+    await typeText(topInput, '往返')
+    await press('Enter')
+    await wait('等待关键词提交和搜索页入场完成', `document.body.innerText.includes('没有找到匹配的歌曲') &&
+      !document.querySelector('[data-panel=search]').getAnimations().length`)
+    for (const label of ['歌单', '歌手', '专辑', 'MV']) {
+      await evaluate(`(${kindButton(label)}).focus()`)
+      await press('Enter')
+      await wait(label + '分类激活', `(${kindButton(label)})?.getAttribute('aria-pressed') === 'true'`)
+      const list = `document.querySelector('[aria-label="${label === 'MV' ? 'MV 搜索结果' : label + '搜索结果'}"]')`
+      await wait(label + '十条结果完成布局', `${list}?.children.length === 10 &&
+        !${list}.parentElement.getAnimations().length && [...${list}.querySelectorAll('img')].every(img => img.naturalWidth > 0)`)
+      for (const width of [1340, 765]) {
+        if (width === 765)
+          await send('Emulation.setDeviceMetricsOverride', { width, height: 780, deviceScaleFactor: 1, mobile: false })
+        await wait(label + '图片比例正确且标题不会撑宽卡片', `(() => {
+          const list = ${list}
+          const art = list?.querySelector('.result-art')
+          if (!art || list.scrollWidth > list.clientWidth + 1) return false
+          const ratio = art.clientWidth / art.clientHeight
+          const columns = getComputedStyle(list).gridTemplateColumns.split(' ').length
+          if (innerWidth === 1340 && columns !== 5) return false
+          return Math.abs(ratio - ${label === 'MV' ? 16/9 : 1}) < 0.03 &&
+            list.firstElementChild.offsetWidth < 350 &&
+            [...list.children].every(tile => tile.scrollWidth <= tile.clientWidth + 1 &&
+              tile.querySelector('strong').offsetHeight <= 41)
+        })()`)
+        if (process.env.MIRAI_TEST_OUTPUT_DIR && (width === 1340 || material === 'liquid')) {
+          await delay(200)
+          const { data } = await send('Page.captureScreenshot', { fromSurface: true })
+          await writeFile(resolve(process.env.MIRAI_TEST_OUTPUT_DIR, 'search-' + label + '-' + material + '-' + width + '.png'), Buffer.from(data, 'base64'))
+        }
+      }
+      await send('Emulation.setDeviceMetricsOverride', { width: 1340, height: 880, deviceScaleFactor: 1, mobile: false })
+    }
+  }
+  console.log('四类搜索结果的宽窄窗口、双材质与长标题回归通过')
+}
+
 try {
   let origin = process.env.MIRAI_SEARCH_SUGGESTIONS_ORIGIN || 'http://127.0.0.1:1420'
   if (!process.env.MIRAI_SEARCH_SUGGESTIONS_ORIGIN &&
@@ -334,6 +397,26 @@ try {
       }))
     }`,
   })
+  if (process.argv.includes('--gallery-only')) {
+    await checkSearchGallery(origin)
+    assert.deepEqual(errors, [])
+  } else await checkSearchSuggestions(origin)
+} finally {
+  lateResponse.resolve()
+  announceCatalog?.resolve()
+  if (browser?.pid && browser.exitCode === null) {
+    if (!browserError) {
+      const closed = once(browser, 'close').catch(() => {})
+      await Promise.race([send('Browser.close', {}, null).catch(() => {}), delay(250)])
+      await Promise.race([closed, delay(1200)])
+    }
+    if (browser.exitCode === null) browser.kill()
+  }
+  await server?.close()
+}
+
+// 搜索建议、历史、平台切换和详情跳转在同一隔离会话中验证。
+async function checkSearchSuggestions(origin) {
   await send('Page.navigate', { url: origin + '/#/search' })
   await wait('搜索页只保留一个输入框，来源和类型共用一行', `(() => {
     const top = ${topInput}
@@ -569,16 +652,4 @@ try {
   await wait('无平台歌单状态', `document.body.innerText.includes('当前服务暂无可浏览的歌单平台')`)
   assert.deepEqual(errors, [])
   console.log('搜索联想、键盘、输入法、双材质、歌手与专辑分页、热搜、QQ 试听、B 站、咪咕和汽水点播验证通过')
-} finally {
-  lateResponse.resolve()
-  announceCatalog?.resolve()
-  if (browser?.pid && browser.exitCode === null) {
-    if (!browserError) {
-      const closed = once(browser, 'close').catch(() => {})
-      await Promise.race([send('Browser.close', {}, null).catch(() => {}), delay(250)])
-      await Promise.race([closed, delay(1200)])
-    }
-    if (browser.exitCode === null) browser.kill()
-  }
-  await server?.close()
 }
