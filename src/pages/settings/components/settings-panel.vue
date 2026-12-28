@@ -83,7 +83,7 @@ const outputDescription = computed(() => {
   if (!output.supported) return '当前环境的歌曲播放使用系统默认输出。'
   if (output.devices.length) return '应用后切换歌曲输出，仅对本次会话生效。'
   return output.canRequest
-    ? '可在播放器的输出菜单授权设备。'
+    ? '右键点击播放器底栏的音量图标可授权设备。'
     : '当前仅有系统默认输出。'
 })
 const qualityPlatformName = computed(() => platformNames[qualityPlatform.value])

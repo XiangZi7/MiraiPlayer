@@ -25,7 +25,11 @@ import {
 } from '@/services/player/tuneweave-session'
 import { formatSize } from '@/utils/format'
 
-defineProps<{ trackCommentsAvailable: boolean; trackCommentsOpen: boolean }>()
+const props = defineProps<{
+  trackCommentsAvailable: boolean
+  trackCommentsOpen: boolean
+  fullscreen?: boolean
+}>()
 const emit = defineEmits<{ 'track-comments': [event: MouseEvent] }>()
 const { state, tracks, qualityPlatform, setSetting, controller } = usePlayer()
 const { settings, stage } = toRefs(state)
@@ -37,7 +41,7 @@ const backdrop = reactive({
 
 // 与频谱共用封面取色缓存，等待新颜色时保留旧色，忽略快速切歌后迟到的结果。
 watch(
-  () => current.value?.cover,
+  () => (props.fullscreen ? undefined : current.value?.cover),
   async (cover, _, onCleanup) => {
     if (!cover || cover === defaultCover) {
       backdrop.tint = ''
@@ -247,12 +251,21 @@ function selectPlaybackQuality(value: string): void {
 <template>
   <!-- 两侧等宽，中间控制组始终以窗口中心对齐。 -->
   <div
-    class="win-bottom relative z-4 grid h-(--player-bar-height) flex-none grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3.5 px-[23px] max-[1150px]:gap-2 max-[1150px]:px-4"
-    :class="{ 'bar-calm': !settings.motion }"
+    class="player-bar relative grid flex-none grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center"
+    :class="[
+      fullscreen
+        ? 'fs-dock-main gap-2.5'
+        : 'win-bottom z-4 h-(--player-bar-height) gap-3.5 px-[23px] max-[1150px]:gap-2 max-[1150px]:px-4',
+      { 'bar-calm': !settings.motion },
+    ]"
     :style="{ '--bar-artwork': backdrop.tint || undefined }"
   >
-    <div class="mini flex min-w-0 items-center gap-[13px] max-[1150px]:gap-2.5">
+    <div
+      class="mini flex min-w-0 items-center gap-[13px] max-[1150px]:gap-2.5"
+      :class="{ 'dock-left': fullscreen }"
+    >
       <BaseButton
+        v-if="!fullscreen"
         class="mini-cover size-13 flex-none overflow-hidden rounded-xl max-[1000px]:size-12"
         data-stage-toggle
         :aria-busy="state.stageLoading || undefined"
@@ -268,7 +281,13 @@ function selectPlaybackQuality(value: string): void {
           alt="专辑封面"
         />
       </BaseButton>
-      <PlayerTrackMetadata />
+      <PlayerTrackMetadata :fullscreen="fullscreen">
+        <template
+          v-if="$slots.cover"
+          #cover
+          ><slot name="cover"
+        /></template>
+      </PlayerTrackMetadata>
       <div class="flex shrink-0 items-center gap-0.5">
         <BaseButton
           class="heart"
@@ -292,6 +311,7 @@ function selectPlaybackQuality(value: string): void {
     </div>
     <div class="center-ctl">
       <div
+        :class="{ 'dock-controls': fullscreen }"
         class="controls flex items-center justify-center gap-2.5 max-[1150px]:gap-1.5 max-[1000px]:gap-1"
       >
         <BaseButton
@@ -314,6 +334,7 @@ function selectPlaybackQuality(value: string): void {
           class="ctl"
           icon="skip-forward"
           data-next
+          data-next-title
           aria-label="下一首"
           title="下一首"
         />
@@ -326,10 +347,12 @@ function selectPlaybackQuality(value: string): void {
       </div>
     </div>
     <div
+      :class="{ 'dock-right': fullscreen }"
       class="right-ctl flex min-w-0 items-center justify-end gap-1.5 max-[1150px]:gap-[3px]"
     >
       <!-- 读数由媒体时钟直接更新，收窄时仍可在进度条上查看时间。 -->
       <div
+        v-if="!fullscreen"
         class="bar-clock mr-3.5 flex shrink-0 items-center gap-1.5 text-xs font-semibold tracking-[.04em] whitespace-nowrap text-white/90 tabular-nums max-[1150px]:mr-2 max-[1150px]:gap-1 max-[1150px]:text-[11px] max-[1000px]:hidden"
       >
         <span data-cur>00:00</span>
@@ -348,25 +371,15 @@ function selectPlaybackQuality(value: string): void {
         :value="qualitySelection"
         :display-value="qualityDisplay"
         :context-key="qualityContext"
-        :enabled="supportsQuality && !stage"
+        :enabled="supportsQuality && !!fullscreen === stage"
         :motion="settings.motion"
         :options="qualityOptions"
         above
         @select="selectPlaybackQuality"
       />
-      <PlayerQueueMenu />
-      <span
-        class="mx-[5px] h-4 shrink-0 border-l border-white/20 max-[1150px]:mx-0.5 max-[826px]:hidden"
-        aria-hidden="true"
-      />
+      <slot name="queue"><PlayerQueueMenu /></slot>
+      <!-- 音量键左击静音，右击打开输出设备菜单。 -->
       <PlayerOutputMenu above />
-      <!-- 音量图标和滑杆由播放控制器同步，气泡与滑杆共用定位父级。 -->
-      <BaseButton
-        class="ctl"
-        data-volbtn
-        aria-label="音量 70% — 点击静音"
-        title="音量 70% — 点击静音"
-      />
       <input
         type="range"
         class="vol"
@@ -384,6 +397,7 @@ function selectPlaybackQuality(value: string): void {
       >
     </div>
     <div
+      v-if="!fullscreen"
       class="prow edge-prow absolute inset-x-0 top-0 z-9 flex h-[22px] -translate-y-1/2 items-center"
     >
       <input
@@ -402,6 +416,7 @@ function selectPlaybackQuality(value: string): void {
       >
     </div>
     <canvas
+      v-if="!fullscreen"
       v-show="settings.bottomSpectrum"
       class="player-spectrum pointer-events-none absolute inset-x-0 bottom-0 z-0 h-[14px] w-full"
       data-spectrum

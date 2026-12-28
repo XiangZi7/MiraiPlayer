@@ -16,19 +16,17 @@ withDefaults(
   }>(),
   { depth: 0 }
 )
-const emit = defineEmits<{ reply: [comment: MusicComment] }>()
+const emit = defineEmits<{
+  reply: [event: MouseEvent, comment: MusicComment]
+}>()
 </script>
 
 <template>
-  <!-- 按真实回复关系嵌套列表，窄窗只叠加两级缩进。 -->
+  <!-- 回复关系保留在列表语义和引用里，只为第一层子回复留出少量缩进。 -->
   <ul
     class="grid min-w-0 list-none gap-2.5"
     :class="
-      depth === 0
-        ? 'py-1.5'
-        : depth <= 2
-          ? 'comment-nested mt-2.5 border-l pl-2.5 sm:pl-3.5'
-          : 'mt-2.5'
+      depth === 0 ? 'py-1.5' : depth === 1 ? 'comment-nested mt-3' : 'mt-3'
     "
     :aria-label="depth === 0 ? '回复列表' : '下级回复'"
   >
@@ -46,11 +44,11 @@ const emit = defineEmits<{ reply: [comment: MusicComment] }>()
       >
         <div
           v-if="replyAvailable"
-          class="comment-row-controls mt-1 flex flex-wrap items-center gap-1.5"
+          class="comment-row-controls"
         >
           <CommentReplyButton
             :author="node.comment.author"
-            @click="emit('reply', node.comment)"
+            @click="emit('reply', $event, node.comment)"
           />
         </div>
       </CommentItem>
@@ -61,7 +59,7 @@ const emit = defineEmits<{ reply: [comment: MusicComment] }>()
         :depth="depth + 1"
         :dense="dense"
         :reply-available="replyAvailable"
-        @reply="emit('reply', $event)"
+        @reply="(event, comment) => emit('reply', event, comment)"
       />
     </li>
   </ul>
@@ -69,10 +67,6 @@ const emit = defineEmits<{ reply: [comment: MusicComment] }>()
 
 <style scoped>
 .comment-nested {
-  border-inline-start-color: rgb(255 255 255 / 15%);
-  margin-inline-start: 0.85rem;
-}
-.liquid-win .comment-nested {
-  border-inline-start-color: rgb(224 245 255 / 25%);
+  padding-inline-start: clamp(0px, 10cqi - 24px, 16px);
 }
 </style>

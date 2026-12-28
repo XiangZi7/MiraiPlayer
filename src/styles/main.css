@@ -78,6 +78,62 @@
 .liquid-win .player-popover[data-liquid-optics] {
   backdrop-filter: blur(6px) var(--liquid-optics-filter) saturate(1.45);
 }
+/* 队列和评论在窗口根层取景一次，内容行仅叠加轻量的状态色。 */
+.player-flyout {
+  --flyout-accent: #bbdbff;
+  --flyout-tint: 130 185 255;
+  --flyout-soft: rgb(255 255 255 / 7%);
+  --flyout-rule: rgb(255 255 255 / 9%);
+  color: #fff;
+  text-align: left;
+  font: 500 13px/20px var(--font-sans);
+  letter-spacing: normal;
+  border-radius: 22px;
+  border: 1px solid rgb(255 255 255 / 15%);
+  background: linear-gradient(150deg, #ffffff08, transparent 45%), rgb(19 20 29 / 84%);
+  backdrop-filter: blur(32px) saturate(1.12);
+  box-shadow: inset 0 1px #ffffff0d, 0 6px 18px #0002, 0 22px 56px #0005;
+}
+.liquid-win .player-flyout {
+  --flyout-accent: #b8f1ff;
+  --flyout-tint: 130 223 255;
+  --flyout-soft: rgb(228 245 255 / 10%);
+  --flyout-rule: rgb(231 249 255 / 13%);
+  border-color: rgb(230 246 255 / 32%);
+  background:
+    linear-gradient(145deg, #effcff1a, transparent 34%, #a1dfff08),
+    linear-gradient(165deg, rgb(22 33 44 / 73%), rgb(12 18 29 / 84%));
+  backdrop-filter: blur(22px) saturate(1.65);
+  box-shadow: inset 0 1px #ffffff59, inset 0 0 0 1px #ffffff08,
+    0 6px 18px #0002, 0 22px 56px #0006;
+}
+.liquid-win .player-flyout[data-liquid-optics] {
+  backdrop-filter: blur(16px) var(--liquid-optics-filter) saturate(1.65);
+}
+.player-flyout .flyout-close {
+  @apply grid size-8 shrink-0 place-items-center rounded-full text-white/75;
+  background: var(--flyout-soft);
+}
+.player-flyout .flyout-close:hover {
+  @apply bg-white/15 text-white;
+}
+.player-flyout .flyout-count {
+  @apply inline-flex min-h-5 min-w-6 shrink-0 items-center justify-center rounded-full px-2 text-xs/4 font-medium whitespace-nowrap text-white/75 tabular-nums;
+  background: var(--flyout-soft);
+}
+.player-flyout .flyout-close:focus-visible {
+  outline: 2px solid var(--flyout-accent);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .player-flyout:not(.flyout-calm) .flyout-close {
+    transition: background-color 150ms ease, color 150ms ease, transform 150ms ease;
+  }
+  .player-flyout:not(.flyout-calm) .flyout-close:active {
+    transform: scale(0.94);
+  }
+}
+
 /* 长文本、扫码和下载选择共用稍深的衬底，仍在所属窗口取景。 */
 .player-surface {
   border: 1px solid rgb(255 255 255 / 15%);

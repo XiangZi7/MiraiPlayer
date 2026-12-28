@@ -24,7 +24,9 @@ async function wait(label, ready) {
 async function checkMenu(button, frame) {
   if (button.disabled) return
   const name = button.getAttribute('aria-label')
-  button.click()
+  if (button.hasAttribute('data-volbtn'))
+    button.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+  else button.click()
   const panel = await wait(`${name} 展开`, () => {
     const node = document.getElementById(button.getAttribute('aria-controls'))
     return (
@@ -108,7 +110,6 @@ function checkLayout(bar, frame, spectrum) {
     '.vol',
     '[data-bottom-queue-toggle]',
     '.choice-trigger',
-    '.choice-trigger-icon',
   ]) {
     const control = bar.querySelector(selector)
     check(control, `缺少 ${selector}`)
@@ -183,7 +184,9 @@ export async function checkPlayerBar() {
       checkLayout(bar, frame, spectrum)
       await checkMenu(bar.querySelector('[data-bottom-queue-toggle]'), frame)
       await checkMenu(bar.querySelector('.choice-trigger'), frame)
-      await checkMenu(bar.querySelector('.choice-trigger-icon'), frame)
+      check(!bar.querySelector('.choice-trigger-icon'), '不再单列输出设备按钮')
+      const volume = bar.querySelector('[data-volbtn]')
+      if (volume.hasAttribute('aria-haspopup')) await checkMenu(volume, frame)
       results.push({
         glassStyle,
         width: innerWidth,

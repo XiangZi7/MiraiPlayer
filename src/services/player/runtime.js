@@ -525,7 +525,10 @@ export function mountSourcePlayer(root, options = {}) {
       p.querySelectorAll('[data-volbtn]').forEach(function (b) {
         b.innerHTML = icon
         b.setAttribute('aria-label', lbl)
-        b.setAttribute('title', lbl)
+        b.setAttribute(
+          'title',
+          b.hasAttribute('aria-haspopup') ? lbl + ' · 右键切换输出设备' : lbl
+        )
         b.classList.toggle('muted', eff === 0)
       })
       p.querySelectorAll('.vol').forEach(function (v) {
@@ -1394,12 +1397,13 @@ export function mountSourcePlayer(root, options = {}) {
         }
       }
       p.querySelectorAll('[data-next-title]').forEach(function (el) {
-        const next = TRACKS[queueNextTi()]
-        el.textContent = next
+        const next = state.queue?.length ? TRACKS[queueNextTi()] : undefined
+        const label = next
           ? next.title + ' · ' + next.artist
           : shuffleOrder && state.repeat === 1
             ? '新一轮随机播放'
             : '队列结束'
+        el.setAttribute('title', '下一首 · ' + label)
       })
       p.querySelectorAll('[data-radio-chip]').forEach(function (el) {
         el.hidden = !state.radioOn
@@ -1467,14 +1471,6 @@ export function mountSourcePlayer(root, options = {}) {
               : '循环已关闭'
         el.setAttribute('aria-label', rl)
         el.setAttribute('title', rl + ' — 点击切换')
-      })
-      p.querySelectorAll('[data-meta2]').forEach(function (el) {
-        el.textContent = current
-          ? 'TRACK ' +
-            String(state.idx + 1).padStart(2, '0') +
-            ' / ' +
-            String(TRACKS.length).padStart(2, '0')
-          : '暂无播放'
       })
       p.querySelectorAll('[data-fs-giant]').forEach(function (el) {
         el.textContent = tr.artist.toUpperCase()

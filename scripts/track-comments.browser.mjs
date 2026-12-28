@@ -519,21 +519,38 @@ const fixtureCommentDate = new Intl.DateTimeFormat('zh-CN', {
   year: 'numeric', month: 'short', day: 'numeric',
 }).format(1720000000000)
 
-// 每项信息显示左侧图标和右侧原值，悬停及读屏提供完整含义。
+// 时间和属地保留完整提示与原值，赞数用一个图标标明，避免每条评论重复绘制三枚图标。
 function metadataPair(container, field, value, label) {
   return `(() => {
     const item = (${container})?.querySelector(${JSON.stringify('[data-' + field + ']')})
-    if (item?.children.length !== 2 || item.getAttribute('role') !== 'img') return false
-    const [icon, data] = item.children
-    if (!icon.matches('svg[aria-hidden="true"]') || !data.matches('span')) return false
-    const iconBox = icon.getBoundingClientRect()
-    const dataBox = data.getBoundingClientRect()
+    if (!item) return false
+    const data = item.lastElementChild
+    const icon = item.querySelector('svg')
     const tooltip = item.dataset.tooltip ?? item.dataset.nativeTooltip
     return tooltip === ${JSON.stringify(label)} && item.getAttribute('aria-label') === tooltip && !item.title &&
-      item.textContent.trim() === ${JSON.stringify(value)} &&
-      iconBox.width > 0 && dataBox.width > 0 && dataBox.left >= iconBox.right - 0.5 &&
-      dataBox.top < iconBox.bottom && iconBox.top < dataBox.bottom
+      data?.textContent.trim() === ${JSON.stringify(value)} && data.getBoundingClientRect().width > 0 &&
+      (${field === 'comment-meta-likes'}
+        ? icon?.getBoundingClientRect().right <= data.getBoundingClientRect().left + 0.5
+        : !icon)
   })()`
+}
+
+// 检查两行短评的文字与按钮不重叠，并且折叠状态下不另占操作行。
+async function checkCompactComments() {
+  await wait('作者与赞数同排，正文使用头像右侧的完整宽度', `(() => {
+    const row = ${commentsList}?.firstElementChild
+    if (!row) return false
+    const [author, like, body, copy] = ['.comment-author', '[data-comment-meta-likes]', '.comment-body', '.comment-copy']
+      .map(selector => row.querySelector(selector).getBoundingClientRect())
+    return author.right < like.left && like.top < author.bottom && author.top < like.bottom &&
+      body.top >= like.bottom && Math.abs(body.width - copy.width) < 1 && row.offsetHeight >= 78 && row.offsetHeight <= 86
+  })()`)
+  await wait('浮窗跟随播放器材质取景', `(() => {
+    const node = ${panel}
+    const style = getComputedStyle(node)
+    return style.borderRadius === '22px' && style.backdropFilter.includes('blur(') &&
+      style.backdropFilter.includes('url(') === ${glassStyle === 'liquid'}
+  })()`)
 }
 
 // 等待可观察的状态，失败时保留画面文字与最近接口方便复现。
@@ -605,6 +622,14 @@ async function screenshot(entry) {
   if (!directory) return
   await mkdir(directory, { recursive: true })
   const { data } = await send('Page.captureScreenshot', { fromSurface: true })
+  if (entry === 'fullscreen' || entry === 'narrow') {
+    const clip = await evaluate(`(() => {
+      const r = ${dock}.getBoundingClientRect()
+      return { x: r.left - 10, y: r.top - 8, width: r.width + 20, height: r.height + 16, scale: 1 }
+    })()`)
+    const shot = await send('Page.captureScreenshot', { fromSurface: true, clip })
+    await writeFile(resolve(directory, `dock-${entry}-${glassStyle}.png`), Buffer.from(shot.data, 'base64'))
+  }
   await writeFile(
     resolve(directory, `track-comments-${entry}-${glassStyle}.png`),
     Buffer.from(data, 'base64')
@@ -641,6 +666,7 @@ const panelTitle = select(
 )
 const commentsScroll = `${panel}.querySelector('[data-music-comments-list]')`
 const commentsList = `${commentsScroll}.querySelector('[aria-label="歌曲评论列表"]')`
+const commentsTotal = `${panel}.querySelector('[data-music-comments-header] [data-comment-total]')`
 const commentsFooter = `${panel}.querySelector('[data-music-comments-footer]')`
 const bottom = select('.win-bottom [data-track-comments-trigger]')
 const full = select('[data-fs] [data-track-comments-trigger]')
@@ -662,22 +688,31 @@ function dockControlPositions() {
   })`)
 }
 
-// 测量实际渲染的图标和滑轨，检查全屏右侧工具共用中线与等距按钮位。
-async function assertDockToolAlignment(volumeVisible = true) {
-  const centers = await evaluate(`Array.from(${dock}.querySelectorAll(
-    '.dock-right button svg, .dock-right input[type="range"]'
-  )).filter(element => element.getClientRects().length).map(element => {
-    const { x, y, width, height } = element.getBoundingClientRect()
-    return [x + width / 2, y + height / 2]
-  })`)
-  // 全屏输出设备入口已经合并到底栏设置，评论和队列常驻，宽窗再显示音量键与滑轨。
-  assert.ok(await evaluate(`!!${dock}.querySelector('.dock-right [data-track-comments-trigger]') && !!${dock}.querySelector('.dock-right [data-fsq-toggle]') && !${dock}.querySelector('.dock-right [aria-label*="输出设备"]')`))
-  assert.equal(centers.length, volumeVisible ? 4 : 2)
-  const [[firstX, centerY], [secondX]] = centers
-  const buttons = volumeVisible ? centers.slice(0, -1) : centers
-  const step = secondX - firstX
-  assert.ok(centers.every(([, y]) => Math.abs(y - centerY) < 0.5), '右侧图标和滑轨共用水平中线')
-  assert.ok(buttons.every(([x], index) => Math.abs(x - firstX - index * step) < 0.5), '右侧图标等距排列')
+// 全屏保留双层浮栏，仅下排工具分组与主窗口一致，顶栏时间与滑杆始终独立。
+async function assertDockToolAlignment() {
+  const result = await evaluate(`(() => {
+    const dock = ${dock}
+    const rect = dock.getBoundingClientRect()
+    const top = dock.querySelector('.fs-dock-top')
+    const main = dock.querySelector('.fs-dock-main')
+    const right = Array.from(main.querySelectorAll('.bar-quality button, [data-fsq-toggle], [data-volbtn], .vol'), el => el.getBoundingClientRect()).filter(box => box.width)
+    const play = main.querySelector('[data-play]').getBoundingClientRect()
+    const center = right[0].y + right[0].height / 2
+    return {
+      floating: rect.width <= 920 && rect.left >= 11 && rect.bottom < innerHeight &&
+        Math.abs(rect.left + rect.width / 2 - innerWidth / 2) < 1,
+      progress: top.getBoundingClientRect().bottom <= main.getBoundingClientRect().top &&
+        !!top.querySelector('[data-cur] + [data-seek] + [data-remain]') &&
+        top.querySelector('[data-remain]').textContent.startsWith('-'),
+      aligned: right.length === (innerWidth > 490 ? 4 : 3) && right.every((r, i) =>
+        Math.abs(r.y + r.height / 2 - center) < 1 && (!i || right[i - 1].right <= r.left) && r.right <= rect.right),
+      centered: Math.abs(play.x + play.width / 2 - innerWidth / 2) < 2 && play.width === 52,
+      tools: !!main.querySelector('.dock-left [data-like] + [data-track-comments-trigger]') &&
+        !dock.querySelector('button[aria-label^="歌曲输出设备"], [data-spectrum], .bar-clock') &&
+        !!document.querySelector('.win-bottom canvas[data-spectrum]')
+    }
+  })()`)
+  assert.deepEqual(result, { floating: true, progress: true, aligned: true, centered: true, tools: true })
 }
 
 // 歌单评论独立于正在播放的歌曲，按歌单编号读取留言及回复。
@@ -971,7 +1006,7 @@ async function checkOrdinaryQrPreview(origin) {
     const live = host?.previousElementSibling
     return ${dialog}?.contains(host) && host.matches(':popover-open') &&
       host.textContent.includes(${JSON.stringify(notice)}) && host.getAttribute('aria-hidden') === 'true' &&
-      live?.matches('[role="status"]') && live.textContent === ${JSON.stringify(notice)} &&
+      live?.matches('[role="status"]') && live.textContent.trim() === ${JSON.stringify(notice)} &&
       getComputedStyle(host).pointerEvents === 'none' && getComputedStyle(host, '::backdrop').pointerEvents === 'none' &&
       document.activeElement === ${close}
   })()`)
@@ -983,7 +1018,7 @@ async function checkOrdinaryQrPreview(origin) {
     const host = ${toastHost}
     return host?.matches(':popover-open') && !host.closest('dialog') &&
       host.textContent.includes(${JSON.stringify(notice)}) &&
-      host.previousElementSibling?.textContent === ${JSON.stringify(notice)}
+      host.previousElementSibling?.textContent.trim() === ${JSON.stringify(notice)}
   })()`)
   const stopped = () => requests.slice(beforeClose).some(entry => entry.method === 'POST' && entry.path.endsWith('/netease/auth/qr/cancel'))
   for (const end = Date.now() + 8000; !stopped() && Date.now() < end;) await delay(50)
@@ -1038,10 +1073,12 @@ async function checkCommentActions(origin) {
   const playlistPath = `#/playlist?playlist=netease%3A${playlist.id}`
   const play = select('[data-panel="playlist"] [data-vue-tracklist] .track-row-play')
   const dialog = select('dialog[open]')
-  const dialogButton = name => `[...(${dialog}?.querySelectorAll('button') ?? [])].find(button => button.textContent.trim() === ${JSON.stringify(name)})`
+  const editor = select('[data-comment-editor]')
+  const submit = select('[data-comment-editor] button[type="submit"]')
+  const cancel = select('[data-comment-editor] button[type="button"]')
   const authLink = select('[data-music-comments-authorize]')
   const qr = select('dialog[open] [data-platform-qr-image]')
-  const formInput = select('dialog[open] textarea')
+  const formInput = select('[data-comment-editor] textarea')
   const writeCalls = () => requests.filter(entry => entry.method === 'POST' && entry.path.includes('/auth/comments/'))
   await send('Emulation.setEmulatedMedia', {
     features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }],
@@ -1080,14 +1117,14 @@ async function checkCommentActions(origin) {
       const header = ${commentsHeader}
       if (!header) return false
       const controls = [${panelTitle}, ${button('关闭歌曲评论')}, ${button('最新')}, ${button('热门')}, ${button('发表评论')}]
-      if (!controls.every(control => header.contains(control)) || header.innerText.includes('条评论')) return false
+      if (!controls.every(control => header.contains(control)) || !header.innerText.includes('条评论')) return false
       const [heading, tools, close] = ['.comments-header-heading', '.comments-header-tools', '.comments-header-close']
         .map(selector => header.querySelector(selector).getBoundingClientRect())
       return heading.right <= tools.left && tools.right <= close.left &&
         Math.max(heading.top, tools.top, close.top) < Math.min(heading.bottom, tools.bottom, close.bottom) &&
         header.getBoundingClientRect().bottom <= ${commentsScroll}.getBoundingClientRect().top + 1
     })()`)
-    await wait('评论数和页码位于正文外侧的底栏', `${commentsFooter}?.innerText.includes('${knownTotal} 条评论') &&
+    await wait('评论总数随标题展示，页码固定在正文下方', `${commentsTotal}?.innerText.includes('${knownTotal} 条评论') &&
       ${commentsFooter}.contains(${button('第 1 页')}) &&
       ${commentsFooter}.getBoundingClientRect().top >= ${commentsScroll}.getBoundingClientRect().bottom - 1`)
     await wait('平台尚未返回点赞数据时不会生成点赞操作', `!!${rootReply} && !${likeAction} && !${unlikeAction} && !${panel}.innerText.includes('点赞状态')`)
@@ -1097,34 +1134,35 @@ async function checkCommentActions(origin) {
     if (heldLikeState === lookup) heldLikeState = undefined
   }
   await wait('平台确认后准备好实际点赞操作', `${likeAction}?.getAttribute('aria-pressed') === 'false' && !!${adjacentReply}`)
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
   const motionStyle = `getComputedStyle(${rootReply}.closest('.comment-row-controls'))`
   assert.equal(await evaluate(`${motionStyle}.transitionDuration`), '0s', '减少动态效果时直接揭示操作')
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] })
   await wait('开启动态效果时操作淡入并轻微上移', `${motionStyle}.transitionProperty.includes('opacity') &&
     ${motionStyle}.transitionProperty.includes('transform') && parseFloat(${motionStyle}.transitionDuration) > 0`)
   await movePointer(panelTitle)
-  await wait('默认显示查看回复，回复和点赞没有显示或抢占鼠标点击', `${clickable(threadToggle)} &&
-    ${actionOpacity(rootReply)} === 0 && ${actionOpacity(likeAction)} === 0 &&
-    !${clickable(rootReply)} && !${clickable(likeAction)}`)
+  await wait('赞数与查看回复常显，未悬停的回复键不拦截点击', `${clickable(threadToggle)} &&
+    ${actionOpacity(rootReply)} === 0 && ${actionOpacity(likeAction)} === 1 &&
+    !${clickable(rootReply)} && ${clickable(likeAction)}`)
   const originalNextRow = await evaluate(`${adjacentBody}.getBoundingClientRect().top`)
   await movePointer(rootBody)
-  await wait('悬停评论时只有这一行显示回复和点赞', `${actionOpacity(rootReply)} === 1 && ${actionOpacity(likeAction)} === 1 &&
+  await wait('悬停评论时只有这一行揭示回复键', `${actionOpacity(rootReply)} === 1 && ${actionOpacity(likeAction)} === 1 &&
     ${clickable(rootReply)} && ${clickable(likeAction)} && ${actionOpacity(adjacentReply)} === 0`)
   assert.equal(await evaluate(`${adjacentBody}.getBoundingClientRect().top`), originalNextRow, '显示操作时保持评论行位置')
   assert.ok(await evaluate(`(() => {
     const [toggle, reply, like] = [${threadToggle}, ${rootReply}, ${likeAction}].map(button => button.getBoundingClientRect())
     const center = rect => rect.top + rect.height / 2
-    return toggle.right <= reply.left && reply.right <= like.left &&
+    return reply.right <= toggle.left && toggle.right <= like.left &&
       Math.abs(center(toggle) - center(reply)) < 2 && Math.abs(center(reply) - center(like)) < 2
-  })()`), '查看回复、回复和点赞从左到右在同一行')
+  })()`), '回复、查看回复和点赞同排，赞数靠右对齐')
   await screenshot('comments-controls-hover')
   await movePointer(adjacentBody)
-  await wait('移到下一条评论时仅下一条显示操作', `${actionOpacity(rootReply)} === 0 && ${actionOpacity(likeAction)} === 0 &&
+  await wait('移到下一条评论时只切换回复操作', `${actionOpacity(rootReply)} === 0 && ${actionOpacity(likeAction)} === 1 &&
     ${actionOpacity(adjacentReply)} === 1 && ${clickable(threadToggle)}`)
   await movePointer(panelTitle)
-  await evaluate(`(${threadToggle}).focus({ preventScroll: true })`)
+  await evaluate(`${commentsScroll}.focus({ preventScroll: true })`)
   await pressKey('Tab', 'Tab', 9)
-  await wait('键盘聚焦后也能显示回复和点赞', `document.activeElement === ${rootReply} &&
+  await wait('键盘从正文区进入第一条评论时直接显示回复和点赞', `document.activeElement === ${rootReply} &&
     ${rootReply}.matches(':focus-visible') && ${actionOpacity(rootReply)} === 1 && ${actionOpacity(likeAction)} === 1`)
   await evaluate('document.activeElement.blur()')
   await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 })
@@ -1133,64 +1171,58 @@ async function checkCommentActions(origin) {
   await send('Emulation.setTouchEmulationEnabled', { enabled: false })
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 900, deviceScaleFactor: 1, mobile: false })
-  await wait('窄窗下工具独立换行且仍在统一页头内', `(() => {
+  await wait('窄窗工具栏与标题均在页头内且不重叠', `(() => {
     const header = ${commentsHeader}
     const [heading, tools, close] = ['.comments-header-heading', '.comments-header-tools', '.comments-header-close']
       .map(selector => header.querySelector(selector).getBoundingClientRect())
     const bounds = header.getBoundingClientRect()
-    return header.contains(${button('发表评论')}) && tools.top >= Math.max(heading.bottom, close.bottom) &&
+    return header.contains(${button('发表评论')}) && (tools.top >= Math.max(heading.bottom, close.bottom) || (heading.right <= tools.left && tools.right <= close.left)) &&
       tools.left >= bounds.left && tools.right <= bounds.right
   })()`)
   await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false })
   await click(button('发表评论'))
-  await wait('发布弹窗显示实际账号并禁用空提交', `${dialog}?.innerText.includes('UID 801') && (${dialogButton('提交评论')})?.disabled`)
+  await wait('页头下方就地发表，显示当前账号并禁用空提交', `!${dialog} && ${editor}?.textContent.includes('UID 801') && ${submit}?.disabled && document.activeElement === ${formInput}`)
   await evaluate(`${formInput}.value = '  一条待平台审核的评论  '; ${formInput}.dispatchEvent(new InputEvent('input', { bubbles: true }))`)
-  await click(dialogButton('提交评论'))
-  await wait('提交成功只显示平台已接收', `!${dialog} && document.body.innerText.includes('平台已接收提交')`)
+  await click(submit)
+  await wait('提交成功只显示平台已接收', `!${editor} && document.body.innerText.includes('平台已接收提交')`)
   assert.equal(writeCalls()[0].payload.content, '一条待平台审核的评论')
   assert.equal(await evaluate(`${panel}.innerText.includes('一条待平台审核的评论')`), false)
 
   await movePointer(rootBody)
   await click(rootReply)
-  await wait('回复框显示原评论作者与目标', `${dialog}?.innerText.includes('回复 歌曲评论作者')`)
-  // 模拟 Windows 10 外框预留区，验证原生遮罩与实际窗口的边缘及圆角一致。
-  await evaluate(`(() => {
-    document.documentElement.dataset.windowFrame = 'windows10'
-    document.documentElement.style.setProperty('--native-frame-inset', '24px')
-    document.querySelector('.native-player').classList.add('win10-frame', 'p-[var(--native-frame-inset)]')
+  await wait('编辑器与实际回复目标同处一个楼层', `!${dialog} && ${editor}?.innerText.includes('回复 @歌曲评论作者') &&
+    ${editor}.closest('article') === ${rootReply}.closest('article') && document.activeElement === ${formInput}`)
+  await evaluate(`${formInput}.value = '留在原楼层的草稿'; ${formInput}.dispatchEvent(new InputEvent('input', { bubbles: true }))`)
+  await click(button('发表评论'))
+  await wait('切到发表不带入回复正文，切换时只挂载一个输入框', `${formInput}?.value === '' && document.querySelectorAll('[data-comment-editor]').length === 1`)
+  await movePointer(rootBody)
+  await click(rootReply)
+  await wait('切回原楼层保留未发送的回复', `${formInput}?.value === '留在原楼层的草稿' && document.activeElement === ${formInput}`)
+  await screenshot('reply-inline')
+  await evaluate(`${formInput}.value = '文'.repeat(501); ${formInput}.dispatchEvent(new InputEvent('input', { bubbles: true }))`)
+  await wait('按字符计数，超长回复不能提交', `${submit}.disabled && ${editor}.innerText.includes('501 / 500')`)
+  await escape()
+  await wait('Esc 只收起回复框，恢复原按钮焦点', `!${editor} && !!${panel} && document.activeElement === ${rootReply}`)
+  await click(rootReply)
+  await wait('取消后再次打开是空白输入框', `${formInput}?.value === '' && ${submit}.disabled`)
+  await click(cancel)
+  await wait('取消按钮不发送内容', `!${editor} && document.activeElement === ${rootReply}`)
+  assert.equal(writeCalls().length, 1)
+  await movePointer(rootBody)
+  await click(rootReply)
+  await send('Emulation.setDeviceMetricsOverride', { width: 948, height: 668, deviceScaleFactor: 1, mobile: false })
+  await wait('窄窗原文、编辑器和按钮完整显示在面板内', `(() => {
+    const rect = ${commentsScroll}.getBoundingClientRect()
+    const bounds = ${editor}.getBoundingClientRect()
+    return bounds.left >= rect.left && bounds.top >= rect.top && bounds.right <= rect.right && bounds.bottom <= rect.bottom &&
+      document.activeElement === ${formInput} && ${clickable(cancel)}
   })()`)
-  try {
-    await wait('回复遮罩只覆盖可见窗框，输入焦点留在弹窗内', `(() => {
-      const win = document.querySelector('.native-player .win')
-      const rect = win.getBoundingClientRect()
-      const backdrop = getComputedStyle(${dialog}, '::backdrop')
-      return rect.left === 24 && rect.top === 24 && backdrop.inset === '24px' &&
-        backdrop.borderRadius === getComputedStyle(win).borderRadius &&
-        document.activeElement === ${formInput}
-    })()`)
-    await screenshot('reply-window-frame')
-    await send('Emulation.setDeviceMetricsOverride', { width: 948, height: 668, deviceScaleFactor: 1, mobile: false })
-    await wait('最小原生窗口仍完整容纳回复弹窗和遮罩', `(() => {
-      const rect = document.querySelector('.native-player .win').getBoundingClientRect()
-      const editor = ${dialog}.getBoundingClientRect()
-      return innerWidth === 948 && innerHeight === 668 && getComputedStyle(${dialog}, '::backdrop').inset === '24px' &&
-        editor.left >= rect.left && editor.top >= rect.top && editor.right <= rect.right && editor.bottom <= rect.bottom &&
-        document.activeElement === ${formInput}
-    })()`)
-    await screenshot('reply-window-frame-narrow')
-  } finally {
-    await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false })
-    await evaluate(`(() => {
-      document.querySelector('.native-player').classList.remove('win10-frame', 'p-[var(--native-frame-inset)]')
-      document.documentElement.style.removeProperty('--native-frame-inset')
-      delete document.documentElement.dataset.windowFrame
-    })()`)
-  }
-  await wait('移除外框留白后，遮罩贴紧窗口且保留回复框焦点', `!!${dialog} &&
-    getComputedStyle(${dialog}, '::backdrop').inset === '0px' && document.activeElement === ${formInput}`)
+  await screenshot('reply-inline-narrow')
+  await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false })
   await evaluate(`${formInput}.value = '一条回复'; ${formInput}.dispatchEvent(new InputEvent('input', { bubbles: true }))`)
-  await click(dialogButton('提交回复'))
-  await wait('有效回复沿用平台确认状态', `!${dialog}`)
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', modifiers: 2, windowsVirtualKeyCode: 13 })
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 })
+  await wait('组合键提交成功并回到原回复按钮', `!${editor} && document.activeElement === ${rootReply}`)
   assert.ok(writeCalls()[1].path.endsWith('/track/301/51/replies'))
 
   await click(threadToggle)
@@ -1203,10 +1235,12 @@ async function checkCommentActions(origin) {
   await wait('悬停嵌套评论时只显示当前回复的操作', `${actionOpacity(nestedReply)} === 1 &&
     ${actionOpacity(rootReply)} === 0 && ${actionOpacity(select('[aria-label="回复 歌曲回复作者"]'))} === 0`)
   await click(nestedReply)
-  await wait('嵌套回复编辑框显示实际目标', `${dialog}?.innerText.includes('回复 楼中楼作者')`)
+  await wait('嵌套编辑器位于所选楼层内', `${editor}?.innerText.includes('回复 @楼中楼作者') &&
+    ${editor}.closest('article') === ${nestedReply}.closest('article') && document.activeElement === ${formInput}`)
+  await screenshot('reply-nested')
   await evaluate(`${formInput}.value = '楼中楼回复'; ${formInput}.dispatchEvent(new InputEvent('input', { bubbles: true }))`)
-  await click(dialogButton('提交回复'))
-  await wait('回复确认后返回原楼层', `!${dialog} && !!${nestedReply}`)
+  await click(submit)
+  await wait('回复确认后返回原楼层', `!${editor} && document.activeElement === ${nestedReply}`)
   assert.ok(writeCalls()[2].path.endsWith('/track/301/72/replies'))
   assert.deepEqual(writeCalls()[2].payload, { content: '楼中楼回复', rootCommentId: '51', replyCursor: '1720000000000' })
 
@@ -1220,12 +1254,18 @@ async function checkCommentActions(origin) {
   assert.equal(writeCalls().length, 4)
   await click(likeAction)
   await wait('仅平台读回后更新点赞数及图标提示', `${unlikeAction}?.getAttribute('aria-pressed') === 'true' &&
-    ${metadataPair(`${rootReply}.closest('article')`, 'comment-meta-likes', '9', '9 赞')}`)
+    ${unlikeAction}.textContent.trim() === '9' &&
+    (${unlikeAction}.dataset.tooltip ?? ${unlikeAction}.dataset.nativeTooltip) === '9 赞'`)
   await click(unlikeAction)
   await wait('取消点赞也使用平台读回数量', `${likeAction}?.getAttribute('aria-pressed') === 'false' &&
-    ${metadataPair(`${rootReply}.closest('article')`, 'comment-meta-likes', '8', '8 赞')}`)
+    ${likeAction}.textContent.trim() === '8' &&
+    (${likeAction}.dataset.tooltip ?? ${likeAction}.dataset.nativeTooltip) === '8 赞'`)
   await click(rootReply)
   await wait('撤销前打开回复编辑框', `!!${formInput}`)
+  rejectNextWrite = true
+  await evaluate(`${formInput}.value = '失败保留草稿'; ${formInput}.dispatchEvent(new InputEvent('input', { bubbles: true }))`)
+  await click(submit)
+  await wait('提交失败保留草稿且不重复发送', `${formInput}?.value === '失败保留草稿' && !${submit}.disabled && !${formInput}.readOnly`)
   // 使用播放器已加载的模块地址，开发服务器的查询参数不能被省略。
   await evaluate(`(async () => {
     const session = performance.getEntriesByType('resource').find(({ name }) =>
@@ -1233,8 +1273,8 @@ async function checkCommentActions(origin) {
     const { clearPlaybackGrant } = await import(session?.name ?? '/src/services/player/playback-session.ts')
     clearPlaybackGrant()
   })()`)
-  await wait('退出登录后关弹窗并回到公开评论', `!${dialog} && !${authLink} && !(${button('发表评论')})`)
-  assert.equal(writeCalls().length, 6)
+  await wait('退出登录后清理编辑器并回到公开评论', `!${editor} && !${dialog} && !${authLink} && !(${button('发表评论')})`)
+  assert.equal(writeCalls().length, 7)
   assert.ok(writeCalls().every(entry => entry.authorized))
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] })
   const sortPill = select('[data-track-comments-panel] .sort-seg [data-slide-pill]')
@@ -1423,11 +1463,12 @@ try {
       `!${audio}.paused && ${audio}.currentTime > ${beforeComments}`
     )
     await wait(
-      '歌曲评论把图标放在日期、公开属地和点赞数的左侧',
+      '歌曲评论保留日期、公开属地及点赞数',
       `${metadataPair(panel, 'comment-meta-date', fixtureCommentDate, '评论日期 ' + fixtureCommentDate)} &&
         ${metadataPair(panel, 'mv-comment-location', '江苏', 'IP 属地 江苏')} &&
         ${metadataPair(panel, 'comment-meta-likes', '3', '3 赞')}`
     )
+    await checkCompactComments()
     const density = await commentDensity()
     assert.equal(density.rows, commentsPageSize, '首页完整渲染三十条主评论')
     assert.ok(density.rowPadding.every(padding => padding >= 10), '主评论上下留白各至少 10px')
@@ -1461,10 +1502,13 @@ try {
         request.path.endsWith('/tracks/301/comments/51/replies')
       )
     )
+    await wait('展开后楼中楼与正文同宽', `Math.abs(${panel}.querySelector('[data-mv-comment-replies]').offsetWidth -
+      ${panel}.querySelector('.comment-copy').offsetWidth) <= 1`)
+    await screenshot('replies')
     const lastPageButton = button(`第 ${lastPage} 页`)
     await wait(
-      '底栏显示 106 条评论、当前首页与可直接打开的末页',
-      `${commentsFooter}?.innerText.includes('${knownTotal} 条评论') &&
+      '页头显示总评论数，底栏可以直接跳到末页',
+      `${commentsTotal}?.innerText.includes('${knownTotal} 条评论') &&
         !${panel}.innerText.includes('共 ${lastPage} 页') &&
         (${button('第 1 页')})?.getAttribute('aria-current') === 'page' &&
         ${commentsFooter}.contains(${lastPageButton}) &&
@@ -1508,9 +1552,9 @@ try {
     await wait('进入应用全屏舞台', `${visible(stage)} && ${visible(full)}`)
     await assertDockToolAlignment()
     const beforeTrackChange = await dockControlPositions()
-    const nextSong = select('[data-fs] .dock-next')
+    const time = select('[data-fs] .fs-dock-top [data-remain]')
     assert.equal(await evaluate(`!!${select('[data-fs] .fs-dock [data-meta1]')}`), false)
-    assert.equal(await evaluate(`${visible(nextSong)} && ${nextSong}.textContent.includes('下一首')`), true)
+    assert.equal(await evaluate(`${visible(time)} && ${time}.textContent.startsWith('-')`), true)
     assert.equal(await evaluate(`!!${bottom}`), false)
     assert.equal(
       await evaluate(`${full}.getAttribute('aria-label')`),
@@ -1601,7 +1645,7 @@ try {
       `${clickable(full)} && ${clearDock}`
     )
     await assertDockToolAlignment()
-    assert.equal(await evaluate(visible(nextSong)), false)
+    assert.equal(await evaluate(visible(time)), true)
     const narrowDensity = await commentDensity()
     assert.ok(narrowDensity.rowPadding.every(padding => padding >= 10), '窄窗保留主评论上下留白')
     assert.ok(
@@ -1625,7 +1669,7 @@ try {
       width: 600, height: 670, deviceScaleFactor: 1, mobile: false,
     })
     await wait('更窄的窗体里评论面板和底栏仍分开', `${clickable(full)} && ${clearDock}`)
-    await assertDockToolAlignment(false)
+    await assertDockToolAlignment()
     await click(button('关闭歌曲评论'))
     await wait(
       '关闭按钮也让全屏舞台继续显示',

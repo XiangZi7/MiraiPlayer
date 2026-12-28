@@ -8,6 +8,8 @@ import {
   useTemplateRef,
   watch,
 } from 'vue'
+import { Icon } from '@iconify/vue/offline'
+import { uiIcons } from '@/components/ui/icon-data'
 import type { MusicPlatform } from '@/api'
 import {
   getMusicCommentReplies,
@@ -29,7 +31,10 @@ const props = defineProps<{
   dense?: boolean
   replyAvailable?: boolean
 }>()
-const emit = defineEmits<{ reply: [comment: MusicComment, cursor?: string] }>()
+const emit = defineEmits<{
+  reply: [event: MouseEvent, comment: MusicComment, cursor?: string]
+  collapse: []
+}>()
 const regionId = useId()
 const toggle = useTemplateRef<InstanceType<typeof BaseButton>>('toggle')
 const state = reactive({
@@ -56,6 +61,13 @@ const resourceKeys = {
   tracks: 'trackId',
   playlists: 'playlistId',
 } as const
+
+// 紧凑视图只展示回复数，完整操作名仍供提示和读屏使用。
+const toggleLabel = computed(() =>
+  state.open
+    ? '收起回复'
+    : '查看 ' + props.count?.toLocaleString('zh-CN') + ' 条回复'
+)
 
 // 折叠、离开或换评论时作废回复请求。
 function cancelRequest(): void {
@@ -150,48 +162,50 @@ async function loadReplies(advance = false): Promise<void> {
 // 展开按钮保留焦点，收起时允许立即取消仍在准备的页面。
 function toggleReplies(): void {
   state.open = !state.open
-  if (!state.open) cancelRequest()
-  else if (!state.loaded) void loadReplies()
+  if (!state.open) {
+    cancelRequest()
+    emit('collapse')
+  } else if (!state.loaded) void loadReplies()
 }
 </script>
 
 <template>
   <!-- 楼层按实际回复关系展开，加载更多沿用公共分页胶囊。 -->
-  <div
-    class="grid min-w-0 justify-items-start gap-2"
-    :class="dense ? 'mt-1' : 'mt-2'"
-  >
-    <div class="flex min-w-0 flex-wrap items-center gap-1.5">
-      <BaseButton
-        v-if="count"
-        ref="toggle"
-        class="mv-reply-action mv-reply-toggle"
-        :class="{ 'mv-reply-toggle-dense': dense }"
-        :aria-expanded="state.open"
-        :aria-controls="regionId"
-        @click="toggleReplies"
+  <div class="contents">
+    <slot />
+    <BaseButton
+      v-if="count"
+      ref="toggle"
+      class="mv-reply-action mv-reply-toggle"
+      :class="{ 'mv-reply-toggle-dense': dense }"
+      :aria-expanded="state.open"
+      :aria-label="toggleLabel"
+      :title="dense ? toggleLabel : undefined"
+      :aria-controls="regionId"
+      @click="toggleReplies"
+    >
+      <Icon
+        v-if="dense"
+        :icon="uiIcons['message-circle-more']"
+        class="size-3.5"
+        aria-hidden="true"
+      />
+      <svg
+        v-else
+        class="size-3.5"
+        :class="{ 'rotate-180': state.open }"
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.6"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
       >
-        <svg
-          class="size-3.5"
-          :class="{ 'rotate-180': state.open }"
-          viewBox="0 0 16 16"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.6"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-        >
-          <path d="m4 6 4 4 4-4" />
-        </svg>
-        {{
-          state.open
-            ? '收起回复'
-            : '查看 ' + count.toLocaleString('zh-CN') + ' 条回复'
-        }}
-      </BaseButton>
-      <slot />
-    </div>
+        <path d="m4 6 4 4 4-4" />
+      </svg>
+      {{ dense ? count.toLocaleString('zh-CN') : toggleLabel }}
+    </BaseButton>
     <Transition
       name="mv-reply-panel"
       :css="motion"
@@ -200,7 +214,7 @@ function toggleReplies(): void {
         v-if="count"
         v-show="state.open"
         :id="regionId"
-        class="mv-reply-panel grid w-full min-w-0 gap-1.5 pl-2.5 sm:pl-3.5"
+        class="mv-reply-panel order-2 grid min-w-0 basis-full gap-1.5 rounded-[14px] px-3 py-1.5"
         role="region"
         aria-label="评论回复"
         :aria-busy="state.pending"
@@ -213,7 +227,10 @@ function toggleReplies(): void {
           :platform="platform"
           :dense="dense"
           :reply-available="replyAvailable && state.open"
-          @reply="emit('reply', $event, state.replyCursors.get($event.id))"
+          @reply="
+            (event, reply) =>
+              emit('reply', event, reply, state.replyCursors.get(reply.id))
+          "
         />
         <p
           v-else-if="state.pending"
@@ -257,8 +274,8 @@ function toggleReplies(): void {
   gap: 0.3rem;
   min-height: 28px;
   padding-inline: 0.55rem;
-  border-radius: 0.625rem;
-  color: rgb(255 255 255 / 82%);
+  border-radius: 999px;
+  color: var(--flyout-accent, #bbdbff);
   font-size: 0.75rem;
   font-weight: 600;
   transition:
@@ -275,6 +292,9 @@ function toggleReplies(): void {
 }
 .mv-reply-toggle-dense {
   min-height: 24px;
+  padding-inline: 6px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 .mv-reply-toggle[aria-expanded='true'] {
   background: rgb(255 255 255 / 7%);
@@ -291,10 +311,15 @@ function toggleReplies(): void {
   transition: transform 160ms ease;
 }
 .mv-reply-panel {
-  border-inline-start: 1px solid rgb(255 255 255 / 17%);
+  background: rgb(255 255 255 / 5%);
 }
 .liquid-win .mv-reply-panel {
-  border-inline-start-color: rgb(224 245 255 / 28%);
+  background: linear-gradient(
+    150deg,
+    rgb(228 246 255 / 10%),
+    rgb(228 246 255 / 4%)
+  );
+  box-shadow: inset 0 1px rgb(255 255 255 / 10%);
 }
 .mv-reply-panel-enter-active,
 .mv-reply-panel-leave-active {

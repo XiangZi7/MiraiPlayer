@@ -348,12 +348,12 @@ export function useAppTooltip(
     if (source === 'focus') hide()
   }
 
-  // 选择菜单和行内说明共用一次 Esc，其他提示仍优先于底层对话框关闭。
+  // 选择菜单、队列和评论内的提示随所属面板一起收起，保留面板自己的 Esc 与焦点恢复。
   function handleKeys(event: KeyboardEvent): void {
     if (
       event.key === 'Escape' &&
       event.target instanceof Element &&
-      event.target.closest('.choice-panel:not([inert])')
+      event.target.closest('.choice-panel:not([inert]), .player-flyout:not([inert])')
     ) {
       dismiss()
       return

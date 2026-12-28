@@ -1770,9 +1770,9 @@ async function checkNeteasePlayback() {
       const title = panel?.querySelector('.r-ttl')
       return title?.innerText.includes('Lovely Space') && title.nextElementSibling?.matches('.q-secttl') &&
         !panel.querySelector('[data-lyricbtn], [data-lyric], button[aria-label^="歌曲输出设备"]') &&
-        !panel.innerText.includes('打开原平台') && !!document.querySelector('.win-bottom button[aria-label^="歌曲输出设备"]')
+        !panel.innerText.includes('打开原平台') && !document.querySelector('.win-bottom button[aria-label^="歌曲输出设备"]')
     })()`
-    await page.wait('右栏曲目信息后直接显示队列，底栏保留输出设备入口', compact)
+    await page.wait('右栏曲目信息后直接显示队列，底栏不再单列输出设备', compact)
     if (process.env.MIRAI_TEST_OUTPUT_DIR) await page.screenshot('now-playing-' + material, compact)
     await page.click(select('.win-bottom [data-stage-toggle]'))
     const original = `(() => {
@@ -4168,7 +4168,7 @@ async function checkLocalTransition() {
   await page.wait('本机输出实际通过 EQ 前级', `Math.abs(${probe}.rms() - ${baseline / 2}) < 0.012`)
   await apply(false)
 
-  await page.click(select('.win-bottom button[aria-label^="歌曲输出设备"]'))
+  await page.click(mute, 'right')
   await page.click(select('.choice-panel:not([inert]) [data-choice="pcm-speaker"]'))
   await page.wait('设备 API 应用到实际 PCM 时钟的 Context', `${probe}.activeAudio.sinkId === 'pcm-speaker' && ${probe}.rms() > 0.07`)
 

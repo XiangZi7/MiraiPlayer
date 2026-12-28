@@ -96,7 +96,7 @@ async function wait(label, expression) {
 }
 
 // 通过实际鼠标测试元素可见、定位在同一玻璃根层且未被其他面板遮挡。
-async function click(expression) {
+async function click(expression, button = 'left') {
   const point = await evaluate(`(async () => {
     const el = ${expression}; if (!el) return null;
     el.scrollIntoView({block:'nearest', behavior:'instant'});
@@ -105,18 +105,18 @@ async function click(expression) {
     return el.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
   })()`)
   assert.ok(point, expression)
-  await send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...point })
-  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...point })
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', button, clickCount: 1, ...point })
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', button, clickCount: 1, ...point })
 }
 
 // 用键盘打开和关闭实际弹层，核对取消后是否即时恢复焦点。
-async function press(key, windowsVirtualKeyCode) {
-  await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key, code: key, windowsVirtualKeyCode })
+async function press(key, windowsVirtualKeyCode, modifiers = 0) {
+  await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key, code: key, windowsVirtualKeyCode, modifiers })
   await send('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key, windowsVirtualKeyCode })
 }
 
 const output = scope => `document.querySelector(${JSON.stringify(`${scope} button[aria-label^="歌曲输出设备"]`)})`
-const bottomOutput = output('.win-bottom')
+const volume = "document.querySelector('.win-bottom [data-volbtn]')"
 const settingsOutput = output('main')
 const menuItem = name => `[...document.querySelectorAll('[data-choice]')].find(button => !button.closest('[inert]') && button.textContent.trim() === ${JSON.stringify(name)})`
 const activeMenu = `document.querySelector('.choice-panel[aria-label="歌曲输出设备"]:not([inert])')`
@@ -197,48 +197,59 @@ try {
       };
     }` })
     await send('Page.navigate', { url: `${origin}/#/` })
-    await wait('旧版输出值不会自动恢复，真实设备可选', `${bottomOutput}?.ariaLabel.includes('系统默认') && !${bottomOutput}.disabled`)
-    await evaluate(`${bottomOutput}.focus(); null`)
-    await press('ArrowDown', 40)
+    await wait('旧版输出值不会自动恢复，真实设备可选', `${volume}?.ariaDescription?.includes('系统默认') && !${volume}.disabled`)
+    assert.ok(await evaluate(`!${output('.win-bottom')} && ${volume}.getAttribute('aria-haspopup') === 'menu'`))
+    await evaluate(`${volume}.focus(); null`)
+    await press('F10', 121, 8)
     await wait('键盘打开时焦点移到当前项', `${activeMenu}?.contains(document.activeElement)`)
     await press('Escape', 27)
-    await wait('Escape 收起弹层并恢复焦点', `!${activeMenu} && document.activeElement === ${bottomOutput}`)
-    await click(bottomOutput)
+    await wait('Escape 收起弹层并恢复焦点', `!${activeMenu} && document.activeElement === ${volume}`)
+    await click(volume, 'right')
     await wait('输出菜单显示宿主返回的设备', `!!${menuItem('Chromium 测试耳机')}`)
     assert.equal(await evaluate(`${activeMenu}.parentElement.matches('[data-player]') && !${activeMenu}.innerText.includes('麦克风') && !${activeMenu}.innerText.includes('系统别名')`), true)
     const frosted = await evaluate(`getComputedStyle(${activeMenu}).backdropFilter`)
     assert.match(frosted, /blur/)
     await click(menuItem('Chromium 测试耳机'))
-    await wait('底栏显示已确认的输出', `${bottomOutput}.ariaLabel.includes('测试耳机')`)
+    await wait('音量键提示已确认的输出', `${volume}.ariaDescription?.includes('测试耳机')`)
     await click(play)
     await wait('Web Audio 开启前也已切到指定耳机，真实解码时钟继续', `${audio}?.currentTime > 0 && ${audio}.sinkId === 'device-headphones' && window.outputFixture.graph?.sinkId === 'device-headphones'`)
-    await click(bottomOutput)
+    await click(volume, 'right')
     await click(menuItem('Chromium 受限输出'))
-    await wait('EQ 路由拒绝时双管线恢复原选择', `window.outputFixture.routes.some(([kind,id]) => kind === 'eq' && id === 'device-denied') && ${bottomOutput}.ariaLabel.includes('测试耳机') && ${bottomOutput}.getAttribute('aria-busy') !== 'true' && ${audio}.sinkId === 'device-headphones' && !${audio}.paused`)
+    await wait('EQ 路由拒绝时双管线恢复原选择', `window.outputFixture.routes.some(([kind,id]) => kind === 'eq' && id === 'device-denied') && ${volume}.ariaDescription?.includes('测试耳机') && ${volume}.getAttribute('aria-busy') !== 'true' && ${audio}.sinkId === 'device-headphones' && !${audio}.paused`)
 
     const stage = `document.querySelector('.win-bottom [data-stage-toggle]')`
     const stageExit = `document.querySelector('[data-fs] [data-stage-toggle]')`
     const stageOutput = output('[data-fs]')
     await click(stage)
-    await wait('全屏底栏只保留队列与音量控制，沿用当前输出', `${stageExit}?.getBoundingClientRect().width > 0 &&
-      !${stageOutput} && !${activeMenu} && document.querySelector('.fs-dock [data-fsq-toggle] + .fs-vol [data-volbtn]') &&
+    await wait('全屏底栏沿用当前输出，保留音量键', `${stageExit}?.getBoundingClientRect().width > 0 &&
+      !${stageOutput} && !${activeMenu} && document.querySelector('.fs-dock [data-volbtn]') &&
       ${audio}.sinkId === 'device-headphones' && window.outputFixture.graph?.sinkId === 'device-headphones'`)
+    const fullVolume = "document.querySelector('.fs-dock [data-volbtn]')"
+    const fullQuality = "document.querySelector('.fs-dock .bar-quality button')"
+    await click(fullVolume, 'right')
+    await wait('全屏右键音量键也可选设备，设备菜单在进度条上方', `${activeMenu}?.contains(document.activeElement) && ${activeMenu}.getBoundingClientRect().bottom <= document.querySelector('.fs-dock [data-seek]').getBoundingClientRect().top`)
+    await press('Escape', 27)
+    await wait('只收起设备菜单并返回音量键', `!${activeMenu} && document.activeElement === ${fullVolume}`)
+    await click(fullQuality)
+    await wait('全屏音质菜单聚焦', `${fullQuality}.ariaExpanded === 'true' && document.activeElement.matches('[data-choice]')`)
+    await press('Escape', 27)
+    await wait('全屏音质菜单恢复焦点', `document.activeElement === ${fullQuality}`)
     await click(stageExit)
-    await wait('离开全屏后底栏保留已选设备，右侧面板不再重复显示输出入口', `!document.querySelector('[data-player].fs-open') &&
-      ${bottomOutput}?.ariaLabel.includes('测试耳机') && !${output('.win-body > .right')}`)
+    await wait('离开全屏后保留已选设备，右侧面板不再重复显示输出入口', `!document.querySelector('[data-player].fs-open') &&
+      ${volume}?.ariaDescription?.includes('测试耳机') && !${output('.win-body > .right')}`)
 
     await click(next)
     await wait('原声直链更换媒体后保持已选输出', `${audio}?.src.includes('direct-second.wav') && ${audio}.currentTime > 0 && !${audio}.crossOrigin && ${audio}.sinkId === 'device-headphones'`)
     await evaluate(`window.outputFixture.devices = window.outputFixture.devices.filter(device => device.deviceId !== 'device-headphones'); navigator.mediaDevices.dispatchEvent(new Event('devicechange'))`)
-    await wait('拔出活动设备后播放继续且回到默认', `${bottomOutput}.ariaLabel.includes('系统默认') && ${audio}.sinkId === '' && !${audio}.paused`)
+    await wait('拔出活动设备后播放继续且回到默认', `${volume}.ariaDescription?.includes('系统默认') && ${audio}.sinkId === '' && !${audio}.paused`)
     await evaluate(`(() => { const hold = { id: 'device-speakers' }; hold.promise = new Promise(resolve => hold.release = resolve); window.outputFixture.hold = hold })()`)
-    await click(bottomOutput)
+    await click(volume, 'right')
     await click(menuItem('Chromium 测试音箱'))
-    await wait('较早输出请求仍在等待', `${bottomOutput}.getAttribute('aria-busy') === 'true' && window.outputFixture.routes.some(([kind,id]) => kind === 'element' && id === 'device-speakers')`)
-    await click(bottomOutput)
+    await wait('较早输出请求仍在等待', `${volume}.getAttribute('aria-busy') === 'true' && window.outputFixture.routes.some(([kind,id]) => kind === 'element' && id === 'device-speakers')`)
+    await click(volume, 'right')
     await click(menuItem('系统默认'))
     await evaluate(`window.outputFixture.hold.release(); null`)
-    await wait('快速重复选择保留最后一次用户意图', `${bottomOutput}.getAttribute('aria-busy') !== 'true' && ${bottomOutput}.ariaLabel.includes('系统默认') && ${audio}.sinkId === ''`)
+    await wait('快速重复选择保留最后一次用户意图', `${volume}.getAttribute('aria-busy') !== 'true' && ${volume}.ariaDescription?.includes('系统默认') && ${audio}.sinkId === ''`)
 
     await send('Page.navigate', { url: `${origin}/#/settings` })
     await wait('进入设置页', `!!${button('音质')}`)
@@ -248,7 +259,7 @@ try {
     await click(menuItem('Chromium 测试音箱'))
     assert.equal(await evaluate(`${settingsOutput}.ariaLabel.includes('测试音箱')`), true)
     await click(footer('取消'))
-    await wait('取消不应用设置草稿', `${bottomOutput}?.ariaLabel.includes('系统默认')`)
+    await wait('取消不应用设置草稿', `${volume}?.ariaDescription?.includes('系统默认')`)
 
     await send('Page.navigate', { url: `${origin}/#/settings` })
     await wait('再次打开设置', `!!${button('音质')}`)
@@ -260,9 +271,9 @@ try {
     await wait('进入液态玻璃设置', `!!document.querySelector('[data-slide-value="liquid"]')`)
     await click(`document.querySelector('[data-slide-value="liquid"]')`)
     await click(footer('保存设置'))
-    await wait('保存后路由到所选输出', `${bottomOutput}?.ariaLabel.includes('测试音箱')`)
+    await wait('保存后路由到所选输出', `${volume}?.ariaDescription?.includes('测试音箱')`)
     assert.equal(await evaluate(`JSON.parse(localStorage.getItem('miraiMusic.preferences.v1')).settings.output`), undefined)
-    await click(bottomOutput)
+    await click(volume, 'right')
     await wait('液态玻璃的菜单仍可用', `!!${menuItem('授权音频设备…')}`)
     assert.equal(await evaluate(`(() => {
       const material = getComputedStyle(${activeMenu}).backdropFilter
@@ -271,15 +282,15 @@ try {
         !!(filterId && document.getElementById(filterId)?.querySelector('feDisplacementMap'))
     })()`), true)
     await click(menuItem('授权音频设备…'))
-    await wait('取消系统授权不会改动已确认的选择', `${bottomOutput}.ariaLabel.includes('测试音箱') && ${bottomOutput}.getAttribute('aria-busy') !== 'true'`)
+    await wait('取消系统授权不会改动已确认的选择', `${volume}.ariaDescription?.includes('测试音箱') && ${volume}.getAttribute('aria-busy') !== 'true'`)
     await evaluate(`window.outputFixture.authorized = {kind:'audiooutput', deviceId:'device-authorized', label:'新授权的设备'}; null`)
-    await click(bottomOutput)
+    await click(volume, 'right')
     await click(menuItem('授权音频设备…'))
-    await wait('系统授权返回的设备可立即路由', `${bottomOutput}.ariaLabel.includes('新授权的设备') && document.querySelector('audio').sinkId === 'device-authorized'`)
+    await wait('系统授权返回的设备可立即路由', `${volume}.ariaDescription?.includes('新授权的设备') && document.querySelector('audio').sinkId === 'device-authorized'`)
 
     await evaluate(`sessionStorage.setItem('output-fixture-unsupported','1')`)
     await send('Page.reload')
-    await wait('缺少 Web Audio 路由 API 时保留系统默认', `${bottomOutput}?.ariaLabel.includes('系统默认') && ${bottomOutput}.disabled`)
+    await wait('缺少 Web Audio 路由 API 时保留系统默认', `${volume} && !${volume}.hasAttribute('aria-haspopup') && !${volume}.disabled && !${output('.win-bottom')}`)
     assert.deepEqual(failures, [])
     console.log('音频输出 Chromium 验证通过：真实音频与 EQ、设备 API 替身、原声回退、权限、断开、重复选择、设置、全屏、双材质与重启。')
   } finally {

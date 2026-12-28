@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import {
-  computed,
   nextTick,
   onBeforeUnmount,
   reactive,
@@ -12,20 +11,19 @@ import {
 import { useEventListener } from '@vueuse/core'
 import { isQueueNavigationKey } from '@/components/player/QueueList.vue'
 import QueuePanelContent from '@/components/player/QueuePanelContent.vue'
-import BaseButton from '@/components/ui/BaseButton.vue'
 import { Icon } from '@iconify/vue/offline'
 import { uiIcons } from '@/components/ui/icon-data'
+import { restorePanelFocus } from '@/composables/useAppTooltip'
 import { usePlayer } from '@/composables/usePlayer'
 
 const player = usePlayer()
-const { settings, radioOn } = toRefs(player.state)
+const { settings } = toRefs(player.state)
 const root = useTemplateRef<HTMLElement>('root')
 const panel = useTemplateRef<HTMLElement>('panel')
 const trigger = useTemplateRef<HTMLButtonElement>('trigger')
 const content =
   useTemplateRef<InstanceType<typeof QueuePanelContent>>('content')
 const menuId = useId()
-const count = computed(() => player.state.queue?.length || 0)
 // 响应式状态
 const state = reactive({
   // 底栏气泡独立展开，不复用全屏页队列状态。
@@ -36,7 +34,7 @@ const { open } = toRefs(state)
 // 关闭就地队列；Escape 或关闭按钮将焦点还给入口，外部点击不抢焦点。
 function close(restoreFocus = false): void {
   state.open = false
-  if (restoreFocus) trigger.value?.focus()
+  if (restoreFocus) restorePanelFocus(trigger.value)
 }
 
 // 从空队列进入曲库，关闭面板并将键盘焦点还给可见入口。
@@ -139,7 +137,10 @@ onBeforeUnmount(() => close())
       title="播放队列"
       @click.stop="toggle"
     >
-      <Icon :icon="uiIcons['list-music']" aria-hidden="true" />
+      <Icon
+        :icon="uiIcons['list-music']"
+        aria-hidden="true"
+      />
     </button>
     <Teleport
       defer
@@ -156,62 +157,14 @@ onBeforeUnmount(() => close())
           role="dialog"
           aria-label="播放队列"
           tabindex="-1"
-          class="main-queue player-popover absolute right-[14px] bottom-[calc(var(--player-bar-height)+16px)] z-[12] flex max-h-[calc(100%-var(--player-bar-height)-96px)] w-[352px] max-w-[calc(100%-28px)] flex-col rounded-[18px] p-[12px] text-left text-white outline-none"
-          :class="{ 'queue-calm': !settings.motion }"
+          class="main-queue player-flyout absolute right-[14px] bottom-[calc(var(--player-bar-height)+16px)] z-[12] flex max-h-[calc(100%-var(--player-bar-height)-96px)] w-92 max-w-[calc(100%-28px)] flex-col p-3 outline-none"
+          :class="{ 'flyout-calm': !settings.motion }"
           @keydown="keydown"
         >
-          <!-- 气泡标题区：当前队列计数与关闭操作。 -->
-          <header class="m-[2px_4px_10px] flex shrink-0 items-center gap-[8px]">
-            <h3 class="m-0 text-[14px] font-bold">
-              播放队列 · QUEUE
-            </h3>
-            <!-- 波普星星贴纸：只做面板识别点缀，倾斜与投影走共享 .pop-sticker。 -->
-            <span
-              class="queue-sticker pop-sticker"
-              aria-hidden="true"
-            >
-              <svg viewBox="0 0 24 24">
-                <path
-                  class="sticker-halo"
-                  d="M12 1.8l3.1 6.6 7.2.8-5.3 4.9 1.4 7.1L12 17.7l-6.4 3.5 1.4-7.1-5.3-4.9 7.2-.8z"
-                />
-                <path
-                  class="sticker-star"
-                  d="M12 1.8l3.1 6.6 7.2.8-5.3 4.9 1.4 7.1L12 17.7l-6.4 3.5 1.4-7.1-5.3-4.9 7.2-.8z"
-                />
-              </svg>
-            </span>
-            <span
-              v-if="radioOn"
-              class="q-radio-chip rounded-full px-2 py-[3px] text-[9.5px] font-extrabold"
-              >私人 FM 续播中</span
-            >
-            <span
-              class="ml-auto text-xs font-medium whitespace-nowrap text-white/65 tabular-nums"
-              >{{ count }} 首</span
-            >
-            <BaseButton
-              class="mq-close grid size-[30px] shrink-0 place-items-center rounded-full border border-white/22 bg-white/10 p-0 text-white transition-colors hover:bg-white/18"
-              aria-label="关闭播放队列"
-              @click="close(true)"
-            >
-              <svg
-                class="size-[14px]"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2.4"
-                stroke-linecap="round"
-                aria-hidden="true"
-              >
-                <path d="M6 6l12 12M18 6 6 18" />
-              </svg>
-            </BaseButton>
-          </header>
-          <!-- 气泡列表区：复用真实队列与下一首播放操作，空态不展示演示曲目。 -->
           <QueuePanelContent
             ref="content"
             compact
+            @close="close(true)"
             @browse="browseLibrary"
           />
         </section>
@@ -221,46 +174,6 @@ onBeforeUnmount(() => close())
 </template>
 
 <style scoped>
-/* 队列贴纸：与首页榜单贴纸同一星形配方（白晕 + 黄星粗黑描边），尺寸收小到标题旁。 */
-.queue-sticker {
-  width: 17px;
-  height: 17px;
-  flex: none;
-}
-.queue-sticker svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-.queue-sticker .sticker-halo {
-  fill: #fff;
-}
-.queue-sticker .sticker-star {
-  fill: var(--pop-yellow);
-  stroke: var(--pop-ink);
-  stroke-width: 1.4;
-  transform: scale(0.76);
-  transform-origin: center;
-}
-.liquid-win .mq-close {
-  border-color: rgb(255 255 255 / 45%);
-  background: linear-gradient(
-    160deg,
-    rgb(255 255 255 / 30%),
-    rgb(255 255 255 / 8%)
-  );
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 60%);
-}
-.main-queue :deep(.qt span) {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.main-queue :deep(:focus-visible) {
-  outline: 2px solid rgb(255 255 255 / 0.75);
-  outline-offset: -2px;
-}
 .player-queue-control :deep(:focus-visible) {
   outline: 2px solid rgb(255 255 255 / 0.75);
   outline-offset: 2px;
@@ -276,8 +189,8 @@ onBeforeUnmount(() => close())
   opacity: 0;
   transform: translateY(10px);
 }
-.queue-calm.queue-bubble-enter-active,
-.queue-calm.queue-bubble-leave-active {
+.flyout-calm.queue-bubble-enter-active,
+.flyout-calm.queue-bubble-leave-active {
   transition: none;
 }
 @media (max-width: 640px) {

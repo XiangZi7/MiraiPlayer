@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, useTemplateRef, watch } from 'vue'
+import { Icon } from '@iconify/vue/offline'
+import { uiIcons } from '@/components/ui/icon-data'
 import QueueList, { queueRowHeight } from '@/components/player/QueueList.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import { usePlayer } from '@/composables/usePlayer'
 
-const emit = defineEmits<{ browse: [] }>()
+const emit = defineEmits<{ browse: []; close: [] }>()
 const props = defineProps<{ compact?: boolean; showCurrent?: boolean }>()
 const { state, tracks, controller } = usePlayer()
 const search = reactive({
@@ -112,39 +114,50 @@ defineExpose({ browse, containsMenu })
     class="flex min-h-0 min-w-0 flex-col"
     @focusin="recoverSearchFocus"
   >
+    <!-- 底栏与全屏共用标题和计数，右栏沿用正在播放区域自己的小标题。 -->
+    <header
+      v-if="compact"
+      class="mx-1 mt-0.5 mb-2.5 flex shrink-0 items-center gap-2"
+    >
+      <h3 class="shrink-0 text-base/6 font-bold">播放队列</h3>
+      <span class="flyout-count">{{ total }} 首</span>
+      <span
+        v-if="state.radioOn"
+        class="truncate rounded-full bg-rose-300/12 px-2 text-[11px] text-rose-200"
+        title="私人 FM 续播中"
+        >私人 FM 续播中</span
+      >
+      <BaseButton
+        class="flyout-close ml-auto"
+        icon="x"
+        aria-label="关闭播放队列"
+        @click="emit('close')"
+      />
+    </header>
     <div
       v-if="total || state.queueRemoval"
-      class="queue-tools mb-2 flex shrink-0 items-center gap-1"
+      class="queue-tools relative mb-2 flex shrink-0 items-center gap-1.5"
       :class="{ 'queue-motion': state.settings.motion }"
     >
       <div
-        class="search-box queue-search flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-[10px] px-2"
+        class="queue-search flex h-9 min-w-0 flex-1 items-center gap-2 rounded-xl px-2.5"
         role="search"
         aria-label="队列内搜索"
       >
-        <svg
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
+        <Icon
+          :icon="uiIcons.search"
+          class="size-4 shrink-0 text-white/60"
           aria-hidden="true"
-        >
-          <circle
-            cx="10.5"
-            cy="10.5"
-            r="6.5"
-          />
-          <path d="m16 16 5 5" />
-        </svg>
+        />
         <input
           ref="input"
           v-model="search.query"
           type="search"
           data-queue-search
-          placeholder="歌名或歌手"
+          placeholder="搜索歌曲、歌手"
           aria-label="在队列中搜索歌名或歌手"
           autocomplete="off"
-          class="min-w-0 flex-1 bg-transparent"
+          class="min-w-0 flex-1 bg-transparent text-white outline-none placeholder:text-white/55"
           @keydown.stop="searchKeydown"
         />
         <span
@@ -152,7 +165,7 @@ defineExpose({ browse, containsMenu })
           data-queue-results
           role="status"
           aria-live="polite"
-          class="shrink-0 text-[10px] text-white/65 tabular-nums"
+          class="shrink-0 text-[11px] text-white/65 tabular-nums"
           ><span class="sr-only">匹配</span>{{ resultCount }} 首</span
         >
         <Transition
@@ -161,82 +174,45 @@ defineExpose({ browse, containsMenu })
         >
           <BaseButton
             v-if="search.query"
+            icon="x"
             data-queue-clear
             aria-label="清空队列搜索"
             title="清空搜索"
-            class="queue-action grid size-6 shrink-0 place-items-center rounded-md"
+            class="queue-action -mr-1 grid size-6 shrink-0 place-items-center rounded-full"
             @click="clearSearch"
-          >
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              aria-hidden="true"
-            >
-              <path d="m6 6 12 12M18 6 6 18" />
-            </svg>
-          </BaseButton>
+          />
         </Transition>
       </div>
       <BaseButton
+        icon="locate-fixed"
         data-queue-current
         :disabled="!hasCurrent"
         aria-label="定位当前播放"
         title="定位当前播放"
-        class="queue-action grid size-8 shrink-0 place-items-center rounded-lg"
+        class="queue-action grid size-9 shrink-0 place-items-center rounded-xl"
         @click="locateCurrent"
+      />
+      <Transition
+        name="queue-clear"
+        :css="state.settings.motion"
       >
-        <svg
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.8"
-          stroke-linecap="round"
-          aria-hidden="true"
+        <BaseButton
+          v-if="state.queueRemoval"
+          icon="rotate-ccw"
+          data-queue-undo
+          :aria-label="undoLabel"
+          :title="undoLabel"
+          class="queue-action flex h-9 shrink-0 items-center justify-center gap-1 rounded-xl px-2"
+          @click="undoRemoval"
         >
-          <circle
-            cx="12"
-            cy="12"
-            r="7"
-          />
-          <circle
-            cx="12"
-            cy="12"
-            r="2"
-          />
-          <path d="M12 2v3m0 14v3M2 12h3m14 0h3" />
-        </svg>
-      </BaseButton>
-      <BaseButton
-        data-queue-undo
-        :disabled="!state.queueRemoval"
-        :aria-label="undoLabel"
-        :title="undoLabel"
-        class="queue-action flex h-8 shrink-0 items-center gap-1 rounded-lg px-1.5"
-        @click="undoRemoval"
-      >
-        <svg
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.8"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-        >
-          <path
-            d="m9 5-5 5 5 5m-5-5h10a6 6 0 0 1 0 12"
-            transform="translate(0 -1)"
-          /></svg
-        >撤销
-      </BaseButton>
+          撤销
+        </BaseButton>
+      </Transition>
     </div>
     <!-- 用完整队列确定面板高度，使输入、清空或出现零结果时搜索框都留在原位。 -->
     <div
       v-if="total"
       class="relative flex min-h-0 flex-col"
-      :class="{ 'max-h-[max(240px,55vh)]': !compact }"
       :style="{ height: total * queueRowHeight + 'px' }"
     >
       <QueueList
@@ -255,13 +231,18 @@ defineExpose({ browse, containsMenu })
       </p>
     </div>
     <div
-      v-if="!total && compact"
-      class="panel-scroll grid min-h-0 justify-items-center gap-2 overflow-y-auto py-4 text-[13px]"
+      v-if="!total"
+      class="panel-scroll grid min-h-0 justify-items-center gap-3 overflow-y-auto py-7 text-[13px]"
       data-empty-state
       role="group"
       aria-label="播放队列为空"
     >
-      <p class="text-white/70">播放队列为空</p>
+      <Icon
+        :icon="uiIcons['list-music']"
+        class="size-7 text-white/55"
+        aria-hidden="true"
+      />
+      <p class="text-white/75">播放队列为空</p>
       <BaseButton
         class="rounded-full bg-white/10 px-4 py-1.5 font-medium hover:bg-white/15 focus-visible:ring-2"
         @click="emit('browse')"
@@ -273,8 +254,14 @@ defineExpose({ browse, containsMenu })
 
 <style scoped>
 .queue-tools {
-  font-size: 12px;
-  line-height: 16px;
+  font-size: 13px;
+  line-height: 18px;
+}
+.queue-search {
+  background: var(--flyout-soft, rgb(255 255 255 / 8%));
+}
+.queue-search:focus-within {
+  background: rgb(255 255 255 / 11%);
 }
 .queue-search input {
   font: inherit;
@@ -284,15 +271,11 @@ defineExpose({ browse, containsMenu })
 }
 .queue-search:focus-within,
 .queue-action:focus-visible {
-  outline: 2px solid rgb(255 255 255 / 74%);
+  outline: 2px solid var(--flyout-accent, white);
   outline-offset: -2px;
 }
 .queue-action {
   color: rgb(255 255 255 / 82%);
-}
-.queue-tools svg {
-  width: 15px;
-  height: 15px;
 }
 .queue-action:enabled:hover {
   background-color: rgb(255 255 255 / 12%);
@@ -302,7 +285,7 @@ defineExpose({ browse, containsMenu })
   opacity: 0.4;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .queue-motion .queue-action {
+  .queue-motion :is(.queue-search, .queue-action) {
     transition:
       opacity 140ms ease,
       background-color 140ms ease,

@@ -158,7 +158,8 @@ const commentPanel = computed(() => {
     resource: 'tracks' as const,
     platform: source.platform,
     id: source.id,
-    title: track.artist ? track.title + ' · ' + track.artist : track.title,
+    title: track.title,
+    artist: track.artist,
     cover: track.cover,
     capabilities,
   }
@@ -300,6 +301,11 @@ function dismissCommentsFromBackground(event: MouseEvent): void {
     !(event.target instanceof Element)
   )
     return
+  // 主动切到队列时先让出同一侧的面板位置，焦点交给新面板。
+  if (event.target.closest('[data-bottom-queue-toggle], [data-fsq-toggle]')) {
+    closeComments(false)
+    return
+  }
   const controls =
     'button, a[href], input, select, textarea, label, [role="button"], [role="slider"], [contenteditable="true"]'
   if (
@@ -320,6 +326,8 @@ useEventListener(
   'keydown',
   event => {
     if (event.key !== 'Escape' || !comments.active) return
+    if (event.target instanceof Element && event.target.closest('.choice-panel'))
+      return
     event.preventDefault()
     event.stopImmediatePropagation()
     closeComments()

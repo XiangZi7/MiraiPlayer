@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, useId, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, ref, useId, useSlots, useTemplateRef, watch } from 'vue'
 import { useEventListener, useResizeObserver } from '@vueuse/core'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import { restorePanelFocus } from '@/composables/useAppTooltip'
@@ -36,11 +36,13 @@ const props = withDefaults(
   { motion: true, enabled: true, variant: 'compact' }
 )
 const emit = defineEmits<{ select: [value: string] }>()
+const slots = useSlots()
 const root = useTemplateRef<HTMLElement>('root')
 const menu = useTemplateRef<HTMLElement>('menu')
 const menuId = useId()
 const host = computed(() => root.value?.closest<HTMLElement>('[data-player]'))
 const stageLayer = computed(() => !!root.value?.closest('.fs'))
+const barLayer = computed(() => !!root.value?.closest('.player-bar'))
 // 选择器跟随最近的面板或主内容区滚动，避免弹层留在旧位置。
 const scrollport = computed(() =>
   root.value?.closest<HTMLElement>('.panel-scroll, main.main')
@@ -95,7 +97,7 @@ function alignMenu(): void {
   const width = panel.offsetWidth
   const height = panel.scrollHeight + panel.offsetHeight - panel.clientHeight
   // 底栏的音质和设备菜单避开整条进度热区，横向仍与各自的按钮对齐。
-  const bar = anchor.closest('.win-bottom')?.getBoundingClientRect()
+  const bar = anchor.closest('.win-bottom, .fs-dock')?.getBoundingClientRect()
   const top = (bar ? bar.top - inset : button.top) - originY
   const bottom = (bar?.bottom ?? button.bottom) - originY
   const topLimit = Math.max(0, clip.top - originY) + inset
@@ -189,6 +191,8 @@ function keepDisabledOptionFocus(event: PointerEvent): void {
 
 // 方向键只在选择器内导航，Tab 仍可离开，Escape 不触发背景快捷键。
 function keydown(event: KeyboardEvent): void {
+  // 自定义入口可能同时承载其他快捷键，展开前由入口自己处理。
+  if (!open.value && slots.trigger) return
   if (event.key === 'Tab' && open.value) {
     // 弹层挂在窗口末尾，从触发器继续浏览原来的 Tab 顺序。
     close(true)
@@ -259,7 +263,17 @@ watch(() => props.options, alignMenu, { flush: 'post' })
     :class="{ 'choice-calm': !motion }"
     @keydown="keydown"
   >
+    <slot
+      v-if="slots.trigger"
+      name="trigger"
+      :open="open"
+      :menu-id="menuId"
+      :can-open="canOpen"
+      :open-menu="openMenu"
+      :close="close"
+    />
     <BaseButton
+      v-else
       :class="
         variant === 'icon'
           ? 'choice-trigger-icon ctl small grid h-[36px] w-[36px] place-items-center rounded-full border-none bg-transparent text-inherit [&>svg]:size-[18px]'
@@ -327,7 +341,7 @@ watch(() => props.options, alignMenu, { flush: 'post' })
           :aria-label="label"
           :inert="!open"
           class="choice-panel player-popover panel-scroll absolute z-20 flex w-max flex-col gap-0.5 overflow-y-auto p-1.5"
-          :class="{ 'choice-calm': !motion, 'popover-calm': !motion, 'choice-panel-stage': stageLayer }"
+          :class="{ 'choice-calm': !motion, 'popover-calm': !motion, 'choice-panel-stage': stageLayer, 'choice-panel-bar': barLayer }"
           @pointerdown.capture="keepDisabledOptionFocus"
           @keydown="keydown"
         >
@@ -407,6 +421,10 @@ watch(() => props.options, alignMenu, { flush: 'post' })
 }
 .choice-panel-stage {
   z-index: 35;
+}
+/* 音质和输出菜单盖在仍可阅读的评论上方，关闭后不打断原有输入。 */
+.choice-panel-bar {
+  z-index: 45;
 }
 .glass-win .choice-trigger {
   background-color: rgb(255 255 255 / 9%);

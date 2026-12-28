@@ -40,8 +40,7 @@ import { readOnlyCatalogLyrics } from '@/services/player/catalog-lyrics'
 import { defaultCover } from '@/constants/music'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import SlidingTabs from '@/components/ui/SlidingTabs.vue'
-import PlayerPlayButton from '@/components/player/PlayerPlayButton.vue'
-import PlayerTrackMetadata from '@/components/player/PlayerTrackMetadata.vue'
+import PlayerBar from '@/components/player/PlayerBar.vue'
 import FullscreenScenery from '@/components/player/FullscreenScenery.vue'
 import FullscreenGeometry from '@/components/player/FullscreenGeometry.vue'
 import FullscreenPrintArt from '@/components/player/FullscreenPrintArt.vue'
@@ -370,6 +369,13 @@ function closeQueue(): void {
   queueOpening = undefined
 }
 
+// 从全屏空队列返回主窗口并打开曲库。
+function browseLibrary(): void {
+  closeQueue()
+  player.controller()?.closeStage()
+  player.controller()?.navigate('library')
+}
+
 // 点击入口切换队列，用导航键打开时在虚拟行挂载后执行本次按键。
 async function handleQueueTrigger(
   event: MouseEvent | KeyboardEvent
@@ -402,6 +408,8 @@ useEventListener(
       event.key !== 'Escape' ||
       !stage.value ||
       !fsQ.value ||
+      (event.target instanceof Element &&
+        event.target.closest('.choice-panel')) ||
       event.defaultPrevented ||
       event.isComposing ||
       event.keyCode === 229 ||
@@ -1071,8 +1079,9 @@ const dust = [
         aria-hidden="true"
       ></div>
     </div>
+    <!-- 全屏保留独立的悬浮外框和双端时钟，仅下排操作与主窗口共用。 -->
     <div
-      class="fs-dock relative z-3 m-[0_auto_20px] flex w-[min(880px,calc(100%-48px))] flex-none flex-col gap-2.25 rounded-[28px] p-[13px_20px_12px]"
+      class="fs-dock relative z-3 m-[0_auto_20px] flex w-[min(920px,calc(100%-40px))] flex-none flex-col gap-2.25 rounded-[28px] p-[13px_20px_12px]"
       :inert="!stage"
     >
       <div class="fs-dock-top flex items-center gap-3 font-mono text-[11px]">
@@ -1088,233 +1097,55 @@ const dust = [
           value="0"
           aria-label="播放进度"
         /><span
-          class="dock-time rem w-9.5 flex-none"
+          class="dock-time rem text-right opacity-60 w-9.5 flex-none"
           data-remain
           >-0:00</span
         >
       </div>
-      <div class="fs-dock-main grid items-center gap-2.5">
-        <div class="dock-left flex min-w-0 items-center gap-2.75">
-          <PlayerTrackMetadata fullscreen>
-            <template
-              v-if="noCover"
-              #cover
-              ><FullscreenGeometry
-                class="size-full rounded-[inherit]"
-                :seed="seed"
-            /></template>
-          </PlayerTrackMetadata>
+      <PlayerBar
+        fullscreen
+        :track-comments-available="trackCommentsAvailable"
+        :track-comments-open="trackCommentsOpen"
+        @track-comments="emit('track-comments', $event)"
+      >
+        <template v-if="noCover" #cover>
+          <FullscreenGeometry class="size-full rounded-[inherit]" :seed="seed" />
+        </template>
+        <template #queue>
           <BaseButton
-            class="heart grid h-9 w-9 flex-none place-items-center rounded-full border-none bg-transparent text-inherit"
-            data-like
-            aria-label="收藏"
-            ><svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-            >
-              <path
-                d="M12 20.7C6.4 17 3 13.6 3 9.9 3 7.2 5 5 7.6 5c1.7 0 3.4 1 4.4 2.6C13 6 14.7 5 16.4 5 19 5 21 7.2 21 9.9c0 3.7-3.4 7.1-9 10.8z"
-              /></svg
-          ></BaseButton>
-        </div>
-        <div
-          class="fs-controls dock-controls m-0 flex flex-none items-center justify-center gap-2.5"
-        >
-          <BaseButton
-            class="ctl small grid h-9 w-9 flex-none place-items-center rounded-full border-none bg-transparent text-inherit"
-            data-shuffle
-            aria-label="随机播放"
-            ><svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5" /></svg
-          ></BaseButton>
-          <BaseButton
-            class="ctl grid h-9 w-9 flex-none place-items-center rounded-full border-none bg-transparent text-inherit"
-            data-prev
-            aria-label="上一首"
-            ><svg
-              viewBox="0 0 24 24"
-              fill="currentColor"
-            >
-              <path d="M7 5h2.5v14H7zM19 5v14L9.5 12z" /></svg
-          ></BaseButton>
-          <PlayerPlayButton
-            class="playbtn relative grid h-12 w-12 flex-none place-items-center rounded-full border-none"
-          />
-          <BaseButton
-            class="ctl grid h-9 w-9 flex-none place-items-center rounded-full border-none bg-transparent text-inherit"
-            data-next
-            aria-label="下一首"
-            ><svg
-              viewBox="0 0 24 24"
-              fill="currentColor"
-            >
-              <path d="M14.5 5H17v14h-2.5zM5 5v14l9.5-7z" /></svg
-          ></BaseButton>
-          <BaseButton
-            class="ctl small grid h-9 w-9 flex-none place-items-center rounded-full border-none bg-transparent text-inherit"
-            data-repeat
-            aria-label="循环播放"
-            ><svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <path d="M17 1l4 4-4 4" />
-              <path d="M3 11V9a4 4 0 014-4h14M7 23l-4-4 4-4" />
-              <path d="M21 13v2a4 4 0 01-4 4H3" /></svg
-          ></BaseButton>
-        </div>
-
-        <div class="dock-right flex min-w-0 items-center justify-end gap-1.75">
-          <div class="dock-next flex max-w-33.5 min-w-0 flex-1 flex-col gap-px">
-            <span>下一首</span><b data-next-title></b>
-          </div>
-          <!-- 为有评论的曲目保留固定按钮位，切歌时其他工具不随之移动。 -->
-          <div class="grid size-8 shrink-0 place-items-center">
-            <BaseButton
-              v-if="trackCommentsAvailable"
-              class="ctl small grid cursor-pointer place-items-center rounded-full border-none bg-transparent text-inherit hover:bg-white/10 aria-expanded:bg-white/10"
-              :class="{
-                on: trackCommentsOpen,
-                'transition-colors duration-150 motion-reduce:transition-none':
-                  settings.motion,
-              }"
-              data-track-comments-trigger
-              aria-label="歌曲评论"
-              aria-haspopup="dialog"
-              aria-controls="track-comments-panel"
-              :aria-expanded="trackCommentsOpen"
-              title="歌曲评论"
-              @click.stop="emit('track-comments', $event)"
-            >
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.8"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path
-                  d="M20 11.5c0 4-3.6 7.3-8 7.3-1.1 0-2.1-.2-3-.5L4 20l1.4-4.1A6.9 6.9 0 0 1 4 11.5c0-4 3.6-7.3 8-7.3s8 3.3 8 7.3ZM8.5 10h7m-7 3.2h4.5"
-                />
-              </svg>
-            </BaseButton>
-          </div>
-          <BaseButton
-            class="ctl small grid h-9 w-9 flex-none place-items-center rounded-full border-none bg-transparent text-inherit"
+            class="ctl small"
+            icon="list-music"
             data-fsq-toggle
             :class="{ on: fsQ }"
             aria-haspopup="dialog"
             :aria-controls="queueId"
             :aria-expanded="fsQ"
             aria-label="播放队列"
+            title="播放队列"
             @click="handleQueueTrigger"
             @keydown="handleQueueTrigger"
-            ><svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-            >
-              <path d="M4 7h13M4 12h13M4 17h9" />
-              <circle
-                cx="20"
-                cy="17"
-                r="2.2"
-                fill="currentColor"
-                stroke="none"
-              /></svg
-          ></BaseButton>
-          <div class="fs-vol flex flex-none items-center gap-2 opacity-[.9]">
-            <BaseButton
-              class="volbtn"
-              data-volbtn
-              aria-label="音量 70% — 点击静音"
-              title="音量 70% — 点击静音"
-              ><svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <path d="M11 5L6 9H3v6h3l5 4z" />
-                <path d="M15.5 8.5a5 5 0 010 7" />
-                <path d="M18.6 5.4a9.5 9.5 0 010 13.2" /></svg></BaseButton
-            ><input
-              type="range"
-              class="vol"
-              min="0"
-              max="100"
-              value="70"
-              aria-label="音量"
-              style="--p: 70%"
-            />
-          </div>
-        </div>
-      </div>
+          />
+        </template>
+      </PlayerBar>
     </div>
     <section
       :id="queueId"
       ref="queuePanel"
-      class="fs-queue absolute top-16.5 right-4 z-4 flex max-h-[calc(100%-86px)] w-75.5 max-w-[calc(100%-32px)] flex-col rounded-[18px] p-3"
+      class="fs-queue player-flyout absolute top-(--stage-panel-top) right-4 z-4 flex max-h-[calc(100%-var(--stage-panel-bottom)-var(--stage-panel-top))] w-92 max-w-[calc(100%-32px)] flex-col p-3"
+      :class="{ 'flyout-calm': !settings.motion }"
       aria-label="播放队列"
       role="dialog"
       tabindex="-1"
       :inert="!fsQ"
       @keydown.stop="queueContent?.browse($event)"
     >
-      <div
-        class="fs-queue-head m-[2px_4px_10px] flex shrink-0 items-center gap-2 text-[12px] font-extrabold tracking-widest"
-      >
-        <span>播放队列 · QUEUE</span>
-        <span
-          class="q-radio-chip rounded-full p-[3px_8px] text-[9.5px] font-extrabold tracking-[.06em] whitespace-nowrap text-white"
-          data-radio-chip
-          hidden
-          >私人 FM 续播中</span
-        >
-        <span
-          class="ml-auto shrink-0 font-mono text-[10.5px] font-bold tracking-[.02em] whitespace-nowrap text-white/55"
-        >
-          {{ queueCount }} 首
-        </span>
-        <BaseButton
-          class="fs-topbtn grid h-9.5 w-9.5 flex-none place-items-center rounded-full text-white"
-          data-fsq-toggle
-          aria-label="关闭队列"
-          @click="closeQueue"
-          ><svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2.4"
-            stroke-linecap="round"
-          >
-            <path d="M6 6l12 12M18 6L6 18" /></svg
-        ></BaseButton>
-      </div>
       <QueuePanelContent
         v-if="queueMounted"
         ref="queueContent"
         :show-current="fsQ"
         compact
+        @close="closeQueue"
+        @browse="browseLibrary"
       />
     </section>
   </div>
@@ -1541,9 +1372,6 @@ const dust = [
 .fs-paused .amb,
 .fs-paused .fs-giant {
   animation-play-state: paused;
-}
-.fs .dock-time {
-  font-variant-numeric: tabular-nums;
 }
 
 .fs-artwork {

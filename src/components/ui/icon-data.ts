@@ -24,6 +24,7 @@ import listChecks from '@iconify-icons/lucide/list-checks'
 import listMusic from '@iconify-icons/lucide/list-music'
 import listPlus from '@iconify-icons/lucide/list-plus'
 import loaderCircle from '@iconify-icons/lucide/loader-circle'
+import locateFixed from '@iconify-icons/lucide/locate-fixed'
 import logOut from '@iconify-icons/lucide/log-out'
 import mapPin from '@iconify-icons/lucide/map-pin'
 import messageCircleMore from '@iconify-icons/lucide/message-circle-more'
@@ -79,6 +80,7 @@ export const uiIcons = {
   'list-plus': listPlus,
   list,
   'loader-circle': loaderCircle,
+  'locate-fixed': locateFixed,
   'log-out': logOut,
   'map-pin': mapPin,
   'message-circle-more': messageCircleMore,

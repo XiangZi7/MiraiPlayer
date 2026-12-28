@@ -1,6 +1,15 @@
 <script lang="ts">
+import type { PlayerState } from '@/stores/player'
+
+// 同曲可重复入队，侧栏序号与列表高亮都优先采用实际播放位置。
+export function playingPosition(state: PlayerState): number {
+  return state.queue?.[state.queuePosition] === state.idx
+    ? state.queuePosition
+    : (state.queue?.indexOf(state.idx) ?? -1)
+}
+
 // 一行含底部间距，用于虚拟滚动及搜索面板的可见高度估算。
-export const queueRowHeight = 53
+export const queueRowHeight = 60
 const navigationKeys = new Set([
   'ArrowUp',
   'ArrowDown',
@@ -50,11 +59,7 @@ const queueRows = computed(() => {
     return { index, position, key: `${index}:${occurrence}` }
   })
 })
-const currentPosition = computed(() =>
-  state.queue?.[state.queuePosition] === state.idx
-    ? state.queuePosition
-    : (state.queue?.indexOf(state.idx) ?? -1)
-)
+const currentPosition = computed(() => playingPosition(state))
 const keyword = computed(() =>
   (props.search ?? '').normalize('NFKC').trim().toLowerCase()
 )
@@ -321,7 +326,7 @@ function openMenu(
   <div
     v-bind="containerProps"
     class="queue-viewport panel-scroll min-h-0"
-    :class="{ 'sidebar-queue': !compact }"
+    :style="{ '--queue-step': queueRowHeight + 'px' }"
     tabindex="-1"
     @keydown="browse"
   >
@@ -332,7 +337,7 @@ function openMenu(
       <div
         v-for="{ data: { index, position, key }, index: viewPosition } in list"
         :key="key"
-        class="qrow cursor-pointer"
+        class="qrow mb-1 flex w-full cursor-pointer items-center gap-2.5 rounded-[14px] p-2 text-left"
         :class="[
           compact ? 'fsq-item' : 'qitem',
           {
@@ -367,52 +372,55 @@ function openMenu(
       >
         <!-- 封面像左侧歌单一样提示可拖动，禁用图片的原生拖拽，让整行接收排序事件。 -->
         <CoverThumbnail
-          class="size-[34px] flex-none cursor-grab rounded-[9px] object-cover active:cursor-grabbing"
+          class="size-10 flex-none cursor-grab rounded-[10px] object-cover shadow-sm active:cursor-grabbing"
           draggable="false"
           :size="40"
           loading="lazy"
           :src="tracks[index]!.cover"
           alt=""
         />
-        <span class="qt">
-          <b>{{ tracks[index]!.title }}</b>
-          <span>{{ tracks[index]!.artist }}</span>
-        </span>
-        <BaseButton
-          class="qnext grid h-[26px] w-[26px] flex-none cursor-pointer place-items-center rounded-[8px] border-none bg-transparent p-0 text-inherit opacity-[.6] focus-visible:outline focus-visible:outline-white/70"
-          :data-queue-more="index"
-          title="更多操作"
-          :aria-label="`《${tracks[index]!.title}》的更多操作`"
-          aria-haspopup="menu"
-          :aria-expanded="
-            menu?.activeToggleTrigger
-              ?.closest('[data-qpos]')
-              ?.getAttribute('data-qpos') === String(position)
-          "
-          @click.stop="openMenu($event, index, position)"
-          ><svg
-            viewBox="0 0 24 24"
-            fill="currentColor"
-            aria-hidden="true"
+        <span class="qt min-w-0 flex-1">
+          <b
+            class="block truncate text-sm/5 font-semibold"
+            :data-tooltip="tracks[index]!.title"
+            data-tooltip-overflow
+            >{{ tracks[index]!.title }}</b
           >
-            <circle
-              cx="5"
-              cy="12"
-              r="1.6"
+          <span
+            class="mt-0.5 block truncate text-xs/4 text-white/65"
+            :data-tooltip="tracks[index]!.artist"
+            data-tooltip-overflow
+            >{{ tracks[index]!.artist }}</span
+          >
+        </span>
+        <!-- 鼠标与键盘共用尾部操作位，触屏为更多按钮保留独立空间。 -->
+        <div class="queue-tail flex shrink-0 items-center justify-end gap-1">
+          <span
+            class="qd pointer-events-none flex h-8 min-w-10 items-center justify-center text-xs font-medium text-white/65 tabular-nums"
+          >
+            <TrackPlaybackBars
+              v-if="position === currentPosition"
+              active
             />
-            <circle
-              cx="12"
-              cy="12"
-              r="1.6"
-            />
-            <circle
-              cx="19"
-              cy="12"
-              r="1.6"
-            /></svg
-        ></BaseButton>
-        <span class="qd">{{ formatTime(tracks[index]!.dur) }}</span>
-        <TrackPlaybackBars :active="position === currentPosition" />
+            <span :class="{ 'sr-only': position === currentPosition }">{{
+              formatTime(tracks[index]!.dur)
+            }}</span>
+          </span>
+          <BaseButton
+            icon="ellipsis"
+            class="qnext z-1 grid size-8 shrink-0 place-items-center rounded-full text-white/80 hover:bg-white/12 hover:text-white focus-visible:outline-2 focus-visible:outline-white/80"
+            :data-queue-more="index"
+            title="更多操作"
+            :aria-label="`《${tracks[index]!.title}》的更多操作`"
+            aria-haspopup="menu"
+            :aria-expanded="
+              menu?.activeToggleTrigger
+                ?.closest('[data-qpos]')
+                ?.getAttribute('data-qpos') === String(position)
+            "
+            @click.stop="openMenu($event, index, position)"
+          />
+        </div>
       </div>
     </div>
     <BaseContextMenu
@@ -426,22 +434,42 @@ function openMenu(
   overflow-anchor: none;
   overscroll-behavior: contain;
 }
-.sidebar-queue {
-  max-height: max(240px, 55vh);
-}
-.queue,
-.fsq-list {
-  display: block;
-}
 .queue-viewport .qrow {
-  box-sizing: border-box;
-  height: 49px;
-  margin-bottom: 4px;
+  height: calc(var(--queue-step) - 4px);
+  --track-row-hover: rgb(255 255 255 / 7%);
+  --track-row-current: rgb(var(--flyout-tint, 130 185 255) / 16%);
+  --track-row-edge: rgb(var(--flyout-tint, 130 185 255) / 9%);
+  --track-signal: var(--flyout-accent, #bbdbff);
 }
-.qt span {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.qrow.on .qt b {
+  color: var(--track-signal);
+}
+.qnext[aria-expanded='true'] {
+  background-color: rgb(255 255 255 / 14%);
+}
+@media (hover: hover) and (pointer: fine) {
+  .queue-tail {
+    display: grid;
+    justify-items: center;
+  }
+  .queue-tail > * {
+    grid-area: 1 / 1;
+  }
+  .qnext {
+    opacity: 0;
+  }
+  .qrow:is(:hover, :focus-within, :has(.qnext[aria-expanded='true'])) .qnext {
+    opacity: 1;
+  }
+  .qrow:is(:hover, :focus-within, :has(.qnext[aria-expanded='true'])) .qd {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  body:not(.calm) .queue-tail > * {
+    transition:
+      opacity 140ms ease,
+      background-color 140ms ease;
+  }
 }
 </style>

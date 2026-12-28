@@ -8,26 +8,6 @@
   font-size: 12px;
   white-space: nowrap;
 }
-/* 窄窗仍将评论和队列放在播放控制旁，避免单个按钮占用一整行。 */
-@media (min-width: 520px) and (max-width: 680px) {
-  .fs .fs-dock-main {
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    gap: 6px;
-  }
-  .fs .dock-right {
-    grid-column: auto;
-    gap: 2px;
-  }
-  .fs .dock-next {
-    display: none;
-  }
-  .fs .dock-controls {
-    gap: 2px;
-  }
-  .fs .dock-left {
-    gap: 6px;
-  }
-}
 @media (max-width: 480px) {
   .fs .fs-theme-seg :deep(button) {
     padding-inline: clamp(3px, 1.8vw, 9px);

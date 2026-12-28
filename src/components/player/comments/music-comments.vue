@@ -7,6 +7,10 @@ import {
   useTemplateRef,
   watch,
 } from 'vue'
+import { useEventListener } from '@vueuse/core'
+import { restorePanelFocus } from '@/composables/useAppTooltip'
+import { Icon } from '@iconify/vue/offline'
+import { uiIcons } from '@/components/ui/icon-data'
 import type { MusicPlatform } from '@/api'
 import {
   getMusicComments,
@@ -17,9 +21,9 @@ import {
 } from '@/api/comments'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import { commentActionKind } from '@/api/comment-actions'
-import CommentActionDialog, {
+import CommentComposer, {
   type CommentOperation,
-} from '@/components/player/comments/CommentActionDialog.vue'
+} from '@/components/player/comments/comment-composer.vue'
 import PaginationBar from '@/components/ui/PaginationBar.vue'
 import SlidingTabs from '@/components/ui/SlidingTabs.vue'
 import CommentItem from '@/components/player/comments/comment-item.vue'
@@ -31,7 +35,10 @@ import {
   neteaseCommentActions,
   useCatalogCapabilities,
 } from '@/composables/useCatalogCapabilities'
-import { playbackAccount } from '@/services/player/playback-session'
+import {
+  playbackAccount,
+  playbackRevision,
+} from '@/services/player/playback-session'
 import { HttpError } from '@/utils/http'
 
 const props = defineProps<{
@@ -61,58 +68,101 @@ const actions = computed(() => {
     : undefined
 })
 // 扫码一次授予全部可用权限，已登录且平台支持写操作即可发表评论。
-const canWrite = computed(
-  () => !!actions.value && !!playbackAccount.value
-)
+const canWrite = computed(() => !!actions.value && !!playbackAccount.value)
 const canReply = computed(() => canWrite.value && actions.value?.reply === true)
 const canReplyToNested = computed(
   () => canReply.value && actions.value?.nestedReply === true
 )
+const postTarget = useTemplateRef<HTMLElement>('postTarget')
+const composer =
+  useTemplateRef<InstanceType<typeof CommentComposer>>('composer')
 const editor = reactive({
-  // 发布和回复评论共用当前资源内的编辑弹窗。
-  open: false,
-  // 打开弹窗时记录确切的评论目标，切页后旧弹窗关闭。
+  // 唯一编辑器锚定在主评、回复或列表顶部，关闭后保留挂载点直至退场结束。
+  target: null as HTMLElement | null,
+  // 完成或取消后将焦点返回原操作键。
+  trigger: null as HTMLButtonElement | null,
+  // 当前操作的实际资源及回复目标。
   operation: null as CommentOperation | null,
+  // 切换目标时重新挂载表单，避免上一个回复的退场动画移到新楼层。
+  key: '',
+  // 未发送的文字按当前页的评论分别保存，换页或账号变化时清空。
+  drafts: {} as Record<string, string>,
 })
 
-// 打开提交操作前检查当前服务和账号能力。
+// 从真实按钮定位本条评论的输入区，避免同名作者或重复内容选错目标。
 function openCommentAction(
-  operation: Exclude<typeof editor.operation, null>
+  event: MouseEvent,
+  operation: CommentOperation
 ): void {
-  if (!canWrite.value || actions.value?.[operation.mode] !== true) return
+  if (
+    !canWrite.value ||
+    actions.value?.[operation.mode] !== true ||
+    composer.value?.submitting
+  )
+    return
   if (operation.mode === 'reply' && operation.floor && !canReplyToNested.value)
     return
+  const trigger = event.currentTarget
+  if (!(trigger instanceof HTMLButtonElement)) return
+  if (editor.trigger === trigger && editor.operation) {
+    composer.value?.focus()
+    return
+  }
+  const target =
+    operation.mode === 'post'
+      ? postTarget.value
+      : trigger
+          .closest('.comment-item')
+          ?.querySelector<HTMLElement>('[data-reply-composer]')
+  if (!target) return
+  editor.key =
+    operation.mode === 'post' ? 'post' : 'reply-' + operation.comment.id
+  editor.trigger = trigger
+  editor.target = target
   editor.operation = operation
-  editor.open = true
 }
 
-// 用已加载的根楼层和页游标定位用户选择的楼中楼回复。
-function replyToNested(
-  root: MusicComment,
-  reply: MusicComment,
-  cursor?: string
-): void {
-  openCommentAction({
-    mode: 'reply',
-    comment: reply,
-    floor: { id: root.id, cursor },
-  })
+// 取消或提交后收起输入区，切换资源或折叠父楼层时不抢走焦点。
+function closeEditor(restore = true): void {
+  const trigger = editor.trigger
+  if (restore) delete editor.drafts[editor.key]
+  editor.operation = null
+  editor.trigger = null
+  if (restore && trigger?.isConnected) restorePanelFocus(trigger)
+  if (!restore) editor.target = null
 }
 
-// 换资源或退出时关闭弹窗，避免沿用旧资源的评论状态。
-watch(
-  [
-    () => props.active,
-    () => props.platform,
-    () => props.resource,
-    () => props.id,
-    canWrite,
-  ],
-  () => {
-    editor.open = false
+// 折叠父楼层时只关闭其中已不可见的回复输入框。
+function collapseThread(id: string): void {
+  const operation = editor.operation
+  if (operation?.mode === 'reply' && operation.floor?.id === id)
+    closeEditor(false)
+}
+
+// 输入框优先消费一次 Esc，输入法选词期间保留浏览器原有行为。
+useEventListener(
+  window,
+  'keydown',
+  event => {
+    if (
+      event.key !== 'Escape' ||
+      !editor.operation ||
+      document.querySelector('dialog[open]')
+    )
+      return
+    if (
+      event.target instanceof Element &&
+      event.target.closest('.choice-panel')
+    )
+      return
+    event.stopImmediatePropagation()
+    if (event.isComposing || event.keyCode === 229) return
+    event.preventDefault()
+    if (!composer.value?.submitting) closeEditor()
   },
-  { flush: 'sync' }
+  { capture: true }
 )
+
 const sortLabels: Record<CommentSort, string> = {
   latest: '最新',
   hot: '热门',
@@ -129,7 +179,8 @@ const sortOptions = computed(() =>
   sorts.value.map(value => ({ value, label: sortLabels[value] }))
 )
 const showToolbar = computed(
-  () => sorts.value.length > 1 || (canWrite.value && actions.value?.post === true)
+  () =>
+    sorts.value.length > 1 || (canWrite.value && actions.value?.post === true)
 )
 const state = reactive({
   // 当前评论排序，平台可用时允许切换。
@@ -150,6 +201,24 @@ const state = reactive({
   indexingPages: false,
 })
 const { sort, pageNum, result, status, retry, indexingPages } = toRefs(state)
+// 换页、切歌或切换账号立即卸载编辑器，同时取消旧请求。
+watch(
+  [
+    () => props.active,
+    () => props.platform,
+    () => props.resource,
+    () => props.id,
+    canWrite,
+    playbackRevision,
+    sort,
+    pageNum,
+  ],
+  () => {
+    closeEditor(false)
+    editor.drafts = {}
+  },
+  { flush: 'sync' }
+)
 // 网易云的最新主评论以游标续读，返回的总评论数包含楼中楼。
 const cursorPaging = computed(
   () => props.repliesSupported && state.sort === 'latest'
@@ -461,7 +530,7 @@ watch(
 </script>
 
 <template>
-  <!-- 排序和发表留在页头，评论数量与页码贴在滚动区底部。 -->
+  <!-- 浮窗把总数放在曲名下方，正文独立滚动，只有多页时保留分页栏。 -->
   <div
     :class="
       compact
@@ -473,7 +542,8 @@ watch(
       v-if="$slots.heading || showToolbar"
       class="min-w-0 shrink-0"
       :class="{
-        'comments-header-dense border-b border-white/10 px-4 py-2': compact,
+        'comments-header-dense items-center gap-x-2 gap-y-1.5 px-4 py-3':
+          compact,
       }"
       data-music-comments-header
     >
@@ -481,7 +551,10 @@ watch(
         v-if="$slots.heading"
         class="comments-header-heading min-w-0"
       >
-        <slot name="heading" />
+        <slot
+          name="heading"
+          :total="result?.total"
+        />
       </div>
       <div
         v-if="$slots.close"
@@ -491,7 +564,7 @@ watch(
       </div>
       <div
         v-if="showToolbar"
-        class="comments-header-tools flex flex-wrap items-center justify-between gap-2"
+        class="comments-header-tools flex flex-wrap items-center gap-2"
       >
         <SlidingTabs
           v-if="sorts.length > 1"
@@ -506,11 +579,14 @@ watch(
         />
         <BaseButton
           v-if="canWrite && actions?.post === true"
-          class="comment-button comment-primary ml-auto"
+          class="comment-button comment-primary"
+          :class="{ 'ml-auto': !compact }"
           icon="pencil"
-          @click="openCommentAction({ mode: 'post' })"
+          aria-label="发表评论"
+          title="发表评论"
+          @click="openCommentAction($event, { mode: 'post' })"
         >
-          发表评论
+          <span>{{ compact ? '写评论' : '发表评论' }}</span>
         </BaseButton>
       </div>
     </header>
@@ -519,7 +595,7 @@ watch(
     <div
       ref="commentsBody"
       :class="{
-        'panel-scroll min-h-0 flex-1 overflow-y-auto pr-3 pl-4': compact,
+        'panel-scroll min-h-0 flex-1 overflow-y-auto pr-3.5 pl-4.5': compact,
       }"
       :tabindex="compact ? 0 : undefined"
       :role="compact ? 'region' : undefined"
@@ -527,6 +603,10 @@ watch(
       :aria-busy="status === 'loading'"
       data-music-comments-list
     >
+      <div
+        ref="postTarget"
+        class="min-w-0 empty:hidden"
+      ></div>
       <Transition
         name="mv-comments-content"
         mode="out-in"
@@ -535,12 +615,13 @@ watch(
         <div
           v-if="status === 'loading'"
           key="loading"
-          class="comment-list-state grid min-h-44 place-content-center justify-items-center gap-3 text-xs text-white/75"
+          class="comment-list-state grid min-h-44 place-content-center justify-items-center gap-3 text-[13px] text-white/75"
           role="status"
         >
-          <span
-            class="h-2 w-28 rounded-full bg-white/14"
-            :class="{ 'motion-safe:animate-pulse': motion }"
+          <Icon
+            :icon="uiIcons['loader-circle']"
+            class="size-6"
+            :class="{ 'motion-safe:animate-spin': motion }"
             aria-hidden="true"
           />
           正在加载评论
@@ -551,7 +632,8 @@ watch(
           class="comment-list-state grid min-h-44 place-content-center justify-items-center gap-3"
         >
           <BaseButton
-            class="comment-button border border-white/20"
+            class="comment-button bg-white/8"
+            icon="refresh-cw"
             @click="retry++"
             >重新加载评论</BaseButton
           >
@@ -559,8 +641,13 @@ watch(
         <p
           v-else-if="!visibleComments.length"
           key="empty"
-          class="comment-list-state grid min-h-44 place-content-center text-xs text-white/70"
+          class="comment-list-state grid min-h-44 place-content-center justify-items-center gap-3 text-[13px] text-white/70"
         >
+          <Icon
+            :icon="uiIcons['message-square-text']"
+            class="size-7 text-white/50"
+            aria-hidden="true"
+          />
           暂无评论
         </p>
         <ul
@@ -574,8 +661,8 @@ watch(
             v-for="comment in visibleComments"
             :key="comment.id"
             :data-reaction-id="comment.id"
-            class="min-w-0 border-b border-white/9 last:border-b-0"
-            :class="compact ? 'py-2.5' : 'py-3'"
+            class="comment-row min-w-0"
+            :class="compact ? 'py-3.5' : 'py-3'"
           >
             <CommentItem
               :comment="{
@@ -587,12 +674,24 @@ watch(
               :platform="platform"
               :dense="compact"
             >
+              <!-- 赞数与赞操作共用一个位置，账号状态确认前只显示公开计数。 -->
+              <template
+                v-if="reactions.results.has(comment.id)"
+                #like="{ likes }"
+              >
+                <BaseButton
+                  icon="thumbs-up"
+                  class="comment-button comment-row-action"
+                  :aria-label="`${reactions.results.get(comment.id)?.liked ? '取消点赞' : '点赞'} ${comment.author} 的评论`"
+                  :aria-pressed="reactions.results.get(comment.id)?.liked"
+                  :loading="reactions.writing.has(comment.id)"
+                  :title="likes == null ? '点赞' : likes + ' 赞'"
+                  @click="toggleReaction(comment.id)"
+                  >{{ likes ?? '点赞' }}</BaseButton
+                >
+              </template>
               <CommentReplies
-                v-if="
-                  (repliesSupported && comment.replyCount) ||
-                  canReply ||
-                  reactions.results.has(comment.id)
-                "
+                v-if="(repliesSupported && comment.replyCount) || canReply"
                 :key="platform + ':' + id + ':' + comment.id"
                 :platform="platform"
                 :id="id"
@@ -607,32 +706,25 @@ watch(
                 :dense="compact"
                 :reply-available="canReplyToNested"
                 @reply="
-                  (reply, cursor) => replyToNested(comment, reply, cursor)
+                  (event, reply, cursor) =>
+                    openCommentAction(event, {
+                      mode: 'reply',
+                      comment: reply,
+                      floor: { id: comment.id, cursor },
+                    })
                 "
+                @collapse="collapseThread(comment.id)"
               >
                 <div
-                  v-if="canReply || reactions.results.has(comment.id)"
-                  class="comment-row-controls flex min-w-0 flex-wrap items-center gap-1.5"
+                  v-if="canReply"
+                  class="comment-row-controls"
                 >
                   <CommentReplyButton
-                    v-if="canReply"
                     :author="comment.author"
-                    @click="openCommentAction({ mode: 'reply', comment })"
+                    @click="
+                      openCommentAction($event, { mode: 'reply', comment })
+                    "
                   />
-                  <BaseButton
-                    v-if="reactions.results.has(comment.id)"
-                    icon="thumbs-up"
-                    class="comment-button comment-row-action"
-                    :aria-label="`${reactions.results.get(comment.id)?.liked ? '取消点赞' : '点赞'} ${comment.author} 的评论`"
-                    :aria-pressed="reactions.results.get(comment.id)?.liked"
-                    :loading="reactions.writing.has(comment.id)"
-                    @click="toggleReaction(comment.id)"
-                    >{{
-                      reactions.results.get(comment.id)?.liked
-                        ? '已点赞'
-                        : '点赞'
-                    }}</BaseButton
-                  >
                 </div>
               </CommentReplies>
             </CommentItem>
@@ -640,23 +732,48 @@ watch(
         </ul>
       </Transition>
     </div>
-    <CommentActionDialog
-      v-if="editor.operation"
-      v-model="editor.open"
-      :operation="editor.operation"
-      :kind="actionKind"
-      :resource-id="id"
-    />
+    <!-- 编辑器只挂载一份，移动到当前目标下方，正文、分页和播放器继续可用。 -->
+    <Teleport
+      v-if="editor.target"
+      :key="editor.key"
+      :to="editor.target"
+    >
+      <Transition
+        name="composer"
+        appear
+        :css="motion"
+        @after-leave="!editor.operation && (editor.target = null)"
+      >
+        <CommentComposer
+          v-if="editor.operation"
+          v-model="editor.drafts[editor.key]"
+          ref="composer"
+          :operation="editor.operation"
+          :kind="actionKind"
+          :resource-id="id"
+          @close="closeEditor()"
+        />
+      </Transition>
+    </Teleport>
 
     <!-- 统计中继续显示可访问的页码，完成后直接显示真实末页数字。 -->
     <div
-      v-if="result && ((result.total ?? 0) > 0 || paginated || indexingPages)"
+      v-if="
+        result &&
+        (paginated || indexingPages || (!compact && (result.total ?? 0) > 0))
+      "
       class="comment-pagination flex shrink-0 flex-wrap items-center justify-center gap-x-3 gap-y-1"
-      :class="compact ? 'panel-actions' : 'border-t border-white/10 pt-2'"
+      :class="
+        compact
+          ? paginated
+            ? 'panel-actions'
+            : 'sr-only'
+          : 'border-t border-white/10 pt-2'
+      "
       data-music-comments-footer
     >
       <p
-        v-if="result.total != null && result.total > 0"
+        v-if="!compact && result.total != null && result.total > 0"
         class="text-xs leading-4 font-semibold text-white/75"
       >
         {{ result.total.toLocaleString('zh-CN') }} 条评论
@@ -693,21 +810,60 @@ watch(
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
   grid-template-areas: 'heading tools close';
-  align-items: center;
-  gap: 4px 8px;
+  border-bottom: 1px solid var(--flyout-rule);
 }
-.comments-header-dense .comments-header-heading {
+.comments-header-heading {
   grid-area: heading;
 }
-.comments-header-dense .comments-header-tools {
+.comments-header-tools {
   grid-area: tools;
 }
-.comments-header-dense .comments-header-close {
+.comments-header-close {
   grid-area: close;
 }
-@container comment-panel (max-width: 25rem) {
+@container comment-panel (max-width: 450px) {
+  .comments-header-dense .comment-primary {
+    width: 32px;
+    padding: 0;
+  }
+  .comments-header-dense .comment-primary span {
+    display: none;
+  }
+}
+@container comment-panel (max-width: 365px) {
   .comments-header-dense:has(.comments-header-tools) {
     grid-template-areas: 'heading heading close' 'tools tools tools';
+  }
+  .comments-header-tools {
+    justify-content: space-between;
+  }
+}
+.comments-header-dense :deep(.sort-seg) {
+  border: 0;
+  background: var(--flyout-soft);
+  box-shadow: none;
+}
+.comments-header-dense :deep(.sort-seg button) {
+  min-height: 26px;
+  padding: 4px 13px;
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 600;
+}
+.comment-row + .comment-row {
+  position: relative;
+}
+.comment-row + .comment-row::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 46px;
+  height: 1px;
+  background: rgb(255 255 255 / 7%);
+}
+@media (max-height: 720px) {
+  .comments-header-dense {
+    padding-block: 8px;
+    row-gap: 4px;
   }
 }
 .comment-button {
@@ -756,12 +912,22 @@ watch(
   opacity: 0.5;
 }
 .comment-row-action {
-  min-height: 28px;
-  padding-inline: 8px;
-  color: rgb(255 255 255 / 75%);
+  min-height: 26px;
+  padding-inline: 6px;
+  color: rgb(255 255 255 / 68%);
+  font-variant-numeric: tabular-nums;
+}
+.music-comments-dense .comment-row-action {
+  min-height: 24px;
+  font-weight: 500;
+}
+.music-comments-dense .comment-row-action :deep(svg) {
+  width: 14px;
+  height: 14px;
 }
 .comment-row-action[aria-pressed='true'] {
-  color: var(--color-emerald-200);
+  color: var(--flyout-accent, var(--color-sky-200));
+  background-color: rgb(128 197 255 / 12%);
 }
 .comment-pagination :deep(.pager) {
   margin: 0;
@@ -770,7 +936,7 @@ watch(
   display: none;
 }
 .music-comments-dense .panel-actions {
-  min-height: 50px;
+  min-height: 46px;
   padding-block: 6px;
 }
 .music-comments-dense .comment-pagination :deep(.pg-btn) {
@@ -779,6 +945,22 @@ watch(
 }
 .music-comments-dense .comment-list-state {
   min-height: 100%;
+}
+.composer-leave-active {
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .composer-enter-active,
+  .composer-leave-active {
+    transition:
+      opacity 180ms ease,
+      transform 180ms ease;
+  }
+  .composer-enter-from,
+  .composer-leave-to {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
 }
 .mv-comments-content-enter-active,
 .mv-comments-content-leave-active {

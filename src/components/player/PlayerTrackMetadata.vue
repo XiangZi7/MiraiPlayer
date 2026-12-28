@@ -101,7 +101,7 @@ function openDetail(
   </component>
   <div
     :class="
-      fullscreen ? 'dock-meta max-w-[140px] min-w-0 flex-1' : 'mini-txt min-w-0'
+      fullscreen ? 'dock-meta max-w-[154px] min-w-0 flex-1' : 'mini-txt min-w-0'
     "
     :inert="!fullscreen && state.stage"
   >
@@ -192,8 +192,13 @@ function openDetail(
   line-height: 18px;
 }
 .dock-meta .metadata-credits {
+  overflow: hidden;
   margin-top: 2px;
   line-height: 16px;
+}
+.dock-meta .metadata-credits > :first-child:nth-last-child(3) {
+  max-width: 54%;
+  flex-shrink: 0;
 }
 .metadata-credits {
   color: rgb(255 255 255 / 65%);

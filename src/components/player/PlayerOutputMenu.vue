@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseChoiceMenu from '@/components/ui/BaseChoiceMenu.vue'
 import { usePlayer } from '@/composables/usePlayer'
 import {
@@ -41,18 +42,34 @@ function selectOutput(value: string): void {
 
 <template>
   <BaseChoiceMenu
-    variant="icon"
     label="歌曲输出设备"
     :value="state.audioOutput.active"
     :display-value="activeLabel"
-    :hint="hint"
     :above="above"
     :context-key="String(state.stage)"
     :options="options"
     :enabled="state.audioOutput.supported && options.length > 1"
     :busy="state.audioOutput.busy"
     :motion="state.settings.motion"
-    trigger-icon="monitor"
     @select="selectOutput"
-  />
+  >
+    <template #trigger="{ open, menuId, canOpen, openMenu, close }">
+      <BaseButton
+        class="ctl"
+        data-volbtn
+        aria-label="音量 70% — 点击静音"
+        :aria-description="
+          canOpen ? hint + '，右键或 Shift+F10 切换' : undefined
+        "
+        :aria-haspopup="canOpen ? 'menu' : undefined"
+        :aria-expanded="canOpen ? open : undefined"
+        :aria-controls="open ? menuId : undefined"
+        :aria-keyshortcuts="canOpen ? 'Shift+F10' : undefined"
+        :aria-busy="state.audioOutput.busy || undefined"
+        @click="close()"
+        @contextmenu.prevent.stop="openMenu()"
+        @keydown.shift.f10.prevent.stop="openMenu()"
+      />
+    </template>
+  </BaseChoiceMenu>
 </template>

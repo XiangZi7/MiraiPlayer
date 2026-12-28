@@ -8,8 +8,7 @@ const surfacesSelector = [
   '.weather-pill',
   '.fs-weather',
   '.fs-dock',
-  '.main-queue',
-  '.fs-queue',
+  '.player-flyout',
   '.choice-panel',
 ].join(',')
 const filterProperty = '--liquid-optics-filter'

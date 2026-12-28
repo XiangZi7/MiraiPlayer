@@ -292,7 +292,7 @@ async function assertQueueCovers(panel) {
       if (!image || image.draggable || !row.draggable || row.firstElementChild !== image || row.querySelector('.qdrag')) return false
       const cover = image.getBoundingClientRect()
       const box = row.getBoundingClientRect()
-      return getComputedStyle(image).cursor === 'grab' && Math.abs(cover.left - box.left - 8) < 1 &&
+      return cover.width === 40 && cover.height === 40 && box.height === 56 && getComputedStyle(image).cursor === 'grab' && Math.abs(cover.left - box.left - 8) < 1 &&
         Math.abs(row.querySelector('.qt').getBoundingClientRect().left - cover.right - 10) < 1
     })
   })()`)
@@ -305,7 +305,25 @@ async function assertStageQueue(glass) {
   await assertQueueOpen()
   await assertQueueCovers(fullscreenQueue)
   assert.equal(await evaluate('!!document.querySelector(\'[data-fs] button[aria-label^="歌曲输出设备"]\')'), false)
+  await wait('标题与计数常显，鼠标未停留的行只显示时长或频谱', `(() => {
+    const panel = ${fullscreenQueue}
+    const row = ${fullscreenRows}[1]
+    return panel.querySelector('h3')?.textContent.trim() === '播放队列' &&
+      !!panel.querySelector('.flyout-count') &&
+      panel.querySelectorAll('[aria-current="true"] .bars i').length === 3 &&
+      getComputedStyle(row.querySelector('.qd')).opacity === '1' &&
+      getComputedStyle(row.querySelector('.qnext')).opacity === '0' &&
+      getComputedStyle(panel).opacity === '1'
+  })()`)
   await screenshot('fullscreen-covers-' + glass)
+  await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 })
+  await wait('触屏同时保留时长和更多操作', `(() => {
+    const row = ${fullscreenRows}[1]
+    const action = row.querySelector('.qnext')
+    return getComputedStyle(action).opacity === '1' &&
+      action.getBoundingClientRect().left >= row.querySelector('.qd').getBoundingClientRect().right
+  })()`)
+  await send('Emulation.setTouchEmulationEnabled', { enabled: false })
   const material = await evaluate('getComputedStyle(' + fullscreenQueue + ').backdropFilter')
   await setQueueSearch(fullscreenQueue, titles[0])
   await wait('按歌名显示一条匹配曲目', `${fullscreenRows}.length === 1 && ${fullscreenRows}[0].textContent.includes(${JSON.stringify(titles[0])})`)
@@ -323,7 +341,7 @@ async function assertStageQueue(glass) {
   await assertQueueClosed(topQueueTrigger)
   await pointer(dockQueueTrigger)
   await assertQueueOpen()
-  if (glass === 'liquid') await assertQueueMore(fullscreenRows, select('.fs-queue-head > span:first-child'), glass)
+  if (glass === 'liquid') await assertQueueMore(fullscreenRows, select('.fs-queue header h3'), glass)
   const more = queueMore(fullscreenRows, 1)
   await pointer(more)
   await wait('队列子菜单已聚焦', `${active} === 'play'`)
@@ -340,7 +358,48 @@ async function assertStageQueue(glass) {
   await assertQueueClosed(dockQueueTrigger)
   await key('Escape')
   await wait('队列关闭后下一次 Esc 才退出舞台', `!(${stageOpen}) && document.activeElement === ${stageTrigger}`)
+  await checkSidebar(glass)
   return material
+}
+
+// 两种材质都要留出列表空间，普通和紧凑布局共用真实播放位置与全屏入口。
+async function checkSidebar(glass) {
+  const toggle = select('[data-np-toggle]')
+  const panel = select('.win-body > .right')
+  const collapsed = await evaluate(`${toggle}.getAttribute('aria-expanded') === 'false'`)
+  if (collapsed) await pointer(toggle)
+  for (const height of [880, 670]) {
+    await send('Emulation.setDeviceMetricsOverride', { width: 1280, height, deviceScaleFactor: 1, mobile: false })
+    await wait('侧栏封套和列表均可见，播放序号与队列长度一致', `(() => {
+      const panel = ${panel}
+      const sleeve = panel.querySelector('.sleeve')
+      const viewport = panel.querySelector('.queue-viewport')
+      const rows = viewport.querySelectorAll('.qrow')
+      return panel.offsetWidth >= 260 && panel.scrollHeight <= panel.clientHeight &&
+        panel.querySelector('.r-cover')?.naturalWidth > 0 && !!panel.querySelector('.vinyl') &&
+        (sleeve.offsetHeight > 110) === ${height > 700} &&
+        viewport.clientHeight >= 168 &&
+        panel.querySelector('.queue-position')?.textContent.replace(/\\s/g, '') === '1/' + rows.length
+    })()`)
+    if (process.env.MIRAI_CONTEXT_SCREENSHOTS)
+      await wait('通知退场后保留完整侧栏截图', "!document.querySelector('.notification-toast')")
+    await screenshot('sidebar-' + glass + '-' + height)
+  }
+  await pointer(select('.win-body > .right .sleeve'))
+  await wait('封套可进入全屏', stageOpen)
+  await wait('全屏保留居中悬浮玻璃外框和上排时钟，音质位于下排', `(() => {
+    const dock = document.querySelector('.fs-dock')
+    const rect = dock.getBoundingClientRect()
+    return dock.offsetWidth === 920 && Math.abs(rect.left + rect.width / 2 - innerWidth / 2) < 1 &&
+      Math.abs(innerHeight - rect.bottom - 20) < 1 && getComputedStyle(dock).borderRadius === '28px' &&
+      dock.querySelector('.fs-dock-top [data-remain]')?.offsetWidth > 0 &&
+      dock.querySelector('.fs-dock-main .bar-quality')?.offsetWidth > 0 && !dock.getAnimations().length
+  })()`)
+  await screenshot('stage-bar-' + glass)
+  await key('Escape')
+  await wait('退出全屏后焦点回到封套', `!(${stageOpen}) && document.activeElement.matches('.right .sleeve')`)
+  if (collapsed) await pointer(toggle)
+  await send('Emulation.setDeviceMetricsOverride', { width: 1080, height: 740, deviceScaleFactor: 1, mobile: false })
 }
 
 // 从真实更多按钮验证重复点击、连续切换和外部关闭，避免窗口级监听器抢先重开。
@@ -351,6 +410,8 @@ async function assertQueueMore(rows, outside, glass) {
   await pointer(first)
   await wait('队列更多展开并聚焦动作', `${first}.getAttribute('aria-expanded') === 'true' && ${active} === 'play'`)
   assert.equal(await evaluate(`${action('play-next')}.textContent.trim()`), '下一首播放')
+  await wait('操作菜单展开时持续显示更多按钮', `getComputedStyle(${first}).opacity === '1' &&
+    getComputedStyle(${first}.closest('.qrow').querySelector('.qd')).opacity === '0'`)
   await screenshot('queue-' + glass)
   await pointer(first)
   await wait('再点同一个按钮收起并还原焦点', `!${menu} && ${first}.getAttribute('aria-expanded') === 'false' && document.activeElement === ${first}`)
@@ -566,6 +627,7 @@ async function checkQueueReplacement(side, panel, bottom) {
   const toggle = select('[data-np-toggle]')
   if (await evaluate(`${toggle}.getAttribute('aria-expanded') === 'false'`)) await pointer(toggle)
   await wait('右侧队列展开后再检查独立筛选', `${queueControl(side, 'search')}.offsetWidth > 60`)
+  await screenshot('sidebar-long')
   await evaluate(`${queueControl(side, 'search')}.scrollIntoView({block:'center', behavior:'instant'})`)
   await setQueueSearch(side, longQueueArtist)
   await assertQueueMatches(side, guestPositions)
@@ -581,7 +643,7 @@ async function checkQueueReplacement(side, panel, bottom) {
   await key('Escape')
   await pointer(songPlay(1))
   await assertQueueMatches(side, guestPositions)
-  assert.ok(await evaluate(`${queueControl(side, 'undo')}.disabled`), '整份替换后不能用旧撤销写回')
+  await wait('整份替换后撤销入口消失', `!${queueControl(side, 'undo')}`)
 }
 
 // 在低矮窗口核对工具栏可命中、末行和头部仍在窗口内，再实际执行定位。
@@ -592,7 +654,7 @@ async function checkNarrowQueue(panel, bottom) {
   await assertFocusedTrack(panel, playlistTracks.length - 1)
   assert.ok(await evaluate(`(() => {
     const box = ${panel}.getBoundingClientRect()
-    const controls = [${queueControl(panel, 'search')}, ${queueControl(panel, 'current')}, ${queueControl(panel, 'undo')}, ${panel}.querySelector('header button')]
+    const controls = [${queueControl(panel, 'search')}, ${queueControl(panel, 'current')}, ${panel}.querySelector('header button')]
     return box.left >= 0 && box.top >= 0 && box.right <= innerWidth + 1 && box.bottom <= innerHeight + 1 &&
       controls.every(control => {
         const r = control.getBoundingClientRect()
@@ -660,7 +722,7 @@ async function checkQueueReload(side, mainQueue, bottom) {
   await wait('新页面已从保存的偏好恢复', `performance.timeOrigin !== ${started} && !!${bottom} && !!${song(0)}`, 40000)
   await pointer(bottom)
   await wait('刷新后恢复同一队列、当前曲目和暂停状态', `
-    ${mainQueue}?.textContent.includes('732 首') && ${queueControl(mainQueue, 'undo')}?.disabled &&
+    ${mainQueue}?.textContent.includes('732 首') && !${queueControl(mainQueue, 'undo')} &&
     ${mainQueue}.querySelector('.qrow[aria-current="true"] .qt b')?.textContent === ${JSON.stringify(playlistTracks[1].title)} &&
     ${mainQueue}.querySelector('.qrow[data-qpos="2"] .qt b')?.textContent === ${JSON.stringify(playlistTracks[732].title)} &&
     ${select('.win-bottom [data-play]')}?.getAttribute('aria-label') === '播放' &&
@@ -714,6 +776,7 @@ async function assertLongQueue() {
   const mainQueue = select('.main-queue')
   await wait('底栏显示长队列并获得焦点', `${mainQueue}?.contains(document.activeElement) && ${mainQueue}.textContent.includes('733 首')`)
   const mainRows = await assertLongNavigation(mainQueue)
+  await screenshot('long-queue')
   await checkPendingQueueScroll(mainQueue)
   await editLongQueue(mainQueue)
   await key('Escape')
@@ -1032,6 +1095,7 @@ try {
     const rows = '[...document.querySelectorAll(".main-queue .qrow")]'
     await wait('播放后队列包含原歌曲', rows + '.length === 4')
     await assertQueueCovers(select('.main-queue'))
+    assert.equal(await evaluate(`!!${queueControl(select('.main-queue'), 'undo')}`), false, '没有移除记录时不占用搜索空间')
     await screenshot('main-covers-frosted')
     await assertQueueMore(rows, select('.main-queue header h3'), 'frosted')
     await pointer(rows + '[1]', 'right')

@@ -2,6 +2,7 @@
 import { computed, useId } from 'vue'
 import type { MusicPlatform } from '@/api'
 import type { CommentCapabilities } from '@/api/comments'
+import CoverThumbnail from '@/components/player/CoverThumbnail.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import MusicComments from '@/components/player/comments/music-comments.vue'
 
@@ -10,6 +11,7 @@ const props = defineProps<{
   platform: MusicPlatform
   id: string
   title: string
+  artist?: string
   cover?: string
   capabilities: CommentCapabilities
   stage: boolean
@@ -25,8 +27,8 @@ const label = computed(() => (playlist.value ? '歌单评论' : '歌曲评论'))
   <!-- 同一个评论面板悬在播放器根层，标题、关闭键和页码留在滚动区外。 -->
   <section
     :id="playlist ? 'playlist-comments-panel' : 'track-comments-panel'"
-    class="track-comments player-surface absolute z-[42] flex min-w-0 flex-col overflow-hidden rounded-2xl border text-white"
-    :class="{ 'track-comments-stage': stage }"
+    class="track-comments player-flyout absolute z-[42] flex min-w-0 flex-col overflow-hidden"
+    :class="{ 'track-comments-stage': stage, 'flyout-calm': !motion }"
     :aria-labelledby="heading"
     role="dialog"
     :data-track-comments-panel="playlist ? undefined : ''"
@@ -43,38 +45,60 @@ const label = computed(() => (playlist.value ? '歌单评论' : '歌曲评论'))
       active
       compact
     >
-      <template #heading>
-        <div class="flex min-w-0 items-center gap-2">
-          <img
+      <template #heading="{ total }">
+        <div class="flex min-w-0 items-center gap-2.5">
+          <CoverThumbnail
             v-if="cover"
             :key="cover"
             :src="cover"
+            :size="44"
             alt=""
             loading="lazy"
-            decoding="async"
-            class="size-8 shrink-0 rounded-lg border border-white/12 bg-white/6 object-cover"
+            class="size-10 shrink-0 rounded-[11px] bg-white/6 object-cover shadow-sm"
           />
           <div class="min-w-0">
             <h2
               :id="heading"
-              class="text-sm/5 font-bold text-white"
-            >
-              {{ label }}
-            </h2>
-            <p
-              class="truncate text-xs/4 text-white/70"
+              class="truncate text-[15px]/5 font-bold"
               :title="title"
               :data-track-comments-title="playlist ? undefined : ''"
               :data-playlist-comments-title="playlist ? '' : undefined"
             >
-              {{ title }}
-            </p>
+              <span class="sr-only">{{ label }} · </span>{{ title }}
+            </h2>
+            <div
+              class="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs/4 text-white/65"
+            >
+              <span
+                v-if="artist"
+                class="truncate"
+                :title="artist"
+                >{{ artist }}</span
+              >
+              <span
+                v-if="artist"
+                class="size-0.5 shrink-0 rounded-full bg-white/50"
+                aria-hidden="true"
+              />
+              <span
+                v-if="total != null"
+                class="shrink-0 tabular-nums"
+                data-comment-total
+              >
+                {{ total.toLocaleString('zh-CN') }} 条评论
+              </span>
+              <span
+                v-else
+                class="shrink-0"
+                >{{ label }}</span
+              >
+            </div>
           </div>
         </div>
       </template>
       <template #close>
         <BaseButton
-          class="track-comments-close grid size-8 flex-none place-items-center rounded-full border border-white/15 bg-white/8 text-white/76"
+          class="flyout-close"
           icon="x"
           :aria-label="'关闭' + label"
           :title="'关闭' + label"
@@ -95,60 +119,19 @@ const label = computed(() => (playlist.value ? '歌单评论' : '歌曲评论'))
   --track-comments-top: 58px;
   right: var(--track-comments-side);
   bottom: var(--track-comments-bottom);
-  width: min(472px, calc(100% - var(--track-comments-side) * 2));
+  width: min(480px, calc(100% - var(--track-comments-side) * 2));
   height: min(
-    688px,
+    744px,
     calc(100% - var(--track-comments-bottom) - var(--track-comments-top))
   );
 }
 .track-comments-stage {
-  --track-comments-bottom: 145px;
-  --track-comments-side: 18px;
-}
-.track-comments-close {
-  transition:
-    color 150ms ease,
-    background-color 150ms ease;
-}
-.liquid-win .track-comments-close {
-  border-color: rgb(255 255 255 / 30%);
-  background-image: linear-gradient(
-    155deg,
-    rgb(255 255 255 / 18%),
-    rgb(255 255 255 / 4%)
-  );
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 24%);
-}
-.track-comments-close:hover {
-  color: white;
-  background-color: rgb(255 255 255 / 15%);
-}
-.track-comments-close:focus-visible {
-  outline: 2px solid rgb(255 255 255 / 78%);
-  outline-offset: 2px;
-}
-.calm .track-comments-close {
-  transition: none;
-}
-@media (max-width: 680px) {
-  .track-comments-stage {
-    --track-comments-bottom: 185px;
-    --track-comments-side: 14px;
-  }
-}
-@media (max-width: 420px) {
-  .track-comments-stage {
-    --track-comments-bottom: 235px;
-  }
+  --track-comments-top: var(--stage-panel-top);
+  --track-comments-bottom: var(--stage-panel-bottom);
 }
 @media (max-height: 520px) {
   .track-comments {
     --track-comments-top: 12px;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .track-comments-close {
-    transition: none;
   }
 }
 </style>
