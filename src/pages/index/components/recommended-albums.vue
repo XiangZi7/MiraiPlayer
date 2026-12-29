@@ -147,7 +147,7 @@ async function playFull(playlist: PlaylistRef): Promise<void> {
     )
     if (request.signal.aborted) return
     const songs = full.tracks.filter(
-      track => track.metadataUnavailable !== true
+      track => !track.metadataUnavailable && !track.metadataOnly
     )
     if (songs.length) emit('playPublic', songs)
     else notify('歌单里没有可播放的曲目。')

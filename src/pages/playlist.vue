@@ -87,7 +87,11 @@ watch(
       if (!request.signal.aborted)
         sync.error = error instanceof Error ? error.message : '歌单同步失败。'
     } finally {
-      if (!request.signal.aborted) sync.pending = false
+      if (!request.signal.aborted) {
+        sync.pending = false
+        // 完整同步结束后再补缺项，切换或关闭页面时一并取消。
+        void store.recoverPlaylistMetadata(id, request.signal)
+      }
     }
   },
   { immediate: true }

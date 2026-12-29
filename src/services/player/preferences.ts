@@ -305,6 +305,7 @@ function publicTrack(value: unknown): SourceTrack | undefined {
       id: catalog.id,
       sourceUrl: catalog.sourceUrl,
       metadataUnavailable: catalog.metadataUnavailable === true || undefined,
+      metadataOnly: catalog.metadataOnly === true || undefined,
       artistRefs: Array.isArray(catalog.artistRefs)
         ? catalog.artistRefs
             .slice(0, 100)

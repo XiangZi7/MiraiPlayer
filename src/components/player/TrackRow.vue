@@ -45,6 +45,7 @@ const { sections } = useTrackContext()
 const playable = computed(() => isPlayableTrack(props.track))
 const unavailableHint = computed(() => {
   if (playable.value) return undefined
+  if (props.track.catalog?.metadataOnly) return '已补全曲目信息，暂不可播放'
   if (props.track.catalog?.metadataUnavailable)
     return '音乐平台暂未返回曲目信息'
   return props.track.localAudio ? '本机音频不可用' : '已登记曲目信息，暂无音源'
@@ -235,7 +236,8 @@ function openMenu(event: MouseEvent | KeyboardEvent): void {
             :disabled="!playable"
             :aria-current="active ? 'true' : undefined"
             :aria-description="
-              active ? (state.playing ? '正在播放' : '当前曲目') : undefined
+              unavailableHint ??
+              (active ? (state.playing ? '正在播放' : '当前曲目') : undefined)
             "
             :aria-label="t('playlist.playTrack', { name: track.title })"
             @click.stop="play"

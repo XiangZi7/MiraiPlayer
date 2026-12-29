@@ -890,23 +890,8 @@ function pickBannerCharacter(value: string): void {
       </section>
       <GlobalShortcutsPanel />
     </template>
-    <!-- 设置分组：保留原稿控件，按左侧分类展示。 -->
+    <!-- 关于页直接展示应用更新与版本信息。 -->
     <template v-if="section === 'about'">
-      <div
-        class="about-art"
-        aria-hidden="true"
-      >
-        <div class="about-signature">
-          <img
-            src="@/pages/settings/mark.svg"
-            width="56"
-            height="34"
-            alt=""
-          />
-          <span>Mirai</span>
-          <small>MUSIC PLAYER</small>
-        </div>
-      </div>
       <AppUpdatePanel />
       <section>
         <h3
@@ -1278,36 +1263,6 @@ kbd.direction-key {
   flex: none;
   color: rgb(255 255 255 / 80%);
 }
-.about-art {
-  display: flex;
-  align-items: center;
-  padding-left: 8%;
-  aspect-ratio: 3 / 1;
-  min-height: 154px;
-  max-height: 320px;
-  border-radius: 16px;
-  background:
-    linear-gradient(90deg, rgb(34 13 24 / 40%), transparent 60%),
-    url('@/pages/settings/mirai-kuriyama.jpg') 76% 35% / cover;
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 18%);
-}
-.about-signature {
-  display: grid;
-  justify-items: center;
-  color: white;
-  text-shadow: 0 2px 12px rgb(48 12 27 / 70%);
-}
-.about-signature span {
-  font: italic 400 clamp(48px, 8.2vw, 88px)/1.04 var(--serif);
-  letter-spacing: -0.055em;
-  padding-right: 0.08em;
-}
-.about-signature small {
-  font-size: 10px;
-  letter-spacing: 0.4em;
-  font-weight: 600;
-  margin-top: 6px;
-}
 @media (max-width: 520px) {
   .material-art {
     height: 76px;
@@ -1316,9 +1271,6 @@ kbd.direction-key {
   .material-name {
     font-size: 12px;
     gap: 4px;
-  }
-  .about-art {
-    padding-left: 4%;
   }
 }
 /* 横幅人物预览卡：等分排布（宽窗 6 列、中窗 4 列、窄窗 2 列，11 张卡排 6+5 两行不落单），缩略图按横幅 3:1 裁切不变形。 */

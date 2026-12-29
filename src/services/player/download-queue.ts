@@ -55,6 +55,7 @@ export function canDownloadTrack(track?: SourceTrack): boolean {
     downloadAccess.allowed &&
     track?.catalog?.id &&
     !track.catalog.metadataUnavailable &&
+    !track.catalog.metadataOnly &&
     isLinkedMusicPlatform(track.catalog.platform)
   )
 }
@@ -207,14 +208,15 @@ export function createDownloadQueue(
     }
   }
 
-  // 保存用户确认的来源和音质，再次入队时复用该档位已结束的行。
+  // 入队时复核来源与权限，只有展示资料的记录不能经批量入口加入下载。
   function enqueue(
     track: SourceTrack,
     quality?: string,
     choices?: string[]
   ): boolean {
     const catalog = track.catalog
-    if (!catalog || contains(track, quality)) return false
+    if (!catalog || !canDownloadTrack(track) || contains(track, quality))
+      return false
     const resource = downloadResource(catalog, quality)
     const existing = state.tasks.find(task => task.resource === resource)
     if (existing) {

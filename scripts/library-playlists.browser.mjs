@@ -10,6 +10,8 @@ import { renderSVG } from 'uqr'
 // 可单独运行 --tooltip-only、--platform-connect-only、--profile-import-only、--public-share-only、--account-availability-only、--catalog-accounts-only 或 --browser-local-only。
 // --account-menu-only 检查头像菜单的逐平台退出，MIRAI_CAPTURE_ACCOUNT_MENU=1 保存单一关联和多账号的双材质截图。
 // --kugou-qr-only 合跑酷狗扫码断线恢复、头像与歌单勾选、账号能力和桌面授权，MIRAI_CAPTURE_KUGOU_QR=1 保存模拟扫码截图。
+// --about-update-only 覆盖关于页检查、下载、安装与重试，使用隔离更新状态，不启动真实安装。
+// --playlist-metadata-only 检查网易云歌单后台补全、保存、重复位置和仅展示曲目。
 // --playlist-selection-only 在同一个浏览器进程验证酷狗、网易云勾选导入、侧栏右键及曲目多选。
 // --library-multiselect-only 单独检查音乐库多选，MIRAI_CAPTURE_MULTISELECT=1 保存双材质宽窄截图。
 // --lyric-intro-only 验证前奏定位、回拖、切歌、重新打开和首句按时填色。
@@ -86,6 +88,7 @@ if (editorialTest && process.env.MIRAI_TEST_STAGE_COVER)
 if ((editorialTest || sodaOnly) && process.env.MIRAI_TEST_SODA_COVER)
   testCovers.set('/mirai-test-soda-cover.png', await readFile(process.env.MIRAI_TEST_SODA_COVER, 'base64'))
 let legacyNeteaseHome = false
+let metadataFixture
 
 // 测试接口使用真实分页和标识格式，跨平台的搜索结果可以使用相同 ID。
 function playlist(platform, id, title, pageNum = 1, pageSize = 100) {
@@ -109,6 +112,13 @@ async function mockPlatform(method, url, headers, postData, accountAuth) {
   const libraryOptIn = url.searchParams.get('library') === 'true'
   const payload = first === 'library' && postData ? JSON.parse(postData) : undefined
   requests.push({ method, platform, api, first, last, mode, pageNum, pageSize, query, category, order, hasAuthorization, historyOptIn, libraryOptIn, payload })
+  if (metadataFixture && platform === 'netease') {
+    if (api === 'playlists' && first === metadataFixture.list.id) return [200, metadataFixture.list]
+    if (api === 'tracks' && first === 'metadata' && method === 'POST') {
+      metadataFixture.calls.push(JSON.parse(postData).trackIds)
+      return metadataFixture.response
+    }
+  }
   if (platform === 'playlists' && api === 'resolve' && method === 'POST') {
     const { url } = JSON.parse(postData)
     const attempt = publicShareAttempts.filter(value => value === url).length
@@ -1483,6 +1493,8 @@ try {
   } else if (process.argv.includes('--tooltip-only')) await checkTooltips()
   else if (process.argv.includes('--platform-connect-only')) await checkPlatformConnections()
   else if (process.argv.includes('--profile-import-only')) await checkProfileImport()
+  else if (process.argv.includes('--about-update-only')) await checkAboutUpdate()
+  else if (process.argv.includes('--playlist-metadata-only')) await checkPlaylistMetadata()
   else if (process.argv.includes('--playlist-removal-only')) await checkPlaylistRemoval()
   else if (process.argv.includes('--library-multiselect-only')) await checkLibraryMultiSelect()
   else if (process.argv.includes('--fullscreen-header-only') || editorialTest || sodaOnly || neteasePlaybackTest) {
@@ -1497,7 +1509,7 @@ try {
     for (const check of [
       checkLibraryMultiSelect, checkFullscreenHeader, checkSidebarOrder,
       checkKugouQrRecovery, checkKugouQrLibrary, checkProfileImport,
-      checkPlaylistRemoval, checkSharedPlaylists,
+      checkPlaylistRemoval, checkPlaylistMetadata, checkSharedPlaylists,
       ...['frosted', 'liquid'].map(theme => () => checkCustomPlaylistControls(theme)),
       checkLocalAudio,
     ]) {
@@ -2439,6 +2451,78 @@ async function checkCustomPlaylistControls(theme) {
     getComputedStyle(${option}.closest('.choice-panel')).transitionDuration === '0s'`)
   await view.key('Escape')
   console.log(theme, '通过跨页焦点、侧栏键盘排序、半选、保存失败重试和窄窗回归')
+}
+
+// 在真实页面重现旧歌单的空白资料，核验乱序回填、重复曲目和取消后的本地快照。
+async function checkPlaylistMetadata() {
+  const list = playlist('netease', '87561', '曲目资料测试')
+  const normal = { ...list.tracks[0], title: '原有曲目', id: '3' }
+  // 相同编号重复出现时，接口只需补查一次。
+  const missing = id => ({ ...normal, id, title: '曲目信息暂不可用', artists: [], metadataUnavailable: true })
+  list.tracks = [missing('1'), normal, missing('2'), missing('1'), missing('4')]
+  list.total = list.tracks.length
+  const trigger = select('[data-custom="netease:87561"]')
+  const saved = "JSON.parse(localStorage.getItem('miraiMusic.publicPlaylists.v1'))[0].tracks"
+  const rows = "[...document.querySelectorAll('[data-panel=playlist] .track-row-play')]"
+  for (const theme of ['frosted', 'liquid']) {
+    const response = Promise.withResolvers()
+    metadataFixture = { list, calls: [], response: response.promise }
+    const page = await open(1060, 740, theme, {}, [list])
+    await page.wait('恢复旧歌单入口', '!!' + trigger)
+    await page.click(trigger)
+    await page.wait('慢速补查不阻塞原有曲目', `${rows}.length === 5 && !${rows}[1].disabled && ${rows}[0].disabled`)
+    const before = await page.evaluate(`(async () => {
+      const store = (await import('/src/stores/player.ts')).usePlayerStore()
+      return store.state.customPl.trackIndices
+    })()`)
+    response.resolve([200, [
+      { ...normal, id: '2', title: '主目录已恢复' },
+      { ...normal, id: '4', platform: 'kuwo', title: '其他平台' },
+      { ...normal, title: '本次没有请求的歌曲' },
+      { ...normal, id: '1', title: '仅作展示', coverUrl: origin + '/src/assets/miraiplayer.png', metadataOnly: true },
+    ]])
+    await page.wait('真实标题和可用状态按原曲序更新', `${rows}[0]?.innerText.includes('仅作展示') &&
+      ${rows}[2]?.innerText.includes('主目录已恢复') && !${rows}[2].disabled && ${rows}[0].disabled`)
+    assert.deepEqual(metadataFixture.calls, [['1', '2', '4']])
+    assert.deepEqual(await page.evaluate(`${saved}.map(t => t.title)`),
+      ['仅作展示', '原有曲目', '主目录已恢复', '仅作展示', '曲目信息暂不可用'])
+    assert.deepEqual(await page.evaluate(`(async () => {
+      const store = (await import('/src/stores/player.ts')).usePlayerStore()
+      return store.state.customPl.trackIndices
+    })()`), before)
+    metadataFixture.response = [404, { detail: 'Not Found' }]
+    await page.reload()
+    await page.wait('重启保留已补全的歌单资料', `${saved}[0].metadataOnly && ${saved}[2].title === '主目录已恢复' && !!${trigger}`)
+    await page.click(trigger)
+    await page.wait('旧服务端仍能显示已保存的记录', `${rows}[0]?.innerText.includes('仅作展示') && ${rows}[0].disabled`)
+    const results = await page.evaluate(`(async () => {
+      const store = (await import('/src/stores/player.ts')).usePlayerStore()
+      const { canDownloadTrack } = await import('/src/services/player/download-queue.ts')
+      const { isPlayableTrack } = await import('/src/services/player/local-audio.ts')
+      const track = store.tracks[store.state.customPl.trackIndices[0]]
+      return [isPlayableTrack(track), canDownloadTrack(track), track.cover, track.artist]
+    })()`)
+    assert.deepEqual(results, [false, false, origin + '/src/assets/miraiplayer.png', '测试歌手'])
+    // 在响应到达之前取消或删除歌单，即使请求返回仍不能恢复已删除记录。
+    const pending = Promise.withResolvers()
+    metadataFixture.response = pending.promise
+    await page.evaluate(`(async () => {
+      const store = (await import('/src/stores/player.ts')).usePlayerStore()
+      window.abortMetadata = new AbortController()
+      window.metadataDone = store.recoverPlaylistMetadata('netease:87561', window.abortMetadata.signal)
+    })()`)
+    await page.evaluate(`(async () => {
+      if (${JSON.stringify(theme)} === 'liquid') window.abortMetadata.abort()
+      else (await import('/src/stores/player.ts')).usePlayerStore().removeImportedPlaylist('netease:87561')
+    })()`)
+    pending.resolve([200, [{ ...normal, id:'4', title:'已过期的结果' }]])
+    await page.evaluate('window.metadataDone')
+    const snapshot = await page.evaluate("JSON.parse(localStorage.getItem('miraiMusic.publicPlaylists.v1'))")
+    if (theme === 'liquid') assert.equal(snapshot[0].tracks[4].metadataUnavailable, true)
+    else assert.equal(snapshot.length, 0)
+    metadataFixture = undefined
+  }
+  console.log('通过网易云歌单双材质后台补查、乱序去重、仅展示限制和本地恢复')
 }
 
 // 从侧栏右键菜单和窄窗详情移除同名歌单，验证键盘取消、保存失败、焦点与重启。
@@ -4278,6 +4362,87 @@ async function checkLanguage() {
   await page.wait('重载恢复语言并保留本机曲库', `document.documentElement.lang === 'en' &&
     ${homeTitle}?.textContent.trim() === 'Home' && document.body.innerText.includes('本地导入样本')`)
   console.log('通过语言切换、取消草稿、保存和重载后保持本机曲库')
+}
+
+// 关于页使用真实设置窗和组件，只替换更新命令及状态，避免触发外部下载或安装。
+async function checkAboutUpdate() {
+  const primary = select('.update-primary')
+  const link = select('.release-notes')
+  const progress = select('.update-actions[role="progressbar"]')
+  const height = "document.querySelector('.update-summary').offsetHeight"
+  const command = 'window.updateActions.at(-1)'
+  for (const theme of ['frosted', 'liquid']) {
+    const page = await open(860, 740, theme, {}, [], 'download-settings')
+    if (theme === 'liquid') await page.reduceMotion()
+    await page.click(select('[data-slide-value="about"]'))
+    await page.wait('关于页面直接显示更新区域', `!!${primary} && !document.querySelector('.about-art')`)
+    await page.evaluate(`(async () => {
+      const updater = (await import('/src/stores/app-updater.ts')).useAppUpdaterStore()
+      window.updateActions = []
+      window.testUpdate = next => Object.assign(updater.state, { phase:'latest', reason:'', version:'', deferred:false,
+        error:'', errorStage:'', downloaded:0, total:0 }, next)
+      updater.command = key => window.updateActions.push(key)
+      updater.openRelease = () => window.updateActions.push('release')
+    })()`)
+    // 实测按钮边界和标题换行，版本号与错误文本不能撑宽滚动容器。
+    async function phase(next, expected) {
+      await page.evaluate(`window.testUpdate(${JSON.stringify(next)})`)
+      await page.wait('更新阶段 ' + next.phase, `${primary}.textContent.trim() === ${JSON.stringify(expected)} &&
+        document.querySelector('.update-card').dataset.phase === ${JSON.stringify(next.phase)}`)
+      assert.ok(await page.evaluate(`(() => {
+        const card = document.querySelector('.update-card')
+        const bounds = card.getBoundingClientRect()
+        return card.scrollWidth <= card.clientWidth + 1 && [...card.querySelectorAll('button')].every(button => {
+          const box = button.getBoundingClientRect()
+          return box.left >= bounds.left && box.right <= bounds.right
+        })
+      })()`))
+    }
+    await phase({ phase: 'latest' }, '检查并下载更新')
+    await page.wait('显示最新版本', "document.querySelector('.update-title')?.textContent.includes('最新版本')")
+    await page.screenshot('about-' + theme, '!!' + primary)
+    await page.click(link)
+    assert.equal(await page.evaluate(command), 'release')
+    await page.click(primary)
+    assert.equal(await page.evaluate(command), 'check')
+    await phase({ phase:'checking' }, '检查中')
+    assert.ok(await page.evaluate(`${primary}.disabled && ${primary}.getAttribute('aria-busy') === 'true'`))
+    await phase({ phase:'available', version:'0.2.0' }, '下载更新')
+    await page.click(primary)
+    assert.equal(await page.evaluate(command), 'download')
+    const normalHeight = await page.evaluate(height)
+    await phase({ phase:'downloading', version:'0.2.0', downloaded:13 * 1048576, total:25 * 1048576 }, '下载中52%13.0 / 25.0 MiB')
+    await page.wait('进度反映真实字节', `${progress}?.getAttribute('aria-valuenow') === '52'`)
+    await page.wait('切换为下载标题', "document.querySelector('.update-title')?.textContent.includes('正在下载')")
+    assert.equal(await page.evaluate(height), normalHeight)
+    assert.ok(await page.evaluate(`${primary}.disabled && ${primary}.getAttribute('aria-busy') === 'true' &&
+      ${primary}.querySelector('.update-track')?.style.transform === 'scaleX(0.52)' && !${primary}.querySelector('.base-button-spinner')`))
+    await page.screenshot('about-download-' + theme, '!!' + progress)
+    await page.resize(680, 520)
+    const narrowHeight = await page.evaluate(height)
+    await phase({ phase:'downloading', version:'0.2.0', downloaded:1048576 }, '下载中已下载 1.0 MiB')
+    assert.equal(await page.evaluate(height), narrowHeight)
+    await page.screenshot('about-unknown-' + theme, '!!' + progress)
+    assert.equal(await page.evaluate(`${progress}.hasAttribute('aria-valuenow')`), false)
+    await phase({ phase:'ready', version:'0.2.0' }, '立即更新')
+    await page.wait('就绪后结束进度显示', `!${progress} && !!document.querySelector('.update-later')`)
+    await page.click(select('.update-later'))
+    assert.equal(await page.evaluate(command), 'defer')
+    await page.click(primary)
+    assert.equal(await page.evaluate(command), 'install')
+    await phase({ phase:'installing' }, '安装中')
+    for (const errorStage of ['install', 'download', 'check']) {
+      await phase({ phase:'error', errorStage, error:'模拟失败原因'.repeat(50) }, '重试')
+      await page.click(primary)
+      assert.equal(await page.evaluate(command), errorStage)
+    }
+    await page.click(select('.update-error summary'))
+    await page.screenshot('about-error-' + theme, "!!document.querySelector('.update-error[open]')")
+    await phase({ phase:'available', version:'0.2.0', reason:'manual' }, '前往下载')
+    await page.click(primary)
+    assert.equal(await page.evaluate(command), 'release')
+  }
+  console.log('通过关于页双材质、窄窗、下载进度、重试及安装操作回归')
 }
 
 // 在隔离上下文中验证口令入口、网易云会话、队列错误与主窗权限收回。

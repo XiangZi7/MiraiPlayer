@@ -56,6 +56,17 @@ const track = id => ({
   catalog: { platform: 'netease', id, sourceUrl: 'https://example.test/song/' + id },
 })
 
+// 设备已授权也不代表仅展示的公开曲目拥有可下载音源。
+test('仅展示的补全资料不打开选档且不能直接入队', () => {
+  const queue = createDownloadQueue()
+  const display = track('822')
+  display.catalog.metadataOnly = true
+  queue.choose(display, 'standard')
+  assert.equal(queue.choice.value, undefined)
+  assert.equal(queue.enqueue(display), false)
+  assert.equal(queue.state.tasks.length, 0)
+})
+
 // 选择音质期间切歌不改动原请求，关闭、替换选择或撤销授权均不应启动下载。
 test('选档冻结曲目和偏好，取消与重置不入队也不通知', () => {
   const calls = []

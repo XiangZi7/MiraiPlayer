@@ -81,7 +81,9 @@ export function localAudioKey(source: LocalAudioSource): string {
 // 识别实际可播放的目录曲目或本机媒体，只有编号的曲目保留在歌单中供浏览。
 export function isPlayableTrack(track: SourceTrack | undefined): boolean {
   return (
-    (!!track?.catalog && !track.catalog.metadataUnavailable) ||
+    (!!track?.catalog &&
+      !track.catalog.metadataUnavailable &&
+      !track.catalog.metadataOnly) ||
     track?.localAudio?.available === true
   )
 }

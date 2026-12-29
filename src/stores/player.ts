@@ -3,6 +3,7 @@ import { i18n } from '@/i18n'
 import { defineStore } from 'pinia'
 import { useLocalStorage } from '@vueuse/core'
 import type { SourceTrack } from '@/types/prototype'
+import { getNeteaseTrackMetadata } from '@/api'
 import type { CatalogSearchKind } from '@/api/search-discovery'
 import { publicAvatar } from '@/services/public-avatar'
 import {
@@ -466,7 +467,7 @@ export const usePlayerStore = defineStore('player', () => {
       source.kugouAlbumAudioId = null
   }
 
-  // 同一发行版本复用稳定索引，取得资料后恢复占位曲目的正常展示和播放。
+  // 资料只向更完整的状态升级，展示快照不能覆盖已确认的曲目或改变队列索引。
   function registerCatalogTracks(
     items: CatalogTrack[],
     refreshDetails = false
@@ -477,7 +478,16 @@ export const usePlayerStore = defineStore('player', () => {
       if (existing !== undefined) {
         const track = tracks[existing]!
         if (item.metadataUnavailable) return existing
-        if (track.catalog?.metadataUnavailable) {
+        if (
+          item.metadataOnly &&
+          !track.catalog?.metadataUnavailable &&
+          !track.catalog?.metadataOnly
+        )
+          return existing
+        if (
+          track.catalog?.metadataUnavailable ||
+          (track.catalog?.metadataOnly && !item.metadataOnly)
+        ) {
           Object.assign(track, toSourceTrack(item))
           recordKugouVersion(existing, item.kugouAlbumAudioId)
           return existing
@@ -737,14 +747,16 @@ export const usePlayerStore = defineStore('player', () => {
       commitPlaylists(next, order)
   }
 
-  // 平台只返回占位时，沿用同一首歌此前真实读到的资料，保留本次位置。
+  // 平台只返回占位或展示快照时，按同一发行版本保留已核实的更完整资料。
   function keepSavedTrackDetails(
     item: SavedPlaylist,
     current?: SavedPlaylist
   ): SavedPlaylist {
     if (
       !current ||
-      !item.tracks.some(track => track.metadataUnavailable === true)
+      !item.tracks.some(
+        track => track.metadataUnavailable || track.metadataOnly
+      )
     )
       return item
     const known = new Map(
@@ -754,11 +766,13 @@ export const usePlayerStore = defineStore('player', () => {
     )
     return {
       ...item,
-      tracks: item.tracks.map(track =>
-        track.metadataUnavailable === true
-          ? (known.get(catalogPlaybackKey(track)) ?? track)
-          : track
-      ),
+      tracks: item.tracks.map(track => {
+        if (!track.metadataUnavailable && !track.metadataOnly) return track
+        const previous = known.get(catalogPlaybackKey(track))
+        if (!previous) return track
+        if (track.metadataUnavailable || !previous.metadataOnly) return previous
+        return { ...track, coverUrl: track.coverUrl || previous.coverUrl }
+      }),
     }
   }
 
@@ -910,6 +924,73 @@ export const usePlayerStore = defineStore('player', () => {
     }
   }
 
+  // 打开歌单后在后台合并剩余的占位项，普通同步和播放都不必等待补查。
+  async function recoverPlaylistMetadata(
+    id: string,
+    signal: AbortSignal
+  ): Promise<void> {
+    const saved = savedPlaylists.value.find(list => catalogKey(list) === id)
+    if (saved?.platform !== 'netease' || signal.aborted) return
+    const missing = [
+      ...new Set(
+        saved.tracks
+          .filter(
+            track =>
+              track.platform === 'netease' &&
+              track.metadataUnavailable &&
+              /^[1-9]\d{0,19}$/.test(track.id)
+          )
+          .map(track => track.id)
+      ),
+    ]
+    if (!missing.length) return
+
+    const recovered = new Map<string, CatalogTrack>()
+    for (let offset = 0; offset < missing.length; offset += 100) {
+      const batch = missing.slice(offset, offset + 100)
+      try {
+        const details = await getNeteaseTrackMetadata(batch, signal)
+        if (signal.aborted || !Array.isArray(details)) return
+        for (const track of details) {
+          if (
+            track?.platform !== 'netease' ||
+            !batch.includes(track.id) ||
+            track.metadataUnavailable ||
+            !track.title?.trim() ||
+            !Array.isArray(track.artists)
+          )
+            continue
+          recovered.set(track.id, track)
+        }
+      } catch {
+        // 旧服务端、离线或限流时停止后续批次，其他已核实的结果仍可保存。
+        break
+      }
+    }
+    if (signal.aborted || !recovered.size) return
+    const current = savedPlaylists.value.find(list => catalogKey(list) === id)
+    // 同步、取消收藏、删除或重新导入都可能替换清单，旧请求不能复活已移除的曲目。
+    if (!current || current.tracks !== saved.tracks) return
+    const updated = {
+      ...current,
+      tracks: current.tracks.map(track =>
+        track.metadataUnavailable && track.platform === 'netease'
+          ? (recovered.get(track.id) ?? track)
+          : track
+      ),
+    }
+    try {
+      commitPlaylists(
+        savedPlaylists.value.map(list => (list === current ? updated : list)),
+        [],
+        [updated]
+      )
+    } catch {
+      // 存储空间不足时只更新本次会话的原有索引，不覆盖磁盘中的完整歌单。
+      registerCatalogTracks([...recovered.values()])
+    }
+  }
+
   // 保存或取消一个平台的公开资料关联，已导入歌单仍可在曲库中打开。
   function setLinkedProfile(
     platform: MusicPlatform,
@@ -1052,7 +1133,8 @@ export const usePlayerStore = defineStore('player', () => {
           } else {
             const existing = tracks[index]!
             if (
-              existing.catalog?.metadataUnavailable &&
+              (existing.catalog?.metadataUnavailable ||
+                (existing.catalog?.metadataOnly && !catalog.metadataOnly)) &&
               !catalog.metadataUnavailable
             ) {
               Object.assign(existing, track)
@@ -1081,10 +1163,15 @@ export const usePlayerStore = defineStore('player', () => {
   tracks.forEach((track, index) =>
     restoredIndices.set(playbackPreferenceKey(track), index)
   )
-  // 恢复队列时排除只有编号的歌单项，原有本机文件可用性由清单继续核对。
+  // 队列与播放进度排除只有展示资料的在线项，本机文件仍按原始清单恢复。
+  function unplayableCatalogTrack(track: SourceTrack | undefined): boolean {
+    return !!track?.catalog && !isPlayableTrack(track)
+  }
+
+  // 保留每个可恢复曲目的真实索引和重复位置。
   function restoredQueueIndex(key: string): number | undefined {
     const index = restoredIndices.get(key)
-    return index == null || tracks[index]?.catalog?.metadataUnavailable
+    return index == null || unplayableCatalogTrack(tracks[index])
       ? undefined
       : index
   }
@@ -1131,7 +1218,7 @@ export const usePlayerStore = defineStore('player', () => {
     if (
       !state.settings.rememberPlayback ||
       !current ||
-      current.catalog?.metadataUnavailable
+      unplayableCatalogTrack(current)
     )
       return true
     const key = playbackPreferenceKey(current)
@@ -1172,7 +1259,7 @@ export const usePlayerStore = defineStore('player', () => {
     const selected = state.queuePosition
     queue.forEach((index, position) => {
       const track = library[index]
-      if (!track || track.catalog?.metadataUnavailable) return
+      if (!track || unplayableCatalogTrack(track)) return
       if (position === selected && index === state.idx)
         queuePosition = queueKeys.length
       const key = playbackPreferenceKey(track)
@@ -1180,7 +1267,7 @@ export const usePlayerStore = defineStore('player', () => {
     })
     const key =
       current &&
-      !current.catalog?.metadataUnavailable &&
+      !unplayableCatalogTrack(current) &&
       state.settings.rememberPlayback
         ? playbackPreferenceKey(current)
         : ''
@@ -1494,6 +1581,7 @@ export const usePlayerStore = defineStore('player', () => {
     refreshFavorites: favorites.refreshFavorites,
     neteaseFavoriteIds: favorites.neteaseFavoriteIds,
     refreshImportedPlaylist,
+    recoverPlaylistMetadata,
     toggleFavorite: favorites.toggleFavorite,
     observeFavoritePlaylist: favorites.observeFavoritePlaylist,
     legacyFavoriteIndices: favorites.legacyIndices,

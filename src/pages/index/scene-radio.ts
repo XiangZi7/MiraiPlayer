@@ -125,6 +125,7 @@ export function mixSceneTracks(
       if (
         !track ||
         track.metadataUnavailable ||
+        track.metadataOnly ||
         !track.id ||
         !track.title?.trim() ||
         !Array.isArray(track.artists)

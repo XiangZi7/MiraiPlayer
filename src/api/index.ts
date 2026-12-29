@@ -56,6 +56,8 @@ export interface CatalogTrack {
   playbackQualities?: CatalogPlaybackQualities | null
   /** 已核实歌单中的曲目编号和原位置，该曲目的公开资料暂不可用。 */
   metadataUnavailable?: boolean
+  /** 只有公开展示资料，不据此申请播放或下载。 */
+  metadataOnly?: boolean
   durationMs: number | null
   coverUrl: string | null
   sourceUrl: string
@@ -242,6 +244,18 @@ export function getPlaylistBrowseFilters(
   return httpGet<PlaylistBrowseFilters>(`/${platform}/playlists/filters`, {
     signal,
   })
+}
+
+// 仅补查已导入网易云歌单的缺失编号，一次最多 100 个，响应允许乱序或缺项。
+export function getNeteaseTrackMetadata(
+  trackIds: string[],
+  signal: AbortSignal
+) {
+  return httpPost<CatalogTrack[]>(
+    '/netease/tracks/metadata',
+    { trackIds },
+    { signal }
+  )
 }
 
 // 读取同平台曲目详情，为旧歌单和精简列表补齐作品说明。
