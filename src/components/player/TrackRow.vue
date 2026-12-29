@@ -45,9 +45,9 @@ const { sections } = useTrackContext()
 const playable = computed(() => isPlayableTrack(props.track))
 const unavailableHint = computed(() => {
   if (playable.value) return undefined
-  if (props.track.catalog?.metadataOnly) return '已补全曲目信息，暂不可播放'
   if (props.track.catalog?.metadataUnavailable)
     return '音乐平台暂未返回曲目信息'
+  if (props.track.catalog?.metadataOnly) return '缺少可用于点播的曲目标识'
   return props.track.localAudio ? '本机音频不可用' : '已登记曲目信息，暂无音源'
 })
 const localIndex = computed(() =>

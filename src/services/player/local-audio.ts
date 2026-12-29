@@ -1,6 +1,7 @@
 import { convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core'
 import { toRaw } from 'vue'
 import { defaultCover } from '@/constants/music'
+import { canRequestCatalogPlayback } from '@/services/player/library'
 import { replayGainScale } from '@/services/player/replay-gain'
 import type { AuthorizedPcmFile } from '@/services/player/local-audio-transition'
 import type { LocalAudioSource, SourceTrack } from '@/types/prototype'
@@ -78,12 +79,10 @@ export function localAudioKey(source: LocalAudioSource): string {
   return 'local:' + source.localId
 }
 
-// 识别实际可播放的目录曲目或本机媒体，只有编号的曲目保留在歌单中供浏览。
+// 行内点播、播放全部和队列导航共用相同的取源条件，本机文件仍须可读。
 export function isPlayableTrack(track: SourceTrack | undefined): boolean {
   return (
-    (!!track?.catalog &&
-      !track.catalog.metadataUnavailable &&
-      !track.catalog.metadataOnly) ||
+    (!!track?.catalog && canRequestCatalogPlayback(track.catalog)) ||
     track?.localAudio?.available === true
   )
 }

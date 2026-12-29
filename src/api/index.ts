@@ -56,7 +56,7 @@ export interface CatalogTrack {
   playbackQualities?: CatalogPlaybackQualities | null
   /** 已核实歌单中的曲目编号和原位置，该曲目的公开资料暂不可用。 */
   metadataUnavailable?: boolean
-  /** 只有公开展示资料，不据此申请播放或下载。 */
+  /** 来自备用曲目资料，播放权限需单独查询，不能据此开放下载。 */
   metadataOnly?: boolean
   durationMs: number | null
   coverUrl: string | null

@@ -13,7 +13,7 @@ export interface CatalogSource {
   playbackQualities?: CatalogPlaybackQualities | null
   /** 歌单确认了曲目编号，但暂未取得可用于播放的公开曲目资料。 */
   metadataUnavailable?: boolean
-  /** 曲名和封面已补全，当前仅可浏览。 */
+  /** 曲名和封面来自补全资料，点播权限由平台实时判定。 */
   metadataOnly?: boolean
   /** 酷狗账号收藏使用的专辑曲目编号，null 表示同一 hash 曾对应多个编号。 */
   kugouAlbumAudioId?: string | null

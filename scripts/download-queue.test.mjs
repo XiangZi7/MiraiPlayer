@@ -29,6 +29,7 @@ const [bundle] = await build({
     load(id) {
       if (id === entry) return `
         export { createDownloadQueue } from '@/services/player/download-queue'
+        export { isPlayableTrack } from '@/services/player/local-audio'
         export { fixture, downloadAccess } from '${mocks}'
       `
       if (id === mocks) return `
@@ -48,7 +49,7 @@ const [bundle] = await build({
   build: { lib: { entry, formats: ['es'] }, write: false },
 })
 const code = bundle.output.find(item => item.type === 'chunk' && item.isEntry).code
-const { createDownloadQueue, fixture, downloadAccess } = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'))
+const { createDownloadQueue, isPlayableTrack, fixture, downloadAccess } = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'))
 
 // 创建只含公开标题与来源的测试曲目，下载操作由各用例决定何时结束。
 const track = id => ({
@@ -56,15 +57,24 @@ const track = id => ({
   catalog: { platform: 'netease', id, sourceUrl: 'https://example.test/song/' + id },
 })
 
-// 设备已授权也不代表仅展示的公开曲目拥有可下载音源。
-test('仅展示的补全资料不打开选档且不能直接入队', () => {
+// 点播与下载分开判定，补全资料不会赋予下载权限。
+test('网易云补全曲目允许按原编号点播，但不打开下载选档且不能直接下载', () => {
   const queue = createDownloadQueue()
   const display = track('822')
   display.catalog.metadataOnly = true
+  assert.equal(isPlayableTrack(display), true)
   queue.choose(display, 'standard')
   assert.equal(queue.choice.value, undefined)
   assert.equal(queue.enqueue(display), false)
   assert.equal(queue.state.tasks.length, 0)
+})
+
+test('缺失资料、无效编号和其他平台的展示项仍不能点播', () => {
+  const catalog = { ...track('822').catalog, metadataOnly: true }
+  assert.equal(isPlayableTrack({ catalog: { ...catalog, metadataUnavailable: true } }), false)
+  for (const id of ['', '0', '-1', 'unavailable:1:2', '1'.repeat(21)])
+    assert.equal(isPlayableTrack({ catalog: { ...catalog, id } }), false)
+  assert.equal(isPlayableTrack({ catalog: { ...catalog, platform: 'kugou' } }), false)
 })
 
 // 选择音质期间切歌不改动原请求，关闭、替换选择或撤销授权均不应启动下载。

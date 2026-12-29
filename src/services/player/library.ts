@@ -1,8 +1,17 @@
-import type { SourceTrack } from '@/types/prototype'
+import type { CatalogSource, SourceTrack } from '@/types/prototype'
 import type { SortMode } from '@/stores/player'
 import type { CatalogCollectionKind, CatalogRef } from '@/api'
 import type { RouteLocationRaw } from 'vue-router'
 import { isLinkedMusicPlatform } from '@/constants/music'
+
+// 补全资料只说明曲目信息的来源，网易云有真实编号时仍由点播接口判定播放权限。
+export function canRequestCatalogPlayback(track: CatalogSource): boolean {
+  if (!track.id || track.metadataUnavailable) return false
+  return (
+    !track.metadataOnly ||
+    (track.platform === 'netease' && /^[1-9]\d{0,19}$/.test(track.id))
+  )
+}
 
 // 优先使用平台原始署名；旧曲库的显示文本只按约定分隔符拆分，保留 AC/DC 等艺名。
 export function trackArtistNames(track?: SourceTrack): string[] {

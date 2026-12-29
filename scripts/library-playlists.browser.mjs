@@ -11,7 +11,7 @@ import { renderSVG } from 'uqr'
 // --account-menu-only 检查头像菜单的逐平台退出，MIRAI_CAPTURE_ACCOUNT_MENU=1 保存单一关联和多账号的双材质截图。
 // --kugou-qr-only 合跑酷狗扫码断线恢复、头像与歌单勾选、账号能力和桌面授权，MIRAI_CAPTURE_KUGOU_QR=1 保存模拟扫码截图。
 // --about-update-only 覆盖关于页检查、下载、安装与重试，使用隔离更新状态，不启动真实安装。
-// --playlist-metadata-only 检查网易云歌单后台补全、保存、重复位置和仅展示曲目。
+// --playlist-metadata-only 检查网易云歌单后台补全、保存、重复位置和补全后的授权点播。
 // --playlist-selection-only 在同一个浏览器进程验证酷狗、网易云勾选导入、侧栏右键及曲目多选。
 // --library-multiselect-only 单独检查音乐库多选，MIRAI_CAPTURE_MULTISELECT=1 保存双材质宽窄截图。
 // --lyric-intro-only 验证前奏定位、回拖、切歌、重新打开和首句按时填色。
@@ -114,6 +114,8 @@ async function mockPlatform(method, url, headers, postData, accountAuth) {
   requests.push({ method, platform, api, first, last, mode, pageNum, pageSize, query, category, order, hasAuthorization, historyOptIn, libraryOptIn, payload })
   if (metadataFixture && platform === 'netease') {
     if (api === 'playlists' && first === metadataFixture.list.id) return [200, metadataFixture.list]
+    if (api === 'tracks' && last === 'playback' && hasAuthorization && ['1', '3'].includes(first))
+      return [200, { status: first === '1' ? 'unknown' : 'full', url: origin + '/mirai-test-local-audio/track-' + first + '.wav' }]
     if (api === 'tracks' && first === 'metadata' && method === 'POST') {
       metadataFixture.calls.push(JSON.parse(postData).trackIds)
       return metadataFixture.response
@@ -1783,7 +1785,7 @@ async function checkNeteasePlayback() {
     })()`)
     await page.wait('账号日推已就绪', `${dailyPreview}?.textContent.includes('日推取源失败')`)
     const start = requests.length
-    // 推荐横幅收起和首次点播展开队列都会改变行位置，用键盘依次激活两首歌。
+    // 推荐横幅收起会改变行位置，用键盘依次激活两首歌。
     await page.evaluate(`${dailyPreview}.focus()`)
     await page.key('Enter')
     await page.wait('点播失败不误报公开资源缺失', `document.body.innerText.includes('暂未获取到这首歌的播放地址') &&
@@ -1800,6 +1802,10 @@ async function checkNeteasePlayback() {
         !panel.querySelector('[data-lyricbtn], [data-lyric], button[aria-label^="歌曲输出设备"]') &&
         !panel.innerText.includes('打开原平台') && !document.querySelector('.win-bottom button[aria-label^="歌曲输出设备"]')
     })()`
+    // 点播保留用户的侧栏开关，检查布局前先展开默认收起的面板。
+    const toggle = select('[data-np-toggle]')
+    if (await page.evaluate(`${toggle}.getAttribute('aria-expanded') === 'false'`))
+      await page.click(toggle)
     await page.wait('右栏曲目信息后直接显示队列，底栏不再单列输出设备', compact)
     if (process.env.MIRAI_TEST_OUTPUT_DIR) await page.screenshot('now-playing-' + material, compact)
     await page.click(select('.win-bottom [data-stage-toggle]'))
@@ -2479,13 +2485,14 @@ async function checkPlaylistMetadata() {
       { ...normal, id: '2', title: '主目录已恢复' },
       { ...normal, id: '4', platform: 'kuwo', title: '其他平台' },
       { ...normal, title: '本次没有请求的歌曲' },
-      { ...normal, id: '1', title: '仅作展示', coverUrl: origin + '/src/assets/miraiplayer.png', metadataOnly: true },
+      { ...normal, id: '1', title: '补全曲目', coverUrl: origin + '/src/assets/miraiplayer.png', metadataOnly: true },
     ]])
-    await page.wait('真实标题和可用状态按原曲序更新', `${rows}[0]?.innerText.includes('仅作展示') &&
-      ${rows}[2]?.innerText.includes('主目录已恢复') && !${rows}[2].disabled && ${rows}[0].disabled`)
+    await page.wait('补全后相同编号的两个位置都允许点播', `${rows}[0]?.innerText.includes('补全曲目') &&
+      ${rows}[2]?.innerText.includes('主目录已恢复') && !${rows}[2].disabled &&
+      !${rows}[0].disabled && !${rows}[3].disabled && ${rows}[4].disabled`)
     assert.deepEqual(metadataFixture.calls, [['1', '2', '4']])
     assert.deepEqual(await page.evaluate(`${saved}.map(t => t.title)`),
-      ['仅作展示', '原有曲目', '主目录已恢复', '仅作展示', '曲目信息暂不可用'])
+      ['补全曲目', '原有曲目', '主目录已恢复', '补全曲目', '曲目信息暂不可用'])
     assert.deepEqual(await page.evaluate(`(async () => {
       const store = (await import('/src/stores/player.ts')).usePlayerStore()
       return store.state.customPl.trackIndices
@@ -2494,7 +2501,7 @@ async function checkPlaylistMetadata() {
     await page.reload()
     await page.wait('重启保留已补全的歌单资料', `${saved}[0].metadataOnly && ${saved}[2].title === '主目录已恢复' && !!${trigger}`)
     await page.click(trigger)
-    await page.wait('旧服务端仍能显示已保存的记录', `${rows}[0]?.innerText.includes('仅作展示') && ${rows}[0].disabled`)
+    await page.wait('补查接口不可用时仍可点播已保存的补全曲目', `${rows}[0]?.innerText.includes('补全曲目') && !${rows}[0].disabled`)
     const results = await page.evaluate(`(async () => {
       const store = (await import('/src/stores/player.ts')).usePlayerStore()
       const { canDownloadTrack } = await import('/src/services/player/download-queue.ts')
@@ -2502,7 +2509,24 @@ async function checkPlaylistMetadata() {
       const track = store.tracks[store.state.customPl.trackIndices[0]]
       return [isPlayableTrack(track), canDownloadTrack(track), track.cover, track.artist]
     })()`)
-    assert.deepEqual(results, [false, false, origin + '/src/assets/miraiplayer.png', '测试歌手'])
+    assert.deepEqual(results, [true, false, origin + '/src/assets/miraiplayer.png', '测试歌手'])
+    // 同一首补全曲目未取到音源时保留重试入口。模拟登录后先播放第二首，再切回第一首。
+    const start = requests.length
+    await page.click(rows + '[0]')
+    await page.wait('匿名点播以平台的不可用响应为准', "document.body.innerText.includes('当前曲目没有可用的播放地址')")
+    await page.evaluate(`(async () => {
+      const { acceptPlaybackGrant } = await ${loadPlaybackSession}
+      await acceptPlaybackGrant({ userId: '801', displayName: '点播测试账号', avatarUrl: null }, {
+        token: 'V'.repeat(43), expiresAt: new Date(Date.now() + 60000).toISOString(), isVip: false,
+      })
+    })()`)
+    await page.click(rows + '[1]')
+    await page.wait('第二首已开始播放', "document.querySelector('audio[src$=\"/track-3.wav\"]')?.currentTime > 0")
+    await page.evaluate(rows + '[0].focus()')
+    await page.key('Enter')
+    await page.wait('第一首补全曲目使用自己的授权音源播放', "document.querySelector('audio[src$=\"/track-1.wav\"]')?.currentTime > 0")
+    assert.deepEqual(requests.slice(start).filter(r => r.last === 'playback').map(r => [r.first, r.hasAuthorization]),
+      [['1', false], ['3', true], ['1', true]])
     // 在响应到达之前取消或删除歌单，即使请求返回仍不能恢复已删除记录。
     const pending = Promise.withResolvers()
     metadataFixture.response = pending.promise
@@ -2522,7 +2546,7 @@ async function checkPlaylistMetadata() {
     else assert.equal(snapshot.length, 0)
     metadataFixture = undefined
   }
-  console.log('通过网易云歌单双材质后台补查、乱序去重、仅展示限制和本地恢复')
+  console.log('通过网易云歌单双材质后台补查、乱序去重、本地恢复、不可用提示和授权切歌')
 }
 
 // 从侧栏右键菜单和窄窗详情移除同名歌单，验证键盘取消、保存失败、焦点与重启。

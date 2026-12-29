@@ -1163,7 +1163,7 @@ export const usePlayerStore = defineStore('player', () => {
   tracks.forEach((track, index) =>
     restoredIndices.set(playbackPreferenceKey(track), index)
   )
-  // 队列与播放进度排除只有展示资料的在线项，本机文件仍按原始清单恢复。
+  // 队列与播放进度沿用点播时的编号和资料检查，本机文件仍按原始清单恢复。
   function unplayableCatalogTrack(track: SourceTrack | undefined): boolean {
     return !!track?.catalog && !isPlayableTrack(track)
   }

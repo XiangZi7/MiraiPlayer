@@ -9,6 +9,7 @@ import {
 } from '@/api'
 import { recordingKey } from '@/pages/index/public-playlists'
 import { catalogKey } from '@/services/player/catalog'
+import { canRequestCatalogPlayback } from '@/services/player/library'
 import { metaSeed } from '@/utils/stable-seed'
 
 // 夜驾与助眠没有通用分类，直接检索场景歌单；其他场景优先使用平台公布的分类。
@@ -124,9 +125,7 @@ export function mixSceneTracks(
       const track = list[i]
       if (
         !track ||
-        track.metadataUnavailable ||
-        track.metadataOnly ||
-        !track.id ||
+        !canRequestCatalogPlayback(track) ||
         !track.title?.trim() ||
         !Array.isArray(track.artists)
       )

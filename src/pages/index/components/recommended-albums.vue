@@ -21,6 +21,7 @@ import {
   defaultCover,
   platformNames,
 } from '@/services/player/catalog'
+import { canRequestCatalogPlayback } from '@/services/player/library'
 import { loadDiscoveryPlaylist } from '@/pages/index/public-playlists'
 import { notify } from '@/services/notification'
 
@@ -133,7 +134,7 @@ onActivated(async () => {
   actions.opened = ''
 })
 
-// 快捷播放取完分页后只将实际可播放的曲目入队，失败时保留原队列。
+// 快捷播放与歌单页共用取源条件，失败时保留原队列。
 async function playFull(playlist: PlaylistRef): Promise<void> {
   cancelPlay()
   const request = new AbortController()
@@ -146,9 +147,7 @@ async function playFull(playlist: PlaylistRef): Promise<void> {
       request.signal
     )
     if (request.signal.aborted) return
-    const songs = full.tracks.filter(
-      track => !track.metadataUnavailable && !track.metadataOnly
-    )
+    const songs = full.tracks.filter(canRequestCatalogPlayback)
     if (songs.length) emit('playPublic', songs)
     else notify('歌单里没有可播放的曲目。')
   } catch (error) {
