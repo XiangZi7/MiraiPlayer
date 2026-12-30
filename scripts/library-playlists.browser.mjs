@@ -12,6 +12,7 @@ import { renderSVG } from 'uqr'
 // --kugou-qr-only 合跑酷狗扫码断线恢复、头像与歌单勾选、账号能力和桌面授权，MIRAI_CAPTURE_KUGOU_QR=1 保存模拟扫码截图。
 // --about-update-only 覆盖关于页检查、下载、安装与重试，使用隔离更新状态，不启动真实安装。
 // --playlist-metadata-only 检查网易云歌单后台补全、保存、重复位置和补全后的授权点播。
+// --artist-pages-only 验证网易云歌手短页、空页、错误提示与断点重试。
 // --playlist-selection-only 在同一个浏览器进程验证酷狗、网易云勾选导入、侧栏右键及曲目多选。
 // --library-multiselect-only 单独检查音乐库多选，MIRAI_CAPTURE_MULTISELECT=1 保存双材质宽窄截图。
 // --lyric-intro-only 验证前奏定位、回拖、切歌、重新打开和首句按时填色。
@@ -89,6 +90,7 @@ if ((editorialTest || sodaOnly) && process.env.MIRAI_TEST_SODA_COVER)
   testCovers.set('/mirai-test-soda-cover.png', await readFile(process.env.MIRAI_TEST_SODA_COVER, 'base64'))
 let legacyNeteaseHome = false
 let metadataFixture
+let artistFixture
 
 // 测试接口使用真实分页和标识格式，跨平台的搜索结果可以使用相同 ID。
 function playlist(platform, id, title, pageNum = 1, pageSize = 100) {
@@ -112,6 +114,8 @@ async function mockPlatform(method, url, headers, postData, accountAuth) {
   const libraryOptIn = url.searchParams.get('library') === 'true'
   const payload = first === 'library' && postData ? JSON.parse(postData) : undefined
   requests.push({ method, platform, api, first, last, mode, pageNum, pageSize, query, category, order, hasAuthorization, historyOptIn, libraryOptIn, payload })
+  if (artistFixture && platform === 'netease' && api === 'artists' && first === '852054')
+    return artistFixture(pageNum, pageSize)
   if (metadataFixture && platform === 'netease') {
     if (api === 'playlists' && first === metadataFixture.list.id) return [200, metadataFixture.list]
     if (api === 'tracks' && last === 'playback' && hasAuthorization && ['1', '3'].includes(first))
@@ -1497,6 +1501,7 @@ try {
   else if (process.argv.includes('--profile-import-only')) await checkProfileImport()
   else if (process.argv.includes('--about-update-only')) await checkAboutUpdate()
   else if (process.argv.includes('--playlist-metadata-only')) await checkPlaylistMetadata()
+  else if (process.argv.includes('--artist-pages-only')) await checkArtistPages()
   else if (process.argv.includes('--playlist-removal-only')) await checkPlaylistRemoval()
   else if (process.argv.includes('--library-multiselect-only')) await checkLibraryMultiSelect()
   else if (process.argv.includes('--fullscreen-header-only') || editorialTest || sodaOnly || neteasePlaybackTest) {
@@ -2457,6 +2462,54 @@ async function checkCustomPlaylistControls(theme) {
     getComputedStyle(${option}.closest('.choice-panel')).transitionDuration === '0s'`)
   await view.key('Escape')
   console.log(theme, '通过跨页焦点、侧栏键盘排序、半选、保存失败重试和窄窗回归')
+}
+
+// 以真实目录的可见数量模拟短页，重试和跨空页后仍须顺序读取、不重复追加。
+async function checkArtistPages() {
+  const panel = select('[data-panel="artist"]')
+  const retry = control('重新获取', panel)
+  const meta = select('[data-ard-meta]')
+  const play = select('[data-ard-play]')
+  for (const theme of ['frosted', 'liquid']) {
+    const sparse = theme === 'liquid'
+    const sizes = sparse ? [2, 0, 0, 3] : [69, 100, 50, 46, 90, 84, 68, 100, 100, 46]
+    const total = sparse ? 305 : 953
+    const calls = []
+    const failures = [0, 0, 502]
+    // 毛玻璃用例模拟第二页三次不同失败，液态玻璃用例模拟跨空页的重复页。
+    artistFixture = (pageNum, pageSize) => {
+      calls.push(pageNum)
+      if (!sparse && pageNum === 2 && failures.length) return [failures.shift(), {}]
+      const repeated = sparse && pageNum === 4 && calls.length === 4
+      const from = repeated ? 1 : pageNum
+      const tracks = Array.from({ length: sizes[from - 1] }, (_, index) => ({
+        platform: 'netease', id: String((from - 1) * pageSize + index + 1),
+        title: '作品 ' + from + '-' + index, artists: ['R・O・N'], durationMs: 60000,
+        album: null, coverUrl: null, sourceUrl: '',
+      }))
+      return [200, { platform: 'netease', id: '852054', name: 'R・O・N', kind: 'artist',
+        total, pageNum, pageSize, tracks, hasMore: pageNum < sizes.length }]
+    }
+    const page = await open(1210, 720, theme, {})
+    await page.wait('主窗口已挂载', '!!' + select('.sidebar [data-nav="home"]'))
+    if (sparse) await page.reduceMotion()
+    await page.navigate('/artist?platform=netease&id=852054')
+    // 仅篡改隔离测试页的在线标志，真实 Axios 请求仍由同一假接口响应。
+    const errors = sparse ? ['音乐平台未返回下一页作品'] :
+      ['未收到音乐服务的响应', '当前设备已离线', '音乐服务暂时不可用（502）']
+    for (const message of errors) {
+      await page.wait(message, `${panel}?.innerText.includes(${JSON.stringify(message)}) && ${play}.disabled && !!(${retry})`)
+      if (!sparse) await page.evaluate(`Object.defineProperty(navigator, 'onLine', {
+        configurable: true, value: ${message !== errors[0]} }) && true`)
+      await page.click(retry)
+    }
+    const count = sizes.reduce((sum, n) => sum + n, 0)
+    await page.wait('收录数与可读作品数量分开显示', `${meta}?.textContent.includes('平台收录 ${total} 首 · 可读取 ${count} 首') &&
+      !${play}.disabled && ${panel}.innerText.includes('作品 1-0')`)
+    assert.deepEqual(calls, sparse ? [1, 2, 3, 4, 4] : [1, 2, 2, 2, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+    artistFixture = undefined
+  }
+  console.log('通过网易云歌手短页、过滤空页、重复页、断线和网关失败重试回归')
 }
 
 // 在真实页面重现旧歌单的空白资料，核验乱序回填、重复曲目和取消后的本地快照。

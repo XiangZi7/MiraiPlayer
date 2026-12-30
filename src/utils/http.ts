@@ -49,15 +49,27 @@ async function loadClient(baseURL: string): Promise<AxiosInstance> {
       throw cause
     if (cause.code === 'ECONNABORTED' || cause.code === 'ETIMEDOUT')
       throw new HttpError('音乐服务响应超时，请重试。', 408)
-    // 状态 0 表示未收到 HTTP 响应，便于扫码轮询区分断线与平台明确拒绝。
-    if (!cause.response)
-      throw new HttpError('无法连接音乐服务，请检查网络连接后重试。', 0)
+    // 网关错误页缺少跨域响应头时浏览器也会隐藏响应，只有明确离线才提示检查网络。
+    if (!cause.response) {
+      const offline =
+        typeof navigator !== 'undefined' && navigator.onLine === false
+      throw new HttpError(
+        offline
+          ? '当前设备已离线，请连接网络后重试。'
+          : '未收到音乐服务的响应，请稍后重试。',
+        0
+      )
+    }
     const detail = cause.response.data?.detail
     const code = typeof detail === 'object' ? detail?.code : undefined
+    const status = cause.response.status
+    const fallback =
+      status >= 500
+        ? `音乐服务暂时不可用（${status}），请稍后重试。`
+        : `音乐服务请求失败（${status}）。`
     const error = new HttpError(
-      (code && errorMessages[code]) ||
-        `音乐服务请求失败（${cause.response.status}）。`,
-      cause.response.status
+      (code && errorMessages[code]) || fallback,
+      status
     )
     if (code) error.name = code
     else if (cause.response.status === 404 && detail === 'Not Found')

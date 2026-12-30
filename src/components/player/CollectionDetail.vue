@@ -178,8 +178,8 @@ watch(
     let id = selection.id
     let pageNum = 1
     let pageSize = 100
-    let lastPageKey = ''
-    // 保存下一个未完成的页码，只有整页校验通过才追加。
+    const seenPages = new Set<string>()
+    // 按目录的原始页码翻页，重试从未完成的那一页继续，不重复追加已有作品。
     async function loadPages(): Promise<void> {
       if (remote.loading || signal.aborted) return
       remote.loading = true
@@ -220,9 +220,16 @@ watch(
           const pageKey = JSON.stringify(
             page.tracks.map(song => [song.id, song.kugouAlbumAudioId])
           )
+          // 网易云可能过滤整页作品。只有收录总数能确认下一页时，才继续跳过空页。
+          const canSkipEmptyPage =
+            source === 'netease' &&
+            kind === 'artist' &&
+            page.total !== null &&
+            Number.isSafeInteger(page.total) &&
+            pageNum * page.pageSize < page.total
           if (
-            (page.hasMore && !page.tracks.length) ||
-            (pageNum > 1 && pageKey === lastPageKey)
+            (!page.tracks.length && page.hasMore && !canSkipEmptyPage) ||
+            seenPages.has(pageKey)
           ) {
             throw new Error('音乐平台未返回下一页作品，请重试。')
           }
@@ -234,7 +241,7 @@ watch(
             freshUntil = Date.now() + catalogPageFreshnessMs
             return
           }
-          lastPageKey = pageKey
+          if (page.tracks.length) seenPages.add(pageKey)
           pageSize = page.pageSize
           pageNum++
         }

@@ -88,9 +88,9 @@ pnpm tauri dev
 
 ## 💬 交流与支持
 
-| QQ 交流 2 群 · 657282337 | QQ 交流群 · 442179941 |
-| :---: | :---: |
-| <img src="https://github.com/user-attachments/assets/d74218a8-8731-4f2a-9925-feb96ca46929" alt="QQ 交流 2 群二维码" width="280" /> | <img src="https://github.com/user-attachments/assets/83786a34-cf75-4268-9f28-7ceb180cc329" alt="QQ 交流群二维码" width="280" /> |
+| QQ 交流群 · 442179941 |
+| :---: |
+| <img src="https://github.com/user-attachments/assets/83786a34-cf75-4268-9f28-7ceb180cc329" alt="QQ 交流群二维码" width="280" /> |
 
 ## 🤝 友情链接
 

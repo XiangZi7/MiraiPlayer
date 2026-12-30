@@ -88,9 +88,9 @@ This project is for learning and research only. Use it at your own risk. Third p
 
 ## 💬 Community and support
 
-| QQ group 2 · 657282337 | QQ group · 442179941 |
-| :---: | :---: |
-| <img src="https://github.com/user-attachments/assets/d74218a8-8731-4f2a-9925-feb96ca46929" alt="QR code for QQ group 2" width="280" /> | <img src="https://github.com/user-attachments/assets/83786a34-cf75-4268-9f28-7ceb180cc329" alt="QR code for QQ group" width="280" /> |
+| QQ group · 442179941 |
+| :---: |
+| <img src="https://github.com/user-attachments/assets/83786a34-cf75-4268-9f28-7ceb180cc329" alt="QR code for QQ group" width="280" /> |
 
 ## 🤝 Related projects
 
