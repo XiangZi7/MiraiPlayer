@@ -110,6 +110,40 @@ function useMemoryStorage(t) {
   return memory
 }
 
+test('独立设置窗恢复外观但不读取歌单或覆盖主窗的播放队列', async t => {
+  const memory = useMemoryStorage(t)
+  const { usePlayerStore } = await loadPlayerStore()
+  const prefs = 'miraiMusic.preferences.v1'
+  const main = usePlayerStore(createPinia())
+  const pages = new Map()
+  addPlaylistPages(pages, 4)
+  const list = main.saveImportedPlaylist(pages.get(1))
+  main.state.settings.language = 'en'
+  main.state.settings.motion = false
+  main.state.settings.rememberPlayback = true
+  main.state.queue = [...list.trackIndices]
+  main.state.idx = list.trackIndices[0]
+  assert.ok(main.savePreferences())
+  const original = memory.get(prefs)
+  const window = new EventTarget()
+  window.__TAURI_INTERNALS__ = { metadata: { currentWindow: { label: 'settings' } } }
+  for (const [key, value] of Object.entries({ window, isTauri: true })) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key)
+    t.after(() => { if (previous) Object.defineProperty(globalThis, key, previous); else delete globalThis[key] })
+    Object.defineProperty(globalThis, key, { value, configurable: true })
+  }
+  const reads = t.mock.method(localStorage, 'getItem')
+  const settings = usePlayerStore(createPinia())
+  assert.equal(settings.state.settings.language, 'en')
+  assert.equal(settings.state.settings.motion, false)
+  assert.equal(settings.tracks.length, 0)
+  assert.equal(settings.state.queue, null)
+  assert.equal(settings.state.imported.length, 0)
+  assert.deepEqual(reads.mock.calls.map(call => call.arguments[0]).filter(key => /Playlists\.v1$/.test(key)), [])
+  assert.equal(settings.savePreferences(), false)
+  assert.equal(memory.get(prefs), original)
+})
+
 test('移除导入歌单只改本机副本，保留当前播放、重复队列和未选择的旧版条目', async t => {
   const memory = useMemoryStorage(t)
   const { usePlayerStore } = await loadPlayerStore()

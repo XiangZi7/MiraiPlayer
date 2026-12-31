@@ -14,6 +14,7 @@ import {
 } from '@vueuse/core'
 import { useRouter } from 'vue-router'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import CoverThumbnail from '@/components/player/CoverThumbnail.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import { usePlayer } from '@/composables/usePlayer'
 import { collectionRoute, libraryCollections } from '@/services/player/library'
@@ -198,11 +199,11 @@ async function browse(event: KeyboardEvent): Promise<void> {
         @blur="state.focused === position && (state.focused = -1)"
         @click="openCollection(track, index, name)"
       >
-        <img
+        <CoverThumbnail
           :src="track.cover"
+          :size="240"
           alt=""
           loading="lazy"
-          decoding="async"
         />
         <b :title="name">{{ name }}</b>
         <span class="block truncate">{{

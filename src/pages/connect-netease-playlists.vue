@@ -18,6 +18,7 @@ import {
   type AccountPlaylistDetail,
 } from '@/api/account-library'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import CoverThumbnail from '@/components/player/CoverThumbnail.vue'
 import BaseDialog from '@/components/ui/BaseDialog.vue'
 import { usePlayer } from '@/composables/usePlayer'
 import { notify } from '@/services/notification'
@@ -536,12 +537,12 @@ async function confirmWrite(): Promise<void> {
               :key="playlist.id"
               class="account-row flex items-center gap-3 rounded-xl p-2.5"
             >
-              <img
+              <CoverThumbnail
                 v-if="playlist.coverUrl"
+                :size="36"
                 :src="playlist.coverUrl"
                 alt=""
                 loading="lazy"
-                decoding="async"
                 class="size-9 shrink-0 rounded-lg object-cover"
               />
               <div class="min-w-0 flex-1">

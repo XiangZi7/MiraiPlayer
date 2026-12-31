@@ -8,6 +8,7 @@ import {
   watch,
 } from 'vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import CoverThumbnail from '@/components/player/CoverThumbnail.vue'
 import BaseDialog from '@/components/ui/BaseDialog.vue'
 import PaginationBar from '@/components/ui/PaginationBar.vue'
 import { usePlayerStore } from '@/stores/player'
@@ -222,12 +223,12 @@ async function importPlaylist(item: KugouAccountPlaylist): Promise<void> {
           :key="item.reference"
           class="flex min-h-14 items-center gap-3 rounded-[13px] border border-white/10 bg-white/5 px-3 py-2"
         >
-          <img
+          <CoverThumbnail
+            :size="36"
             :src="item.coverUrl || defaultCover"
             class="size-9 shrink-0 rounded-lg object-cover"
             alt=""
             loading="lazy"
-            decoding="async"
           />
           <div class="min-w-0 flex-1">
             <strong

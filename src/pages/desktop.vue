@@ -23,6 +23,7 @@ import BaseContextMenu, {
 import NotificationHost from '@/components/ui/NotificationHost.vue'
 import CoverThumbnail from '@/components/player/CoverThumbnail.vue'
 import { notify } from '@/services/notification'
+import { syncWindowAppearance } from '@/services/player/window-appearance'
 import { formatTime } from '@/utils/format'
 import {
   animateSourceDesktop,
@@ -309,10 +310,12 @@ watch(
     }
   }
 )
+// 桌面卡片直接从主窗快照接收偏好与播放进度。
 onMounted(async () => {
   document.documentElement.dataset.desktopSurface = 'true'
   if (!isTauri()) return
   const stop = await listen<SourceSnapshot>('player-snapshot', event => {
+    syncWindowAppearance(event.payload)
     state.snapshot = event.payload
   })
   if (disposed) {

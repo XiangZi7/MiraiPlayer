@@ -3,6 +3,7 @@ import { useEventListener } from '@vueuse/core'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { notify } from '@/services/notification'
+import { syncWindowAppearance } from '@/services/player/window-appearance'
 import type { SourceSnapshot } from '@/types/prototype'
 import type { SettingsSnapshot } from '@/types/settings'
 import {
@@ -181,13 +182,14 @@ export function useTrayMenu() {
     try {
       await Promise.all([
         subscribe<SourceSnapshot>('player-snapshot', snapshot => {
-          // 托盘重新展开时原生层会向主窗索取最新快照，隐藏期间跳过界面更新。
-          if (!state.opened) return
+          // 首次显示前接收初始状态；收起后停止刷新，重新展开时由原生层索取最新快照。
+          if (!state.opened && state.cycle > 0) return
           state.snapshot = snapshot
           if (!sendingVolume && state.requestedVolume === snapshot.volume)
             state.requestedVolume = null
         }),
         subscribe<SettingsSnapshot>('settings-snapshot', snapshot => {
+          syncWindowAppearance(snapshot.settings)
           state.glassStyle = snapshot.settings.glassStyle
           state.motion = snapshot.settings.motion
           state.miniEnabled = snapshot.settings.trayMini

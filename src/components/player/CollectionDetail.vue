@@ -13,6 +13,7 @@ import LibraryTabs from '@/components/player/LibraryTabs.vue'
 import PlayerTabs from '@/components/player/PlayerTabs.vue'
 import TrackList from '@/components/player/TrackList.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import CoverThumbnail from '@/components/player/CoverThumbnail.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import { usePlayer } from '@/composables/usePlayer'
 import { catalogPageFreshnessMs } from '@/constants/music'
@@ -351,12 +352,6 @@ function playSource(index: number, order: number[]): void {
     registered[index]!
   )
 }
-
-// 平台封面失效时保留原图尺寸并使用曲库默认图。
-function fallbackCover(event: Event): void {
-  const image = event.currentTarget as HTMLImageElement
-  if (image.getAttribute('src') !== defaultCover) image.src = defaultCover
-}
 </script>
 
 <template>
@@ -375,8 +370,9 @@ function fallbackCover(event: Event): void {
             class="pl-head-dots pop-halftone"
             aria-hidden="true"
           />
-          <img
+          <CoverThumbnail
             :[hooks.cover]="''"
+            :size="132"
             :src="
               remote.metadata?.coverUrl || firstLocal?.cover || defaultCover
             "
@@ -384,8 +380,6 @@ function fallbackCover(event: Event): void {
             alt=""
             width="132"
             height="132"
-            decoding="async"
-            @error="fallbackCover"
           />
           <div class="pl-info min-w-0">
             <div class="pl-kicker text-[11px] font-semibold tracking-[.05em]">

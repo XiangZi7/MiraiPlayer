@@ -53,9 +53,10 @@ function parseLocalPlaylists(text: string | null): SavedLocalPlaylist[] {
   return result
 }
 
-// 同源窗口共享一把写锁，每次按存储中的最新歌单执行编辑，失败时保留上次的界面。
+// 只有管理曲库的窗口读取和订阅自建歌单；编辑时在同源写锁内核对最新内容。
 export function useLocalPlaylistStorage(
-  restore: (saved: SavedLocalPlaylist[]) => void
+  restore: (saved: SavedLocalPlaylist[]) => void,
+  enabled = true
 ) {
   let snapshot: string | null | undefined
 
@@ -73,16 +74,17 @@ export function useLocalPlaylistStorage(
     }
   }
 
-  refresh()
-  // 仅同步自建歌单，独立设置窗关闭或 store 销毁时由 VueUse 解除监听。
-  if (typeof window !== 'undefined') {
+  if (enabled) refresh()
+  // 仅同步自建歌单，store 销毁时由 VueUse 解除监听。
+  if (enabled && typeof window !== 'undefined') {
     useEventListener(window, 'storage', event => {
       if (event.key === localPlaylistsKey || event.key === null) refresh()
     })
   }
 
-  // 旧版 WebView 没有 Web Locks 时也在落盘前核对快照，冲突或配额不足时放弃本次提交。
+  // 只允许管理曲库的窗口落盘；旧版 WebView 没有 Web Locks 时也会先核对快照。
   function write(playlists: SavedLocalPlaylist[]): boolean {
+    if (!enabled) return false
     try {
       const next = JSON.stringify(playlists)
       if (localStorage.getItem(localPlaylistsKey) !== snapshot) {
@@ -99,6 +101,7 @@ export function useLocalPlaylistStorage(
 
   // 持锁期间只做同步读改写，不在等待锁之前根据旧列表计算要写入的快照。
   async function edit<T>(change: () => T, failure: T): Promise<T> {
+    if (!enabled) return failure
     // 读取失败时保留内存状态，下一次操作重新尝试读取。
     const apply = () => (refresh() ? change() : failure)
     if (!globalThis.navigator?.locks) return apply()

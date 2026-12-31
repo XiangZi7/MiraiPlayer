@@ -87,14 +87,17 @@ fn desktop_menu_kind(id: &str) -> Option<super::windows::DesktopWindowKind> {
     }
 }
 
+/// 从托盘或第二次启动恢复主播放器，显示后同步恢复前台的内存目标。
 pub(crate) fn focus_main(app: &AppHandle) -> Result<(), String> {
     let window = app.get_webview_window("main").ok_or("主播放器窗口不可用")?;
     window.unminimize().map_err(|error| error.to_string())?;
     window.show().map_err(|error| error.to_string())?;
+    #[cfg(target_os = "windows")]
+    super::windows::set_main_memory_target(app, false);
     window.set_focus().map_err(|error| error.to_string())
 }
 
-/// Windows 启动时预热自定义菜单，其他平台沿用原生菜单。
+/// 启动时只注册图标和回退菜单，Windows 首次右键时再创建自定义菜单。
 #[cfg(desktop)]
 pub(crate) fn create(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     // 通知区使用头像近景，缩到小尺寸时仍能辨认眼镜和脸部。
@@ -192,7 +195,5 @@ pub(crate) fn create(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>>
             }
         })
         .build(app)?;
-    #[cfg(target_os = "windows")]
-    super::tray_menu::prepare_window(app.handle());
     Ok(())
 }

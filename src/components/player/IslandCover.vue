@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { defaultCover } from '@/constants/music'
+import CoverThumbnail from '@/components/player/CoverThumbnail.vue'
 
 defineProps<{ src?: string; motion: boolean; large?: boolean }>()
 
@@ -17,13 +18,13 @@ function revealCover(event: Event): void {
     :class="large ? 'size-12 rounded-[12px]' : 'size-[26px] rounded-full'"
     :style="{ backgroundImage: 'url(' + defaultCover + ')' }"
   >
-    <img
+    <CoverThumbnail
       v-if="src && src !== defaultCover"
       :key="src"
       :src="src"
+      :size="large ? 48 : 26"
       alt=""
       draggable="false"
-      decoding="async"
       loading="lazy"
       referrerpolicy="no-referrer"
       class="block size-full object-cover opacity-0 data-[loaded]:opacity-100"

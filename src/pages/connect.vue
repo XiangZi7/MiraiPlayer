@@ -13,6 +13,7 @@ import type { MusicPlatform } from '@/api'
 import type { QrLoginScopes } from '@/api/auth'
 import { useRoute, useRouter } from 'vue-router'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import CoverThumbnail from '@/components/player/CoverThumbnail.vue'
 import BaseCheckbox from '@/components/ui/BaseCheckbox.vue'
 import BaseDialog from '@/components/ui/BaseDialog.vue'
 import { uiIcons } from '@/components/ui/icon-data'
@@ -746,8 +747,8 @@ onDeactivated(() => {
             class="playlist-pick mb-[7px] flex min-h-[62px] cursor-pointer items-center gap-[12px] rounded-[13px] border border-white/8 bg-white/3 px-[12px] py-[9px] last:mb-0 hover:bg-white/6"
             :class="{ 'playlist-picked': selected.includes(item.id) }"
           >
-            <img
-              decoding="async"
+            <CoverThumbnail
+              :size="38"
               :src="item.coverUrl || defaultCover"
               referrerpolicy="no-referrer"
               alt=""

@@ -50,6 +50,8 @@ export interface SourceSnapshot {
   audioLoading?: boolean
   playable?: boolean
   glassStyle?: string
+  /** 桌面窗口随主窗快照同步语言，无需装载本机曲库。 */
+  language?: string
   lyricIslandSnap?: boolean
   time: number
   volume: number

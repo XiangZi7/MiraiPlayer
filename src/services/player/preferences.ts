@@ -343,9 +343,10 @@ function keys(value: unknown, ordered = false): string[] {
   return (ordered ? valid : [...new Set(valid)]).slice(0, maxSavedTracks)
 }
 
-// 使用显式默认值白名单恢复偏好；类型不匹配、损坏或过大缓存不会阻止启动。
+// 使用默认值白名单恢复偏好。独立设置窗只取设置和面板状态，不转换整份曲库快照。
 export function readPlayerPreferences<T extends Record<string, SettingValue>>(
-  defaults: T
+  defaults: T,
+  settingsOnly = false
 ): PlayerPreferences<T> {
   const result: PlayerPreferences<T> = {
     settings: { ...defaults },
@@ -407,6 +408,7 @@ export function readPlayerPreferences<T extends Record<string, SettingValue>>(
       result.volume = Math.max(0, Math.min(100, saved.volume))
     result.muted = saved.muted === true
     if (typeof saved.panelOpen === 'boolean') result.panelOpen = saved.panelOpen
+    if (settingsOnly) return result
     const current = object(saved.current)
     if (
       typeof current.key === 'string' &&

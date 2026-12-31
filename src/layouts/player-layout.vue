@@ -490,6 +490,19 @@ async function prepareStage(signal: AbortSignal): Promise<void> {
   await nextTick()
 }
 
+// 给原有 360ms 退场和快速折返留出时间，随后卸载封面、歌词和监听器；播放状态留在外层。
+watch(
+  [fullscreenView, () => state.stage, () => state.stageLoading],
+  ([view, open, loading], _, onCleanup) => {
+    if (!view || open || loading) return
+    const timer = window.setTimeout(() => {
+      if (!state.stage && !state.stageLoading) fullscreenView.value = undefined
+    }, 600)
+    onCleanup(() => window.clearTimeout(timer))
+  },
+  { flush: 'post' }
+)
+
 const removal = reactive({
   // 侧栏和详情共用一个原生确认弹窗，关闭动画期间仍保留歌单名称。
   open: false,
@@ -1140,6 +1153,10 @@ watch(
   },
   { flush: 'post' }
 )
+// 这些页面持有未提交的勾选、导入重试队列或手填曲目信息，不能被普通浏览挤出缓存。
+const draftPage = computed(() =>
+  ['library', 'connect', 'upload'].includes(String(route.meta.playerPage))
+)
 const compactLibrary = computed(() =>
   [
     'library',
@@ -1183,7 +1200,13 @@ const compactLibrary = computed(() =>
         :class="{ 'show-page': page !== 'home' }"
       >
         <RouterView v-slot="{ Component }">
-          <KeepAlive exclude="MvView"><component :is="Component" /></KeepAlive>
+          <!-- 两组按需挂载，各自最多三个页面。MV 离开即释放，首页和每日推荐仍共享实例。 -->
+          <KeepAlive :max="3">
+            <component :is="draftPage ? Component : null" />
+          </KeepAlive>
+          <KeepAlive exclude="MvView" :max="3">
+            <component :is="draftPage ? null : Component" />
+          </KeepAlive>
         </RouterView>
       </main>
       <BaseButton

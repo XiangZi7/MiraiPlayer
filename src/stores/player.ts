@@ -2,6 +2,9 @@ import { reactive, shallowRef, toRaw, watch } from 'vue'
 import { i18n } from '@/i18n'
 import { defineStore } from 'pinia'
 import { useLocalStorage } from '@vueuse/core'
+import { isTauri } from '@tauri-apps/api/core'
+import { getCurrentWindow } from '@tauri-apps/api/window'
+import { syncWindowAppearance } from '@/services/player/window-appearance'
 import type { SourceTrack } from '@/types/prototype'
 import { getNeteaseTrackMetadata } from '@/api'
 import type { CatalogSearchKind } from '@/api/search-discovery'
@@ -270,10 +273,14 @@ export function createDefaultSettings() {
   }
 }
 
-// 从真实曲库和保存的状态初始化播放器，首次启动时没有选中的曲目。
+// 主窗口和浏览器预览恢复曲库，独立设置窗只初始化草稿，当前曲目由主窗快照提供。
 export const usePlayerStore = defineStore('player', () => {
+  const settingsOnly = isTauri() && getCurrentWindow().label === 'settings'
   const tracks = reactive<SourceTrack[]>([])
-  const preferences = readPlayerPreferences(createDefaultSettings())
+  const preferences = readPlayerPreferences(
+    createDefaultSettings(),
+    settingsOnly
+  )
   const controls = readPlayerControls()
   preferences.settings.quality = normalizePlaybackQuality(
     'netease',
@@ -308,7 +315,7 @@ export const usePlayerStore = defineStore('player', () => {
     { known?: string | null; unresolved: Set<number> }
   >()
   const profilePages = new Map<string, Map<string, number>>()
-  const savedPlaylists = shallowRef(readImportedPlaylists())
+  const savedPlaylists = shallowRef(settingsOnly ? [] : readImportedPlaylists())
   const linkedProfiles = shallowRef(readLinkedProfiles())
   const favorites = useTrackFavorites(
     tracks,
@@ -416,6 +423,13 @@ export const usePlayerStore = defineStore('player', () => {
     /** 最近一次新建成功的歌单编号。 */ _plSeq: 0,
     _lyrHoldUntil: 0,
   })
+
+  // 语言和气泡动画随当前窗口草稿同步，根组件不再为所有辅助窗口创建播放器。
+  watch(
+    [() => state.settings.language, () => state.settings.motion],
+    () => syncWindowAppearance(state.settings),
+    { immediate: true, flush: 'sync' }
+  )
 
   // 离散操作即时保存，避免快速切换后从托盘退出时丢失最后一次选择。
   let controlsSaveFailed = false
@@ -1070,7 +1084,7 @@ export const usePlayerStore = defineStore('player', () => {
     recordKugouVersion(index, track.catalog.kugouAlbumAudioId)
     restoredIndices.set(preferenceTrackKey(track), index)
   }
-  for (const copy of readSavedPlaylistCopies()) {
+  for (const copy of settingsOnly ? [] : readSavedPlaylistCopies()) {
     // 本机快照填补未登记曲目，已从平台获取的元数据优先。
     const trackIndices = copy.tracks.map(
       track =>
@@ -1155,7 +1169,10 @@ export const usePlayerStore = defineStore('player', () => {
     }
     applyLocalPlaylists(next)
   }
-  const playlistStorage = useLocalPlaylistStorage(restoreLocalPlaylists)
+  const playlistStorage = useLocalPlaylistStorage(
+    restoreLocalPlaylists,
+    !settingsOnly
+  )
   const sidebar = useSidebarPlaylists(() => [
     ...state.myLists,
     ...state.imported,
@@ -1232,8 +1249,9 @@ export const usePlayerStore = defineStore('player', () => {
     return savePreferences()
   }
 
-  // 只在主窗口或用户明确应用时保存，连续失败仅提示一次，不覆盖上次成功的快照。
+  // 桌面设置窗由主窗接收草稿后保存，禁止用缺少队列和曲库的局部状态覆盖完整快照。
   function savePreferences(): boolean {
+    if (settingsOnly) return false
     // 快照只在本次同步写入中读取原始对象，避免为每首歌的目录字段逐层创建响应式代理。
     const library = toRaw(tracks)
     const current = library[state.idx]

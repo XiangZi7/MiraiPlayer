@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
@@ -64,6 +64,15 @@ function send(method, params = {}, target = session) {
 async function respond({ requestId, request }) {
   const url = new URL(request.url)
   const path = url.pathname
+  if (url.hostname === 'p1.music.126.net' && path.startsWith('/test-album/')) {
+    // 同一路由覆盖正常缩略图、仅原图可用、原图也失效三种情况，所有图片都从本机读取。
+    const available = path.endsWith('/0.jpg') || (path.endsWith('/1.jpg') && !url.search)
+    return send('Fetch.fulfillRequest', {
+      requestId, responseCode: available ? 200 : 404,
+      responseHeaders: [{ name: 'Content-Type', value: 'image/webp' }],
+      body: available ? (await readFile('public/images/pop-radio.webp')).toString('base64') : '',
+    })
+  }
   let body
   let code = request.method === 'OPTIONS' ? 204 : 404
   if (code !== 204) {
@@ -803,6 +812,61 @@ async function assertLongQueue() {
   console.log(`733 首队列翻页后，底栏挂载 ${mainRows} 行，全屏挂载 ${stageRows} 行。`)
 }
 
+// 普通页面按最近访问回收，音乐库多选和本地资料草稿跨多次切换也必须保留。
+async function checkPageCache() {
+  await send('Emulation.setDeviceMetricsOverride', { width: 1080, height: 740, deviceScaleFactor: 1, mobile: false })
+  // 通过路由切换检查真实组件的挂载与恢复。
+  async function navigate(page) {
+    await evaluate(`location.hash = '#/${page}'`)
+    await wait('打开' + page, `!!${select('[data-panel="' + page + '"].active')}`)
+  }
+  await navigate('library')
+  const row = select('[data-panel="library"] .row-select input')
+  await pointer(select('[data-library-multiselect]'))
+  await pointer(row)
+  await wait('音乐库勾选一首歌', `${row}?.checked`)
+  await navigate('upload')
+  await evaluate(`${select('[data-local-manual-toggle]')}.click()`)
+  const title = select('[data-up-title]')
+  await evaluate(`${title}.value = '未提交的曲目'`)
+  const albums = select('[data-panel="albums"]')
+  await navigate('albums')
+  await evaluate(`${albums}.dataset.cacheProbe = 'first'`)
+  await navigate('artists')
+  await navigate('albums')
+  assert.equal(await evaluate(`${albums}.dataset.cacheProbe`), 'first', '相邻页面往返复用已有组件')
+  for (const page of ['liked', 'recent', 'smart', 'albums']) await navigate(page)
+  assert.equal(await evaluate(`${albums}.hasAttribute('data-cache-probe')`), false, '较早页面不再常驻')
+  await navigate('upload')
+  assert.equal(await evaluate(`${title}.value`), '未提交的曲目')
+  await navigate('library')
+  await wait('切换多页后多选仍保留', `${row}?.checked`)
+  console.log('页面缓存回归通过，最近页面复用、旧页面释放，多选和手填草稿保留。')
+}
+
+// 用真实图片元素确认高分屏选图及失败回退，不访问平台 CDN。
+async function checkAlbumCovers() {
+  const base = 'https://p1.music.126.net/test-album/'
+  const entries = tracks.slice(0, 3).map((track, i) => ({
+    ...track, album: '专辑 ' + i, albumRef: { id: String(950 + i), name: '专辑 ' + i }, coverUrl: base + i + '.jpg',
+  }))
+  await send('Fetch.enable', { patterns: [{ urlPattern: '*/api/v1/*' }, { urlPattern: base + '*' }] })
+  await send('Emulation.setDeviceMetricsOverride', { width: 1080, height: 740, deviceScaleFactor: 2, mobile: false })
+  await send('Page.navigate', { url: 'about:blank' })
+  const seed = await send('Page.addScriptToEvaluateOnNewDocument', {
+    source: `localStorage.removeItem('miraiMusic.preferences.v1')
+      localStorage.setItem('miraiMusic.publicPlaylists.v1', ${JSON.stringify(JSON.stringify([{ ...playlist, total: entries.length, tracks: entries }]))})`,
+  })
+  await send('Page.navigate', { url: origin + '/#/albums' })
+  const images = `[...document.querySelectorAll('[data-panel="albums"] .feat img')]`
+  await wait('三张专辑封面均成功解码', `${images}.length === 3 && ${images}.every(image => image.complete && image.naturalWidth)`)
+  await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: seed.identifier })
+  const urls = await evaluate(`${images}.map(image => image.currentSrc)`)
+  assert.ok(urls.includes(base + '0.jpg?param=640y640'))
+  assert.ok(urls.includes(base + '1.jpg'))
+  assert.equal(urls.filter(url => !url.startsWith(base)).length, 1, '原图也失效时显示本机默认封面')
+}
+
 // 操作同一窗口的两份自建歌单，检查新建、改名、前进后退与删除后的历史地址。
 async function checkLocalPlaylistRoutes() {
   await send('Page.navigate', { url: origin + '/#/playlist?index=0' })
@@ -1141,6 +1205,8 @@ try {
     await assertScrollableMenu()
     await key('Escape')
     await assertLongQueue()
+    await checkPageCache()
+    await checkAlbumCovers()
     assert.deepEqual(exceptions, [])
     console.log('Chromium 回归通过：双材质队列搜索、窄窗与长队列导航、按真实位置整理、跨入口单步撤销。筛选下拖放使用合成 DragEvent。')
     }

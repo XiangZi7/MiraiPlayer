@@ -30,6 +30,7 @@ import BaseContextMenu from '@/components/ui/BaseContextMenu.vue'
 import { useIslandKeyboardFocus } from '@/composables/useIslandKeyboardFocus'
 import NotificationHost from '@/components/ui/NotificationHost.vue'
 import { notify } from '@/services/notification'
+import { syncWindowAppearance } from '@/services/player/window-appearance'
 import type { SourceAction, SourceSnapshot } from '@/types/prototype'
 
 const snapshot = shallowRef<SourceSnapshot>()
@@ -323,12 +324,13 @@ async function openContextMenu(
   }
 }
 
-// 先订阅播放快照，再向主窗口请求当前歌词。
+// 先订阅播放快照，再向主窗口请求界面偏好和当前歌词。
 onMounted(async () => {
   document.documentElement.dataset.desktopSurface = 'true'
   document.body.classList.add('desktop-island')
   if (!isTauri()) return
   const stop = await listen<SourceSnapshot>('player-snapshot', event => {
+    syncWindowAppearance(event.payload)
     snapshot.value = event.payload
   })
   if (disposed) {

@@ -87,6 +87,14 @@ function installTrayIpc(sessionGeneration) {
   const callbacks = new Map()
   const listeners = new Map()
   const calls = []
+  const libraryReads = []
+  const getItem = Storage.prototype.getItem
+  // 记录启动和快照同步期间的重型读取，避免托盘重新初始化主窗曲库。
+  Storage.prototype.getItem = function (key) {
+    if (/^miraiMusic\.(?:publicPlaylists|localPlaylists|uniPlaylists|preferences)\.v1$/.test(key))
+      libraryReads.push(key)
+    return getItem.call(this, key)
+  }
   let nextCallback = 0
   let finishAction
   let pendingVolume
@@ -139,6 +147,7 @@ function installTrayIpc(sessionGeneration) {
   window.trayTest = {
     emit,
     calls,
+    libraryReads,
     completeAction: error => finishAction(error),
     holdNextVolume() {
       pendingVolume = Promise.withResolvers()
@@ -499,6 +508,9 @@ try {
   await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...outside })
   await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...outside })
   await wait('点击菜单外区域收起', `${dismissArgs}.length === 2`)
+  await evaluate("trayTest.emit('settings-snapshot', {settings:{language:'en', glassStyle:'liquid', motion:true, trayMini:true}})")
+  await wait('托盘语言随主窗快照更新', "document.documentElement.lang === 'en'")
+  assert.deepEqual(await evaluate('trayTest.libraryReads'), [])
   assert.deepEqual(browserErrors, [])
   console.log('托盘 Chromium 回归通过（模拟 Tauri IPC）：双材质雾化与降级、白底四角、右侧高光连续、音频等待取消、切歌和音量、键盘、动效、失败与窄窗。')
 } finally {

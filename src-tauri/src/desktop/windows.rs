@@ -435,9 +435,54 @@ pub(crate) async fn set_lyric_island(app: AppHandle, visible: bool) -> Result<()
     Ok(())
 }
 
+/// 仅在主窗前后台切换时调整 WebView2 内存目标。保留脚本、网络和音频，旧运行时沿用默认行为。
+#[cfg(target_os = "windows")]
+pub(crate) fn set_main_memory_target(app: &AppHandle, background: bool) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+        ICoreWebView2_19,
+    };
+    use windows_core::Interface;
+
+    // 应用只有一个主窗；连续拖动窗口时避免重复调度 COM 调用。
+    static LOW: AtomicBool = AtomicBool::new(false);
+    if LOW.load(Ordering::Relaxed) == background {
+        return;
+    }
+    let Some(main) = app.get_webview_window("main") else {
+        return;
+    };
+    let target = if background {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+    } else {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+    };
+    let _ = main.with_webview(move |view| {
+        // 安全：只在 WebView 所属的 UI 线程获取、使用并释放 COM 接口。
+        let result = unsafe {
+            view.controller()
+                .CoreWebView2()
+                .and_then(|core| core.cast::<ICoreWebView2_19>())
+                .and_then(|core| core.SetMemoryUsageTargetLevel(target))
+        };
+        if result.is_ok() {
+            LOW.store(background, Ordering::Relaxed);
+        }
+    });
+}
+
 /// 按通用设置关闭主窗口，桌面小窗沿用各自的隐藏和失焦行为。
 pub(crate) fn handle_window_event(window: &Window, event: &WindowEvent) {
     super::tray_menu::handle_window_event(window, event);
+    // Windows 最小化与还原都发送尺寸事件。普通失焦、打开设置或桌面歌词不会改变主窗目标。
+    #[cfg(target_os = "windows")]
+    if window.label() == "main"
+        && matches!(event, WindowEvent::Resized(_) | WindowEvent::Focused(true))
+        && let (Ok(visible), Ok(minimized)) = (window.is_visible(), window.is_minimized())
+    {
+        set_main_memory_target(window.app_handle(), !visible || minimized);
+    }
     let card = DesktopWindowKind::from_label(window.label());
     if matches!(event, WindowEvent::Destroyed) {
         if let Some(kind) = card {
@@ -487,7 +532,10 @@ pub(crate) fn handle_window_event(window: &Window, event: &WindowEvent) {
                     return;
                 }
                 #[cfg(target_os = "windows")]
-                super::task_switcher::main_hidden(window);
+                {
+                    set_main_memory_target(app, true);
+                    super::task_switcher::main_hidden(window);
+                }
                 return;
             }
             app.exit(0);

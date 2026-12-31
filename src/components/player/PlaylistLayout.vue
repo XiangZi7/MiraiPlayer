@@ -5,6 +5,7 @@ import { Icon } from '@iconify/vue/offline'
 import { uiIcons } from '@/components/ui/icon-data'
 import BaseChoiceMenu from '@/components/ui/BaseChoiceMenu.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import CoverThumbnail from '@/components/player/CoverThumbnail.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import { usePlayer } from '@/composables/usePlayer'
 import { defaultCover } from '@/constants/music'
@@ -130,12 +131,6 @@ function selectSort(value: string): void {
   state.pg[props.listKey] = 1
 }
 
-// 远端封面失效时在原位置使用曲库缺省图，保留信息区尺寸。
-function useFallbackCover(event: Event): void {
-  const image = event.currentTarget as HTMLImageElement
-  if (image.getAttribute('src') !== defaultCover) image.src = defaultCover
-}
-
 // 页头氛围状态：封面主色三元组（"r,g,b"），供页头氛围光取用，取不到时为空串回退无光。
 const head = reactive({
   /** 当前封面的主色，供氛围光按透明度取用。 */
@@ -185,15 +180,14 @@ watch(
         class="pl-head-dots pl-head-dots-accent pop-halftone"
         aria-hidden="true"
       />
-      <img
+      <CoverThumbnail
         :key="'cover-' + cover"
         :src="cover || defaultCover"
+        :size="148"
         alt=""
         width="148"
         height="148"
-        decoding="async"
         data-pl-cover
-        @error="useFallbackCover"
       />
       <div
         :key="'title-' + title"

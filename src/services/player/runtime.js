@@ -2557,7 +2557,7 @@ export function mountSourcePlayer(root, options = {}) {
     return scroller.scrollHeight - scroller.clientHeight - shrink >= 70
   }
 
-  // 小窗只接收当前句及相邻歌词，以绝对行号定位动画，避免每次时钟广播整首文本。
+  // 小窗通过快照同步界面偏好和当前句附近的歌词，不需要单独恢复曲库。
   function getSnapshot() {
     const track = {
       ...(TRACKS[state.idx] || emptyTrack),
@@ -2574,6 +2574,7 @@ export function mountSourcePlayer(root, options = {}) {
         ? isPlayableTrack(track)
         : !!state.queue?.length,
       glassStyle: state.settings.glassStyle,
+      language: state.settings.language,
       lyricIslandSnap: state.settings.lyricIslandSnap,
       time: state.t,
       volume: effVol(),

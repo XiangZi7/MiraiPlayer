@@ -22,11 +22,16 @@ const CORNER_RADIUS: f64 = 18.0;
 const MENU_GAP: f64 = 4.0;
 #[cfg(target_os = "windows")]
 const READY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
+// 与桌面卡片一样，短时重开复用窗口，持续隐藏一分钟后归还 WebView。
+const IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
 pub(crate) struct TrayMenuState {
     ready: AtomicBool,
     #[cfg(target_os = "windows")]
     creating: AtomicBool,
+    // destroy 投递后等待 Destroyed，把这段时间的右键交给新页面。
+    releasing: AtomicBool,
+    idle_task: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
     shown: AtomicBool,
     wanted: AtomicBool,
     generation: AtomicU64,
@@ -40,12 +45,14 @@ pub(crate) struct TrayMenuState {
     native_menu_active: AtomicBool,
 }
 impl Default for TrayMenuState {
-    /// 启动时等待自定义页面，先保留预热尺寸和取消状态。
+    /// 首次右键前仅保留菜单尺寸和开合状态。
     fn default() -> Self {
         Self {
             ready: AtomicBool::new(false),
             #[cfg(target_os = "windows")]
             creating: AtomicBool::new(false),
+            releasing: AtomicBool::new(false),
+            idle_task: Mutex::new(None),
             shown: AtomicBool::new(false),
             wanted: AtomicBool::new(false),
             generation: AtomicU64::new(0),
@@ -79,7 +86,9 @@ struct OpenRequest {
     generation: u64,
     opening: u64,
 }
+/// 每次右键取消旧回收任务，已进 UI 队列的任务还会核对开合代号。
 fn new_request(state: &TrayMenuState) -> OpenRequest {
+    cancel_idle_release(state);
     state.wanted.store(true, Ordering::Release);
     OpenRequest {
         generation: state.generation.load(Ordering::Acquire),
@@ -96,8 +105,10 @@ fn finish_loading(state: &TrayMenuState) -> Option<OpenRequest> {
         opening: state.opening.load(Ordering::Acquire),
     })
 }
+/// 仅让当前已就绪且未开始销毁的页面显示最新一次右键请求。
 fn valid_request(state: &TrayMenuState, request: OpenRequest) -> bool {
     state.ready.load(Ordering::Acquire)
+        && !state.releasing.load(Ordering::Acquire)
         && state.wanted.load(Ordering::Acquire)
         && state.generation.load(Ordering::Acquire) == request.generation
         && state.opening.load(Ordering::Acquire) == request.opening
@@ -198,10 +209,12 @@ pub(crate) fn remember_native_menu(app: &AppHandle, menu: &Menu<Wry>) -> Result<
     Ok(())
 }
 
-/// 应用启动时在后台预热菜单，重复请求共用同一个创建任务。
+/// 首次右键或回收后的右键按需创建菜单，重复请求共用一个创建任务。
 #[cfg(target_os = "windows")]
-pub(crate) fn prepare_window(app: &AppHandle) {
-    if app.get_webview_window(TRAY_LABEL).is_some() {
+fn prepare_window(app: &AppHandle) {
+    if app.state::<TrayMenuState>().releasing.load(Ordering::Acquire)
+        || app.get_webview_window(TRAY_LABEL).is_some()
+    {
         return;
     }
     let app = app.clone();
@@ -314,6 +327,59 @@ fn enable_native_menu(app: &AppHandle) {
     }
 }
 
+/// 停止上次隐藏的倒计时，反复收起不会累积后台任务。
+fn cancel_idle_release(state: &TrayMenuState) {
+    if let Some(task) = state.idle_task.lock().unwrap().take() {
+        task.abort();
+    }
+}
+
+/// 只回收同一页面上仍然隐藏的那一次会话，排队中的右键和加载中的页面优先。
+fn can_release(state: &TrayMenuState, hidden: OpenRequest) -> bool {
+    state.generation.load(Ordering::Acquire) == hidden.generation
+        && state.opening.load(Ordering::Acquire) == hidden.opening
+        && state.ready.load(Ordering::Acquire)
+        && !state.shown.load(Ordering::Acquire)
+        && !state.wanted.load(Ordering::Acquire)
+        && !state.releasing.load(Ordering::Acquire)
+        && !state.native_menu_active.load(Ordering::Acquire)
+}
+
+/// 由 UI 线程确认隐藏和销毁，失败时继续复用原窗口，不影响原生菜单回退。
+fn schedule_idle_release(app: &AppHandle) {
+    let state = app.state::<TrayMenuState>();
+    let hidden = OpenRequest {
+        generation: state.generation.load(Ordering::Acquire),
+        opening: state.opening.load(Ordering::Acquire),
+    };
+    if !can_release(&state, hidden) {
+        return;
+    }
+    cancel_idle_release(&state);
+    let handle = app.clone();
+    *state.idle_task.lock().unwrap() = Some(tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(IDLE_TIMEOUT).await;
+        let app = handle.clone();
+        let _ = handle.run_on_main_thread(move || {
+            let state = app.state::<TrayMenuState>();
+            if !can_release(&state, hidden) {
+                return;
+            }
+            let Some(window) = app.get_webview_window(TRAY_LABEL) else {
+                return;
+            };
+            if !matches!(window.is_visible(), Ok(false)) {
+                return;
+            }
+            state.releasing.store(true, Ordering::Release);
+            if let Err(error) = window.destroy() {
+                state.releasing.store(false, Ordering::Release);
+                eprintln!("回收隐藏的托盘菜单失败：{error}");
+            }
+        });
+    }));
+}
+
 /// 左键托盘和原生关闭也作废在途显示，即使窗口尚未真正 show。
 /// 此函数只由 UI 事件或 on_ui_thread 调用。
 pub(crate) fn cancel_pending(app: &AppHandle) {
@@ -323,6 +389,7 @@ pub(crate) fn cancel_pending(app: &AppHandle) {
         invalidate_visibility(&app.state::<TrayMenuState>());
     }
 }
+/// 收起菜单后保留短时缓存，连续打开时取消回收。
 fn hide_popup(window: &WebviewWindow) -> Result<(), String> {
     let app = window.app_handle();
     let was_shown = invalidate_visibility(&app.state::<TrayMenuState>());
@@ -332,6 +399,7 @@ fn hide_popup(window: &WebviewWindow) -> Result<(), String> {
     if was_shown {
         let _ = app.emit_to(TRAY_LABEL, "tray-closed", ());
     }
+    schedule_idle_release(app);
     Ok(())
 }
 
@@ -507,7 +575,7 @@ fn request_open(
         };
     *state.anchor.lock().map_err(|_| "托盘位置状态不可用")? = Some(anchor);
     let request = new_request(&state);
-    Ok(state.ready.load(Ordering::Acquire).then_some(request))
+    Ok(valid_request(&state, request).then_some(request))
 }
 
 /// 在后台定位并打开当前菜单，避免在托盘回调里等待窗口调用。
@@ -575,10 +643,12 @@ async fn show(app: &AppHandle, request: OpenRequest) -> Result<(), String> {
     .await
 }
 
+/// 订阅完成立即索取外观和播放状态，让首次右键在定位和测量期间就能接收快照。
 #[tauri::command]
 pub(crate) async fn start_tray_session(window: WebviewWindow) -> Result<u64, String> {
     ensure_tray(window.label())?;
     on_ui_thread(window.app_handle(), |app| {
+        request_snapshot(app);
         Ok(app
             .state::<TrayMenuState>()
             .generation
@@ -616,7 +686,10 @@ pub(crate) async fn resize_tray_menu(
             state.native_menu_active.store(false, Ordering::Release);
         }
         let request = finish_loading(&state);
-        request_snapshot(app);
+        // 首次加载期间用户可能已左键取消，此时没有显示过，也需要回收。
+        if request.is_none() {
+            schedule_idle_release(app);
+        }
         Ok(request)
     })
     .await?;
@@ -764,7 +837,17 @@ pub(crate) async fn run_tray_action(
     result
 }
 
-/// 处理托盘菜单失焦、收起以及显示器变化后的定位校准。
+/// 区分空闲回收与意外销毁，旧页面的 IPC 失效，销毁期间的最后一次右键继续有效。
+fn finish_idle_release(state: &TrayMenuState) -> bool {
+    if !state.releasing.swap(false, Ordering::AcqRel) {
+        return false;
+    }
+    state.ready.store(false, Ordering::Release);
+    state.generation.fetch_add(1, Ordering::AcqRel);
+    true
+}
+
+/// 处理失焦、正常回收与异常回退，旧窗口真正销毁后才能重建同名窗口。
 pub(crate) fn handle_window_event(window: &Window, event: &WindowEvent) {
     if window.label() != TRAY_LABEL {
         return;
@@ -775,7 +858,7 @@ pub(crate) fn handle_window_event(window: &Window, event: &WindowEvent) {
     match event {
         WindowEvent::Focused(false) => {
             let state = window.app_handle().state::<TrayMenuState>();
-            // 隐藏的预热窗口从未取得焦点，不能取消等待页面的首次右键。
+            // 加载中的隐藏窗口从未取得焦点，不能取消等待页面的首次右键。
             if state.shown.load(Ordering::Acquire) {
                 cancel_pending(window.app_handle());
             }
@@ -784,7 +867,17 @@ pub(crate) fn handle_window_event(window: &Window, event: &WindowEvent) {
         WindowEvent::Destroyed => {
             #[cfg(target_os = "windows")]
             super::tray_backdrop::destroy();
-            restore_native_menu(window.app_handle());
+            let app = window.app_handle();
+            let state = app.state::<TrayMenuState>();
+            cancel_idle_release(&state);
+            if finish_idle_release(&state) {
+                #[cfg(target_os = "windows")]
+                if state.wanted.load(Ordering::Acquire) {
+                    prepare_window(app);
+                }
+            } else {
+                restore_native_menu(app);
+            }
         }
         WindowEvent::Resized(_)
         | WindowEvent::ScaleFactorChanged { .. }
@@ -849,6 +942,56 @@ mod tests {
         new_request(&waiting);
         invalidate_visibility(&waiting);
         assert!(finish_loading(&waiting).is_none());
+    }
+
+    /// 首次加载途中取消也应回收；快速重开、再次收起或重载后旧倒计时不能销毁新窗口。
+    #[test]
+    fn idle_release_only_matches_the_last_hidden_session() {
+        let state = TrayMenuState::default();
+        new_request(&state);
+        invalidate_visibility(&state);
+        let hidden = OpenRequest {
+            generation: 0,
+            opening: 2,
+        };
+        assert!(!can_release(&state, hidden));
+        assert!(finish_loading(&state).is_none());
+        assert!(can_release(&state, hidden));
+        let reopened = new_request(&state);
+        assert!(valid_request(&state, reopened));
+        assert!(!can_release(&state, hidden));
+        state.shown.store(true, Ordering::Release);
+        assert!(invalidate_visibility(&state));
+        assert!(!can_release(&state, hidden));
+        let latest = OpenRequest {
+            generation: 0,
+            opening: 4,
+        };
+        assert!(can_release(&state, latest));
+        state.generation.fetch_add(1, Ordering::AcqRel);
+        assert!(!can_release(&state, latest));
+        assert!(!finish_idle_release(&state), "意外销毁应走原生回退");
+    }
+
+    /// 销毁请求和系统确认之间的右键必须等新页面握手，旧 IPC 不能再控制菜单。
+    #[test]
+    fn right_click_during_idle_release_survives_recreation() {
+        let state = TrayMenuState::default();
+        finish_loading(&state);
+        state.releasing.store(true, Ordering::Release);
+        let delayed = new_request(&state);
+        assert!(!valid_request(&state, delayed));
+        assert!(finish_idle_release(&state));
+        assert!(state.wanted.load(Ordering::Acquire));
+        assert!(!state.ready.load(Ordering::Acquire));
+        assert!(
+            ensure_generation(state.generation.load(Ordering::Acquire), delayed.generation).is_err()
+        );
+        state.generation.fetch_add(1, Ordering::AcqRel);
+        let request = finish_loading(&state).unwrap();
+        assert_eq!(request.opening, delayed.opening);
+        assert!(valid_request(&state, request));
+        assert!(!valid_request(&state, delayed));
     }
 
     /// 紧凑菜单的可交互边界留在工作区，透明外缘可以覆盖任务栏。
