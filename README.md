@@ -96,6 +96,7 @@ pnpm tauri dev
 
 - [HotPulse](https://hotpulse.pages.dev/) · 全网热点聚合平台
 - [番剧](https://tv.yxcr.top/)
+- [LINUX DO](https://linux.do/)
 
 ## 📈 Star 趋势
 

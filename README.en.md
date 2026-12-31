@@ -96,6 +96,7 @@ This project is for learning and research only. Use it at your own risk. Third p
 
 - [HotPulse](https://hotpulse.pages.dev/) · Trending topics aggregator
 - [番剧](https://tv.yxcr.top/) · Anime
+- [LINUX DO](https://linux.do/)
 
 ## 📈 Star history
 
