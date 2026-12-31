@@ -194,6 +194,7 @@ export type PlayerPage =
   | 'charts'
   | 'discovery'
   | 'search'
+  | 'listen'
   | 'mv'
   | 'library'
   | 'playlists'
@@ -1101,6 +1102,22 @@ export const usePlayerStore = defineStore('player', () => {
       localCopy: true,
     })
   }
+  const listeningIndices = new Map<string, number>()
+  // 只在点播时登记当前列表，用稳定编号复用已有曲库位置。
+  function registerListeningTracks(items: SourceTrack[]): number[] {
+    return items.map(track => {
+      const key = preferenceTrackKey(track)
+      const previous = listeningIndices.get(key)
+      if (previous !== undefined) {
+        Object.assign(tracks[previous]!, track)
+        return previous
+      }
+      const index = tracks.push(track) - 1
+      listeningIndices.set(key, index)
+      return index
+    })
+  }
+  registerListeningTracks(preferences.listeningTracks ?? [])
   for (const track of preferences.localTracks ?? []) {
     const id = track.localAudio?.localId
     if (!id || localIndices.has(id)) continue
@@ -1136,6 +1153,8 @@ export const usePlayerStore = defineStore('player', () => {
             localIndices.set(localId, index)
             tracks.push(track)
           }
+        } else if (track.listening) {
+          index = registerListeningTracks([track])[0]
         } else if (catalog) {
           const key = catalogPlaybackKey(catalog)
           index = catalogIndices.get(key)
@@ -1266,10 +1285,12 @@ export const usePlayerStore = defineStore('player', () => {
     }
     const catalogTracks: SourceTrack[] = []
     const localTracks: SourceTrack[] = []
+    const listeningTracks: SourceTrack[] = []
     for (const index of used) {
       const track = library[index]
       if (track?.catalog) catalogTracks.push(track)
       if (track?.localAudio) localTracks.push(track)
+      if (track?.listening) listeningTracks.push(track)
     }
     // 过滤缺失的曲目时同步记录真实队列位置，保留重复歌曲的先后顺序。
     const queueKeys: string[] = []
@@ -1309,6 +1330,7 @@ export const usePlayerStore = defineStore('player', () => {
           .filter(Boolean),
         searchHistory: state.searchHistory,
         catalogTracks,
+        listeningTracks,
         localTracks,
       },
       id
@@ -1372,7 +1394,10 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   // 锁内按最新名称分配编号，保存失败时不占用编号，也不返回未保存的歌单。
-  function createCustomPlaylist(trackIndex?: number | number[]) {
+  function createCustomPlaylist(
+    trackIndex?: number | number[],
+    suggestedName = ''
+  ) {
     const requested =
       trackIndex === undefined
         ? []
@@ -1403,6 +1428,7 @@ export const usePlayerStore = defineStore('player', () => {
       do {
         name = i18n.global.t('playlist.defaultName', { number: ++seq })
       } while (state.myLists.some(list => list.name === name))
+      name = suggestedName.trim().slice(0, 60) || name
       const playlist: LocalPlaylist = {
         id: createLocalPlaylistId(),
         name,
@@ -1594,6 +1620,7 @@ export const usePlayerStore = defineStore('player', () => {
     state,
     tracks,
     registerCatalogTracks,
+    registerListeningTracks,
     registerLocalTracks,
     loadLocalAudioLibrary,
     refreshFavorites: favorites.refreshFavorites,

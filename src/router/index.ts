@@ -36,6 +36,11 @@ export const router = createRouter({
           meta: { playerPage: 'discovery' },
         },
         {
+          path: 'listen',
+          component: () => import('@/pages/listen/index.vue'),
+          meta: { playerPage: 'listen' },
+        },
+        {
           path: 'search',
           component: () => import('@/pages/search.vue'),
           meta: { playerPage: 'search' },

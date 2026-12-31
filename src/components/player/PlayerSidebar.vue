@@ -412,6 +412,13 @@ const { page, customPl, playlistIdx } = toRefs(state)
     </BaseButton>
     <BaseButton
       class="navitem flex min-h-[38px] w-full items-center gap-[10px] rounded-[11px] border-none bg-transparent p-[9px_10px] text-left text-[13.5px] font-bold text-inherit"
+      data-nav="listen"
+      icon="radio"
+    >
+      {{ t('nav.listen') }}
+    </BaseButton>
+    <BaseButton
+      class="navitem flex min-h-[38px] w-full items-center gap-[10px] rounded-[11px] border-none bg-transparent p-[9px_10px] text-left text-[13.5px] font-bold text-inherit"
       data-nav="library"
       data-hub="lib"
       icon="list"

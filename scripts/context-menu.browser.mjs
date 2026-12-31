@@ -64,6 +64,10 @@ function send(method, params = {}, target = session) {
 async function respond({ requestId, request }) {
   const url = new URL(request.url)
   const path = url.pathname
+  if (process.argv.includes('--listen-only') && request.method !== 'OPTIONS' && path.includes('/listen/')) {
+    const { respondListening } = await import('./listen.fixture.mjs')
+    return respondListening({url, requestId, request, send})
+  }
   if (url.hostname === 'p1.music.126.net' && path.startsWith('/test-album/')) {
     // 同一路由覆盖正常缩略图、仅原图可用、原图也失效三种情况，所有图片都从本机读取。
     const available = path.endsWith('/0.jpg') || (path.endsWith('/1.jpg') && !url.search)
@@ -1036,7 +1040,7 @@ try {
   await mkdir(resolve('.tmp'), { recursive: true })
   const profile = await mkdtemp(resolve('.tmp/context-menu-edge-'))
   browser = spawn(process.env.MIRAI_TEST_BROWSER || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', [
-    '--headless=new', '--no-first-run', '--disable-background-networking', '--disable-gpu',
+    '--headless=new', '--no-first-run', '--disable-background-networking', '--disable-gpu', '--mute-audio',
     '--disable-features=SpareRendererForSitePerProcess,AutofillAiWalletPrivatePasses,AutofillAmbientAutofill', '--remote-debugging-pipe',
     '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--user-data-dir=' + profile, 'about:blank',
   ], { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] })
@@ -1061,7 +1065,11 @@ try {
     await send('Page.bringToFront')
     await send('Fetch.enable', { patterns: [{ urlPattern: '*/api/v1/*' }] })
     await send('Emulation.setDeviceMetricsOverride', { width: 1080, height: 740, deviceScaleFactor: 1, mobile: false })
-    if (process.argv.includes('--artist-avatar-only')) {
+    if (process.argv.includes('--listen-only')) {
+      const { checkListening } = await import('./listen.fixture.mjs')
+      await checkListening({ origin, send, select, evaluate, wait, pointer, key, screenshot })
+      assert.deepEqual(exceptions, [])
+    } else if (process.argv.includes('--artist-avatar-only')) {
       await checkArtistAvatar()
       assert.deepEqual(exceptions, [])
     } else if (process.argv.includes('--local-playlist-routes')) {

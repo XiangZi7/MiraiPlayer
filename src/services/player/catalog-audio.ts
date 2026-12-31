@@ -9,7 +9,11 @@ import {
   isLinkedMusicPlatform,
   playbackQualityOptions,
 } from '@/constants/music'
-import type { CatalogSource, LocalAudioSource } from '@/types/prototype'
+import type {
+  CatalogSource,
+  ListeningSource,
+  LocalAudioSource,
+} from '@/types/prototype'
 import { catalogKey } from '@/services/player/catalog'
 import {
   localAudioKey,
@@ -110,6 +114,11 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
   let pendingLocalSeek = false
   let version = 0
   let nativeFallback = false
+  let resetSpeed: (() => void) | undefined
+  let apple:
+    | ReturnType<typeof import('@/services/player/apple-music').startApple>
+    | undefined
+  let appleTime = 0
   let requestedPlaying = false
   // 缓存读取中断时保留实际播放曲目、请求音质和已发布进度，供在线播放恢复。
   let cachedPlayback: OnlinePosition | undefined
@@ -553,7 +562,7 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     // 记录媒体监听，替换及销毁时成组清理。
     function listen(type: string, callback: () => void): void {
       const guarded = () => {
-        if (!destroyed && !pcm && element === audio) callback()
+        if (!destroyed && !pcm && !apple && element === audio) callback()
       }
       element.addEventListener(type, guarded)
       listeners.push([type, guarded])
@@ -747,6 +756,11 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
 
   // 清理已加载或正在加载的音频，切歌后旧响应不能恢复音频图或媒体时钟。
   function reset(): void {
+    resetSpeed?.()
+    resetSpeed = undefined
+    apple?.control('stop')
+    apple = undefined
+    appleTime = 0
     requestedPlaying = false
     version++
     pending?.abort()
@@ -771,6 +785,7 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
 
   // 暂停时取消尚未收到首包的原生请求；已加载音频保留读点和缓冲供下次继续播放。
   function pause(): void {
+    apple?.control('pause')
     requestedPlaying = false
     version++
     clearStreamWait()
@@ -811,23 +826,28 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
   // 在线音源先核查平台授权，桌面网易云按公开缓存、原生流、平台直链的顺序尝试。
   // 断流后允许原生流刷新一次地址，仍无法继续时用最新授权直连，不循环切换。
   async function play(
-    track: CatalogSource | LocalAudioSource,
+    track: CatalogSource | LocalAudioSource | ListeningSource,
     preferredQuality = 'auto',
     position = 0
   ): Promise<void> {
     if (destroyed || pending) return
     const local = 'localId' in track
-    const key = local ? localAudioKey(track) : catalogKey(track)
+    const listening = 'kind' in track
+    const key = listening
+      ? track.kind + ':' + track.id
+      : local
+        ? localAudioKey(track)
+        : catalogKey(track)
     const needsLoad = loaded !== key || !!audio.error
     const resumeElement = !needsLoad && !pcm
     // 已加载曲目的 EQ 检查可能同步换成原声元素。先完成替换，再登记这次播放请求。
-    if (resumeElement) void equalizer.prepare()
+    if (resumeElement && !listening) void equalizer.prepare()
     requestedPlaying = true
     spectrum?.resume()
     const operation = new AbortController()
     const playVersion = version
     pending = operation
-    pendingLocalSeek = local && needsLoad
+    pendingLocalSeek = (local || listening) && needsLoad
     const failedCache =
       loaded === key && audio.error ? cachedPlayback : undefined
     const failedCachePosition = failedCache
@@ -864,7 +884,8 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
       typeof AbortSignal.timeout === 'function'
         ? equalizer.preparePcm(audio.volume)
         : undefined
-    if (!resumeElement && !pcmGraph && !pcm) void equalizer.prepare()
+    if (!resumeElement && !pcmGraph && !pcm && !listening)
+      void equalizer.prepare()
     // 每次取源、缓存查询或更换媒体后，核对当前操作是否仍拥有音频元素。
     const current = (element = audio) =>
       !destroyed &&
@@ -872,6 +893,54 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
       playVersion === version &&
       element === audio
     try {
+      // 节目保持原生跨域音频，Apple Music 仅由已授权的 SDK 驱动。
+      if (listening) {
+        if (needsLoad) events.status('loading')
+        equalizer.setSourceSupported(false)
+        nativeFallback = true
+        if (track.kind === 'apple') {
+          const { startApple } = await import('@/services/player/apple-music')
+          if (!current()) return
+          apple = startApple(track.id, !needsLoad, audio.volume, message => {
+            if (!current()) return
+            if (message.event === 'time' && Number.isFinite(message.time)) {
+              appleTime = message.time
+              events.time(
+                appleTime,
+                Number.isFinite(message.duration) ? message.duration : 0
+              )
+            } else if (message.event === 'playing') events.playing(true)
+            else if (message.event === 'paused') events.playing(false)
+            else if (message.event === 'ended') events.ended()
+            else if (message.event === 'error')
+              fail('Apple Music 无法播放此曲，请检查订阅或地区。')
+          })
+          loaded = key
+          await apple.ready
+          if (!current()) return
+          events.status('unknown')
+          if (pendingPosition !== undefined) {
+            apple.control('seek', pendingPosition)
+            pendingPosition = undefined
+          }
+        } else {
+          if (needsLoad) {
+            const { resolvePodcast, bindPodcastSpeed } =
+              await import('@/services/player/podcast')
+            if (!current()) return
+            const url = await resolvePodcast(track, operation.signal)
+            if (!current()) return
+            if (equalizer.attached) replaceWithNativeAudio(false)
+            audio.removeAttribute('crossorigin')
+            loaded = key
+            audio.src = url
+            resetSpeed = bindPodcastSpeed(audio)
+          }
+          await playElement(audio, current)
+          if (current()) events.status('unknown')
+        }
+        return
+      }
       if (needsLoad) {
         cachedPlayback = undefined
         events.status('loading')
@@ -1164,6 +1233,12 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
   // 拖动或断流恢复时以最后一次定位为准，正在刷新地址则等元数据可用后应用。
   function seek(time: number): void {
     if (!Number.isFinite(time)) return
+    if (apple) {
+      appleTime = Math.max(0, time)
+      if (!requestedPlaying || pending) pendingPosition = appleTime
+      else apple.control('seek', appleTime)
+      return
+    }
     clearStreamWait()
     if (
       (!loaded && (pendingLocalSeek || pendingPosition !== undefined)) ||
@@ -1201,6 +1276,7 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
 
   // 逐字填色读取当前媒体元素的位置，切源和原声回退后仍使用真实时钟。
   function position(): number | undefined {
+    if (apple) return appleTime
     if (pcm) {
       const snapshot = pcm.engine.snapshot()
       if (snapshot) return snapshot.frame / snapshot.sampleRate
@@ -1251,6 +1327,7 @@ export function createCatalogAudio(root: HTMLElement, events: AudioEvents) {
     const next = Number.isFinite(volume) ? Math.max(0, Math.min(1, volume)) : 0
     if (next === audio.volume) return
     audio.volume = next
+    apple?.control('volume', next)
     if (pcm)
       pcm.graph.input.gain.setTargetAtTime(
         next,

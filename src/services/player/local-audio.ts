@@ -82,6 +82,7 @@ export function localAudioKey(source: LocalAudioSource): string {
 // 行内点播、播放全部和队列导航共用相同的取源条件，本机文件仍须可读。
 export function isPlayableTrack(track: SourceTrack | undefined): boolean {
   return (
+    !!track?.listening ||
     (!!track?.catalog && canRequestCatalogPlayback(track.catalog)) ||
     track?.localAudio?.available === true
   )

@@ -28,6 +28,11 @@ export interface LocalAudioSource {
   available: boolean
 }
 
+/** 节目和 Apple Music 只保存可重新解析的编号，媒体地址不进入曲库。 */
+export type ListeningSource =
+  | { kind: 'podcast'; id: string; feed: string }
+  | { kind: 'apple'; id: string }
+
 export interface SourceTrack {
   title: string
   artist: string
@@ -42,6 +47,7 @@ export interface SourceTrack {
   mine?: boolean
   catalog?: CatalogSource
   localAudio?: LocalAudioSource
+  listening?: ListeningSource
 }
 
 export interface SourceSnapshot {

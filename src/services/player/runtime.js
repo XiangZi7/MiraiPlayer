@@ -2,6 +2,7 @@ import { createFullscreenMotion } from '@/services/player/fullscreen-motion'
 import { fullscreenTitleClass } from '@/services/player/fullscreen-title'
 import { parseEqualizerGains } from '@/services/player/equalizer'
 import { createCatalogAudio } from '@/services/player/catalog-audio'
+import { podcast, rememberPodcast } from '@/services/player/podcast'
 import {
   instrumentalLyrics,
   loadCachedCatalogLyrics,
@@ -169,9 +170,14 @@ export function mountSourcePlayer(root, options = {}) {
   let wordCue
   let wordFrame
   const audio = createCatalogAudio(root, {
+    // 以实际媒体时长恢复单集进度，播放期间限频写入续听记录。
     time(time, duration) {
       const track = TRACKS[state.idx]
-      if (track?.localAudio && duration > 0 && track.dur !== duration)
+      if (
+        (track?.localAudio || track?.listening) &&
+        duration > 0 &&
+        track.dur !== duration
+      )
         track.dur = duration
       if (state.resumeTime > 0 && duration > 0) {
         const target = Math.min(duration - 0.1, state.resumeTime)
@@ -183,6 +189,13 @@ export function mountSourcePlayer(root, options = {}) {
         return
       }
       const durationChanged = state.streamDuration !== duration
+      if (
+        track?.listening?.kind === 'podcast' &&
+        state.playing &&
+        state.settings.rememberPlayback &&
+        !state.resumeTime
+      )
+        rememberPodcast(track.listening, time)
       state.t = time
       state.streamDuration = duration
       if (durationChanged) render()
@@ -1536,6 +1549,8 @@ export function mountSourcePlayer(root, options = {}) {
   }
   // 曲目播完后按现有队列和循环规则决定重播、续播或暂停。
   function finishPlayback() {
+    saveEpisode(0)
+    if (TRACKS[state.idx]?.listening?.kind === 'podcast') state.t = 0
     if (state.repeat === 2) {
       seekTo(0)
       setPlaying(true)
@@ -1560,10 +1575,22 @@ export function mountSourcePlayer(root, options = {}) {
     seekTo(0)
   }
 
+  // 暂停、切换与关闭时提交最后读点，未完成加载时保留已有记录。
+  function saveEpisode(time = state.t) {
+    const source = TRACKS[state.idx]?.listening
+    if (
+      source?.kind === 'podcast' &&
+      state.settings.rememberPlayback &&
+      !state.resumeTime
+    )
+      rememberPodcast(source, time, true)
+  }
+
   // 播放或暂停当前曲，并取消此前在电台队尾等待的自动跳歌。
   function setPlaying(v) {
     radio.cancelAdvance()
     if (!v) {
+      saveEpisode()
       audio.pause()
       return
     }
@@ -1585,6 +1612,7 @@ export function mountSourcePlayer(root, options = {}) {
           : 'auto'
       )
     } else if (local) void audio.play(local, 'auto', state.resumeTime)
+    else if (track.listening) void audio.play(track.listening)
   }
   // 点击加载中的播放按钮也可取消取源，键盘和桌面控制沿用同一行为。
   function togglePlayback() {
@@ -1689,6 +1717,7 @@ export function mountSourcePlayer(root, options = {}) {
       state.queue = defaultQueue(i)
       buildLists()
     }
+    saveEpisode()
     if (!continuous) audio.reset()
     state.playing = !!continuous
     state.catalogStatus = continuous
@@ -1706,7 +1735,9 @@ export function mountSourcePlayer(root, options = {}) {
     hasTimedLyrics = false
     state.lyricsStatus = 'missing'
     state.hasRomanization = false
-    state.resumeTime = 0
+    const episode = TRACKS[i].listening
+    state.resumeTime = episode?.kind === 'podcast' && state.settings.rememberPlayback
+      ? podcast.progress.get(episode.id) || 0 : 0
     state.idx = i
     state.queuePosition =
       state.queue[position] === i ? position : state.queue.indexOf(i)
@@ -2628,6 +2659,7 @@ export function mountSourcePlayer(root, options = {}) {
   }
   // Vue 页面退出时释放宿主资源并作废私人 FM 的续播请求。
   function destroy() {
+    saveEpisode()
     destroyed = true
     stageRequest?.abort()
     state.stageLoading = false

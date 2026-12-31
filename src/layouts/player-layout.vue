@@ -34,6 +34,8 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseDialog from '@/components/ui/BaseDialog.vue'
 import PlayerTitlebar from '@/components/player/PlayerTitlebar.vue'
+import AppleMusicSession from '@/components/player/AppleMusicSession.vue'
+import { appleSession } from '@/services/player/apple-music'
 import PlayerSidebar from '@/components/player/PlayerSidebar.vue'
 import PlayerNowPlaying from '@/components/player/PlayerNowPlaying.vue'
 import PlayerBar from '@/components/player/PlayerBar.vue'
@@ -1185,6 +1187,7 @@ const compactLibrary = computed(() =>
     :glass-style="settings.glassStyle"
   >
     <PlayerTitlebar />
+    <AppleMusicSession v-if="appleSession.mounted" />
     <div
       class="win-body relative z-[3] grid min-h-[0] flex-1 grid-cols-[228px_minmax(0,1fr)_296px]"
       :class="{

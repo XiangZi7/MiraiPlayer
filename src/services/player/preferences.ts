@@ -21,6 +21,7 @@ export interface PlayerPreferences<T extends Record<string, SettingValue>> {
   searchHistory: string[]
   catalogTracks: SourceTrack[]
   localTracks?: SourceTrack[]
+  listeningTracks?: SourceTrack[]
 }
 export const preferencesKey = 'miraiMusic.preferences.v1'
 export const maxSavedTracks = 3000
@@ -151,10 +152,44 @@ export function recentSearches(value: unknown): string[] {
 
 // 兼容旧版本机红心和队列使用的平台 ID；本机曲目按内容标识。
 export function preferenceTrackKey(track: SourceTrack): string {
+  if (track.listening) return track.listening.kind + ':' + track.listening.id
   if (track.localAudio) return localAudioKey(track.localAudio)
   return track.catalog
     ? `${track.catalog.platform}:${track.catalog.id}`
     : `demo:${encodeURIComponent([track.title, track.artist, track.album].join('|'))}`
+}
+
+// 双向白名单排除媒体地址、带参数的私有订阅链接和账号凭据。
+function listeningTrack(value: unknown): SourceTrack | undefined {
+  const row = object(value)
+  const source = object(row.listening)
+  const id = source.id
+  if (typeof id !== 'string' || typeof row.title !== 'string' || !row.title)
+    return
+  // 封面与节目地址仅保留公开 HTTPS 路径。
+  const publicUrl = (url: unknown) =>
+    typeof url === 'string' &&
+    /^https:\/\/[a-z0-9.-]+\.[a-z]{2,63}\/[^\\?#\s]*$/i.test(url) &&
+    url.length <= 2048
+      ? url
+      : ''
+  const feed = publicUrl(source.feed)
+  let listening: SourceTrack['listening']
+  if (source.kind === 'podcast' && feed && /^[a-f0-9]{64}$/.test(id))
+    listening = { kind: 'podcast', id, feed }
+  else if (source.kind === 'apple' && /^\d{1,20}$/.test(id))
+    listening = { kind: 'apple', id }
+  else return
+  return {
+    listening,
+    title: row.title.slice(0, 300),
+    artist: typeof row.artist === 'string' ? row.artist.slice(0, 200) : '',
+    album: typeof row.album === 'string' ? row.album.slice(0, 200) : '',
+    cover: publicUrl(row.cover),
+    dur: typeof row.dur === 'number' && row.dur > 0 ? row.dur : 0,
+    q: listening.kind === 'podcast' ? '播客' : 'Apple Music',
+    glow: '#80659f',
+  }
 }
 
 // 保存真正在原生曲库里登记的稳定标识和显示资料，路径与播放票据由原生端管理。
@@ -329,6 +364,7 @@ function publicTrack(value: unknown): SourceTrack | undefined {
 // 按曲目来源选择长期保存白名单，浏览器临时文件和非曲库条目不会写入歌单。
 export function saveableTrack(value: unknown): SourceTrack | undefined {
   const row = object(value)
+  if (row.listening !== undefined) return listeningTrack(row)
   if (row.localAudio !== undefined) return localTrack(row)
   return publicTrack(row)
 }
@@ -439,6 +475,11 @@ export function readPlayerPreferences<T extends Record<string, SettingValue>>(
         .slice(0, maxSavedTracks)
         .map(publicTrack)
         .filter((track): track is SourceTrack => !!track)
+    if (Array.isArray(saved.listeningTracks))
+      result.listeningTracks = saved.listeningTracks
+        .slice(0, maxSavedTracks)
+        .map(listeningTrack)
+        .filter((track): track is SourceTrack => !!track)
     if (Array.isArray(saved.localTracks))
       result.localTracks = saved.localTracks
         .slice(0, maxSavedTracks)
@@ -529,6 +570,10 @@ export function writePlayerPreferences<T extends Record<string, SettingValue>>(
       recent: keys(preferences.recent.filter(key => !isBrowserAudioKey(key))),
       searchHistory: recentSearches(preferences.searchHistory),
       catalogTracks,
+      listeningTracks: (preferences.listeningTracks ?? [])
+        .slice(0, maxSavedTracks)
+        .map(listeningTrack)
+        .filter((track): track is SourceTrack => !!track),
       localTracks: (preferences.localTracks ?? [])
         .filter(
           track =>

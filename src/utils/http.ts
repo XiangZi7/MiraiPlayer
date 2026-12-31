@@ -11,6 +11,9 @@ export class HttpError extends Error {
 }
 
 const errorMessages: Readonly<Record<string, string>> = {
+  incomplete_playlist: '公开页面未提供完整歌单，请在 Apple Music 查看或配置 MusicKit 后导入。',
+  feed_unavailable: '没有找到可用的公开 RSS，请检查链接或在原平台查看。',
+  apple_unavailable: '此服务尚未配置有效的 Apple Music 授权，可在原平台打开。',
   invalid_playlist_url: '无法识别该歌单链接，请粘贴公开歌单详情页地址。',
   mv_capability_unsupported: '该平台暂未提供这项 MV 功能。',
   not_found: '平台未找到该公开资源。',

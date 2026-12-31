@@ -83,6 +83,14 @@ const qualityValue = computed(() => {
     ? 'auto'
     : state.settings[playbackQualityKeys[platform]]
 })
+// 播客和 MusicKit 由来源控制音质，区分本地文件。
+const listeningLabel = computed(() =>
+  current.value?.listening?.kind === 'podcast'
+    ? '播客'
+    : current.value?.listening?.kind === 'apple'
+      ? 'Apple Music'
+      : ''
+)
 const qualityLabel = computed(() =>
   current.value?.catalog?.platform === 'qq'
     ? 'QQ 音乐试听'
@@ -94,7 +102,7 @@ const qualityLabel = computed(() =>
           ? '汽水音乐'
           : qualityPlatformName.value
             ? `${qualityPlatformName.value}播放音质`
-            : '本地音频音质'
+            : listeningLabel.value || '本地音频音质'
 )
 const qualityContext = computed(() => {
   const source = current.value?.catalog
@@ -123,7 +131,7 @@ const qualityDisplay = computed(() => {
   if (current.value?.catalog?.platform === 'migu') return '公开音频'
   if (current.value?.catalog?.platform === 'soda')
     return state.catalogStatus === 'full' ? '公开音频' : '汽水音乐'
-  if (!supportsQuality.value) return '本地音频'
+  if (!supportsQuality.value) return listeningLabel.value || '本地音频'
   if (current.value && state.catalogStatus) return '未确认'
 })
 const qualitySelection = computed(() => {
